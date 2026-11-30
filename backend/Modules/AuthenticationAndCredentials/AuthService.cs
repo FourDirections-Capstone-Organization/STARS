@@ -105,23 +105,7 @@ public class AuthService : IAuthService
             $"User {fullName} logged in",
             "Authentication");
 
-        var response = new AuthResponseDTO
-        {
-            AccessToken = accessToken,
-            RefreshToken = refreshToken,
-            UserId = user.Id,
-            EmployeeNumber = user.EmployeeNumber,
-            Email = user.Email,
-            FullName = fullName,
-            Role = user.Role,
-            IsPasswordChanged = user.IsPasswordChanged,
-            IsEmailVerified = user.IsEmailVerified,
-            HasAcceptedTerms = user.HasAcceptedTerms,
-            TermsVersionAccepted = user.TermsVersionAccepted,
-            AllowedSystems = user.AllowedSystems ?? "STARS",
-            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtSettings.ExpirationInMinutes),
-            RefreshTokenExpiresAt = user.RefreshTokenExpiry!.Value
-        };
+        var response = BuildAuthResponse(user, accessToken, refreshToken, fullName);
 
         _logger.LogInformation("User logged in: {EmployeeNumber}", user.EmployeeNumber);
 
@@ -407,22 +391,7 @@ public class AuthService : IAuthService
 
         var fullName = GetFullName(user);
 
-        var response = new AuthResponseDTO
-        {
-            AccessToken = accessToken,
-            RefreshToken = newRefreshToken,
-            UserId = user.Id,
-            EmployeeNumber = user.EmployeeNumber,
-            Email = user.Email,
-            FullName = fullName,
-            Role = user.Role,
-            IsPasswordChanged = user.IsPasswordChanged,
-            IsEmailVerified = user.IsEmailVerified,
-            HasAcceptedTerms = user.HasAcceptedTerms,
-            TermsVersionAccepted = user.TermsVersionAccepted,
-            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtSettings.ExpirationInMinutes),
-            RefreshTokenExpiresAt = user.RefreshTokenExpiry.Value
-        };
+        var response = BuildAuthResponse(user, accessToken, newRefreshToken, fullName);
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Token refreshed successfully");
     }
@@ -750,4 +719,27 @@ public class AuthService : IAuthService
         
         return true;
     }
+
+    private AuthResponseDTO BuildAuthResponse(User user, string accessToken, string refreshToken, string fullName) => new()
+    {
+        AccessToken = accessToken,
+        RefreshToken = refreshToken,
+        UserId = user.Id,
+        EmployeeNumber = user.EmployeeNumber,
+        Email = user.Email,
+        FirstName = user.FirstName,
+        MiddleName = user.MiddleName,
+        LastName = user.LastName,
+        Suffix = user.Suffix,
+        ContactNumber = user.ContactNumber,
+        FullName = fullName,
+        Role = user.Role,
+        IsPasswordChanged = user.IsPasswordChanged,
+        IsEmailVerified = user.IsEmailVerified,
+        HasAcceptedTerms = user.HasAcceptedTerms,
+        TermsVersionAccepted = user.TermsVersionAccepted,
+        AllowedSystems = user.AllowedSystems ?? "STARS",
+        ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtSettings.ExpirationInMinutes),
+        RefreshTokenExpiresAt = user.RefreshTokenExpiry!.Value
+    };
 }
