@@ -32,14 +32,20 @@ public class TaskWorkflowService : ITaskWorkflowService
         _logger = logger;
     }
 
-    public async Task<ApiResponseDTO<TaskResponseDTO>> UpdateStatusAsync(
-        Guid taskId, TaskStatusUpdateDTO dto, Guid userId, string? ipAddress = null)
+    private Task<Models.Task?> LoadTaskWithDetailsAsync(Guid taskId)
     {
-        var task = await _db.Tasks
+        return _db.Tasks
             .Include(t => t.Assignments)
+                .ThenInclude(a => a.AssignedUser)
             .Include(t => t.CreatedBy)
             .Include(t => t.AssignedDepartment)
             .FirstOrDefaultAsync(t => t.Id == taskId);
+    }
+
+    public async Task<ApiResponseDTO<TaskResponseDTO>> UpdateStatusAsync(
+        Guid taskId, TaskStatusUpdateDTO dto, Guid userId, string? ipAddress = null)
+    {
+        var task = await LoadTaskWithDetailsAsync(taskId);
 
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
@@ -58,6 +64,14 @@ public class TaskWorkflowService : ITaskWorkflowService
         task.Status = newStatus;
         if (!string.IsNullOrWhiteSpace(dto.ProgressNotes))
             task.ProgressNotes = dto.ProgressNotes.Trim();
+        if (dto.CompletionPercentage.HasValue)
+        {
+            var myAssignment = task.Assignments.FirstOrDefault(a => a.AssignedUserId == userId);
+            if (myAssignment is not null)
+            {
+                myAssignment.CompletionPercentage = Math.Clamp(dto.CompletionPercentage.Value, 0, 100);
+            }
+        }
         task.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
@@ -102,18 +116,14 @@ public class TaskWorkflowService : ITaskWorkflowService
         }
 
         return ApiResponseDTO<TaskResponseDTO>.Success(
-            await MapToResponseDTOAsync(task),
+            await MapToResponseDTOAsync(task, userId),
             "Task status updated successfully");
     }
 
     public async Task<ApiResponseDTO<TaskResponseDTO>> UpdateProgressAsync(
         Guid taskId, TaskProgressUpdateDTO dto, Guid userId, string? ipAddress = null)
     {
-        var task = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Include(t => t.CreatedBy)
-            .Include(t => t.AssignedDepartment)
-            .FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await LoadTaskWithDetailsAsync(taskId);
 
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
@@ -161,11 +171,7 @@ public class TaskWorkflowService : ITaskWorkflowService
     public async Task<ApiResponseDTO<TaskResponseDTO>> ReviewTaskAsync(
         Guid taskId, ReviewTaskDTO dto, Guid reviewerId, string? ipAddress = null)
     {
-        var task = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Include(t => t.CreatedBy)
-            .Include(t => t.AssignedDepartment)
-            .FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await LoadTaskWithDetailsAsync(taskId);
 
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
@@ -301,11 +307,7 @@ public class TaskWorkflowService : ITaskWorkflowService
     public async Task<ApiResponseDTO<TaskResponseDTO>> PlaceOnHoldAsync(
         Guid taskId, PlaceOnHoldDTO dto, Guid coordinatorId, string? ipAddress = null)
     {
-        var task = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Include(t => t.CreatedBy)
-            .Include(t => t.AssignedDepartment)
-            .FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await LoadTaskWithDetailsAsync(taskId);
 
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
@@ -363,11 +365,7 @@ public class TaskWorkflowService : ITaskWorkflowService
     public async Task<ApiResponseDTO<TaskResponseDTO>> ResumeTaskAsync(
         Guid taskId, ResumeTaskDTO dto, Guid coordinatorId, string? ipAddress = null)
     {
-        var task = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Include(t => t.CreatedBy)
-            .Include(t => t.AssignedDepartment)
-            .FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await LoadTaskWithDetailsAsync(taskId);
 
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
@@ -432,11 +430,7 @@ public class TaskWorkflowService : ITaskWorkflowService
     public async Task<ApiResponseDTO<TaskResponseDTO>> CancelTaskAsync(
         Guid taskId, CancelTaskDTO dto, Guid coordinatorId, string? ipAddress = null)
     {
-        var task = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Include(t => t.CreatedBy)
-            .Include(t => t.AssignedDepartment)
-            .FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await LoadTaskWithDetailsAsync(taskId);
 
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
@@ -502,11 +496,7 @@ public class TaskWorkflowService : ITaskWorkflowService
     public async Task<ApiResponseDTO<TaskResponseDTO>> RestoreTaskAsync(
         Guid taskId, Guid coordinatorId, string? ipAddress = null)
     {
-        var task = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Include(t => t.CreatedBy)
-            .Include(t => t.AssignedDepartment)
-            .FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await LoadTaskWithDetailsAsync(taskId);
 
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
@@ -616,13 +606,23 @@ public class TaskWorkflowService : ITaskWorkflowService
 
     private async Task<TaskResponseDTO> MapToResponseDTOAsync(Models.Task task, Guid? currentUserId = null)
     {
-        await _db.Entry(task).Reference(t => t.CreatedBy).LoadAsync();
-        await _db.Entry(task).Reference(t => t.AssignedDepartment).LoadAsync();
-        await _db.Entry(task).Collection(t => t.Assignments).LoadAsync();
+        var createdByEntry = _db.Entry(task).Reference(t => t.CreatedBy);
+        if (!createdByEntry.IsLoaded)
+            await createdByEntry.LoadAsync();
+
+        var deptEntry = _db.Entry(task).Reference(t => t.AssignedDepartment);
+        if (!deptEntry.IsLoaded)
+            await deptEntry.LoadAsync();
+
+        var assignmentsEntry = _db.Entry(task).Collection(t => t.Assignments);
+        if (!assignmentsEntry.IsLoaded)
+            await assignmentsEntry.LoadAsync();
 
         foreach (var assignment in task.Assignments)
         {
-            await _db.Entry(assignment).Reference(a => a.AssignedUser).LoadAsync();
+            var userEntry = _db.Entry(assignment).Reference(a => a.AssignedUser);
+            if (!userEntry.IsLoaded)
+                await userEntry.LoadAsync();
         }
 
         var myAssignment = currentUserId.HasValue
