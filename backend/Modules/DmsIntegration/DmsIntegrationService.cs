@@ -782,6 +782,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             };
             _db.TaskDeliveryDetails.Add(detail);
             await _db.SaveChangesAsync();
+            detail.Task = targetTask;
         }
 
         detail.DmsStatus = dto.DmsStatus ?? dto.Status;
@@ -972,36 +973,69 @@ public class DmsIntegrationService : IDmsIntegrationService
         if (batch.Records == null || batch.Records.Count == 0)
             return ApiResponseDTO<int>.Success(0, "No records to process");
 
+        var waybills = batch.Records
+            .Where(r => !string.IsNullOrWhiteSpace(r.WaybillNo))
+            .Select(r => r.WaybillNo.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (waybills.Count == 0)
+            return ApiResponseDTO<int>.Success(0, "No records to process");
+
+        var existingList = await _db.DmsDeliveryPerformances
+            .Where(p => waybills.Contains(p.WaybillNo))
+            .ToListAsync();
+        var existingByWaybill = existingList
+            .GroupBy(p => p.WaybillNo, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var detailsList = await _db.TaskDeliveryDetails
+            .Where(d => d.DmsWaybillNo != null && waybills.Contains(d.DmsWaybillNo))
+            .ToListAsync();
+        var detailsByWaybill = detailsList
+            .GroupBy(d => d.DmsWaybillNo!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
         int processed = 0;
         foreach (var rec in batch.Records)
         {
             if (string.IsNullOrWhiteSpace(rec.WaybillNo)) continue;
+            var waybill = rec.WaybillNo.Trim();
+            var completedUtc = rec.CompletedAt.Kind == DateTimeKind.Utc ? rec.CompletedAt : rec.CompletedAt.ToUniversalTime();
+            var slaUtc = rec.SlaTargetAt.Kind == DateTimeKind.Utc ? rec.SlaTargetAt : rec.SlaTargetAt.ToUniversalTime();
 
-            var existing = await _db.DmsDeliveryPerformances
-                .FirstOrDefaultAsync(p => p.WaybillNo == rec.WaybillNo);
-
-            if (existing == null)
+            if (!existingByWaybill.TryGetValue(waybill, out var existing))
             {
                 var entry = new DmsDeliveryPerformance
                 {
-                    WaybillNo = rec.WaybillNo,
+                    WaybillNo = waybill,
                     StarsTaskId = rec.StarsTaskId != Guid.Empty ? rec.StarsTaskId : null,
                     DriverId = rec.DriverId,
-                    CompletedAt = rec.CompletedAt.Kind == DateTimeKind.Utc ? rec.CompletedAt : rec.CompletedAt.ToUniversalTime(),
-                    SlaTargetAt = rec.SlaTargetAt.Kind == DateTimeKind.Utc ? rec.SlaTargetAt : rec.SlaTargetAt.ToUniversalTime(),
+                    CompletedAt = completedUtc,
+                    SlaTargetAt = slaUtc,
                     IsOnTime = rec.IsOnTime,
                     ReceivedAt = DateTime.UtcNow
                 };
                 _db.DmsDeliveryPerformances.Add(entry);
+                existingByWaybill[waybill] = entry;
             }
             else
             {
                 existing.DriverId = rec.DriverId ?? existing.DriverId;
-                existing.CompletedAt = rec.CompletedAt.Kind == DateTimeKind.Utc ? rec.CompletedAt : rec.CompletedAt.ToUniversalTime();
-                existing.SlaTargetAt = rec.SlaTargetAt.Kind == DateTimeKind.Utc ? rec.SlaTargetAt : rec.SlaTargetAt.ToUniversalTime();
+                existing.CompletedAt = completedUtc;
+                existing.SlaTargetAt = slaUtc;
                 existing.IsOnTime = rec.IsOnTime;
                 existing.ReceivedAt = DateTime.UtcNow;
             }
+
+            if (detailsByWaybill.TryGetValue(waybill, out var detail))
+            {
+                if (string.IsNullOrWhiteSpace(detail.CourierEmployeeId) && !string.IsNullOrWhiteSpace(rec.DriverId))
+                    detail.CourierEmployeeId = rec.DriverId.Trim();
+                if (string.IsNullOrWhiteSpace(detail.CourierFullName) && !string.IsNullOrWhiteSpace(rec.DriverName))
+                    detail.CourierFullName = rec.DriverName.Trim();
+            }
+
             processed++;
         }
 
@@ -1128,6 +1162,38 @@ public class DmsIntegrationService : IDmsIntegrationService
             .Where(d => !string.IsNullOrWhiteSpace(d.DmsWaybillNo))
             .GroupBy(d => d.DmsWaybillNo!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var missingWaybills = list
+            .Select(p => p.WaybillNo)
+            .Where(w => !string.IsNullOrWhiteSpace(w) && !detailsByWaybill.ContainsKey(w))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (missingWaybills.Count > 0)
+        {
+            var extraDetails = await _db.TaskDeliveryDetails
+                .AsNoTracking()
+                .Where(d => d.DmsWaybillNo != null && missingWaybills.Contains(d.DmsWaybillNo))
+                .Select(d => new
+                {
+                    d.DmsWaybillNo,
+                    d.TaskId,
+                    d.CourierEmployeeId,
+                    d.CourierFullName,
+                    d.DmsLastSyncedAt,
+                    d.UpdatedAt,
+                    d.CreatedAt,
+                    TaskRevisedDeadline = (DateTime?)null,
+                    TaskDeadline = (DateTime?)null
+                })
+                .ToListAsync();
+
+            foreach (var d in extraDetails)
+            {
+                if (!string.IsNullOrWhiteSpace(d.DmsWaybillNo) && !detailsByWaybill.ContainsKey(d.DmsWaybillNo))
+                    detailsByWaybill[d.DmsWaybillNo] = d;
+            }
+        }
 
         var records = list.Select(p =>
         {
