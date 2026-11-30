@@ -1034,13 +1034,28 @@ public class DmsIntegrationService : IDmsIntegrationService
         // Also merge delivered / completed items from TaskDeliveryDetails that have a waybill
         // so all existing and live delivered waybills immediately appear in delivery analytics
         var deliveredDetails = await _db.TaskDeliveryDetails
-            .Include(d => d.Task)
             .AsNoTracking()
             .Where(d => !string.IsNullOrEmpty(d.DmsWaybillNo))
             .Where(d => (d.DmsStatus != null && (
-                            d.DmsStatus.ToLower() == "delivered" ||
-                            d.DmsStatus.ToLower() == "completed")) ||
+                            d.DmsStatus == "delivered" ||
+                            d.DmsStatus == "Delivered" ||
+                            d.DmsStatus == "DELIVERED" ||
+                            d.DmsStatus == "completed" ||
+                            d.DmsStatus == "Completed" ||
+                            d.DmsStatus == "COMPLETED")) ||
                         (d.Task != null && d.Task.Status == Backend.Models.Enums.TaskStatus.Completed))
+            .Select(d => new
+            {
+                d.DmsWaybillNo,
+                d.TaskId,
+                d.CourierEmployeeId,
+                d.CourierFullName,
+                d.DmsLastSyncedAt,
+                d.UpdatedAt,
+                d.CreatedAt,
+                TaskRevisedDeadline = d.Task != null ? d.Task.RevisedDeadline : (DateTime?)null,
+                TaskDeadline = d.Task != null ? d.Task.Deadline : (DateTime?)null
+            })
             .ToListAsync();
 
         var existingWaybills = new HashSet<string>(list.Select(p => p.WaybillNo), StringComparer.OrdinalIgnoreCase);
@@ -1060,7 +1075,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 continue;
 
             var completedAt = d.DmsLastSyncedAt ?? d.UpdatedAt ?? d.CreatedAt;
-            var slaTarget = d.Task?.RevisedDeadline ?? d.Task?.Deadline ?? d.CreatedAt.AddHours(24);
+            var slaTarget = d.TaskRevisedDeadline ?? d.TaskDeadline ?? d.CreatedAt.AddHours(24);
             var isOnTime = completedAt <= slaTarget;
 
             list.Add(new DmsDeliveryPerformance
@@ -1094,6 +1109,14 @@ public class DmsIntegrationService : IDmsIntegrationService
         var driverUsers = await _db.Users
             .AsNoTracking()
             .Where(u => distinctDriverIds.Contains(u.EmployeeNumber))
+            .Select(u => new
+            {
+                u.EmployeeNumber,
+                u.FirstName,
+                u.LastName,
+                u.IsActive,
+                u.IsDeactivated
+            })
             .ToListAsync();
 
         var driverDict = driverUsers

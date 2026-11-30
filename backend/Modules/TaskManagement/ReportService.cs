@@ -1393,6 +1393,7 @@ public class ReportService : IReportService
         if (departmentId.HasValue)
         {
             filterDeptName = await _db.Departments
+                .AsNoTracking()
                 .Where(d => d.Id == departmentId.Value)
                 .Select(d => d.Name)
                 .FirstOrDefaultAsync();
@@ -1402,16 +1403,28 @@ public class ReportService : IReportService
         // 1. TaskFomsInvoiceDetails (linked to tasks & departments)
         // 2. FomsClientFinancialStatuses (pushed real-time from FOMS)
         // 3. TaskFomsCollectionDetails (overdue receivable alerts from FOMS)
-        var fomsStatuses = await _db.FomsClientFinancialStatuses.ToListAsync();
+        var fomsStatuses = await _db.FomsClientFinancialStatuses
+            .AsNoTracking()
+            .Select(f => new
+            {
+                f.InvoiceNumber,
+                f.LastUpdatedFromFoms,
+                f.NextDueDate,
+                f.TotalAmount,
+                f.AmountPaid,
+                f.OutstandingBalance,
+                f.CurrentStatus,
+                f.ClientName,
+                f.ClientAccountId,
+                f.LastPaymentDate
+            })
+            .ToListAsync();
         var fomsStatusDict = fomsStatuses
             .GroupBy(f => f.InvoiceNumber, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdatedFromFoms).First(), StringComparer.OrdinalIgnoreCase);
 
         var taskInvoicesQuery = _db.TaskFomsInvoiceDetails
-            .Include(d => d.Task)
-                .ThenInclude(t => t!.AssignedDepartment)
-            .Include(d => d.Task)
-                .ThenInclude(t => t!.Assignments)
+            .AsNoTracking()
             .AsQueryable();
 
         if (departmentId.HasValue)
@@ -1424,7 +1437,28 @@ public class ReportService : IReportService
             taskInvoicesQuery = taskInvoicesQuery.Where(d => d.Task != null && d.Task.Assignments.Any(a => a.AssignedUserId == employeeId.Value));
         }
 
-        var taskInvoices = await taskInvoicesQuery.ToListAsync();
+        var taskInvoices = await taskInvoicesQuery
+            .Select(d => new
+            {
+                d.InvoiceNumber,
+                d.BillingDate,
+                d.DueDate,
+                d.InvoiceAmount,
+                d.ActualReceivedDate,
+                d.ClientName,
+                d.EndorsementStatus,
+                d.CreatedAt,
+                Task = d.Task == null ? null : new
+                {
+                    d.Task.TaskNumber,
+                    d.Task.CreatedAt,
+                    AssignedDepartment = d.Task.AssignedDepartment == null ? null : new
+                    {
+                        d.Task.AssignedDepartment.Name
+                    }
+                }
+            })
+            .ToListAsync();
 
         var invoiceItems = new List<FinancialInvoiceItemDTO>();
         var seenInvoiceNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
