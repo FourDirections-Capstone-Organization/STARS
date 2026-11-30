@@ -54,6 +54,11 @@ axios.interceptors.response.use(
                 appNavigate(`/account_locked?employeeNumber=${encodeURIComponent(empNum)}`);
                 return Promise.reject(error);
             }
+            if (code === 'SESSION_SUPERSEDED' || code === 'SESSION_TERMINATED') {
+                localStorage.clear();
+                window.location.href = `${getCentralLoginUrl()}?action=logout&reason=${code === 'SESSION_SUPERSEDED' ? 'session_superseded' : 'session_terminated'}&system=stars`;
+                return Promise.reject(error);
+            }
             if (code === 'SESSION_TIMEOUT' || msg.toLowerCase().includes('session expired')) {
                 localStorage.clear();
                 window.location.href = `${getCentralLoginUrl()}?action=logout&reason=inactivity&system=stars`;
