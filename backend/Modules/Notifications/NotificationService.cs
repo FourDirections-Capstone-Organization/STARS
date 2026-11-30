@@ -194,6 +194,7 @@ public class NotificationService : INotificationService
         pageSize = Math.Clamp(pageSize, 1, 100);
 
         var query = _db.Notifications
+            .AsNoTracking()
             .Where(n => n.RecipientId == recipientId);
 
         if (type.HasValue)
