@@ -45,11 +45,6 @@ public class DashboardController : ControllerBase
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid role"));
 
         Guid? requestUserDepartmentId = null;
-        if (requestUserRole == UserRole.Coordinator && !includeAllDepartments)
-        {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
-        }
 
         var filters = new DashboardFilterDTO
         {
@@ -85,11 +80,6 @@ public class DashboardController : ControllerBase
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid role"));
 
         Guid? requestUserDepartmentId = null;
-        if (requestUserRole == UserRole.Coordinator)
-        {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
-        }
 
         var filters = new DashboardFilterDTO
         {
