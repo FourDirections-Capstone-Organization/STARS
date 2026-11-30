@@ -45,6 +45,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         }
 
         var user = await _db.Users
+            .AsNoTracking()
             .Include(u => u.Department)
             .Include(u => u.JobPosition)
             .FirstOrDefaultAsync(u => u.Id == employeeId, cancellationToken);
@@ -57,24 +58,45 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         // Resolve prospective KPI configuration
         var configuration = await ResolveConfigurationAsync(user, normalizedStart, normalizedEnd, configurationId, cancellationToken);
 
-        // Fetch employee's assigned tasks relevant to the timeframe
-        var tasks = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Include(t => t.Attachments)
+        // Fetch employee's assigned tasks relevant to the timeframe using a lean projection (no Cartesian Attachments join)
+        var projectedTasks = await _db.Tasks
+            .AsNoTracking()
             .Where(t => t.Assignments.Any(a => a.AssignedUserId == employeeId))
             .Where(t => (t.CreatedAt >= normalizedStart && t.CreatedAt <= normalizedEnd)
                      || ((t.UpdatedAt ?? t.CreatedAt) >= normalizedStart && (t.UpdatedAt ?? t.CreatedAt) <= normalizedEnd)
                      || t.Assignments.Any(a => a.AssignedUserId == employeeId && a.AssignedAt >= normalizedStart && a.AssignedAt <= normalizedEnd))
+            .Select(t => new ProjectedKpiTask
+            {
+                Id = t.Id,
+                Status = t.Status,
+                CreatedAt = t.CreatedAt,
+                UpdatedAt = t.UpdatedAt,
+                Deadline = t.Deadline,
+                RevisedDeadline = t.RevisedDeadline,
+                PushBackComment = t.PushBackComment,
+                HasAttachments = t.Attachments.Any(),
+                Assignments = t.Assignments
+                    .Where(a => a.AssignedUserId == employeeId)
+                    .Select(a => new ProjectedKpiAssignment
+                    {
+                        AssignedUserId = a.AssignedUserId,
+                        AssignedAt = a.AssignedAt
+                    })
+                    .ToList()
+            })
             .ToListAsync(cancellationToken);
 
         // Fetch rework audit logs for completed tasks
-        var completedTasks = tasks.Where(t => t.Status == Backend.Models.Enums.TaskStatus.Completed).ToList();
-        var completedTaskIds = completedTasks.Select(t => t.Id).ToList();
+        var completedTaskIds = projectedTasks
+            .Where(t => t.Status == Backend.Models.Enums.TaskStatus.Completed)
+            .Select(t => t.Id)
+            .ToList();
 
         var reworkTaskIds = new HashSet<Guid>();
         if (completedTaskIds.Count > 0)
         {
             var reworkLogs = await _db.AuditLogs
+                .AsNoTracking()
                 .Where(a => a.TargetEntity == "Task"
                     && a.TargetEntityId.HasValue
                     && completedTaskIds.Contains(a.TargetEntityId.Value)
@@ -91,12 +113,70 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             }
         }
 
-        return CalculateFromTasks(user, tasks, reworkTaskIds, normalizedStart, normalizedEnd, configuration);
+        return CalculateFromProjectedTasks(
+            new ProjectedKpiUser
+            {
+                Id = user.Id,
+                FirstName = user.FirstName,
+                LastName = user.LastName,
+                EmployeeNumber = user.EmployeeNumber,
+                DepartmentId = user.DepartmentId,
+                DepartmentName = user.Department?.Name,
+                JobPositionTitle = user.JobPosition?.Name,
+                Role = user.Role
+            },
+            projectedTasks,
+            reworkTaskIds,
+            normalizedStart,
+            normalizedEnd,
+            configuration);
     }
 
     public EmployeeKpiEvaluationResultDTO CalculateFromTasks(
         User employee,
         IReadOnlyList<BackendTask> tasks,
+        IReadOnlySet<Guid> reworkTaskIds,
+        DateTime startDate,
+        DateTime endDate,
+        KpiConfiguration? configuration = null)
+    {
+        var projectedUser = new ProjectedKpiUser
+        {
+            Id = employee.Id,
+            FirstName = employee.FirstName,
+            LastName = employee.LastName,
+            EmployeeNumber = employee.EmployeeNumber,
+            DepartmentId = employee.DepartmentId,
+            DepartmentName = employee.Department?.Name,
+            JobPositionTitle = employee.JobPosition?.Name,
+            Role = employee.Role
+        };
+
+        var projectedTasks = tasks.Select(t => new ProjectedKpiTask
+        {
+            Id = t.Id,
+            Status = t.Status,
+            CreatedAt = t.CreatedAt,
+            UpdatedAt = t.UpdatedAt,
+            Deadline = t.Deadline,
+            RevisedDeadline = t.RevisedDeadline,
+            PushBackComment = t.PushBackComment,
+            HasAttachments = t.Attachments != null && t.Attachments.Count > 0,
+            Assignments = t.Assignments?
+                .Select(a => new ProjectedKpiAssignment
+                {
+                    AssignedUserId = a.AssignedUserId,
+                    AssignedAt = a.AssignedAt
+                })
+                .ToList() ?? new List<ProjectedKpiAssignment>()
+        }).ToList();
+
+        return CalculateFromProjectedTasks(projectedUser, projectedTasks, reworkTaskIds, startDate, endDate, configuration);
+    }
+
+    private EmployeeKpiEvaluationResultDTO CalculateFromProjectedTasks(
+        ProjectedKpiUser employee,
+        IReadOnlyList<ProjectedKpiTask> tasks,
         IReadOnlySet<Guid> reworkTaskIds,
         DateTime startDate,
         DateTime endDate,
@@ -121,7 +201,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             bool isOnTime = completionTime <= effectiveDeadline;
             if (isOnTime) onTimeCount++;
 
-            bool isInFull = task.Attachments != null && task.Attachments.Count > 0;
+            bool isInFull = task.HasAttachments;
             if (isInFull) inFullCount++;
 
             if (isOnTime && isInFull) otifCount++;
@@ -129,7 +209,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             bool hasRework = reworkTaskIds.Contains(task.Id) || !string.IsNullOrWhiteSpace(task.PushBackComment);
             if (hasRework) reworkCount++;
 
-            var assignment = task.Assignments?.FirstOrDefault(a => a.AssignedUserId == employee.Id);
+            var assignment = task.Assignments.FirstOrDefault(a => a.AssignedUserId == employee.Id);
             var startTime = assignment?.AssignedAt ?? task.CreatedAt;
             var endTime = task.UpdatedAt ?? task.CreatedAt;
             if (endTime < startTime) endTime = startTime;
@@ -156,8 +236,8 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             EmployeeName = $"{employee.FirstName} {employee.LastName}".Trim(),
             EmployeeNumber = employee.EmployeeNumber,
             DepartmentId = employee.DepartmentId,
-            DepartmentName = employee.Department?.Name,
-            JobPositionTitle = employee.JobPosition?.Name,
+            DepartmentName = employee.DepartmentName,
+            JobPositionTitle = employee.JobPositionTitle,
             Role = employee.Role.ToString(),
             PeriodStart = startDate,
             PeriodEnd = endDate,
@@ -201,8 +281,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         }
 
         var department = await _db.Departments
-            .Include(d => d.Users)
-                .ThenInclude(u => u.JobPosition)
+            .AsNoTracking()
             .FirstOrDefaultAsync(d => d.Id == departmentId, cancellationToken);
 
         if (department == null)
@@ -211,25 +290,43 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         }
 
         var teams = await _db.Teams
+            .AsNoTracking()
             .Include(t => t.TeamLeader)
             .Include(t => t.Members)
-                .ThenInclude(m => m.User)
             .Where(t => t.DepartmentId == departmentId && t.IsActive)
             .ToListAsync(cancellationToken);
 
-        var matchingUsers = department.Users.AsEnumerable();
+        var usersQuery = _db.Users
+            .AsNoTracking()
+            .Where(u => u.DepartmentId == departmentId);
+
         if (roleFilter.HasValue)
         {
-            matchingUsers = matchingUsers.Where(u => u.Role == roleFilter.Value);
+            usersQuery = usersQuery.Where(u => u.Role == roleFilter.Value);
         }
-        var userList = matchingUsers.OrderBy(u => u.FirstName).ThenBy(u => u.LastName).ToList();
 
-        var employeeEvaluations = new List<EmployeeKpiEvaluationResultDTO>();
-        foreach (var user in userList)
-        {
-            var eval = await CalculateEmployeeKpiAsync(user.Id, normalizedStart, normalizedEnd, configurationId, cancellationToken);
-            employeeEvaluations.Add(eval);
-        }
+        var userList = await usersQuery
+            .OrderBy(u => u.FirstName)
+            .ThenBy(u => u.LastName)
+            .Select(u => new ProjectedKpiUser
+            {
+                Id = u.Id,
+                FirstName = u.FirstName,
+                LastName = u.LastName,
+                EmployeeNumber = u.EmployeeNumber,
+                DepartmentId = u.DepartmentId,
+                DepartmentName = department.Name,
+                JobPositionTitle = u.JobPosition != null ? u.JobPosition.Name : null,
+                Role = u.Role
+            })
+            .ToListAsync(cancellationToken);
+
+        var employeeEvaluations = await EvaluateEmployeesBatchAsync(
+            userList,
+            normalizedStart,
+            normalizedEnd,
+            configurationId,
+            cancellationToken);
 
         var config = await ResolveConfigurationForScopeAsync(departmentId, roleFilter, normalizedStart, normalizedEnd, configurationId, cancellationToken);
 
@@ -260,14 +357,10 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         }
 
         var team = await _db.Teams
+            .AsNoTracking()
             .Include(t => t.Department)
             .Include(t => t.TeamLeader)
             .Include(t => t.Members)
-                .ThenInclude(m => m.User)
-                    .ThenInclude(u => u!.JobPosition)
-            .Include(t => t.Members)
-                .ThenInclude(m => m.User)
-                    .ThenInclude(u => u!.Department)
             .FirstOrDefaultAsync(t => t.Id == teamId, cancellationToken);
 
         if (team == null)
@@ -275,24 +368,42 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             throw new KeyNotFoundException($"Team with ID '{teamId}' was not found.");
         }
 
-        var memberUsers = team.Members
-            .Where(m => m.User != null)
-            .Select(m => m.User!)
-            .DistinctBy(u => u.Id)
-            .AsEnumerable();
-
-        if (roleFilter.HasValue)
+        var memberIds = team.Members.Select(m => m.UserId).Distinct().ToList();
+        var userList = new List<ProjectedKpiUser>();
+        if (memberIds.Count > 0)
         {
-            memberUsers = memberUsers.Where(u => u.Role == roleFilter.Value);
-        }
-        var userList = memberUsers.OrderBy(u => u.FirstName).ThenBy(u => u.LastName).ToList();
+            var usersQuery = _db.Users
+                .AsNoTracking()
+                .Where(u => memberIds.Contains(u.Id));
 
-        var memberEvaluations = new List<EmployeeKpiEvaluationResultDTO>();
-        foreach (var user in userList)
-        {
-            var eval = await CalculateEmployeeKpiAsync(user.Id, normalizedStart, normalizedEnd, configurationId, cancellationToken);
-            memberEvaluations.Add(eval);
+            if (roleFilter.HasValue)
+            {
+                usersQuery = usersQuery.Where(u => u.Role == roleFilter.Value);
+            }
+
+            userList = await usersQuery
+                .OrderBy(u => u.FirstName)
+                .ThenBy(u => u.LastName)
+                .Select(u => new ProjectedKpiUser
+                {
+                    Id = u.Id,
+                    FirstName = u.FirstName,
+                    LastName = u.LastName,
+                    EmployeeNumber = u.EmployeeNumber,
+                    DepartmentId = u.DepartmentId,
+                    DepartmentName = u.Department != null ? u.Department.Name : null,
+                    JobPositionTitle = u.JobPosition != null ? u.JobPosition.Name : null,
+                    Role = u.Role
+                })
+                .ToListAsync(cancellationToken);
         }
+
+        var memberEvaluations = await EvaluateEmployeesBatchAsync(
+            userList,
+            normalizedStart,
+            normalizedEnd,
+            configurationId,
+            cancellationToken);
 
         var config = await ResolveConfigurationForScopeAsync(team.DepartmentId, roleFilter, normalizedStart, normalizedEnd, configurationId, cancellationToken);
 
@@ -420,11 +531,74 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             };
         }
 
-        // Company / All active departments level
+        // Company / All active departments level (batched O(1) queries)
         var departments = await _db.Departments
+            .AsNoTracking()
             .Where(d => d.IsActive)
             .OrderBy(d => d.Name)
             .ToListAsync(cancellationToken);
+
+        var deptIds = departments.Select(d => d.Id).ToList();
+        var deptNameMap = departments.ToDictionary(d => d.Id, d => d.Name);
+
+        var allTeams = deptIds.Count > 0
+            ? await _db.Teams
+                .AsNoTracking()
+                .Include(t => t.TeamLeader)
+                .Include(t => t.Members)
+                .Where(t => t.DepartmentId.HasValue && deptIds.Contains(t.DepartmentId.Value) && t.IsActive)
+                .ToListAsync(cancellationToken)
+            : new List<Team>();
+
+        var allUsersQuery = _db.Users
+            .AsNoTracking()
+            .Where(u => u.DepartmentId.HasValue && deptIds.Contains(u.DepartmentId.Value));
+
+        if (roleFilter.HasValue)
+        {
+            allUsersQuery = allUsersQuery.Where(u => u.Role == roleFilter.Value);
+        }
+
+        var allUsers = deptIds.Count > 0
+            ? await allUsersQuery
+                .OrderBy(u => u.FirstName)
+                .ThenBy(u => u.LastName)
+                .Select(u => new ProjectedKpiUser
+                {
+                    Id = u.Id,
+                    FirstName = u.FirstName,
+                    LastName = u.LastName,
+                    EmployeeNumber = u.EmployeeNumber,
+                    DepartmentId = u.DepartmentId,
+                    DepartmentName = u.DepartmentId.HasValue && deptNameMap.ContainsKey(u.DepartmentId.Value)
+                        ? deptNameMap[u.DepartmentId.Value]
+                        : null,
+                    JobPositionTitle = u.JobPosition != null ? u.JobPosition.Name : null,
+                    Role = u.Role
+                })
+                .ToListAsync(cancellationToken)
+            : new List<ProjectedKpiUser>();
+
+        var (loadedConfigs, defaultSeedConfig) = await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
+
+        var evaluatedAll = await EvaluateEmployeesBatchAsync(
+            allUsers,
+            normalizedStart,
+            normalizedEnd,
+            configurationId,
+            cancellationToken,
+            loadedConfigs,
+            defaultSeedConfig);
+
+        var teamsByDept = allTeams
+            .Where(t => t.DepartmentId.HasValue)
+            .GroupBy(t => t.DepartmentId!.Value)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<Team>)g.ToList());
+
+        var evalsByDept = evaluatedAll
+            .Where(e => e.DepartmentId.HasValue)
+            .GroupBy(e => e.DepartmentId!.Value)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<EmployeeKpiEvaluationResultDTO>)g.ToList());
 
         var deptSummaries = new List<DepartmentKpiSummaryDTO>();
         var allTeamSummaries = new List<TeamKpiSummaryDTO>();
@@ -432,7 +606,19 @@ public class KpiCalculationEngine : IKpiCalculationEngine
 
         foreach (var dept in departments)
         {
-            var deptEval = await CalculateDepartmentKpiAsync(dept.Id, normalizedStart, normalizedEnd, roleFilter, configurationId, cancellationToken);
+            var deptTeams = teamsByDept.TryGetValue(dept.Id, out var dt) ? dt : Array.Empty<Team>();
+            var deptEmployeeEvals = evalsByDept.TryGetValue(dept.Id, out var de) ? de : Array.Empty<EmployeeKpiEvaluationResultDTO>();
+            var deptConfig = ResolveConfigurationForScopeInMemory(dept.Id, roleFilter, loadedConfigs, defaultSeedConfig);
+
+            var deptEval = AggregateDepartmentEvaluation(
+                dept,
+                deptTeams,
+                deptEmployeeEvals,
+                normalizedStart,
+                normalizedEnd,
+                roleFilter?.ToString(),
+                deptConfig);
+
             deptSummaries.Add(new DepartmentKpiSummaryDTO
             {
                 DepartmentId = dept.Id,
@@ -448,7 +634,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             allEmployeeEvaluations.AddRange(deptEval.Employees);
         }
 
-        var config = await ResolveConfigurationForScopeAsync(null, roleFilter, normalizedStart, normalizedEnd, configurationId, cancellationToken);
+        var config = ResolveConfigurationForScopeInMemory(null, roleFilter, loadedConfigs, defaultSeedConfig);
 
         int totalAssigned = allEmployeeEvaluations.Sum(e => e.TotalAssignedTasks);
         int completedCount = allEmployeeEvaluations.Sum(e => e.CompletedTasksCount);
@@ -794,37 +980,227 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         Guid? configurationId,
         CancellationToken cancellationToken)
     {
+        var (activeConfigs, defaultSeed) = await LoadConfigurationsAsync(startDate, endDate, configurationId, cancellationToken);
+        return ResolveConfigurationInMemory(user.DepartmentId, user.Role, activeConfigs, defaultSeed, configurationId);
+    }
+
+    private async System.Threading.Tasks.Task<(List<KpiConfiguration> ActiveConfigs, KpiConfiguration? DefaultSeed)> LoadConfigurationsAsync(
+        DateTime startDate,
+        DateTime endDate,
+        Guid? configurationId,
+        CancellationToken cancellationToken)
+    {
         if (configurationId.HasValue)
         {
             var specified = await _db.KpiConfigurations
+                .AsNoTracking()
                 .Include(c => c.Items)
                 .FirstOrDefaultAsync(c => c.Id == configurationId.Value, cancellationToken);
 
-            if (specified != null) return specified;
+            if (specified != null)
+            {
+                return (new List<KpiConfiguration> { specified }, specified);
+            }
         }
 
-        var userRoleStr = user.Role.ToString();
-
-        // 1. Prospective configuration matching role and department
         var activeConfigs = await _db.KpiConfigurations
+            .AsNoTracking()
             .Include(c => c.Items)
             .Where(c => c.IsActive && c.EffectiveStartDate <= endDate && (c.EffectiveEndDate == null || c.EffectiveEndDate >= startDate))
             .OrderByDescending(c => c.EffectiveStartDate)
             .ToListAsync(cancellationToken);
 
-        var matched = activeConfigs.FirstOrDefault(c => c.DepartmentId == user.DepartmentId && string.Equals(c.TargetRole, userRoleStr, StringComparison.OrdinalIgnoreCase))
-            ?? activeConfigs.FirstOrDefault(c => c.DepartmentId == user.DepartmentId && string.IsNullOrEmpty(c.TargetRole))
+        var defaultSeed = activeConfigs.FirstOrDefault(c => c.Id == KpiDefaultSeeder.DefaultConfigurationId)
+            ?? await _db.KpiConfigurations
+                .AsNoTracking()
+                .Include(c => c.Items)
+                .FirstOrDefaultAsync(c => c.Id == KpiDefaultSeeder.DefaultConfigurationId, cancellationToken);
+
+        return (activeConfigs, defaultSeed);
+    }
+
+    private KpiConfiguration ResolveConfigurationInMemory(
+        Guid? departmentId,
+        UserRole role,
+        List<KpiConfiguration> activeConfigs,
+        KpiConfiguration? defaultSeed,
+        Guid? configurationId = null)
+    {
+        if (configurationId.HasValue)
+        {
+            var specified = activeConfigs.FirstOrDefault(c => c.Id == configurationId.Value);
+            if (specified != null) return specified;
+        }
+
+        var userRoleStr = role.ToString();
+
+        var matched = activeConfigs.FirstOrDefault(c => c.DepartmentId == departmentId && string.Equals(c.TargetRole, userRoleStr, StringComparison.OrdinalIgnoreCase))
+            ?? activeConfigs.FirstOrDefault(c => c.DepartmentId == departmentId && string.IsNullOrEmpty(c.TargetRole))
             ?? activeConfigs.FirstOrDefault(c => c.DepartmentId == null && string.Equals(c.TargetRole, userRoleStr, StringComparison.OrdinalIgnoreCase))
             ?? activeConfigs.FirstOrDefault(c => c.DepartmentId == null && string.IsNullOrEmpty(c.TargetRole));
 
-        if (matched != null) return matched;
+        return matched ?? defaultSeed ?? CreateDefaultFallbackConfiguration();
+    }
 
-        // Fallback to default seeded configuration
-        var defaultSeed = await _db.KpiConfigurations
-            .Include(c => c.Items)
-            .FirstOrDefaultAsync(c => c.Id == KpiDefaultSeeder.DefaultConfigurationId, cancellationToken);
+    private KpiConfiguration ResolveConfigurationForScopeInMemory(
+        Guid? departmentId,
+        UserRole? roleFilter,
+        List<KpiConfiguration> activeConfigs,
+        KpiConfiguration? defaultSeed,
+        Guid? configurationId = null)
+    {
+        if (configurationId.HasValue)
+        {
+            var specified = activeConfigs.FirstOrDefault(c => c.Id == configurationId.Value);
+            if (specified != null) return specified;
+        }
 
-        return defaultSeed ?? CreateDefaultFallbackConfiguration();
+        var roleStr = roleFilter?.ToString();
+
+        var matched = (departmentId.HasValue && roleStr != null
+                ? activeConfigs.FirstOrDefault(c => c.DepartmentId == departmentId && string.Equals(c.TargetRole, roleStr, StringComparison.OrdinalIgnoreCase))
+                : null)
+            ?? (departmentId.HasValue
+                ? activeConfigs.FirstOrDefault(c => c.DepartmentId == departmentId && string.IsNullOrEmpty(c.TargetRole))
+                : null)
+            ?? (roleStr != null
+                ? activeConfigs.FirstOrDefault(c => c.DepartmentId == null && string.Equals(c.TargetRole, roleStr, StringComparison.OrdinalIgnoreCase))
+                : null)
+            ?? activeConfigs.FirstOrDefault(c => c.DepartmentId == null && string.IsNullOrEmpty(c.TargetRole));
+
+        return matched ?? defaultSeed ?? CreateDefaultFallbackConfiguration();
+    }
+
+    private async System.Threading.Tasks.Task<List<EmployeeKpiEvaluationResultDTO>> EvaluateEmployeesBatchAsync(
+        IReadOnlyList<ProjectedKpiUser> users,
+        DateTime normalizedStart,
+        DateTime normalizedEnd,
+        Guid? configurationId,
+        CancellationToken cancellationToken,
+        List<KpiConfiguration>? preloadedConfigs = null,
+        KpiConfiguration? preloadedDefaultSeed = null)
+    {
+        if (users.Count == 0)
+        {
+            return new List<EmployeeKpiEvaluationResultDTO>();
+        }
+
+        var (activeConfigs, defaultSeed) = preloadedConfigs != null
+            ? (preloadedConfigs, preloadedDefaultSeed)
+            : await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
+
+        var userIdSet = users.Select(u => u.Id).ToHashSet();
+
+        var projectedTasks = await _db.Tasks
+            .AsNoTracking()
+            .Where(t => t.Assignments.Any(a => userIdSet.Contains(a.AssignedUserId)))
+            .Where(t => (t.CreatedAt >= normalizedStart && t.CreatedAt <= normalizedEnd)
+                     || ((t.UpdatedAt ?? t.CreatedAt) >= normalizedStart && (t.UpdatedAt ?? t.CreatedAt) <= normalizedEnd)
+                     || t.Assignments.Any(a => userIdSet.Contains(a.AssignedUserId) && a.AssignedAt >= normalizedStart && a.AssignedAt <= normalizedEnd))
+            .Select(t => new ProjectedKpiTask
+            {
+                Id = t.Id,
+                Status = t.Status,
+                CreatedAt = t.CreatedAt,
+                UpdatedAt = t.UpdatedAt,
+                Deadline = t.Deadline,
+                RevisedDeadline = t.RevisedDeadline,
+                PushBackComment = t.PushBackComment,
+                HasAttachments = t.Attachments.Any(),
+                Assignments = t.Assignments
+                    .Where(a => userIdSet.Contains(a.AssignedUserId))
+                    .Select(a => new ProjectedKpiAssignment
+                    {
+                        AssignedUserId = a.AssignedUserId,
+                        AssignedAt = a.AssignedAt
+                    })
+                    .ToList()
+            })
+            .ToListAsync(cancellationToken);
+
+        var completedTaskIds = projectedTasks
+            .Where(t => t.Status == Backend.Models.Enums.TaskStatus.Completed)
+            .Select(t => t.Id)
+            .Distinct()
+            .ToList();
+
+        var reworkTaskIds = new HashSet<Guid>();
+        if (completedTaskIds.Count > 0)
+        {
+            var reworkLogs = await _db.AuditLogs
+                .AsNoTracking()
+                .Where(a => a.TargetEntity == "Task"
+                    && a.TargetEntityId.HasValue
+                    && completedTaskIds.Contains(a.TargetEntityId.Value)
+                    && a.ActionType == AuditActionType.StatusChange
+                    && ((a.OldValue == "DonePendingReview" && a.NewValue == "InProgress")
+                        || (a.Description != null && a.Description.Contains("rework"))))
+                .Select(a => a.TargetEntityId!.Value)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            foreach (var id in reworkLogs)
+            {
+                reworkTaskIds.Add(id);
+            }
+        }
+
+        var tasksByUser = new Dictionary<Guid, List<ProjectedKpiTask>>(users.Count);
+        foreach (var task in projectedTasks)
+        {
+            foreach (var uid in task.Assignments.Select(a => a.AssignedUserId).Distinct())
+            {
+                if (!tasksByUser.TryGetValue(uid, out var list))
+                {
+                    list = new List<ProjectedKpiTask>();
+                    tasksByUser[uid] = list;
+                }
+                list.Add(task);
+            }
+        }
+
+        var results = new List<EmployeeKpiEvaluationResultDTO>(users.Count);
+        foreach (var user in users)
+        {
+            var userTasks = tasksByUser.TryGetValue(user.Id, out var list)
+                ? (IReadOnlyList<ProjectedKpiTask>)list
+                : Array.Empty<ProjectedKpiTask>();
+            var userConfig = ResolveConfigurationInMemory(user.DepartmentId, user.Role, activeConfigs, defaultSeed, configurationId);
+            results.Add(CalculateFromProjectedTasks(user, userTasks, reworkTaskIds, normalizedStart, normalizedEnd, userConfig));
+        }
+
+        return results;
+    }
+
+    private sealed class ProjectedKpiUser
+    {
+        public Guid Id { get; init; }
+        public string FirstName { get; init; } = string.Empty;
+        public string LastName { get; init; } = string.Empty;
+        public string? EmployeeNumber { get; init; }
+        public Guid? DepartmentId { get; init; }
+        public string? DepartmentName { get; init; }
+        public string? JobPositionTitle { get; init; }
+        public UserRole Role { get; init; }
+    }
+
+    private sealed class ProjectedKpiTask
+    {
+        public Guid Id { get; init; }
+        public Backend.Models.Enums.TaskStatus Status { get; init; }
+        public DateTime CreatedAt { get; init; }
+        public DateTime? UpdatedAt { get; init; }
+        public DateTime Deadline { get; init; }
+        public DateTime? RevisedDeadline { get; init; }
+        public string? PushBackComment { get; init; }
+        public bool HasAttachments { get; init; }
+        public List<ProjectedKpiAssignment> Assignments { get; init; } = new();
+    }
+
+    private sealed class ProjectedKpiAssignment
+    {
+        public Guid AssignedUserId { get; init; }
+        public DateTime AssignedAt { get; init; }
     }
 
     private async System.Threading.Tasks.Task<KpiConfiguration> ResolveConfigurationForScopeAsync(
