@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Backend.Data;
 using Backend.Models;
@@ -25,6 +26,10 @@ public class FomsIntegrationService : IFomsIntegrationService
     private readonly INotificationService _notificationService;
     private readonly IAuditLogService _auditLogService;
     private readonly ILogger<FomsIntegrationService> _logger;
+    private readonly IMemoryCache? _cache;
+
+    private const string FomsArSyncCooldownKey = "foms_ar_sync_cooldown";
+    private static readonly TimeSpan FomsSyncCooldown = TimeSpan.FromSeconds(60);
 
     public FomsIntegrationService(
         AppDbContext db,
@@ -32,7 +37,8 @@ public class FomsIntegrationService : IFomsIntegrationService
         IOptions<FomsIntegrationSettings> settings,
         INotificationService notificationService,
         IAuditLogService auditLogService,
-        ILogger<FomsIntegrationService> logger)
+        ILogger<FomsIntegrationService> logger,
+        IMemoryCache? cache = null)
     {
         _db = db;
         _http = http;
@@ -40,6 +46,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         _notificationService = notificationService;
         _auditLogService = auditLogService;
         _logger = logger;
+        _cache = cache;
     }
 
     public bool IsConfigured => _settings.CanCallFoms;
@@ -1052,15 +1059,18 @@ public class FomsIntegrationService : IFomsIntegrationService
     public async Task<ApiResponseDTO<FomsDashboardFinancialSummaryDTO>> GetDashboardFinancialSummaryAsync(
         Guid? requestingUserId = null, UserRole? role = null)
     {
-        var records = await _db.FomsClientFinancialStatuses.ToListAsync();
+        var shouldSyncFoms = IsConfigured && (_cache == null || !_cache.TryGetValue(FomsArSyncCooldownKey, out _));
+        var records = shouldSyncFoms
+            ? await _db.FomsClientFinancialStatuses.ToListAsync()
+            : await _db.FomsClientFinancialStatuses.AsNoTracking().ToListAsync();
 
-        // If configured, fetch live AR records from FOMS to synchronize STARS dashboard (Integration 2 / FR-038)
-        if (IsConfigured)
+        // If configured and not in cooldown, fetch live AR records from FOMS to synchronize STARS dashboard (Integration 2 / FR-038)
+        if (shouldSyncFoms)
         {
             try
             {
                 var client = _http.CreateClient(HttpClientName);
-                client.Timeout = TimeSpan.FromSeconds(10);
+                client.Timeout = TimeSpan.FromSeconds(4);
                 var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/accounts-receivable";
                 using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
                 req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
@@ -1129,10 +1139,15 @@ public class FomsIntegrationService : IFomsIntegrationService
             {
                 _logger.LogWarning(ex, "Failed to fetch live accounts-receivable from FOMS; using local cached records.");
             }
+            finally
+            {
+                _cache?.Set(FomsArSyncCooldownKey, true, FomsSyncCooldown);
+            }
         }
-        var taskInvoices = await _db.TaskFomsInvoiceDetails.ToListAsync();
-        var overdueCollections = await _db.TaskFomsCollectionDetails.ToListAsync();
+        var taskInvoices = await _db.TaskFomsInvoiceDetails.AsNoTracking().ToListAsync();
+        var overdueCollections = await _db.TaskFomsCollectionDetails.AsNoTracking().ToListAsync();
         var generalFomsTasks = await _db.Tasks
+            .AsNoTracking()
             .Where(t => t.Title.Contains("Endorsement") || t.Title.Contains("Collection") || t.Title.Contains("[FOMS"))
             .ToListAsync();
 
@@ -1142,6 +1157,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             var coordinatorId = requestingUserId.Value;
 
             var managedTaskIds = await _db.Tasks
+                .AsNoTracking()
                 .Where(t => t.CreatedById == coordinatorId || t.Assignments.Any(a => a.AssignedUserId == coordinatorId))
                 .Select(t => t.Id)
                 .ToListAsync();

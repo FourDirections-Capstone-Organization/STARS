@@ -782,6 +782,7 @@ public class ReportService : IReportService
         Guid? requestUserDepartmentId)
     {
         var departments = await _db.Departments
+            .AsNoTracking()
             .Where(d => d.IsActive)
             .Where(d => requestUserRole != UserRole.Coordinator || requestUserDepartmentId == null || d.Id == requestUserDepartmentId.Value)
             .OrderBy(d => d.Name)
@@ -789,6 +790,7 @@ public class ReportService : IReportService
             .ToListAsync();
 
         var employees = await _db.Users
+            .AsNoTracking()
             .Where(u => u.IsActive && !u.IsDeactivated)
             .Where(u => requestUserRole != UserRole.Coordinator || requestUserDepartmentId == null || u.DepartmentId == requestUserDepartmentId.Value)
             .OrderBy(u => u.LastName)

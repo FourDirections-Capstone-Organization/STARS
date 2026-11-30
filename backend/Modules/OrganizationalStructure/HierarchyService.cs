@@ -236,6 +236,7 @@ public class HierarchyService : IHierarchyService
         UserRole requestUserRole)
     {
         var emp = await _db.Users
+            .AsNoTracking()
             .Include(u => u.Department)
             .Include(u => u.JobPosition)
             .FirstOrDefaultAsync(u => u.Id == employeeId);
@@ -251,6 +252,7 @@ public class HierarchyService : IHierarchyService
             : "Offline";
 
         var assignedTasks = await _db.Tasks
+            .AsNoTracking()
             .Where(t => t.Assignments.Any(a => a.AssignedUserId == employeeId))
             .Select(t => new
             {

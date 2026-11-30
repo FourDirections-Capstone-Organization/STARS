@@ -363,6 +363,15 @@ public static class DatabaseStartupDdl
         CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_Username"" ON ""Users"" (LOWER(""Username"")) WHERE ""Username"" IS NOT NULL;
         CREATE INDEX IF NOT EXISTS ""IX_Users_RefreshToken"" ON ""Users"" (""RefreshToken"") WHERE ""RefreshToken"" IS NOT NULL;
 
+        -- Dashboard performance composite & partial indexes
+        CREATE INDEX IF NOT EXISTS ""IX_TaskAssignments_AssignedUserId_TaskId"" ON ""TaskAssignments"" (""AssignedUserId"", ""TaskId"");
+        CREATE INDEX IF NOT EXISTS ""IX_BiomarkerAlerts_ScanDateTime"" ON ""BiomarkerAlerts"" (""ScanDateTime"" DESC);
+        CREATE INDEX IF NOT EXISTS ""IX_BiomarkerAlerts_DepartmentId_ScanDateTime"" ON ""BiomarkerAlerts"" (""DepartmentId"", ""ScanDateTime"" DESC);
+        CREATE INDEX IF NOT EXISTS ""IX_BiomarkerAlerts_MetricName_Severity"" ON ""BiomarkerAlerts"" (""MetricName"", ""Severity"");
+        CREATE INDEX IF NOT EXISTS ""IX_Notifications_RecipientId_CreatedAt"" ON ""Notifications"" (""RecipientId"", ""CreatedAt"" DESC);
+        CREATE INDEX IF NOT EXISTS ""IX_AuditLogs_UserId_Timestamp"" ON ""AuditLogs"" (""UserId"", ""Timestamp"" DESC);
+        CREATE INDEX IF NOT EXISTS ""IX_Users_Active_LastName_FirstName"" ON ""Users"" (""LastName"", ""FirstName"") WHERE ""IsActive"" = true AND ""IsDeactivated"" = false;
+
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 
             ('20261029101146_AddKpiConfigurationAndItems', '9.0.0'),

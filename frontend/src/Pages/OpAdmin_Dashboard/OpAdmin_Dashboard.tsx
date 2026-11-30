@@ -8838,6 +8838,12 @@ function ProfileTab() {
     useEffect(() => {
         const t = localStorage.getItem('authToken');
         if (!t) return;
+        const hasCachedProfile = Boolean(
+            localStorage.getItem('firstName') &&
+            localStorage.getItem('lastName') &&
+            localStorage.getItem('email')
+        );
+        if (hasCachedProfile) return;
         api.get('/api/Auth/me')
             .then(res => res.data)
             .catch(() => null)
@@ -10114,10 +10120,26 @@ export default function OpsAdminDashboard() {
 
     const fetchAwaitingReview = useCallback(async () => {
         try {
-            const res = await api.get('/api/Task', { pageNumber: 1, pageSize: 100 });
-            const json = res.data;
-            const d = json?.data;
-            const rawList: any[] = Array.isArray(json) ? json : (Array.isArray(d?.items) ? d.items : []);
+            const extractItems = (res: any): any[] => {
+                const json = res?.data;
+                const d = json?.data;
+                return Array.isArray(json) ? json : (Array.isArray(d?.items) ? d.items : []);
+            };
+            const [reviewRes, overdueRes] = await Promise.allSettled([
+                api.get('/api/Task', { pageNumber: 1, pageSize: 25, status: 2 }),
+                api.get('/api/Task', { pageNumber: 1, pageSize: 25, isOverdue: true }),
+            ]);
+            const seenIds = new Set<string>();
+            const rawList: any[] = [];
+            for (const settled of [reviewRes, overdueRes]) {
+                if (settled.status !== 'fulfilled') continue;
+                for (const item of extractItems(settled.value)) {
+                    const id = String(item.id ?? item.taskId ?? '');
+                    if (!id || seenIds.has(id)) continue;
+                    seenIds.add(id);
+                    rawList.push(item);
+                }
+            }
             const reviewNotifs: NotificationItem[] = [];
             const overdueNotifsList: NotificationItem[] = [];
             const additions: Task[] = [];

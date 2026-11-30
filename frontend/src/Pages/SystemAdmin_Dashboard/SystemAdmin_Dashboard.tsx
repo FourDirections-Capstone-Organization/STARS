@@ -4840,9 +4840,31 @@ export default function Dashboard() {
 
     const fetchAwaitingReview = async () => {
         try {
-            const res = await api.get('/api/Task', { pageNumber: 1, pageSize: 500 });
-            const json = res.data;
-            const raw = Array.isArray(json) ? json : (Array.isArray(json?.data?.items) ? json.data.items : (Array.isArray(json?.data) ? json.data : []));
+            const extractItems = (res: any) => {
+                const json = res?.data;
+                return Array.isArray(json)
+                    ? json
+                    : Array.isArray(json?.data?.items)
+                        ? json.data.items
+                        : Array.isArray(json?.data)
+                            ? json.data
+                            : [];
+            };
+            const [reviewRes, overdueRes] = await Promise.allSettled([
+                api.get('/api/Task', { pageNumber: 1, pageSize: 25, status: 2 }),
+                api.get('/api/Task', { pageNumber: 1, pageSize: 25, isOverdue: true }),
+            ]);
+            const seenIds = new Set<string>();
+            const raw: any[] = [];
+            for (const settled of [reviewRes, overdueRes]) {
+                if (settled.status !== 'fulfilled') continue;
+                for (const item of extractItems(settled.value)) {
+                    const id = String(item.id ?? item.taskId ?? '');
+                    if (!id || seenIds.has(id)) continue;
+                    seenIds.add(id);
+                    raw.push(item);
+                }
+            }
             const now = new Date();
             const reviewNotifs: import('../../components/GlobalHeader/GlobalHeader').NotificationItem[] = [];
             const overdueNotifsList: import('../../components/GlobalHeader/GlobalHeader').NotificationItem[] = [];
@@ -4902,7 +4924,6 @@ export default function Dashboard() {
             fetchHeaderNotifications();
             fetchAwaitingReview();
             if (activeTab === 'tasks') fetchManagerTasks(true);
-            if (activeTab === 'dashboard') fetchActivityLogs(1, true);
             // Keep presence (Online/Offline) fresh on the dashboard and the
             // Manage Employees list.
             if (activeTab === 'dashboard' || activeTab === 'employees') {
@@ -4943,10 +4964,13 @@ export default function Dashboard() {
     const [activityLogType, setActivityLogType] = useState('');
     const [activityLogDateFrom, setActivityLogDateFrom] = useState('');
 
-    // ── Report tab: employee list for dropdowns ────────────────────────────────
+    // ── Report tab: employee list for dropdowns (lazy-loaded on first visit) ──
     const [reportTeamMembers, setReportTeamMembers] = useState<{ accountId: string; employeeName: string }[]>([]);
+    const reportFilterOptionsLoadedRef = useRef(false);
 
     useEffect(() => {
+        if (activeTab !== 'reports' || reportFilterOptionsLoadedRef.current) return;
+        reportFilterOptionsLoadedRef.current = true;
         api.get('/api/reports/filter-options')
             .then(res => {
                 const data = res.data;
@@ -4959,8 +4983,10 @@ export default function Dashboard() {
                     );
                 }
             })
-            .catch(() => { /* non-fatal */ });
-    }, []);
+            .catch(() => {
+                reportFilterOptionsLoadedRef.current = false;
+            });
+    }, [activeTab]);
     const [activityLogDateTo, setActivityLogDateTo] = useState('');
 
     const fetchActivityLogs = async (page: number, silent: boolean = false) => {
@@ -5023,6 +5049,13 @@ export default function Dashboard() {
     // Re-fetch activity logs when the tab becomes active or any filter changes
     useEffect(() => {
         if (activeTab === 'activity_logs' || activeTab === 'dashboard') {
+            const hasActiveFilters = Boolean(
+                activityLogSearch || activityLogEmployee || activityLogType || activityLogDateFrom || activityLogDateTo
+            );
+            if (!hasActiveFilters) {
+                fetchActivityLogs(1);
+                return;
+            }
             const timer = setTimeout(() => fetchActivityLogs(1), 400);
             return () => clearTimeout(timer);
         }
@@ -5034,7 +5067,7 @@ export default function Dashboard() {
         if (activeTab !== 'activity_logs' && activeTab !== 'dashboard') return;
         const interval = setInterval(() => {
             fetchActivityLogs(activityLogPage, true);
-        }, 15000);
+        }, 30000);
         return () => clearInterval(interval);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTab, activityLogPage]);
@@ -5115,6 +5148,13 @@ export default function Dashboard() {
     useEffect(() => {
         fetchEmployees(1);
 
+        const hasCachedProfile = Boolean(
+            localStorage.getItem('firstName') &&
+            localStorage.getItem('lastName') &&
+            localStorage.getItem('email')
+        );
+        if (hasCachedProfile) return;
+
         // Fetch profile to sync name/contact info to localStorage
         api.get('/api/Auth/me')
             .then(res => {
@@ -5142,7 +5182,7 @@ export default function Dashboard() {
 
     useEffect(() => {
         fetchBackendRoles();
-    }, [activeTab]);
+    }, []);
 
     // ── Logout ────────────────────────────────────────────────────────────────
     const handleLogout = () => setLogoutConfirm(true);
