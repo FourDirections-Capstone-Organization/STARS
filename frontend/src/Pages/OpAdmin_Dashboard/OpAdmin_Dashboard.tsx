@@ -5667,7 +5667,7 @@ export const ReportsTab: React.FC<{
             }
 
             if (resolvedDriverId.toLowerCase() === 'field courier' && !resolvedDriverName) {
-                resolvedDriverId = 'Auto / Pool';
+                resolvedDriverId = 'Unassigned';
             }
 
             let resolvedTaskId = r.starsTaskId;

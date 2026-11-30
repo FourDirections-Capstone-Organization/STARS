@@ -533,7 +533,7 @@ describe('Delivery Analytics - Driver Full Names, Search/Filter, Charts & CSV Ex
             expect(screen.getByText('EMP-008 · Ricardo Bautista')).toBeInTheDocument();
         });
 
-        it('Scenario 4: resolves missing/ID-placeholder driver names from pending-orders & /api/User and normalizes Field Courier to Auto / Pool', async () => {
+        it('Scenario 4: resolves missing/ID-placeholder driver names from pending-orders & /api/User and normalizes Field Courier to Unassigned', async () => {
             const perfWithMissingNames = {
                 totalDeliveries: 4,
                 onTimeCount: 4,
@@ -648,7 +648,7 @@ describe('Delivery Analytics - Driver Full Names, Search/Filter, Charts & CSV Ex
             expect(screen.getByTestId('dms-record-driver-PN-2026-352915')).toHaveTextContent('EMP-008 · Ricardo Bautista');
             expect(screen.getByTestId('dms-record-driver-WB-EMP003-01')).toHaveTextContent('EMP-003');
             expect(screen.getByTestId('dms-record-driver-WB-EMP003-01')).not.toHaveTextContent('EMP-012');
-            expect(screen.getByTestId('dms-record-driver-WB-CANC-258323')).toHaveTextContent('Auto / Pool');
+            expect(screen.getByTestId('dms-record-driver-WB-CANC-258323')).toHaveTextContent('Unassigned');
             expect(screen.queryByText('Field Courier')).not.toBeInTheDocument();
         });
     });
