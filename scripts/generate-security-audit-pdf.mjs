@@ -172,7 +172,7 @@ await runCheck(
   'backend/Middleware/SessionTimeoutMiddleware.cs',
   async () => {
     const middleware = await fs.readFile('backend/Middleware/SessionTimeoutMiddleware.cs', 'utf8');
-    if (!middleware.includes('SESSION_TERMINATED') || !middleware.includes('!user.LastActivityAt.HasValue')) {
+    if (!middleware.includes('SESSION_TERMINATED') || !/!\s*\w+\.LastActivityAt\.HasValue/.test(middleware)) {
       throw new Error('SessionTimeoutMiddleware does not terminate session when LastActivityAt is null.');
     }
     return 'Terminated sessions cannot be revived; middleware responds with HTTP 401 SESSION_TERMINATED.';
