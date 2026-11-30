@@ -160,12 +160,12 @@ describe('FomsFinancialMetricsView', () => {
         });
 
         // KPI card labels
-        expect(screen.getByText('Total Outstanding')).toBeInTheDocument();
-        expect(screen.getByText('Overdue Exposure')).toBeInTheDocument();
-        expect(screen.getByText('Tracked Invoices')).toBeInTheDocument();
-        expect(screen.getAllByText('Overdue Invoices').length).toBeGreaterThanOrEqual(1);
-        expect(screen.getByText('Settled / Paid')).toBeInTheDocument();
-        expect(screen.getByText('In-Term / Pending')).toBeInTheDocument();
+        expect(screen.getByText(/Total Outstanding/i)).toBeInTheDocument();
+        expect(screen.getByText(/Overdue Exposure/i)).toBeInTheDocument();
+        expect(screen.getByText(/Tracked Invoices/i)).toBeInTheDocument();
+        expect(screen.getAllByText(/Overdue Invoices/i).length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText(/Settled \/ Paid/i)).toBeInTheDocument();
+        expect(screen.getByText(/In-Term \/ Pending/i)).toBeInTheDocument();
     });
 
     it('renders the client financial status table with real-time rows', async () => {
@@ -250,7 +250,7 @@ describe('FomsFinancialMetricsView', () => {
         render(<FomsFinancialMetricsView />);
 
         // Click the Graph Routing tab in the hub navigation
-        const routingTab = screen.getByRole('button', { name: /collection alerts & graph routing/i });
+        const routingTab = screen.getByRole('button', { name: /collection alerts/i });
         fireEvent.click(routingTab);
 
         // Verify Hero & Pipeline

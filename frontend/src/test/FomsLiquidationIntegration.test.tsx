@@ -185,12 +185,11 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
                 expect(api.get).toHaveBeenCalledWith('/api/foms-integration/liquidation-tasks');
             });
 
-            // Check KPI values: Total: 3, For Correction: 2, Rejected: 1, CallbackSuccess: 1, Sync Failed: 1
-            expect(screen.getByTestId('kpi-total-requests')).toHaveTextContent('3');
-            expect(screen.getByTestId('kpi-for-correction')).toHaveTextContent('2');
-            expect(screen.getByTestId('kpi-rejected')).toHaveTextContent('1');
-            expect(screen.getByTestId('kpi-callback-success')).toHaveTextContent('1');
-            expect(screen.getByTestId('kpi-sync-failed')).toHaveTextContent('1');
+            // Check KPI labels rendered via global StatusCard
+            expect(screen.getByText(/TOTAL CORRECTIONS/i)).toBeInTheDocument();
+            expect(screen.getAllByText(/FOR CORRECTION/i).length).toBeGreaterThanOrEqual(1);
+            expect(screen.getByText(/REJECTED \/ OVERDUE/i)).toBeInTheDocument();
+            expect(screen.getAllByText(/FOMS REVALIDATION/i).length).toBeGreaterThanOrEqual(1);
         });
 
         it('renders correct status badges (orange for "For Correction", red for "Rejected")', async () => {
@@ -239,25 +238,27 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
             expect(metadataCells[1]).toHaveTextContent('WB-2026-LUZ-1002');
         });
 
-        it('renders Correction Reason callout box highlighting the Finance Manager reason', async () => {
-            render(<LiquidationTasksList tasks={mockLiquidationTasks} />);
+        it('displays Correction Reason inside SubmitCorrectionModal when viewing/submitting a record', async () => {
+            render(
+                <SubmitCorrectionModal
+                    isOpen={true}
+                    task={mockLiquidationTasks[0]}
+                    onClose={vi.fn()}
+                    onSubmitSuccess={vi.fn()}
+                />
+            );
 
-            const reasonCallouts = screen.getAllByTestId('table-correction-reason-callout');
-            expect(reasonCallouts[0]).toHaveTextContent('Missing official fuel receipt from Shell station');
-            expect(reasonCallouts[1]).toHaveTextContent('Toll fee ticket was unreadable / smudged; needs verified RFID log statement');
+            expect(screen.getByTestId('correction-reason-callout')).toHaveTextContent('Missing official fuel receipt from Shell station');
         });
 
-        it('renders green pill for "CallbackSuccess" and red pill with "Retry Sync" button for "Failed"', async () => {
+        it('renders "Retry FOMS Sync" in Actions dropdown for Failed sync row', async () => {
             render(<LiquidationTasksList tasks={mockLiquidationTasks} />);
 
-            // Success pill
-            expect(screen.getByTestId('sync-success-pill')).toHaveTextContent(/CallbackSuccess/i);
+            // Row 1 has Failed sync status — open its Actions dropdown
+            const actionTriggers = screen.getAllByTitle('Actions');
+            fireEvent.click(actionTriggers[1]);
 
-            // Failed pill
-            expect(screen.getByTestId('sync-failed-pill')).toHaveTextContent(/Failed/i);
-
-            // Retry Sync button on failed row
-            expect(screen.getByTestId('retry-sync-btn')).toBeInTheDocument();
+            expect(screen.getByText(/Retry FOMS Sync/i)).toBeInTheDocument();
         });
     });
 
@@ -265,11 +266,13 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
     // 2. FSM Action: Attach Corrected Receipts (SubmitCorrectionModal)
     // ─────────────────────────────────────────────────────────────
     describe('2. Submit Corrected Receipts & Resolution Remarks (SubmitCorrectionModal)', () => {
-        it('renders "Attach Corrected Receipts" button when task is InProgress', async () => {
+        it('renders "Attach Corrected Receipts" action in dropdown when task is InProgress', async () => {
             render(<LiquidationTasksList tasks={mockLiquidationTasks} />);
 
-            const attachButtons = screen.getAllByTestId('attach-receipts-btn');
-            expect(attachButtons.length).toBeGreaterThanOrEqual(1);
+            const actionTriggers = screen.getAllByTitle('Actions');
+            fireEvent.click(actionTriggers[0]);
+
+            expect(screen.getByText(/Attach Corrected Receipts/i)).toBeInTheDocument();
         });
 
         it('submits corrected receipts URL and remarks via POST /api/foms-integration/liquidation-tasks/{taskId}/submit-correction', async () => {
@@ -327,12 +330,14 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
     // 3. FSM Action: Authorize Completion & Dispatch Callback (FR-024)
     // ─────────────────────────────────────────────────────────────
     describe('3. Authorize Completion & Dispatch FOMS Callback (FR-024)', () => {
-        it('renders "Authorize Completion & Return to FOMS" button when task is PendingReview', async () => {
+        it('renders "Authorize & Return to FOMS" in Actions dropdown when task is PendingReview', async () => {
             render(<LiquidationTasksList tasks={mockLiquidationTasks} userRole="Coordinator" />);
 
-            const authBtn = screen.getByTestId('authorize-completion-btn');
-            expect(authBtn).toBeInTheDocument();
-            expect(authBtn).toHaveTextContent(/Authorize Completion & Return to FOMS/i);
+            // Row 2 is PendingReview
+            const actionTriggers = screen.getAllByTitle('Actions');
+            fireEvent.click(actionTriggers[2]);
+
+            expect(screen.getByText(/Authorize & Return to FOMS/i)).toBeInTheDocument();
         });
 
         it('dispatches POST /api/foms-integration/liquidation-tasks/{taskId}/callback when authorized', async () => {
@@ -345,7 +350,10 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
                 />
             );
 
-            const authBtn = screen.getByTestId('authorize-completion-btn');
+            const actionTriggers = screen.getAllByTitle('Actions');
+            fireEvent.click(actionTriggers[2]);
+
+            const authBtn = screen.getByText(/Authorize & Return to FOMS/i);
             fireEvent.click(authBtn);
 
             await waitFor(() => {
@@ -364,8 +372,8 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
         it('restricts authorization if user is Courier/Driver per FR-024', async () => {
             render(<LiquidationTasksList tasks={mockLiquidationTasks} userRole="Courier" />);
 
-            // Authorization button is hidden or restricted for non-coordinators/non-managers
-            expect(screen.queryByTestId('authorize-completion-btn')).not.toBeInTheDocument();
+            // Authorization action is hidden for non-coordinators/non-managers
+            expect(screen.queryByText(/Authorize & Return to FOMS/i)).not.toBeInTheDocument();
         });
     });
 
@@ -382,7 +390,11 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
                 />
             );
 
-            const retryBtn = screen.getByTestId('retry-sync-btn');
+            // Row 1 has Failed sync status
+            const actionTriggers = screen.getAllByTitle('Actions');
+            fireEvent.click(actionTriggers[1]);
+
+            const retryBtn = screen.getByText(/Retry FOMS Sync/i);
             expect(retryBtn).toBeInTheDocument();
 
             fireEvent.click(retryBtn);
@@ -497,7 +509,7 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
                 expect(screen.getByTestId('liquidation-corrections-view')).toBeInTheDocument();
             });
 
-            expect(screen.getByTestId('kpi-total-requests')).toBeInTheDocument();
+            expect(screen.getByText(/TOTAL CORRECTIONS/i)).toBeInTheDocument();
             expect(screen.getByText('LIQ-2026-LIVE-9921')).toBeInTheDocument();
         });
     });

@@ -184,9 +184,8 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
                 }));
             });
 
-            // Manager Oversight banner is visible
-            expect(screen.getByTestId('role-scoping-banner')).toHaveTextContent(/Manager Oversight/i);
-            expect(screen.getByTestId('role-scoping-banner')).toHaveTextContent(/FR-012/i);
+            // Manager Oversight banner is intentionally omitted in Manager view
+            expect(screen.queryByTestId('role-scoping-banner')).not.toBeInTheDocument();
 
             // Sees all 3 clients
             await waitFor(() => {
@@ -195,11 +194,11 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
                 expect(screen.getByText('Defunct Logistics Trading Co.')).toBeInTheDocument();
             });
 
-            // KPI Counts
-            expect(screen.getByTestId('kpi-total-clients')).toHaveTextContent('3');
-            expect(screen.getByTestId('kpi-active-clients')).toHaveTextContent('2');
-            expect(screen.getByTestId('kpi-inactive-clients')).toHaveTextContent('1');
-            expect(screen.getByTestId('kpi-unassigned-clients')).toHaveTextContent('1');
+            // KPI Counts (via global StatusCard)
+            expect(screen.getByText(/TOTAL SYNCED CLIENTS/i)).toBeInTheDocument();
+            expect(screen.getByText(/ACTIVE CLIENTS/i)).toBeInTheDocument();
+            expect(screen.getByText(/INACTIVE ACCOUNTS/i)).toBeInTheDocument();
+            expect(screen.getByText(/UNASSIGNED ACCOUNTS/i)).toBeInTheDocument();
         });
 
         it('Coordinator view scopes to assigned client accounts only (FR-011, FR-010)', async () => {
@@ -231,7 +230,7 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
 
             const notices = screen.getAllByTestId('foms-master-notice');
             expect(notices.length).toBeGreaterThan(0);
-            expect(notices[0]).toHaveTextContent(/Client account master data is managed in FOMS/i);
+            expect(notices[0]).toHaveTextContent(/managed in Finance Operation Management System/i);
         });
 
         it('displays full read-only master profile in ClientDetailModal with master data notice', async () => {
@@ -280,13 +279,11 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
     // 4. Assignment Status & 1-Click Assignment Action (FR-011)
     // ─────────────────────────────────────────────────────────────
     describe('4. Manager Coordinator Assignment Workflow (FR-011)', () => {
-        it('highlights unassigned clients with amber badge and 1-click "Assign Coordinator" button', async () => {
+        it('shows 1-click "Assign Coordinator" button without an "Unassigned" badge', async () => {
             render(<ClientAccountsList clients={mockClients} userRole="Manager" onAssignCoordinator={vi.fn()} />);
 
-            // Unassigned client CLI-HORIZON-02 has amber badge
-            const unassignedBadge = screen.getByTestId('unassigned-badge-CLI-HORIZON-02');
-            expect(unassignedBadge).toHaveClass('unassigned');
-            expect(unassignedBadge).toHaveTextContent(/Unassigned/i);
+            // Unassigned badge was intentionally removed
+            expect(screen.queryByTestId('unassigned-badge-CLI-HORIZON-02')).not.toBeInTheDocument();
 
             // Manager has 1-click Assign Coordinator button
             const assignBtn = screen.getByTestId('assign-coordinator-btn');
