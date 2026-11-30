@@ -39,7 +39,15 @@ public class AnalyticsBiomarkerController : ControllerBase
         try
         {
             // Build filter query
-            var filteredQuery = _db.BiomarkerAlerts.AsQueryable();
+            var filteredQuery = _db.BiomarkerAlerts.AsNoTracking().AsQueryable();
+
+            var hasFilters = !string.IsNullOrEmpty(type)
+                || !string.IsNullOrEmpty(employeeNumber)
+                || departmentId.HasValue
+                || !string.IsNullOrEmpty(team)
+                || dateFrom.HasValue
+                || dateTo.HasValue
+                || !string.IsNullOrEmpty(search);
 
             if (!string.IsNullOrEmpty(type))
             {
@@ -84,9 +92,6 @@ public class AnalyticsBiomarkerController : ControllerBase
                     EF.Functions.ILike(a.DepartmentName, $"%{search}%") ||
                     EF.Functions.ILike(a.MetricName, $"%{search}%"));
 
-            // Total count for the filtered query (for pagination)
-            var filteredCount = await filteredQuery.CountAsync();
-
             // Fetch the page
             var paged = await filteredQuery
                 .OrderByDescending(a => a.ScanDateTime)
@@ -94,17 +99,34 @@ public class AnalyticsBiomarkerController : ControllerBase
                 .Take(pagination.PageSize)
                 .ToListAsync();
 
-            // Compute summary counts from the UNFILTERED dataset (always overall totals)
-            var unfilteredQuery = _db.BiomarkerAlerts.AsQueryable();
-            var totalAll = await unfilteredQuery.CountAsync();
-            var totalSlaBreaches = await unfilteredQuery
-                .CountAsync(a => a.MetricName == "OnTimeRate" || a.MetricName == "StuckTasks" || a.MetricName == "OverallSlaCompliance");
-            var totalWorkloadOverloads = await unfilteredQuery
-                .CountAsync(a => a.MetricName == "HighWorkload");
+            // Compute summary counts from the UNFILTERED dataset in a single conditional aggregation query
+            var summaryCounts = await _db.BiomarkerAlerts
+                .AsNoTracking()
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    TotalAll = g.Count(),
+                    TotalSlaBreaches = g.Count(a =>
+                        a.MetricName == "OnTimeRate" ||
+                        a.MetricName == "StuckTasks" ||
+                        a.MetricName == "OverallSlaCompliance"),
+                    TotalWorkloadOverloads = g.Count(a => a.MetricName == "HighWorkload"),
+                    TotalCritical = g.Count(a => a.Severity == "Critical"),
+                    TotalWarning = g.Count(a => a.Severity == "Warning"),
+                    TotalInfo = g.Count(a => a.Severity == "Info")
+                })
+                .FirstOrDefaultAsync();
+
+            var totalAll = summaryCounts?.TotalAll ?? 0;
+            var totalSlaBreaches = summaryCounts?.TotalSlaBreaches ?? 0;
+            var totalWorkloadOverloads = summaryCounts?.TotalWorkloadOverloads ?? 0;
             var totalBiomarkerFlags = totalAll - totalSlaBreaches - totalWorkloadOverloads;
-            var totalCritical = await unfilteredQuery.CountAsync(a => a.Severity == "Critical");
-            var totalWarning = await unfilteredQuery.CountAsync(a => a.Severity == "Warning");
-            var totalInfo = await unfilteredQuery.CountAsync(a => a.Severity == "Info");
+            var totalCritical = summaryCounts?.TotalCritical ?? 0;
+            var totalWarning = summaryCounts?.TotalWarning ?? 0;
+            var totalInfo = summaryCounts?.TotalInfo ?? 0;
+
+            // Reuse totalAll when no filters are active to avoid a redundant CountAsync()
+            var filteredCount = hasFilters ? await filteredQuery.CountAsync() : totalAll;
 
             return Ok(new
             {
