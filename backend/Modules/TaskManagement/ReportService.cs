@@ -31,11 +31,7 @@ public class ReportService : IReportService
         var dateEnd = filters?.DateRangeEnd is DateTime de ? DateTime.SpecifyKind(de.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc) : DateTime.UtcNow;
 
         var query = _db.Tasks
-            .Include(t => t.Assignments)
-                .ThenInclude(a => a.AssignedUser)
-                    .ThenInclude(u => u!.Department)
-            .Include(t => t.CreatedBy)
-                .ThenInclude(u => u!.Department)
+            .AsNoTracking()
             .Where(t => t.Status == Models.Enums.TaskStatus.Completed)
             .Where(t => ((t.UpdatedAt ?? t.CreatedAt) >= dateStart && (t.UpdatedAt ?? t.CreatedAt) <= dateEnd) ||
                         (t.CreatedAt >= dateStart && t.CreatedAt <= dateEnd));
@@ -55,7 +51,31 @@ public class ReportService : IReportService
                 (t.Assignments.Count == 0 && t.CreatedById == filters.EmployeeId.Value));
         }
 
-        var completedTasks = await query.ToListAsync();
+        var completedTasks = await query
+            .Select(t => new
+            {
+                t.Id,
+                t.CreatedAt,
+                t.UpdatedAt,
+                t.Deadline,
+                t.RevisedDeadline,
+                t.CreatedById,
+                CreatedByFirstName = t.CreatedBy != null ? t.CreatedBy.FirstName : null,
+                CreatedByLastName = t.CreatedBy != null ? t.CreatedBy.LastName : null,
+                CreatedByEmployeeNumber = t.CreatedBy != null ? t.CreatedBy.EmployeeNumber : null,
+                CreatedByDepartmentName = t.CreatedBy != null && t.CreatedBy.Department != null ? t.CreatedBy.Department.Name : null,
+                HasCreatedBy = t.CreatedBy != null,
+                Assignments = t.Assignments.Select(a => new
+                {
+                    a.AssignedUserId,
+                    HasUser = a.AssignedUser != null,
+                    FirstName = a.AssignedUser != null ? a.AssignedUser.FirstName : null,
+                    LastName = a.AssignedUser != null ? a.AssignedUser.LastName : null,
+                    EmployeeNumber = a.AssignedUser != null ? a.AssignedUser.EmployeeNumber : null,
+                    DepartmentName = a.AssignedUser != null && a.AssignedUser.Department != null ? a.AssignedUser.Department.Name : null
+                }).ToList()
+            })
+            .ToListAsync();
 
         if (completedTasks.Count == 0)
         {
@@ -74,11 +94,15 @@ public class ReportService : IReportService
         }
 
         var employeeKpis = completedTasks
-            .SelectMany(t => t.Assignments.Any()
+            .SelectMany(t => t.Assignments.Count > 0
                 ? t.Assignments.Select(a => new
                 {
                     UserId = a.AssignedUserId,
-                    User = a.AssignedUser,
+                    HasUser = a.HasUser,
+                    FirstName = a.FirstName,
+                    LastName = a.LastName,
+                    EmployeeNumber = a.EmployeeNumber,
+                    DepartmentName = a.DepartmentName,
                     IsOnTime = (t.UpdatedAt ?? t.CreatedAt) <= (t.RevisedDeadline ?? t.Deadline)
                 })
                 : new[]
@@ -86,11 +110,15 @@ public class ReportService : IReportService
                     new
                     {
                         UserId = t.CreatedById,
-                        User = t.CreatedBy,
+                        HasUser = t.HasCreatedBy,
+                        FirstName = t.CreatedByFirstName,
+                        LastName = t.CreatedByLastName,
+                        EmployeeNumber = t.CreatedByEmployeeNumber,
+                        DepartmentName = t.CreatedByDepartmentName,
                         IsOnTime = (t.UpdatedAt ?? t.CreatedAt) <= (t.RevisedDeadline ?? t.Deadline)
                     }
                 })
-            .Where(x => x.User != null)
+            .Where(x => x.HasUser)
             .GroupBy(x => x.UserId)
             .Select(g =>
             {
@@ -102,11 +130,9 @@ public class ReportService : IReportService
                 return new EmployeeKpiDTO
                 {
                     EmployeeId = g.Key,
-                    EmployeeName = first.User is not null
-                        ? $"{first.User.FirstName} {first.User.LastName}".Trim()
-                        : "Unknown",
-                    EmployeeNumber = first.User?.EmployeeNumber ?? "",
-                    Department = first.User?.Department?.Name ?? "",
+                    EmployeeName = $"{first.FirstName} {first.LastName}".Trim(),
+                    EmployeeNumber = first.EmployeeNumber ?? "",
+                    Department = first.DepartmentName ?? "",
                     TotalCompleted = total,
                     OnTimeCount = onTime,
                     LateCount = late,
@@ -154,10 +180,7 @@ public class ReportService : IReportService
         var (dateStart, dateEnd) = CalculateDateRange(filters.Period, filters.DateRangeStart, filters.DateRangeEnd);
 
         var query = _db.Tasks
-            .Include(t => t.Assignments)
-                .ThenInclude(a => a.AssignedUser)
-                    .ThenInclude(u => u!.Department)
-            .Include(t => t.AssignedDepartment)
+            .AsNoTracking()
             .Where(t => (t.CreatedAt >= dateStart && t.CreatedAt <= dateEnd) || (t.UpdatedAt >= dateStart && t.UpdatedAt <= dateEnd));
 
         if (requestUserRole == UserRole.Coordinator && requestUserDepartmentId.HasValue)
@@ -169,7 +192,31 @@ public class ReportService : IReportService
         if (filters.EmployeeId.HasValue)
             query = query.Where(t => t.Assignments.Any(a => a.AssignedUserId == filters.EmployeeId.Value));
 
-        var tasks = await query.ToListAsync();
+        var tasks = await query
+            .Select(t => new
+            {
+                t.Id,
+                t.Status,
+                t.CreatedAt,
+                t.UpdatedAt,
+                t.Deadline,
+                t.RevisedDeadline,
+                t.PushBackComment,
+                t.IsApproved,
+                Assignments = t.Assignments
+                    .Where(a => a.AssignedUser != null)
+                    .Select(a => new
+                    {
+                        a.AssignedUserId,
+                        FirstName = a.AssignedUser!.FirstName,
+                        LastName = a.AssignedUser.LastName,
+                        EmployeeNumber = a.AssignedUser.EmployeeNumber,
+                        DepartmentName = a.AssignedUser.Department != null ? a.AssignedUser.Department.Name : null,
+                        Role = a.AssignedUser.Role
+                    })
+                    .ToList()
+            })
+            .ToListAsync();
 
         if (tasks.Count == 0)
             return ApiResponseDTO<PerformanceReportDTO>.Failure("No records found for the selected period.");
@@ -180,10 +227,13 @@ public class ReportService : IReportService
             .SelectMany(t => t.Assignments.Select(a => new
             {
                 a.AssignedUserId,
-                a.AssignedUser,
+                a.FirstName,
+                a.LastName,
+                a.EmployeeNumber,
+                a.DepartmentName,
+                a.Role,
                 Task = t
             }))
-            .Where(x => x.AssignedUser != null)
             .GroupBy(x => x.AssignedUserId)
             .Select(g =>
             {
@@ -211,12 +261,10 @@ public class ReportService : IReportService
                 return new EmployeePerformanceDTO
                 {
                     EmployeeId = g.Key,
-                    EmployeeName = first.AssignedUser is not null
-                        ? $"{first.AssignedUser.FirstName} {first.AssignedUser.LastName}".Trim()
-                        : "Unknown",
-                    EmployeeNumber = first.AssignedUser?.EmployeeNumber ?? "",
-                    Department = first.AssignedUser?.Department?.Name ?? "",
-                    Role = first.AssignedUser?.Role.ToString() ?? "",
+                    EmployeeName = $"{first.FirstName} {first.LastName}".Trim(),
+                    EmployeeNumber = first.EmployeeNumber ?? "",
+                    Department = first.DepartmentName ?? "",
+                    Role = first.Role.ToString(),
                     TotalAssigned = totalAssigned,
                     TotalCompleted = totalCompleted,
                     CompletionRate = completionRate,
@@ -340,8 +388,18 @@ public class ReportService : IReportService
         Guid? requestUserDepartmentId)
     {
         var employee = await _db.Users
-            .Include(u => u.Department)
-            .FirstOrDefaultAsync(u => u.Id == employeeId);
+            .AsNoTracking()
+            .Where(u => u.Id == employeeId)
+            .Select(u => new
+            {
+                u.Id,
+                u.FirstName,
+                u.LastName,
+                u.EmployeeNumber,
+                DepartmentName = u.Department != null ? u.Department.Name : null,
+                u.Role
+            })
+            .FirstOrDefaultAsync();
 
         if (employee is null)
             return ApiResponseDTO<EmployeePerformanceSummaryDTO>.Failure("Employee not found.");
@@ -349,17 +407,23 @@ public class ReportService : IReportService
         var dateStart = filters?.DateRangeStart is DateTime ds3 ? DateTime.SpecifyKind(ds3, DateTimeKind.Utc) : DateTime.UtcNow.AddMonths(-1);
         var dateEnd = filters?.DateRangeEnd is DateTime de3 ? DateTime.SpecifyKind(de3.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc) : DateTime.UtcNow;
 
-        var completedTasks = await _db.Tasks
-            .Include(t => t.Assignments)
+        var completedTasksQuery = _db.Tasks
+            .AsNoTracking()
             .Where(t => t.Status == Models.Enums.TaskStatus.Completed)
             .Where(t => t.Assignments.Any(a => a.AssignedUserId == employeeId))
-            .Where(t => t.UpdatedAt >= dateStart && t.UpdatedAt <= dateEnd)
-            .ToListAsync();
+            .Where(t => t.UpdatedAt >= dateStart && t.UpdatedAt <= dateEnd);
 
         if (requestUserRole == UserRole.Coordinator && requestUserDepartmentId.HasValue)
-            completedTasks = completedTasks
-                .Where(t => t.AssignedDepartmentId == requestUserDepartmentId.Value)
-                .ToList();
+            completedTasksQuery = completedTasksQuery.Where(t => t.AssignedDepartmentId == requestUserDepartmentId.Value);
+
+        var completedTasks = await completedTasksQuery
+            .Select(t => new
+            {
+                t.UpdatedAt,
+                t.Deadline,
+                t.RevisedDeadline
+            })
+            .ToListAsync();
 
         var onTimeCount = completedTasks
             .Count(t => t.UpdatedAt <= (t.RevisedDeadline ?? t.Deadline));
@@ -367,10 +431,20 @@ public class ReportService : IReportService
         var totalCompleted = completedTasks.Count;
 
         var recommendations = await _db.Recommendations
-            .Include(r => r.Coordinator)
+            .AsNoTracking()
             .Where(r => r.AssigneeId == employeeId)
             .Where(r => r.CreatedAt >= dateStart && r.CreatedAt <= dateEnd)
             .OrderByDescending(r => r.CreatedAt)
+            .Select(r => new RecommendationSummaryDTO
+            {
+                RecommendationId = r.Id,
+                Category = r.Category.ToString(),
+                Notes = r.Notes,
+                CoordinatorName = r.Coordinator != null
+                    ? (r.Coordinator.FirstName + " " + r.Coordinator.LastName).Trim()
+                    : "Unknown",
+                CreatedAt = r.CreatedAt
+            })
             .ToListAsync();
 
         var summary = new EmployeePerformanceSummaryDTO
@@ -378,7 +452,7 @@ public class ReportService : IReportService
             EmployeeId = employee.Id,
             EmployeeName = $"{employee.FirstName} {employee.LastName}".Trim(),
             EmployeeNumber = employee.EmployeeNumber,
-            Department = employee.Department?.Name ?? "",
+            Department = employee.DepartmentName ?? "",
             Role = employee.Role.ToString(),
             PeriodStart = dateStart,
             PeriodEnd = dateEnd,
@@ -388,16 +462,7 @@ public class ReportService : IReportService
             SlaComplianceRate = totalCompleted > 0
                 ? Math.Round((double)onTimeCount / totalCompleted * 100, 1)
                 : 0,
-            Recommendations = recommendations.Select(r => new RecommendationSummaryDTO
-            {
-                RecommendationId = r.Id,
-                Category = r.Category.ToString(),
-                Notes = r.Notes,
-                CoordinatorName = r.Coordinator is not null
-                    ? $"{r.Coordinator.FirstName} {r.Coordinator.LastName}".Trim()
-                    : "Unknown",
-                CreatedAt = r.CreatedAt
-            }).ToList()
+            Recommendations = recommendations
         };
 
         return ApiResponseDTO<EmployeePerformanceSummaryDTO>.Success(summary);
@@ -679,7 +744,11 @@ public class ReportService : IReportService
     public async Task<ApiResponseDTO<DepartmentKpiDTO>> GetDepartmentKpiAsync(
         Guid departmentId, DateTime? from = null, DateTime? to = null)
     {
-        var dept = await _db.Departments.FindAsync(departmentId);
+        var dept = await _db.Departments
+            .AsNoTracking()
+            .Where(d => d.Id == departmentId)
+            .Select(d => new { d.Id, d.Name })
+            .FirstOrDefaultAsync();
         if (dept == null)
             return ApiResponseDTO<DepartmentKpiDTO>.Failure("Department not found");
 
@@ -688,12 +757,31 @@ public class ReportService : IReportService
         var now = DateTime.UtcNow;
 
         var employees = await _db.Users
+            .AsNoTracking()
             .Where(u => u.DepartmentId == departmentId && u.IsActive && !u.IsDeactivated)
+            .Select(u => new
+            {
+                u.Id,
+                u.EmployeeNumber,
+                u.FirstName,
+                u.LastName
+            })
             .ToListAsync();
 
         var allDeptTasks = await _db.Tasks
-            .Include(t => t.Assignments)
+            .AsNoTracking()
             .Where(t => t.AssignedDepartmentId == departmentId)
+            .Select(t => new
+            {
+                t.Id,
+                t.Status,
+                t.CreatedAt,
+                t.UpdatedAt,
+                t.Deadline,
+                t.RevisedDeadline,
+                t.IsApproved,
+                AssignedUserIds = t.Assignments.Select(a => a.AssignedUserId).ToList()
+            })
             .ToListAsync();
 
         var completedTasks = allDeptTasks
@@ -724,34 +812,47 @@ public class ReportService : IReportService
                 .Average(t => (t.UpdatedAt!.Value - t.CreatedAt).TotalHours), 2)
             : 0;
 
-        var employeeSummaries = new List<EmployeeKpiSummaryDTO>();
+        var tasksByUser = new Dictionary<Guid, (int CompletedInRange, int OnTime, int Late, int Active)>();
+        foreach (var t in allDeptTasks)
+        {
+            bool isCompletedInRange = t.Status == Models.Enums.TaskStatus.Completed
+                && t.UpdatedAt >= dateStart
+                && t.UpdatedAt <= dateEnd;
+            bool isActive = t.Status != Models.Enums.TaskStatus.Completed
+                && t.Status != Models.Enums.TaskStatus.Cancelled;
+
+            if (!isCompletedInRange && !isActive) continue;
+
+            foreach (var uid in t.AssignedUserIds.Distinct())
+            {
+                tasksByUser.TryGetValue(uid, out var stats);
+                if (isCompletedInRange)
+                {
+                    stats.CompletedInRange++;
+                    if (t.IsApproved == true) stats.OnTime++;
+                    else if (t.IsApproved == false) stats.Late++;
+                }
+                if (isActive) stats.Active++;
+                tasksByUser[uid] = stats;
+            }
+        }
+
+        var employeeSummaries = new List<EmployeeKpiSummaryDTO>(employees.Count);
         foreach (var emp in employees)
         {
-            var empCompletedTasks = completedTasks
-                .Where(t => t.Assignments.Any(a => a.AssignedUserId == emp.Id))
-                .ToList();
-
-            var empCompletedInRange = empCompletedTasks
-                .Where(t => t.UpdatedAt >= dateStart && t.UpdatedAt <= dateEnd)
-                .ToList();
-
-            var empOnTime = empCompletedInRange.Count(t => t.IsApproved == true);
-            var empLate = empCompletedInRange.Count(t => t.IsApproved == false);
-            var empActive = activeTasks > 0 ? allDeptTasks
-                .Where(t => t.Assignments.Any(a => a.AssignedUserId == emp.Id))
-                .Count(t => t.Status != Models.Enums.TaskStatus.Completed && t.Status != Models.Enums.TaskStatus.Cancelled) : 0;
+            tasksByUser.TryGetValue(emp.Id, out var stats);
 
             employeeSummaries.Add(new EmployeeKpiSummaryDTO
             {
                 EmployeeId = emp.Id,
                 EmployeeNumber = emp.EmployeeNumber,
                 FullName = $"{emp.FirstName} {emp.LastName}".Trim(),
-                CompletedTasks = empCompletedInRange.Count,
-                OnTimeTasks = empOnTime,
-                LateTasks = empLate,
-                ActiveTasks = empActive,
-                OnTimeRate = empCompletedInRange.Count > 0
-                    ? Math.Round((double)empOnTime / empCompletedInRange.Count * 100, 2)
+                CompletedTasks = stats.CompletedInRange,
+                OnTimeTasks = stats.OnTime,
+                LateTasks = stats.Late,
+                ActiveTasks = stats.Active,
+                OnTimeRate = stats.CompletedInRange > 0
+                    ? Math.Round((double)stats.OnTime / stats.CompletedInRange * 100, 2)
                     : 0
             });
         }
@@ -828,9 +929,7 @@ public class ReportService : IReportService
             : DateTime.UtcNow;
 
         var query = _db.Tasks
-            .Include(t => t.Assignments)
-                .ThenInclude(a => a.AssignedUser)
-            .Include(t => t.AssignedDepartment)
+            .AsNoTracking()
             .Where(t => t.CreatedAt >= dateStart && t.CreatedAt <= dateEnd);
 
         if (requestUserRole == UserRole.Coordinator && requestUserDepartmentId.HasValue)
@@ -1054,9 +1153,7 @@ public class ReportService : IReportService
             : DateTime.UtcNow;
 
         var query = _db.Tasks
-            .Include(t => t.Assignments)
-                .ThenInclude(a => a.AssignedUser)
-            .Include(t => t.AssignedDepartment)
+            .AsNoTracking()
             .Where(t => t.CreatedAt >= dateStart && t.CreatedAt <= dateEnd);
 
         if (requestUserRole == UserRole.Coordinator && requestUserDepartmentId.HasValue)
@@ -1090,10 +1187,16 @@ public class ReportService : IReportService
             (t.Status != Models.Enums.TaskStatus.Completed && t.Status != Models.Enums.TaskStatus.Cancelled && (t.RevisedDeadline ?? t.Deadline) < now));
         var overallSlaBreachRate = tasks.Count > 0 ? Math.Round((double)slaBreachedTotal / tasks.Count * 100, 1) : 0;
 
-        // Fetch all active departments to compute department operational & workload balance summaries
+        // Fetch all active departments with SQL-projected active member counts (avoids hydrating User rows)
         var allDepts = await _db.Departments
-            .Include(d => d.Users)
+            .AsNoTracking()
             .Where(d => d.IsActive)
+            .Select(d => new
+            {
+                d.Id,
+                d.Name,
+                ActiveMemberCount = d.Users.Count(m => m.IsActive && !m.IsDeactivated)
+            })
             .ToListAsync();
 
         var deptSummaries = allDepts.Select(dept =>
@@ -1110,7 +1213,7 @@ public class ReportService : IReportService
                 (t.RevisedDeadline ?? t.Deadline) >= now && (t.RevisedDeadline ?? t.Deadline) <= now.AddHours(24));
             var onTime = completedDept > 0 ? Math.Round((double)deptTasks.Count(t => t.Status == Models.Enums.TaskStatus.Completed && (t.UpdatedAt ?? t.CreatedAt) <= (t.RevisedDeadline ?? t.Deadline)) / completedDept * 100, 1) : 0;
             var breachRate = totalDept > 0 ? Math.Round((double)slaBreached / totalDept * 100, 1) : 0;
-            var memberCount = dept.Users.Count(m => m.IsActive && !m.IsDeactivated);
+            var memberCount = dept.ActiveMemberCount;
             var tasksPerMember = Math.Round((double)activeDept / (memberCount > 0 ? memberCount : 1), 1);
             var workloadStatus = tasksPerMember > 5.0 ? "Overloaded" : (tasksPerMember >= 3.5 ? "Moderate" : "Balanced");
 
