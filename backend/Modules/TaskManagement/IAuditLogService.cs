@@ -7,6 +7,17 @@ namespace Backend.Modules.TaskManagement;
 
 public interface IAuditLogService
 {
+    void StageLog(
+        Guid? userId,
+        AuditActionType actionType,
+        string targetEntity,
+        Guid? targetEntityId,
+        string? ipAddress,
+        string description,
+        string module,
+        string? oldValue = null,
+        string? newValue = null);
+
     Task LogAsync(
         Guid? userId,
         AuditActionType actionType,
