@@ -367,7 +367,6 @@ public class AuthService : IAuthService
     {
         var tokenHash = TokenHasher.HashToken(refreshToken);
         var user = await _db.Users
-            .Include(u => u.Department)
             .FirstOrDefaultAsync(u => u.RefreshToken == tokenHash || u.RefreshToken == refreshToken);
 
         if (user is null)
@@ -683,17 +682,18 @@ public class AuthService : IAuthService
     private async Task<User?> FindUserByIdentifier(string identifier)
     {
         var normalizedIdentifier = identifier.Trim().ToLowerInvariant();
-        var correctedIdentifier = normalizedIdentifier.Contains('@')
-            ? EmailHelper.AutoCorrectEmail(normalizedIdentifier).ToLowerInvariant()
-            : normalizedIdentifier;
-        
+        if (normalizedIdentifier.Contains('@'))
+        {
+            var correctedIdentifier = EmailHelper.AutoCorrectEmail(normalizedIdentifier).ToLowerInvariant();
+            return await _db.Users
+                .FirstOrDefaultAsync(u =>
+                    u.Email.ToLower() == normalizedIdentifier ||
+                    u.Email.ToLower() == correctedIdentifier);
+        }
+
         return await _db.Users
-            .Include(u => u.Department)
-            .Include(u => u.JobPosition)
             .FirstOrDefaultAsync(u =>
                 u.EmployeeNumber.ToLower() == normalizedIdentifier ||
-                u.Email.ToLower() == normalizedIdentifier ||
-                u.Email.ToLower() == correctedIdentifier ||
                 (u.Username != null && u.Username.ToLower() == normalizedIdentifier));
     }
 
