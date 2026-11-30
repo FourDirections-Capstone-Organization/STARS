@@ -2268,7 +2268,8 @@ public class DmsIntegrationService : IDmsIntegrationService
                 "Return to Sender",
                 null,
                 "System (Auto - Max Attempts Reached)",
-                $"Max attempts ({dto.AttemptCount}) reached. Reason: {dto.FailureReason}");
+                $"Max attempts ({dto.AttemptCount}) reached. Reason: {dto.FailureReason}",
+                followupTaskId: targetTaskId.ToString());
 
             return ApiResponseDTO<DmsFailureFollowUpResponseDTO>.Success(new DmsFailureFollowUpResponseDTO
             {
@@ -2615,19 +2616,25 @@ public class DmsIntegrationService : IDmsIntegrationService
                 return ApiResponseDTO<StarsRedeliveryDecisionResponseDTO>.Failure("Redelivery date is required when approving a redelivery request.");
             }
 
-            if (dto.RedeliveryDate.Value.Date <= DateTime.UtcNow.Date)
+            if (dto.RedeliveryDate.Value.Date <= DateTime.UtcNow.AddHours(8).Date)
             {
                 return ApiResponseDTO<StarsRedeliveryDecisionResponseDTO>.Failure("Redelivery date cannot be the same day as approval. It must be scheduled for a future date.");
             }
         }
 
-        // Match follow-up task
-        var task = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Where(t => t.Title.StartsWith("Delivery Follow-up - " + dto.WaybillNo)
-                     || _db.TaskDeliveryDetails.Any(d => d.TaskId == t.Id && d.DmsWaybillNo == dto.WaybillNo))
-            .OrderByDescending(t => t.CreatedAt)
+        // Match follow-up task via indexed DmsWaybillNo first, falling back to title prefix
+        var detail = await _db.TaskDeliveryDetails
+            .Where(d => d.DmsWaybillNo == dto.WaybillNo)
+            .OrderByDescending(d => d.CreatedAt)
             .FirstOrDefaultAsync();
+
+        var task = detail != null
+            ? await _db.Tasks.Include(t => t.Assignments).FirstOrDefaultAsync(t => t.Id == detail.TaskId)
+            : await _db.Tasks
+                .Include(t => t.Assignments)
+                .Where(t => t.Title.StartsWith("Delivery Follow-up - " + dto.WaybillNo))
+                .OrderByDescending(t => t.CreatedAt)
+                .FirstOrDefaultAsync();
 
         if (task != null)
         {
@@ -2643,7 +2650,6 @@ public class DmsIntegrationService : IDmsIntegrationService
             };
             _db.TaskComments.Add(comment);
 
-            var detail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == task.Id);
             if (detail != null)
             {
                 detail.DmsStatus = string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase)
@@ -2667,7 +2673,9 @@ public class DmsIntegrationService : IDmsIntegrationService
             dto.Decision,
             dto.RedeliveryDate,
             approver,
-            dto.Remarks);
+            dto.Remarks,
+            followupTaskId: task?.Id.ToString(),
+            followupTaskRef: task?.TaskNumber);
 
         return ApiResponseDTO<StarsRedeliveryDecisionResponseDTO>.Success(new StarsRedeliveryDecisionResponseDTO
         {
@@ -2691,12 +2699,33 @@ public class DmsIntegrationService : IDmsIntegrationService
             .Where(t => t.Title.StartsWith("Delivery Follow-up - ") && t.CreatedAt <= cutoff)
             .ToListAsync();
 
-        int expiredCount = 0;
-        foreach (var task in expiredTasks)
+        if (expiredTasks.Count == 0)
         {
-            var taskComments = await _db.TaskComments.Where(c => c.TaskId == task.Id).ToListAsync();
-            bool hasApproval = taskComments.Any(c => c.Content.Contains("[Coordinator Decision: Approved]"));
-            if (!hasApproval)
+            return ApiResponseDTO<int>.Success(0, "Processed 0 expired redelivery windows.");
+        }
+
+        var expiredTaskIds = expiredTasks.Select(t => t.Id).ToList();
+        var protectedTaskIds = (await _db.TaskComments
+            .AsNoTracking()
+            .Where(c => expiredTaskIds.Contains(c.TaskId)
+                     && (c.Content.Contains("[Coordinator Decision: Approved]")
+                      || c.Content.Contains("[Recipient Redelivery Request Received]")))
+            .Select(c => c.TaskId)
+            .Distinct()
+            .ToListAsync())
+            .ToHashSet();
+
+        var tasksToExpire = expiredTasks.Where(t => !protectedTaskIds.Contains(t.Id)).ToList();
+        if (tasksToExpire.Count == 0)
+        {
+            return ApiResponseDTO<int>.Success(0, "Processed 0 expired redelivery windows.");
+        }
+
+        using var throttle = new SemaphoreSlim(4, 4);
+        await System.Threading.Tasks.Task.WhenAll(tasksToExpire.Select(async task =>
+        {
+            await throttle.WaitAsync();
+            try
             {
                 var waybillNo = task.Title.Replace("Delivery Follow-up - ", "").Trim();
                 await SendRedeliveryDecisionToDmsAsync(
@@ -2704,29 +2733,34 @@ public class DmsIntegrationService : IDmsIntegrationService
                     "Return to Sender",
                     null,
                     "System (2-Day Window Expired)",
-                    "No valid redelivery request was approved within the 2-day window. Parcel eligible for Return to Sender.");
-
-                var comment = new TaskComment
-                {
-                    Id = Guid.NewGuid(),
-                    TaskId = task.Id,
-                    AuthorId = task.CreatedById,
-                    Content = "[2-Day Window Expired] No redelivery request approved within 2-day window. Parcel marked eligible for Return to Sender and transmitted to DMS.",
-                    CreatedAt = DateTime.UtcNow
-                };
-                _db.TaskComments.Add(comment);
-                task.Status = Backend.Models.Enums.TaskStatus.Completed;
-                task.UpdatedAt = DateTime.UtcNow;
-                expiredCount++;
+                    "No valid redelivery request was approved within the 2-day window. Parcel eligible for Return to Sender.",
+                    followupTaskId: task.Id.ToString(),
+                    followupTaskRef: task.TaskNumber);
             }
-        }
+            finally
+            {
+                throttle.Release();
+            }
+        }));
 
-        if (expiredCount > 0)
+        var now = DateTime.UtcNow;
+        foreach (var task in tasksToExpire)
         {
-            await _db.SaveChangesAsync();
+            _db.TaskComments.Add(new TaskComment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = task.Id,
+                AuthorId = task.CreatedById,
+                Content = "[2-Day Window Expired] No redelivery request approved within 2-day window. Parcel marked eligible for Return to Sender and transmitted to DMS.",
+                CreatedAt = now
+            });
+            task.Status = Backend.Models.Enums.TaskStatus.Completed;
+            task.UpdatedAt = now;
         }
 
-        return ApiResponseDTO<int>.Success(expiredCount, $"Processed {expiredCount} expired redelivery windows.");
+        await _db.SaveChangesAsync();
+
+        return ApiResponseDTO<int>.Success(tasksToExpire.Count, $"Processed {tasksToExpire.Count} expired redelivery windows.");
     }
 
     /// <summary>
@@ -2737,7 +2771,10 @@ public class DmsIntegrationService : IDmsIntegrationService
         string decision,
         DateTime? redeliveryDate,
         string approver,
-        string? remarks = null)
+        string? remarks = null,
+        string? followupTaskId = null,
+        string? followupTaskRef = null,
+        CancellationToken ct = default)
     {
         if (!IsConfigured)
         {
@@ -2745,19 +2782,29 @@ public class DmsIntegrationService : IDmsIntegrationService
             return false;
         }
 
+        var trimmedDecision = decision.Trim();
+        var normalizedDecision = string.Equals(trimmedDecision, "Approved", StringComparison.OrdinalIgnoreCase)
+            ? "APPROVED"
+            : "RETURN_TO_SENDER";
+
         var payload = new
         {
             waybillNo = waybillNo.Trim(),
-            decision = decision.Trim(),
+            decisionId = $"stars-dec-{Guid.NewGuid():N}",
+            decision = normalizedDecision,
+            approvedBy = string.IsNullOrWhiteSpace(approver) ? "Coordinator" : approver.Trim(),
             redeliveryDate = redeliveryDate?.ToString("yyyy-MM-dd"),
-            approver = string.IsNullOrWhiteSpace(approver) ? "Coordinator" : approver.Trim(),
-            remarks = remarks?.Trim()
+            remarks = remarks?.Trim(),
+            decidedAt = DateTime.UtcNow,
+            followupTaskId = string.IsNullOrWhiteSpace(followupTaskId) ? null : followupTaskId.Trim(),
+            followupTaskRef = string.IsNullOrWhiteSpace(followupTaskRef) ? null : followupTaskRef.Trim()
         };
 
         try
         {
             var client = _http.CreateClient(HttpClientName);
-            client.Timeout = TimeSpan.FromSeconds(15);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
             using var request = new HttpRequestMessage(
                 HttpMethod.Post,
                 $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/redelivery-decision")
@@ -2766,8 +2813,8 @@ public class DmsIntegrationService : IDmsIntegrationService
             };
             request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
 
-            var response = await client.SendAsync(request);
-            var responseBody = await response.Content.ReadAsStringAsync();
+            var response = await client.SendAsync(request, timeoutCts.Token);
+            var responseBody = await response.Content.ReadAsStringAsync(timeoutCts.Token);
 
             if (!response.IsSuccessStatusCode)
             {

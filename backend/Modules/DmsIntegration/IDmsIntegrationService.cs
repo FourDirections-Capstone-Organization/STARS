@@ -114,7 +114,15 @@ public interface IDmsIntegrationService
     /// <summary>
     /// Integration 4: Outbound dispatch to DMS for redelivery decisions.
     /// </summary>
-    Task<bool> SendRedeliveryDecisionToDmsAsync(string waybillNo, string decision, DateTime? redeliveryDate, string approver, string? remarks = null);
+    Task<bool> SendRedeliveryDecisionToDmsAsync(
+        string waybillNo,
+        string decision,
+        DateTime? redeliveryDate,
+        string approver,
+        string? remarks = null,
+        string? followupTaskId = null,
+        string? followupTaskRef = null,
+        CancellationToken ct = default);
 
     /// <summary>
     /// Integration 5: Handles incoming delivery order cancellation notification from DMS.
