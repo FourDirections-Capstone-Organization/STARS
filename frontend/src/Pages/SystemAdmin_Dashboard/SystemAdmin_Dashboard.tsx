@@ -4016,9 +4016,12 @@ export default function Dashboard() {
     }, []);
 
     useEffect(() => {
-        if (activeTab === 'tasks' || activeTab === 'team' || activeTab === 'reports') {
+        if (activeTab === 'tasks' || activeTab === 'team') {
             fetchManagerTasks();
             fetchManagerTeamMembers();
+        } else if (activeTab === 'reports') {
+            if (tmTasks.length === 0) fetchManagerTasks();
+            if (tmTeamMembers.length === 0) fetchManagerTeamMembers();
         }
     }, [activeTab]);
 
@@ -4964,8 +4967,10 @@ export default function Dashboard() {
     const [activityLogType, setActivityLogType] = useState('');
     const [activityLogDateFrom, setActivityLogDateFrom] = useState('');
 
-    // ── Report tab: employee list for dropdowns (lazy-loaded on first visit) ──
+    // ── Report tab: employee & department lists for dropdowns (lazy-loaded on first visit) ──
     const [reportTeamMembers, setReportTeamMembers] = useState<{ accountId: string; employeeName: string }[]>([]);
+    const [reportFilterDepartments, setReportFilterDepartments] = useState<{ id: string; name: string }[]>([]);
+    const [reportFilterEmployees, setReportFilterEmployees] = useState<{ id: string; name: string }[]>([]);
     const reportFilterOptionsLoadedRef = useRef(false);
 
     useEffect(() => {
@@ -4974,13 +4979,19 @@ export default function Dashboard() {
         api.get('/api/reports/filter-options')
             .then(res => {
                 const data = res.data;
-                if (data?.isSuccess && data?.data?.employees) {
-                    setReportTeamMembers(
-                        (data.data.employees as { id: string; name: string }[]).map(e => ({
-                            accountId: e.id,
-                            employeeName: e.name,
-                        }))
-                    );
+                if (data?.isSuccess && data?.data) {
+                    if (Array.isArray(data.data.departments)) {
+                        setReportFilterDepartments(data.data.departments);
+                    }
+                    if (Array.isArray(data.data.employees)) {
+                        setReportFilterEmployees(data.data.employees);
+                        setReportTeamMembers(
+                            (data.data.employees as { id: string; name: string }[]).map(e => ({
+                                accountId: e.id,
+                                employeeName: e.name,
+                            }))
+                        );
+                    }
                 }
             })
             .catch(() => {
@@ -5482,6 +5493,8 @@ export default function Dashboard() {
                         <ReportsTab
                             tasks={tmTasks as any}
                             teamMembers={reportTeamMembers}
+                            initialDepartments={reportFilterDepartments}
+                            initialEmployees={reportFilterEmployees}
                             onNavigateToTab={(tab) => handleNavChange(tab as any)}
                             onViewTask={openManagerTaskById}
                         />
