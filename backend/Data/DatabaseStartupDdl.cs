@@ -357,6 +357,12 @@ public static class DatabaseStartupDdl
         CREATE INDEX IF NOT EXISTS ""IX_Tasks_TaskNumber"" ON ""Tasks"" (""TaskNumber"");
         CREATE INDEX IF NOT EXISTS ""IX_TaskDeliveryDetails_DmsOrderId"" ON ""TaskDeliveryDetails"" (""DmsOrderId"");
 
+        -- Authentication & Login Functional / Partial Indexes (BE-2)
+        CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_EmployeeNumber"" ON ""Users"" (LOWER(""EmployeeNumber""));
+        CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_Email"" ON ""Users"" (LOWER(""Email""));
+        CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_Username"" ON ""Users"" (LOWER(""Username"")) WHERE ""Username"" IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS ""IX_Users_RefreshToken"" ON ""Users"" (""RefreshToken"") WHERE ""RefreshToken"" IS NOT NULL;
+
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 
             ('20261029101146_AddKpiConfigurationAndItems', '9.0.0'),

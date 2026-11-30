@@ -121,4 +121,37 @@ public class LoginPerformanceOptimizationTests
         Assert.Equal("09171234567", refreshResult.Data.ContactNumber);
         Assert.Equal("STARS,DMS", refreshResult.Data.AllowedSystems);
     }
+
+    [Theory]
+    [InlineData("emp-2026-01")]
+    [InlineData("EMP-2026-01")]
+    [InlineData("JUAN.DELACRUZ@EXAMPLE.COM")]
+    [InlineData("JUANDC")]
+    public async Task LoginAsync_CaseInsensitiveIdentifierLookup_Succeeds(string identifier)
+    {
+        using var db = CreateDbContext();
+        var user = CreateTestUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var authService = CreateAuthService(db);
+        var result = await authService.LoginAsync(new LoginDTO
+        {
+            Identifier = identifier,
+            Password = "Password123!"
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Equal(user.Id, result.Data.UserId);
+    }
+
+    [Fact]
+    public void DatabaseStartupDdl_ContainsAuthFunctionalAndPartialIndexes()
+    {
+        Assert.Contains("IX_Users_Lower_EmployeeNumber", DatabaseStartupDdl.StartupDdlSql);
+        Assert.Contains("IX_Users_Lower_Email", DatabaseStartupDdl.StartupDdlSql);
+        Assert.Contains("IX_Users_Lower_Username", DatabaseStartupDdl.StartupDdlSql);
+        Assert.Contains("IX_Users_RefreshToken", DatabaseStartupDdl.StartupDdlSql);
+    }
 }
