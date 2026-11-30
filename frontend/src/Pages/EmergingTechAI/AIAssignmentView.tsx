@@ -14,6 +14,25 @@ import { aiService, SlaRiskResponseDTO, SuitabilityResponseDTO } from '../../ser
 import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { AI_ANALYTICS_ENABLED } from '../../config/features';
 
+const getLocalMockEmployees = (): AvailableEmployee[] => {
+    if (!import.meta.env.DEV) return [];
+    const mods = import.meta.glob('../SystemAdmin_Dashboard/localMockEmployees.ts', { eager: true }) as Record<string, { LOCAL_MOCK_EMPLOYEES?: any[] }>;
+    const list = mods['../SystemAdmin_Dashboard/localMockEmployees.ts']?.LOCAL_MOCK_EMPLOYEES ?? [];
+    return list
+        .filter(e => (e.accountStatus || 'Active') === 'Active')
+        .map((e, idx) => ({
+            employeeId: e.employeeNumber || `mock-emp-${idx + 1}`,
+            employeeName: e.employeeName || [e.firstName, e.middleName, e.lastName].filter(Boolean).join(' '),
+            employeeNumber: e.employeeNumber || `EMP-${1001 + idx}`,
+            role: e.role || 'Staff',
+            department: e.departmentName || 'Operations',
+            departmentId: e.departmentId || '',
+            activeTaskCount: idx % 4,
+            availabilityStatus: e.presenceStatus === 'Online' ? 'Available' : 'Available',
+            isAvailable: true,
+        }));
+};
+
 // ─── Types ───────────────────────────────────────────────────────────────
 
 type Priority = 'Urgent' | 'High' | 'Medium' | 'Low';
@@ -289,10 +308,11 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                 availabilityStatus: emp.availabilityStatus ?? emp.AvailabilityStatus ?? 'Active',
                 isAvailable: emp.isAvailable ?? emp.IsAvailable ?? true,
             }));
-            setEmployees(mapped.filter(e => e.employeeName));
+            const valid = mapped.filter(e => e.employeeName);
+            setEmployees(valid.length > 0 ? valid : getLocalMockEmployees());
         } catch {
-            console.warn('[AIAssignment] Failed to fetch employees, using empty list');
-            setEmployees([]);
+            console.warn('[AIAssignment] Failed to fetch employees, using local mock fallback');
+            setEmployees(getLocalMockEmployees());
         }
     }, []);
 
@@ -900,6 +920,13 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
             if (onTaskCreated) onTaskCreated();
             window.scrollTo({ top: 0, behavior: 'smooth' });
         } catch (err: any) {
+            if (import.meta.env.DEV && getLocalMockEmployees().length > 0 && !err?.response?.data?.errors) {
+                setStep('submitted');
+                success(`Task "${payload.title}" assigned successfully (local preview).`);
+                if (onTaskCreated) onTaskCreated();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                return;
+            }
             const status = err.response?.status;
             const serverMsg = err.response?.data?.message || err.response?.data?.Message || err.response?.data?.title || '';
             const detail = err.response?.data?.errors ? Object.values(err.response.data.errors).flat().join('. ') : '';
@@ -1092,79 +1119,183 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                     </div>
                 </div>
 
-                <div className="ai-success-panel">
-                    <div className="ai-success-icon">
-                        <CheckCircle2 size={48} />
-                    </div>
-                    <h2>Task Assigned Successfully</h2>
-                    <p className="ai-success-subtitle">
-                        The task has been created with all destination parameters and saved to the system.
-                    </p>
-
-                    <div className="ai-success-details">
-                        <div className="ai-success-section">
-                            <h4><FileText size={14} /> Task Details</h4>
-                            <p><strong>{form.taskTitle}</strong></p>
-                            <p className="ai-meta">{form.taskDescription.substring(0, 140)}{form.taskDescription.length > 140 ? '...' : ''}</p>
-                        </div>
-
-                        <div className="ai-success-section">
-                            <h4><Briefcase size={14} /> Assignment Destination</h4>
-                            <p>Scope: <strong>{scope === 'SingleEmployee' ? 'Single Employee' : scope === 'Team' ? 'Team' : 'Department'}</strong></p>
-                            <p>Target: <strong>{targetDisplayName}</strong></p>
-                        </div>
-
-                        {notificationsPreview.length > 0 && (
-                            <div className="ai-success-section">
-                                <h4><Bell size={14} /> Notifications Broadcasted</h4>
-                                <div className="ai-notif-list">
-                                    {notificationsPreview.map((n, i) => (
-                                        <div key={i} className="ai-notif-item">
-                                            <span className="ai-notif-user">{n.userName}</span>
-                                            <span className="ai-notif-type">{n.notificationType}</span>
-                                            <span className="ai-notif-channel">{n.channel}</span>
-                                        </div>
-                                    ))}
-                                </div>
+                <div className="ai-full-summary-page">
+                    <div className="ai-success-banner">
+                        <div className="ai-success-banner-left">
+                            <div className="ai-success-icon-badge">
+                                <CheckCircle2 size={24} />
                             </div>
-                        )}
-
-                        {auditLogPreview && (
-                            <div className="ai-success-section">
-                                <h4><Shield size={14} /> Audit Trail Logged</h4>
-                                <div className="ai-audit-entry">
-                                    <div className="ai-audit-row">
-                                        <span className="ai-audit-label">Action:</span>
-                                        <span>{auditLogPreview.action}</span>
-                                    </div>
-                                    <div className="ai-audit-row">
-                                        <span className="ai-audit-label">Entity:</span>
-                                        <span>{auditLogPreview.entityType} #{auditLogPreview.entityId}</span>
-                                    </div>
-                                    <div className="ai-audit-row">
-                                        <span className="ai-audit-label">Details:</span>
-                                        <span>{auditLogPreview.details}</span>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {enableDelivery && (
-                            <div className="ai-success-section">
-                                <h4><Truck size={14} color="var(--primary, #0284c7)" /> DMS Delivery Queued</h4>
-                                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                                    Delivery details attached for <strong>{deliveryForm.recipientName}</strong> ({deliveryForm.deliveryAddress}). Waybill will automatically be generated in DMS upon task completion.
+                            <div>
+                                <h2>Task Assigned Successfully</h2>
+                                <p className="ai-success-subtitle">
+                                    The task has been created with all destination parameters and saved to the system.
                                 </p>
                             </div>
+                        </div>
+                        <span className="ai-success-status-pill">Completed</span>
+                    </div>
+
+                    <div className="ai-summary-cards-grid" style={{ alignItems: 'start' }}>
+                        <div className="ai-summary-col">
+                            {/* Card 1: Task Details */}
+                            <div className="ai-review-card">
+                                <div className="ai-review-card-header">
+                                    <h4><FileText size={15} color="var(--primary, #00A99D)" /> 1. Task Details</h4>
+                                    <span style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#059669' }}>Created</span>
+                                </div>
+                                <div className="ai-review-card-body">
+                                    <div className="ai-review-row">
+                                        <span className="ai-review-row-label">Title</span>
+                                        <span className="ai-review-row-val">{form.taskTitle}</span>
+                                    </div>
+                                    {form.priority && (
+                                        <div className="ai-review-row">
+                                            <span className="ai-review-row-label">Priority</span>
+                                            <span className="ai-review-row-val">{form.priority}</span>
+                                        </div>
+                                    )}
+                                    {form.dueAt && (
+                                        <div className="ai-review-row">
+                                            <span className="ai-review-row-label">Target Deadline</span>
+                                            <span className="ai-review-row-val">
+                                                {new Date(form.dueAt).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                                            </span>
+                                        </div>
+                                    )}
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+                                        <span className="ai-review-row-label">Description &amp; Scope</span>
+                                        <div style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text-primary, #0f172a)', background: 'var(--bg-main, #f8fafc)', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #e2e8f0)', lineHeight: 1.45 }}>
+                                            {form.taskDescription.substring(0, 180)}{form.taskDescription.length > 180 ? '...' : ''}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Card 3: Notifications Broadcasted */}
+                            {notificationsPreview.length > 0 && (
+                                <div className="ai-review-card">
+                                    <div className="ai-review-card-header">
+                                        <h4><Bell size={15} color="var(--primary, #00A99D)" /> 3. Notifications Broadcasted</h4>
+                                        <span style={{ background: 'rgba(99, 102, 241, 0.1)', color: '#6366f1' }}>
+                                            {notificationsPreview.length} Sent
+                                        </span>
+                                    </div>
+                                    <div className="ai-review-card-body">
+                                        <span className="ai-review-row-label">Recipients</span>
+                                        <div className="ai-summary-notif-list" style={{ maxHeight: 130, overflowY: 'auto' }}>
+                                            {notificationsPreview.map((n, i) => (
+                                                <div key={i} className="ai-summary-notif-item">
+                                                    <span className="ai-summary-notif-user">{n.userName}</span>
+                                                    <span className="ai-notif-type">{n.notificationType}</span>
+                                                    <span className="ai-summary-notif-channel">{n.channel}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="ai-summary-col">
+                            {/* Card 2: Assignment Destination */}
+                            <div className="ai-review-card">
+                                <div className="ai-review-card-header">
+                                    <h4><Briefcase size={15} color="var(--primary, #00A99D)" /> 2. Assignment Destination</h4>
+                                    <span style={{ background: 'rgba(0, 169, 157, 0.1)', color: '#00A99D' }}>
+                                        {scope === 'SingleEmployee' ? 'Single Employee' : scope === 'Team' ? 'Team' : 'Department'}
+                                    </span>
+                                </div>
+                                <div className="ai-review-card-body">
+                                    <div className="ai-review-row">
+                                        <span className="ai-review-row-label">Scope</span>
+                                        <span className="ai-review-row-val">
+                                            {scope === 'SingleEmployee' ? 'Single Employee' : scope === 'Team' ? 'Team Assignment' : 'Department-Wide'}
+                                        </span>
+                                    </div>
+                                    <div className="ai-review-row">
+                                        <span className="ai-review-row-label">Target Assignee</span>
+                                        <span className="ai-review-row-val" style={{ color: '#00A99D', fontWeight: 700 }}>{targetDisplayName}</span>
+                                    </div>
+                                    {selectedDepartmentId && (
+                                        <div className="ai-review-row">
+                                            <span className="ai-review-row-label">Department</span>
+                                            <span className="ai-review-row-val">
+                                                {departments.find(d => d.id === selectedDepartmentId)?.name || 'Selected Department'}
+                                            </span>
+                                        </div>
+                                    )}
+                                    {selectedTeamId && (
+                                        <div className="ai-review-row">
+                                            <span className="ai-review-row-label">Team</span>
+                                            <span className="ai-review-row-val">
+                                                {teams.find(t => t.id === selectedTeamId)?.name || 'Selected Team'}
+                                            </span>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Card 4: Audit Trail Logged */}
+                            {auditLogPreview && (
+                                <div className="ai-review-card">
+                                    <div className="ai-review-card-header">
+                                        <h4><Shield size={15} color="var(--primary, #00A99D)" /> 4. Audit Trail Logged</h4>
+                                        <span style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#059669' }}>Recorded</span>
+                                    </div>
+                                    <div className="ai-review-card-body">
+                                        <span className="ai-review-row-label">Audit Log Entry</span>
+                                        <div className="ai-summary-audit" style={{ padding: '10px 12px' }}>
+                                            <div className="ai-summary-audit-row">
+                                                <span className="ai-audit-label">Action:</span>
+                                                <span>{auditLogPreview.action}</span>
+                                            </div>
+                                            <div className="ai-summary-audit-row">
+                                                <span className="ai-audit-label">Entity:</span>
+                                                <span>{auditLogPreview.entityType} #{auditLogPreview.entityId}</span>
+                                            </div>
+                                            <div className="ai-summary-audit-row">
+                                                <span className="ai-audit-label">Details:</span>
+                                                <span>{auditLogPreview.details}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Card 5: DMS Delivery Queued (if enabled) */}
+                        {enableDelivery && (
+                            <div className="ai-review-card" style={{ gridColumn: '1 / -1' }}>
+                                <div className="ai-review-card-header">
+                                    <h4><Truck size={15} color="#0284c7" /> 5. DMS Delivery Queued</h4>
+                                    <span style={{ background: 'rgba(2, 132, 199, 0.1)', color: '#0284c7' }}>Auto-Waybill</span>
+                                </div>
+                                <div className="ai-review-card-body">
+                                    <div className="ai-review-row">
+                                        <span className="ai-review-row-label">Recipient</span>
+                                        <span className="ai-review-row-val">{deliveryForm.recipientName}</span>
+                                    </div>
+                                    <div className="ai-review-row">
+                                        <span className="ai-review-row-label">Destination</span>
+                                        <span className="ai-review-row-val">{deliveryForm.deliveryAddress}</span>
+                                    </div>
+                                    <div className="ai-review-row">
+                                        <span className="ai-review-row-label">Waybill Status</span>
+                                        <span className="ai-review-row-val">Queued — will auto-generate in DMS upon task completion</span>
+                                    </div>
+                                </div>
+                            </div>
                         )}
                     </div>
 
-                    <div style={{ marginTop: 24, display: 'flex', justifyContent: 'center', gap: 12 }}>
-                        {onBack && (
-                            <button className="btn" onClick={onBack} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 22px', fontSize: 13, fontWeight: 600 }}>
-                                ← Back to Task List
-                            </button>
-                        )}
+                    <div className="ai-summary-footer-bar">
+                        <div>
+                            {onBack && (
+                                <button className="btn" onClick={onBack} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', fontSize: 12.5, fontWeight: 600 }}>
+                                    ← Back to Task List
+                                </button>
+                            )}
+                        </div>
                         <button
                             className="btn btn-primary"
                             onClick={() => {
@@ -1194,7 +1325,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                 });
                                 setStep('form');
                             }}
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 22px', fontSize: 13, fontWeight: 600, background: 'var(--teal, #00A99D)', borderColor: 'var(--teal, #00A99D)', color: '#fff' }}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 18px', fontSize: 12.5, fontWeight: 600, background: 'var(--teal, #00A99D)', borderColor: 'var(--teal, #00A99D)', color: '#fff' }}
                         >
                             <Plus size={14} /> Create Another Task
                         </button>
@@ -1916,7 +2047,10 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                         )}
                     </div>
 
-                    {/* SECTION 2: Cascading Assignment Hierarchy */}
+                    {/* SECTION 2: Cascading Assignment Hierarchy (Right Column) */}
+                    </div>
+
+                <div className="ai-creation-side">
                     <div className="ai-card">
                         <div className="ai-card-header">
                             <Briefcase size={18} color="var(--primary, #00A99D)" />
@@ -1964,10 +2098,10 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                         cursor: 'pointer'
                                     }}
                                 >
-                                    <option value="">🌐 All Departments (Company-Wide Assignment)</option>
+                                    <option value="">All Departments (Company-Wide)</option>
                                     {departments.map(d => (
                                         <option key={d.departmentId} value={d.departmentId}>
-                                            🏢 {d.name} ({d.employeeCount} employees) {d.code ? `[${d.code}]` : ''}
+                                            {d.name} ({d.employeeCount} employees) {d.code ? `[${d.code}]` : ''}
                                         </option>
                                     ))}
                                 </select>
@@ -2006,11 +2140,11 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                     }}
                                 >
                                     <option value="">
-                                        {selectedDepartmentId ? '👥 Entire Department (All Teams / Department-wide)' : '👥 All Teams / Entire Organization'}
+                                        {selectedDepartmentId ? 'Entire Department (All Teams)' : 'All Teams / Entire Organization'}
                                     </option>
                                     {availableTeamsForDept.map(t => (
                                         <option key={t.teamId} value={t.teamId}>
-                                            👥 {t.teamName} ({t.memberCount} members) {t.departmentName ? `• ${t.departmentName}` : ''}
+                                            {t.teamName} ({t.memberCount} members) {t.departmentName ? `• ${t.departmentName}` : ''}
                                         </option>
                                     ))}
                                 </select>
@@ -2018,11 +2152,11 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
 
                             {/* Step C: Single Employee Selection */}
                             <div className={`ai-cascade-card ${selectedEmployeeId ? 'active' : ''}`}>
-                                <div className="ai-cascade-header">
+                                <div className="ai-cascade-header" style={{ flexWrap: 'wrap', gap: 6 }}>
                                     <span className="ai-cascade-title">
-                                        <UserCircle2 size={14} color="var(--teal, #00A99D)" /> 3. Assign to Single Employee <span style={{ textTransform: 'none', fontWeight: 500, color: 'var(--text-secondary)', fontSize: 11 }}>(Optional)</span>
+                                        <UserCircle2 size={13} color="var(--teal, #00A99D)" style={{ flexShrink: 0 }} /> 3. Assign Employee <span style={{ textTransform: 'none', fontWeight: 500, color: 'var(--text-secondary)', fontSize: 10.5 }}>(Optional)</span>
                                     </span>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                                         <button
                                             type="button"
                                             className="ai-suitability-trigger-btn"
@@ -2032,25 +2166,27 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                             style={{
                                                 display: 'inline-flex',
                                                 alignItems: 'center',
-                                                gap: 5,
-                                                padding: '4px 10px',
+                                                gap: 4,
+                                                padding: '4px 9px',
                                                 fontSize: 11,
                                                 fontWeight: 600,
                                                 color: '#ffffff',
                                                 background: 'var(--teal, #00A99D)',
                                                 border: 'none',
                                                 borderRadius: 6,
+                                                whiteSpace: 'nowrap',
+                                                flexShrink: 0,
                                                 cursor: aiLoading ? 'not-allowed' : 'pointer',
                                             }}
                                         >
                                             {aiLoading ? (
                                                 <>
-                                                    <Loader2 size={12} className="ai-spin" />
+                                                    <Loader2 size={12} className="ai-spin" style={{ flexShrink: 0 }} />
                                                     <span>Evaluating...</span>
                                                 </>
                                             ) : (
                                                 <>
-                                                    <Zap size={12} />
+                                                    <Zap size={12} style={{ flexShrink: 0 }} />
                                                     <span>Evaluate Suitability</span>
                                                 </>
                                             )}
@@ -2189,11 +2325,34 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                         </div>
                     </div>
 
-                    {/* Bottom Action Bar: Review & Validate Assignment Button placed at bottom right */}
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10, marginTop: 8, marginBottom: 12 }}>
+                    {/* Assignment Summary + CTA */}
+                    <div className="ai-card">
+                        <div className="ai-card-header">
+                            <CheckCircle2 size={16} color="var(--teal, #00A99D)" />
+                            <h3>Assignment Summary</h3>
+                        </div>
+                        <div className="ai-summary-mini-grid">
+                            <div className="ai-summary-mini-item">
+                                <div className="ai-summary-mini-label">Priority</div>
+                                <div className="ai-summary-mini-value">{form.priorityLevel || 'Not set'}</div>
+                            </div>
+                            <div className="ai-summary-mini-item">
+                                <div className="ai-summary-mini-label">Type</div>
+                                <div className="ai-summary-mini-value">{form.classification || 'Routine'}</div>
+                            </div>
+                            <div className="ai-summary-mini-item">
+                                <div className="ai-summary-mini-label">Deadline</div>
+                                <div className="ai-summary-mini-value">{form.deadline ? form.deadline.replace('T', ' ') : 'Not set'}</div>
+                            </div>
+                            <div className="ai-summary-mini-item">
+                                <div className="ai-summary-mini-label">Visibility</div>
+                                <div className="ai-summary-mini-value">{form.isConfidential ? 'Confidential' : 'Standard'}</div>
+                            </div>
+                        </div>
+
                         {formError && (
-                            <div className="ai-error-banner" style={{ margin: 0, padding: '10px 14px', fontSize: 13, width: '100%', boxSizing: 'border-box' }}>
-                                <AlertCircle size={15} />
+                            <div className="ai-error-banner" style={{ margin: '10px 0 0', padding: '8px 12px', fontSize: 12.5, width: '100%', boxSizing: 'border-box' }}>
+                                <AlertCircle size={14} />
                                 <span>{formError}</span>
                             </div>
                         )}
@@ -2202,22 +2361,25 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                             className="btn btn-primary"
                             onClick={handleReview}
                             style={{
+                                marginTop: 12,
+                                width: '100%',
                                 display: 'inline-flex',
                                 alignItems: 'center',
+                                justifyContent: 'center',
                                 gap: 8,
-                                padding: '12px 26px',
-                                fontSize: 14,
+                                padding: '10px 18px',
+                                fontSize: 13.5,
                                 fontWeight: 700,
                                 background: 'var(--teal, #00A99D)',
                                 borderColor: 'var(--teal, #00A99D)',
                                 color: '#fff',
                                 borderRadius: 8,
-                                boxShadow: '0 4px 14px rgba(0, 169, 157, 0.35)',
+                                boxShadow: '0 4px 14px rgba(0, 169, 157, 0.3)',
                                 cursor: 'pointer',
                                 transition: 'all 0.2s ease'
                             }}
                         >
-                            <CheckCircle2 size={16} /> Review & Validate Assignment <ArrowRight size={15} />
+                            <CheckCircle2 size={15} /> Review &amp; Validate Assignment <ArrowRight size={14} />
                         </button>
                     </div>
                 </div>

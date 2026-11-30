@@ -50,8 +50,9 @@ interface DataTableProps<T> {
     className?: string;
 
     // Legacy mode (like old TableCard)
-    headers?: string[];
+    headers?: (string | React.ReactNode)[];
     children?: React.ReactNode;
+    selectionBar?: React.ReactNode;
 
     // Tabs
     tabs?: DataTableTab[];
@@ -150,7 +151,7 @@ export type { DropdownAction, ActionsDropdownProps } from './ActionsDropdown';
 
 export default function DataTable<T extends Record<string, any>>({
     columns, data, onRowClick, className = '',
-    headers, children: rowChildren,
+    headers, children: rowChildren, selectionBar,
     tabs, activeTab, onTabChange,
     title, headerAction, headerRight,
     searchQuery, onSearchChange, setSearchQuery, searchPlaceholder = 'Search…',
@@ -475,7 +476,7 @@ export default function DataTable<T extends Record<string, any>>({
             )}
 
             {/* ── Toolbar ── */}
-            <div style={{ padding: '16px 20px 0' }}>
+            <div className="dt-toolbar-wrap" style={{ padding: '16px 20px 0' }}>
                 <div className="dt-toolbar">
                     <div className="dt-toolbar-left">
                         <div className="dt-search-wrap" style={{ width: 'auto', minWidth: 200, maxWidth: 360 }}>
@@ -572,24 +573,32 @@ export default function DataTable<T extends Record<string, any>>({
             </div>
 
             {/* ── Table ── */}
+            {selectionBar && (
+                <div style={{ padding: '10px 20px 0' }}>
+                    {selectionBar}
+                </div>
+            )}
             <div className={`table-card-wrap${scrolled ? ' scrolled' : ''}${scrollEnd ? ' scroll-end' : ''}`} ref={tableWrapRef} onScroll={handleTableScroll}>
                 <table className="table-card-data-table">
                     <thead>
                         <tr>
-                            {(isLegacyMode ? headers! : columns ?? []).map((col: any, idx: number) =>
-                                <th key={typeof col === 'string' ? `${col}-${idx}` : (col.key ?? `${col.header}-${idx}`)}
-                                    className={`${typeof col !== 'string' && col.sortable ? 'dt-th--sortable' : ''} ${typeof col !== 'string' && sortKey === String(col.accessor) ? 'dt-th--sorted' : ''}`}
-                                    style={typeof col !== 'string' && col.width ? { width: col.width } : {}}
-                                    onClick={typeof col !== 'string' && col.sortable ? () => handleSort(String(col.accessor)) : undefined}
-                                >
-                                    <span className="dt-th-inner">
-                                        {typeof col === 'string' ? col : col.header}
-                                        {typeof col !== 'string' && col.sortable && sortKey === String(col.accessor) && (
+                            {(isLegacyMode ? headers! : columns ?? []).map((col: any, idx: number) => {
+                                const isNodeOrString = typeof col === 'string' || React.isValidElement(col) || col == null;
+                                return (
+                                    <th key={typeof col === 'string' ? `${col}-${idx}` : (isNodeOrString ? `hdr-${idx}` : (col.key ?? `${col.header}-${idx}`))}
+                                        className={`${!isNodeOrString && col.sortable ? 'dt-th--sortable' : ''} ${!isNodeOrString && sortKey === String(col.accessor) ? 'dt-th--sorted' : ''}`}
+                                        style={!isNodeOrString && col.width ? { width: col.width } : {}}
+                                        onClick={!isNodeOrString && col.sortable ? () => handleSort(String(col.accessor)) : undefined}
+                                    >
+                                        <span className="dt-th-inner">
+                                            {isNodeOrString ? col : col.header}
+                                            {!isNodeOrString && col.sortable && sortKey === String(col.accessor) && (
                                             <span className="dt-sort-indicator">{sortDir === 'asc' ? ' ↑' : ' ↓'}</span>
                                         )}
                                     </span>
                                 </th>
-                            )}
+                                );
+                            })}
                         </tr>
                     </thead>
                     <tbody>

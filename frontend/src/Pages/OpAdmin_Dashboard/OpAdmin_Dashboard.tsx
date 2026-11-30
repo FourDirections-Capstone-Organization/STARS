@@ -82,6 +82,7 @@ import Pagination from '../../components/ui/Pagination';
 import SubTabNav from '../../components/ui/SubTabNav';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import TaskManager, { TMTask } from '../../components/TaskManager/TaskManager';
+import TaskSummaryTab from '../SystemAdmin_Dashboard/TaskSummaryTab';
 import api from '../../api';
 import { performLogout } from '../../components/Auth/authRedirect';
 import axios from 'axios';
@@ -1470,7 +1471,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         return null;
     }
 
-    const isWideModal = isPreDelivery || enableDelivery || isSinglePage;
+    const isWideModal = true;
 
     return (
         <div className="modal-overlay" onClick={isBusy ? undefined : onClose}>
@@ -10415,7 +10416,7 @@ export default function OpsAdminDashboard() {
             doFetchDashboard().catch(() => {});
         } catch { }
     };
-    const [taskSubTab, setTaskSubTab] = useState<'list' | 'create'>('list');
+    const [taskSubTab, setTaskSubTab] = useState<'list' | 'summary' | 'create'>('list');
     const [editingTask, setEditingTask] = useState<Task | null>(null);
     const [viewingTask, setViewingTask] = useState<Task | null>(null);
     const [detailTask, setDetailTask] = useState<TaskViewTask | null>(null);
@@ -11841,10 +11842,11 @@ export default function OpsAdminDashboard() {
                                         className="tasks-subtab-nav"
                                         tabs={[
                                             { key: 'list', label: 'Task List' },
+                                            { key: 'summary', label: 'Summary' },
                                             { key: 'create', label: 'Create Task' },
                                         ]}
                                         activeTab={taskSubTab}
-                                        onTabChange={key => setTaskSubTab(key as 'list' | 'create')}
+                                        onTabChange={key => setTaskSubTab(key as 'list' | 'summary' | 'create')}
                                     />
                                 </div>
                                 {taskSubTab === 'list' && (
@@ -11852,6 +11854,7 @@ export default function OpsAdminDashboard() {
                                         <TaskManager
                                             tasks={tmTasks}
                                             summary={taskSummary}
+                                            showSummaryCards={false}
                                             activeTab={taskTab}
                                             onTabChange={tab => { setTaskTab(tab); setTaskFilterStatus(''); setTaskPage(1); }}
                                             filterPrio={taskFilterPrio}
@@ -11881,6 +11884,11 @@ export default function OpsAdminDashboard() {
                                                 onPageSizeChange: (size) => { setTaskPageSize(size); setTaskPage(1); },
                                             }}
                                         />
+                                    </div>
+                                )}
+                                {taskSubTab === 'summary' && (
+                                    <div className="dashboard-content">
+                                        <TaskSummaryTab tasks={tmTasks} />
                                     </div>
                                 )}
                                 {taskSubTab === 'create' && (

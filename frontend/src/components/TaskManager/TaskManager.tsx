@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Package, ClipboardList, Loader2, CheckCircle2, AlertCircle, Archive, Trash2, BarChart3, Lock, Eye, Pencil, Brain, LayoutList, Kanban, GripVertical, Search, Clock, RotateCcw, Truck, ShieldAlert } from 'lucide-react';
+import { Plus, Package, ClipboardList, Loader2, CheckCircle2, AlertCircle, Archive, Trash2, BarChart3, Lock, Eye, Pencil, Brain, LayoutList, Kanban, Calendar, GripVertical, Search, Clock, RotateCcw, Truck, ShieldAlert } from 'lucide-react';
+import TaskCalendarView from './TaskCalendarView';
 import DataTable, { ActionsDropdown } from '../ui/DataTable';
 import StatusBadge from '../ui/StatusBadge';
 import { formatStatus } from '../../utils/statusUtils';
@@ -19,6 +20,8 @@ export interface TMTask {
     project?: string;
     assignee?: { id: string; name: string };
     assignees?: { id: string; name: string }[];
+    departmentName?: string;
+    teamName?: string;
     priority: 'Urgent' | 'High' | 'Medium' | 'Low';
     status: 'Backlog' | 'To do' | 'In progress' | 'In review' | 'Done' | 'Completed' | 'Cancelled' | 'On hold';
     dueDate?: string;
@@ -80,6 +83,7 @@ interface TMProps {
      *  parent can refetch server-paginated tasks with the right status filter). */
     activeTab?: TabType;
     onTabChange?: (tab: TabType) => void;
+    showSummaryCards?: boolean;
 }
 
 const PRIORITIES: TMTask['priority'][] = ['Urgent', 'High', 'Medium', 'Low'];
@@ -106,37 +110,41 @@ export const isCollectionTask = (name?: string): boolean => {
 };
 
 const PriorityBadge = ({ p }: { p: string }) => (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: PRIO_BG[p] || '#f1f5f9', color: PRIO_COLORS[p] || '#475569' }}>
-        <span style={{ fontSize: 10 }}>{p === 'Urgent' ? '⬆' : p === 'High' ? '↗' : p === 'Medium' ? '→' : '↘'}</span> {p}
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '2px 7px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.2, background: PRIO_BG[p] || '#f1f5f9', color: PRIO_COLORS[p] || '#475569' }}>
+        <span style={{ fontSize: 9.5 }}>{p === 'Urgent' ? '⬆' : p === 'High' ? '↗' : p === 'Medium' ? '→' : '↘'}</span> {p}
     </span>
 );
 
-const AssigneeAvatar = ({ name }: { name: string }) => (
-    <div style={{ width: 24, height: 24, borderRadius: '50%', background: getAc(name), color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, flexShrink: 0 }} title={name}>
+const AssigneeAvatar = ({ name, size = 24 }: { name: string; size?: number }) => (
+    <div style={{ width: size, height: size, borderRadius: '50%', background: getAc(name), color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.max(8, Math.round(size * 0.44)), fontWeight: 700, flexShrink: 0 }} title={name}>
         {(name || '?').charAt(0).toUpperCase()}
     </div>
 );
 
-const DueLabel = ({ date, isSLALocked, isCompleted }: { date?: string; isSLALocked?: boolean; isCompleted?: boolean }) => {
-    if (!date) return <span style={{ color: '#94a3b8', fontSize: 11 }}>—</span>;
+const DueLabel = ({ date, isSLALocked, isCompleted, compact = false }: { date?: string; isSLALocked?: boolean; isCompleted?: boolean; compact?: boolean }) => {
+    if (!date) return <span style={{ color: '#94a3b8', fontSize: compact ? 9.5 : 11 }}>—</span>;
     const diff = getDeadlineDiffDays(date);
     const isOverdue = !isCompleted && diff !== null && diff < 0;
     const isWarning = !isCompleted && diff !== null && diff >= 0 && diff <= 3;
-    const labelText = formatDeadlineWithRemaining(date, { isCompleted });
+    const fullLabel = formatDeadlineWithRemaining(date, { isCompleted });
+    const displayLabel = compact ? fmtDate(date) : fullLabel;
 
     return (
         <span
+            title={fullLabel}
             style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 4,
+                gap: 3,
                 color: isOverdue ? '#dc2626' : isWarning ? '#d97706' : '#64748b',
                 fontWeight: isOverdue ? 700 : isWarning ? 600 : 500,
-                fontSize: 11,
+                fontSize: compact ? 9.5 : 11,
+                whiteSpace: compact ? 'nowrap' : undefined,
+                lineHeight: 1.2,
             }}
         >
-            {isSLALocked && <span title="SLA Locked — deadline enforced by system"><Lock size={11} color="#7c1d1d" /></span>}
-            {labelText}
+            {isSLALocked && <span title="SLA Locked — deadline enforced by system" style={{ display: 'inline-flex', alignItems: 'center' }}><Lock size={compact ? 9 : 11} color="#7c1d1d" /></span>}
+            {displayLabel}
         </span>
     );
 };
@@ -156,6 +164,7 @@ interface TMKanbanBoardProps {
 export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onEdit, onMarkDone, onArchive, onPushBackRequest, onStatusChange }) => {
     const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
     const [dragOverCol, setDragOverCol] = useState<string | null>(null);
+    const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
 
     const todoTasks = useMemo(() => tasks.filter(t => t.status === 'Backlog' || t.status === 'To do'), [tasks]);
     const inProgressTasks = useMemo(() => tasks.filter(t => t.status === 'In progress'), [tasks]);
@@ -275,7 +284,7 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
                 return (
                     <div
                         key={col.key}
-                        className={`tm-board-column${isOver ? ' drag-over' : ''}`}
+                        className={`tm-board-column tm-board-col--${col.key}${isOver ? ' drag-over' : ''}`}
                         onDragOver={(e) => handleDragOver(e, col.key)}
                         onDragLeave={() => handleDragLeave(col.key)}
                         onDrop={(e) => handleDrop(e, col.key)}
@@ -296,165 +305,180 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
                                 </div>
                             ) : (
                                 col.items.map(t => {
-                                    const refDisplay = t.taskNumber || t.referenceNumber || t.id.slice(0, 8).toUpperCase();
-                                    const isDragging = draggingTaskId === t.id;
-                                    return (
-                                        <div
-                                            key={t.id}
-                                            className={`tm-board-card${isDragging ? ' dragging' : ''}`}
-                                            draggable
-                                            onDragStart={(e) => handleDragStart(e, t.id)}
-                                            onDragEnd={handleDragEnd}
-                                            onClick={() => onView(t.id)}
-                                        >
-                                            <div className="tm-board-card-top">
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                    <span className="tm-board-card-ref">#{refDisplay}</span>
-                                                    <span title="AI Insights" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--teal, #00A99D)' }}>
-                                                        <Brain size={12} />
-                                                    </span>
-                                                </div>
-                                                <PriorityBadge p={t.priority} />
-                                            </div>
-
-                                            <div className="tm-board-card-title">{t.name}</div>
-
-                                            {(t.classification || t.isConfidential || isFollowUpTask(t.name) || isCollectionTask(t.name)) && (
-                                                <div className="tm-board-card-badges">
-                                                    {isCollectionTask(t.name) && (
-                                                        <span
-                                                            className="tm-collection-badge"
-                                                            title="FOMS Delinquent Account Collection Follow-up Task"
-                                                            style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 3,
-                                                                fontSize: 9,
-                                                                fontWeight: 700,
-                                                                padding: '1px 6px',
-                                                                borderRadius: 4,
-                                                                background: 'rgba(220, 38, 38, 0.1)',
-                                                                color: '#dc2626',
-                                                                border: '1px solid rgba(220, 38, 38, 0.25)',
-                                                                whiteSpace: 'nowrap',
-                                                                letterSpacing: '0.03em'
-                                                            }}
-                                                        >
-                                                            <ShieldAlert size={9} /> COLLECTION FOLLOW-UP
-                                                        </span>
-                                                    )}
-                                                    {isFollowUpTask(t.name) && (
-                                                        <span
-                                                            className="tm-followup-badge"
-                                                            title="DMS Failed Delivery / Pickup Follow-up Task"
-                                                            style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 3,
-                                                                fontSize: 9,
-                                                                fontWeight: 700,
-                                                                padding: '1px 6px',
-                                                                borderRadius: 4,
-                                                                background: 'rgba(234, 88, 12, 0.1)',
-                                                                color: '#ea580c',
-                                                                border: '1px solid rgba(234, 88, 12, 0.25)',
-                                                                whiteSpace: 'nowrap',
-                                                                letterSpacing: '0.03em'
-                                                            }}
-                                                        >
-                                                            <Truck size={9} /> DELIVERY FOLLOW-UP
-                                                        </span>
-                                                    )}
-                                                    {t.classification && (
-                                                        <span
-                                                            style={{
-                                                                fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 4,
-                                                                background: isSpecialTask(t.classification) ? 'rgba(67,24,255,0.08)' : 'rgba(5,150,105,0.08)',
-                                                                color: isSpecialTask(t.classification) ? '#4318FF' : '#059669',
-                                                                whiteSpace: 'nowrap', letterSpacing: '0.03em'
-                                                            }}
-                                                        >
-                                                            {isSpecialTask(t.classification) ? 'SPECIAL' : 'ROUTINE'}
-                                                        </span>
-                                                    )}
-                                                    {t.isConfidential && (
-                                                        <span
-                                                            title="Confidential"
-                                                            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 9, fontWeight: 700, color: 'var(--status-failed, #ee5d50)', background: 'rgba(238, 93, 80, 0.08)', padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}
-                                                        >
-                                                            <Lock size={9} /> CONFIDENTIAL
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
-
-
-
-                                            {col.key === 'review' && (
-                                                <div className="tm-board-card-review-bar" onClick={e => e.stopPropagation()}>
-                                                    <button
-                                                        type="button"
-                                                        className="tm-btn-pushback"
-                                                        onClick={() => onPushBackRequest(t)}
-                                                        title="Push back task for employee rework"
-                                                    >
-                                                        <RotateCcw size={11} /> Push Back
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        className="tm-btn-approve"
-                                                        onClick={() => onMarkDone([t.id])}
-                                                        title="Approve and mark completed"
-                                                    >
-                                                        <CheckCircle2 size={11} /> Approve
-                                                    </button>
-                                                </div>
-                                            )}
-
-                                            <div className="tm-board-card-meta">
-                                                <div>
-                                                    {t.assignee ? (
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                                                            <AssigneeAvatar name={t.assignee.name} />
-                                                            <span style={{ fontSize: 11, color: '#1e293b' }}>{t.assignee.name}</span>
+                                            const refDisplay = t.taskNumber || t.referenceNumber || t.id.slice(0, 8).toUpperCase();
+                                            const isDragging = draggingTaskId === t.id;
+                                            return (
+                                                <div
+                                                    key={t.id}
+                                                    className={`tm-board-card tm-board-card--${col.key}${isDragging ? ' dragging' : ''}`}
+                                                    draggable
+                                                    onDragStart={(e) => handleDragStart(e, t.id)}
+                                                    onDragEnd={handleDragEnd}
+                                                    onClick={() => onView(t.id)}
+                                                >
+                                                    <div className="tm-board-card-top">
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                            <span className="tm-board-card-ref">#{refDisplay}</span>
+                                                            <span title="AI Insights" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--teal, #00A99D)' }}>
+                                                                <Brain size={12} />
+                                                            </span>
                                                         </div>
-                                                    ) : (
-                                                        <span style={{ color: '#94a3b8', fontSize: 11 }}>Unassigned</span>
-                                                    )}
-                                                </div>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                            <PriorityBadge p={t.priority} />
+                                                            <div className="tm-board-card-actions" onClick={e => e.stopPropagation()}>
+                                                                <ActionsDropdown
+                                                                    actions={[
+                                                                        { label: 'View Details', icon: <Eye size={13} />, onClick: () => onView(t.id) },
+                                                                        { label: 'Edit Task', icon: <Pencil size={13} />, onClick: () => onEdit(t.id) },
+                                                                        ...(t.status === 'In review' ? [
+                                                                            {
+                                                                                label: 'Push Back for Rework',
+                                                                                icon: <RotateCcw size={13} />,
+                                                                                onClick: () => onPushBackRequest(t),
+                                                                                variant: 'danger' as const,
+                                                                            },
+                                                                        ] : []),
+                                                                        ...(t.status !== 'Done' && t.status !== 'Completed' ? [
+                                                                            { label: t.status === 'In review' ? 'Approve & Mark Done' : 'Mark Done', icon: <CheckCircle2 size={13} />, onClick: () => onMarkDone([t.id]), variant: 'success' as const }
+                                                                        ] : []),
+                                                                        {
+                                                                            label: 'Archive',
+                                                                            icon: <Trash2 size={13} />,
+                                                                            onClick: () => onArchive([t.id]),
+                                                                            variant: 'danger' as const
+                                                                        }
+                                                                    ]}
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    </div>
 
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                    <DueLabel date={t.dueDate} isSLALocked={t.isSLALocked} isCompleted={t.status === 'Done' || t.status === 'Completed' || t.status === 'Cancelled'} />
-                                                    <div className="tm-board-card-actions" onClick={e => e.stopPropagation()}>
-                                                        <ActionsDropdown
-                                                            actions={[
-                                                                { label: 'View Details', icon: <Eye size={13} />, onClick: () => onView(t.id) },
-                                                                { label: 'Edit Task', icon: <Pencil size={13} />, onClick: () => onEdit(t.id) },
-                                                                ...(t.status === 'In review' ? [
-                                                                    {
-                                                                        label: 'Push Back for Rework',
-                                                                        icon: <RotateCcw size={13} />,
-                                                                        onClick: () => onPushBackRequest(t),
-                                                                        variant: 'danger' as const,
-                                                                    },
-                                                                ] : []),
-                                                                ...(t.status !== 'Done' && t.status !== 'Completed' ? [
-                                                                    { label: t.status === 'In review' ? 'Approve & Mark Done' : 'Mark Done', icon: <CheckCircle2 size={13} />, onClick: () => onMarkDone([t.id]), variant: 'success' as const }
-                                                                ] : []),
-                                                                {
-                                                                    label: 'Archive',
-                                                                    icon: <Trash2 size={13} />,
-                                                                    onClick: () => onArchive([t.id]),
-                                                                    variant: 'danger' as const
-                                                                }
-                                                            ]}
-                                                        />
+                                                    <div className="tm-board-card-title">{t.name}</div>
+
+                                                    {(t.classification || t.isConfidential || isFollowUpTask(t.name) || isCollectionTask(t.name)) && (
+                                                        <div className="tm-board-card-badges">
+                                                            {isCollectionTask(t.name) && (
+                                                                <span
+                                                                    className="tm-collection-badge"
+                                                                    title="FOMS Delinquent Account Collection Follow-up Task"
+                                                                    style={{
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: 3,
+                                                                        fontSize: 9,
+                                                                        fontWeight: 700,
+                                                                        padding: '1px 6px',
+                                                                        borderRadius: 4,
+                                                                        background: 'rgba(220, 38, 38, 0.1)',
+                                                                        color: '#dc2626',
+                                                                        border: '1px solid rgba(220, 38, 38, 0.25)',
+                                                                        whiteSpace: 'nowrap',
+                                                                        letterSpacing: '0.03em'
+                                                                    }}
+                                                                >
+                                                                    <ShieldAlert size={9} /> COLLECTION FOLLOW-UP
+                                                                </span>
+                                                            )}
+                                                            {isFollowUpTask(t.name) && (
+                                                                <span
+                                                                    className="tm-followup-badge"
+                                                                    title="DMS Failed Delivery / Pickup Follow-up Task"
+                                                                    style={{
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: 3,
+                                                                        fontSize: 9,
+                                                                        fontWeight: 700,
+                                                                        padding: '1px 6px',
+                                                                        borderRadius: 4,
+                                                                        background: 'rgba(234, 88, 12, 0.1)',
+                                                                        color: '#ea580c',
+                                                                        border: '1px solid rgba(234, 88, 12, 0.25)',
+                                                                        whiteSpace: 'nowrap',
+                                                                        letterSpacing: '0.03em'
+                                                                    }}
+                                                                >
+                                                                    <Truck size={9} /> DELIVERY FOLLOW-UP
+                                                                </span>
+                                                            )}
+                                                            {t.classification && (
+                                                                <span
+                                                                    style={{
+                                                                        fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 4,
+                                                                        background: isSpecialTask(t.classification) ? 'rgba(67,24,255,0.08)' : 'rgba(5,150,105,0.08)',
+                                                                        color: isSpecialTask(t.classification) ? '#4318FF' : '#059669',
+                                                                        whiteSpace: 'nowrap', letterSpacing: '0.03em'
+                                                                    }}
+                                                                >
+                                                                    {isSpecialTask(t.classification) ? 'SPECIAL' : 'ROUTINE'}
+                                                                </span>
+                                                            )}
+                                                            {t.isConfidential && (
+                                                                <span
+                                                                    title="Confidential"
+                                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 9, fontWeight: 700, color: 'var(--status-failed, #ee5d50)', background: 'rgba(238, 93, 80, 0.08)', padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}
+                                                                >
+                                                                    <Lock size={9} /> CONFIDENTIAL
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
+
+
+
+                                                    {col.key === 'review' && (
+                                                        <div className="tm-board-card-review-bar" onClick={e => e.stopPropagation()}>
+                                                            <button
+                                                                type="button"
+                                                                className="tm-btn-pushback"
+                                                                onClick={() => onPushBackRequest(t)}
+                                                                title="Push back task for employee rework"
+                                                            >
+                                                                <RotateCcw size={11} /> Push Back
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="tm-btn-approve"
+                                                                onClick={() => onMarkDone([t.id])}
+                                                                title="Approve and mark completed"
+                                                            >
+                                                                <CheckCircle2 size={11} /> Approve
+                                                            </button>
+                                                        </div>
+                                                    )}
+
+                                                    <div className="tm-board-card-meta">
+                                                        {(() => {
+                                                            const allAssignees = (t.assignees && t.assignees.length > 0)
+                                                                ? t.assignees
+                                                                : (t.assignee ? [t.assignee] : []);
+                                                            const primaryName = allAssignees[0]?.name;
+                                                            const extraCount = allAssignees.length > 1 ? allAssignees.length - 1 : 0;
+                                                            const fullTitle = allAssignees.map(a => a.name).join(', ');
+                                                            return primaryName ? (
+                                                                <div className="tm-board-card-assignee" title={fullTitle}>
+                                                                    <AssigneeAvatar name={primaryName} size={15} />
+                                                                    <span className="tm-board-card-assignee-name">
+                                                                        {primaryName}{extraCount > 0 ? ` +${extraCount}` : ''}
+                                                                    </span>
+                                                                </div>
+                                                            ) : (
+                                                                <span style={{ color: '#94a3b8', fontSize: 9.5 }}>Unassigned</span>
+                                                            );
+                                                        })()}
+
+                                                        <div className="tm-board-card-due">
+                                                            <DueLabel
+                                                                date={t.dueDate}
+                                                                isSLALocked={t.isSLALocked}
+                                                                isCompleted={t.status === 'Done' || t.status === 'Completed' || t.status === 'Cancelled'}
+                                                                compact
+                                                            />
+                                                        </div>
                                                     </div>
                                                 </div>
-                                            </div>
-                                        </div>
-                                    );
-                                })
+                                            );
+                                        })
                             )}
                         </div>
                     </div>
@@ -631,10 +655,11 @@ export default function TaskManager({
     filterAssignee: externalFilterAssignee,
     onFilterAssigneeChange,
     serverPagination,
+    showSummaryCards = true,
     activeTab: controlledTab,
     onTabChange: controlledTabChange,
 }: TMProps) {
-    const [viewMode, setViewMode] = useState<'table' | 'board'>('table');
+    const [viewMode, setViewMode] = useState<'table' | 'board' | 'calendar'>('table');
     const [internalTab, setInternalTab] = useState<TabType>('active');
     const tab = controlledTab !== undefined ? controlledTab : internalTab;
     const [pushBackTask, setPushBackTask] = useState<TMTask | null>(null);
@@ -809,14 +834,16 @@ export default function TaskManager({
 
     return (
         <div>
-            <div style={{ display: 'grid', gridTemplateColumns: `repeat(${activeStats.length}, 1fr)`, gap: 12, marginBottom: 16 }}>
-                {activeStats.map(s => (
-                    <StatusCard key={s.label} icon={s.icon} label={s.label} value={s.value} subtext={s.subtext} variant={s.variant} />
-                ))}
-            </div>
+            {showSummaryCards && (
+                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${activeStats.length}, 1fr)`, gap: 12, marginBottom: 16 }}>
+                    {activeStats.map(s => (
+                        <StatusCard key={s.label} icon={s.icon} label={s.label} value={s.value} subtext={s.subtext} variant={s.variant} />
+                    ))}
+                </div>
+            )}
 
-            {viewMode === 'board' && tab === 'active' ? (
-                <div className="card table-card">
+            {(viewMode === 'board' || viewMode === 'calendar') && tab === 'active' ? (
+                <div className="card table-card tm-records-table">
                     {/* ── Tabs ── */}
                     <div className="table-card-tabs">
                         {[
@@ -855,6 +882,14 @@ export default function TaskManager({
                                     >
                                         <Kanban size={13} /> Board
                                     </button>
+                                    <button
+                                        type="button"
+                                        className={`tm-view-toggle-btn ${viewMode === 'calendar' ? 'active' : ''}`}
+                                        onClick={() => setViewMode('calendar')}
+                                        title="Calendar View"
+                                    >
+                                        <Calendar size={13} /> Calendar
+                                    </button>
                                 </div>
                             )}
                             {tab === 'active' && (
@@ -871,59 +906,70 @@ export default function TaskManager({
                     </div>
 
                     {/* ── Toolbar: Search & Filters ── */}
-                    <div style={{ padding: '16px 20px 0' }}>
+                    <div className="dt-toolbar-wrap">
                         <div className="dt-toolbar">
                             <div className="dt-toolbar-left">
                                 <div className="table-card-search-input-wrap">
                                     <Search size={14} className="table-card-search-icon" />
                                     <input
                                         type="text"
-                                        placeholder="Search tasks, assignees…"
+                                        placeholder="Search task, assignee…"
                                         value={search}
                                         onChange={e => handleSearch(e.target.value)}
                                         className="table-card-search-input"
                                     />
                                 </div>
-                                <select value={filterPrio} onChange={e => handlePrioChange(e.target.value)} style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer' }}>
+                                <select className="tm-filter-select" value={filterPrio} onChange={e => handlePrioChange(e.target.value)}>
                                     <option value="">All Priorities</option>
                                     {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
                                 </select>
-                                <select value={filterClassification} onChange={e => handleClassificationChange(e.target.value)} style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer' }}>
-                                    <option value="">All Classifications</option>
+                                <select className="tm-filter-select" value={filterClassification} onChange={e => handleClassificationChange(e.target.value)}>
+                                    <option value="">All Types</option>
                                     <option value="routine">Routine Daily</option>
                                     <option value="special">Special Task</option>
                                 </select>
-                                <select value={filterStatus} onChange={e => handleStatusChange(e.target.value)} style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer' }}>
+                                <select className="tm-filter-select" value={filterStatus} onChange={e => handleStatusChange(e.target.value)}>
                                     <option value="">All Statuses</option>
                                     {availableStatuses.map(s => <option key={s} value={s}>{formatStatus(s)}</option>)}
                                 </select>
-                                <SearchableSelect
-                                    value={filterAssignee}
-                                    onChange={handleAssigneeChange}
-                                    options={assigneeOptions}
-                                    placeholder="All Assignees"
-                                    searchPlaceholder="Search assignees..."
-                                    width={160}
-                                />
+                                <div className="tm-filter-assignee-wrap" style={{ flexShrink: 0 }}>
+                                    <SearchableSelect
+                                        value={filterAssignee}
+                                        onChange={handleAssigneeChange}
+                                        options={assigneeOptions}
+                                        placeholder="All Assignees"
+                                        searchPlaceholder="Search assignees..."
+                                        width={136}
+                                    />
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    {/* Board Content */}
-                    <div style={{ padding: '0 20px 20px' }}>
-                        <TMKanbanBoard
-                            tasks={filtered}
-                            onView={onView}
-                            onEdit={onEdit}
-                            onMarkDone={onMarkDone}
-                            onArchive={onArchive}
-                            onPushBackRequest={setPushBackTask}
-                            onStatusChange={externalStatusChange}
-                        />
+                    {/* Board / Calendar Content */}
+                    <div className="tm-board-wrap">
+                        {viewMode === 'board' ? (
+                            <TMKanbanBoard
+                                tasks={filtered}
+                                onView={onView}
+                                onEdit={onEdit}
+                                onMarkDone={onMarkDone}
+                                onArchive={onArchive}
+                                onPushBackRequest={setPushBackTask}
+                                onStatusChange={externalStatusChange}
+                            />
+                        ) : (
+                            <TaskCalendarView
+                                tasks={filtered}
+                                onView={onView}
+                                onViewAllTable={() => setViewMode('table')}
+                            />
+                        )}
                     </div>
                 </div>
             ) : (
                 <DataTable
+                    className="tm-records-table"
                     tabs={[
                         { key: 'active', label: 'Active', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#3b82f6', display: 'inline-block' }} />, badge: summary?.active ?? tasks.filter(t => t.status !== 'Done' && t.status !== 'Cancelled' && t.status !== 'On hold' && !t.isArchived && !t.isDeleted).length },
                         { key: 'on_hold', label: 'On Hold', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />, badge: summary?.onHold ?? tasks.filter(t => t.status === 'On hold' && !t.isArchived && !t.isDeleted).length },
@@ -953,6 +999,14 @@ export default function TaskManager({
                                     >
                                         <Kanban size={13} /> Board
                                     </button>
+                                    <button
+                                        type="button"
+                                        className={`tm-view-toggle-btn ${viewMode === 'calendar' ? 'active' : ''}`}
+                                        onClick={() => setViewMode('calendar')}
+                                        title="Calendar View"
+                                    >
+                                        <Calendar size={13} /> Calendar
+                                    </button>
                                 </div>
                             )}
                             {tab === 'active' && (
@@ -969,50 +1023,90 @@ export default function TaskManager({
                     }
                     searchQuery={search}
                     onSearchChange={handleSearch}
-                    searchPlaceholder="Search by task, assignee, project…"
+                    searchPlaceholder="Search task, assignee…"
                     filterElements={tab !== 'bin' ? <>
-                        <select value={filterStatus} onChange={e => handleStatusChange(e.target.value)} style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer' }}>
+                        <select className="tm-filter-select" value={filterStatus} onChange={e => handleStatusChange(e.target.value)}>
                             <option value="">All Statuses</option>
                             {availableStatuses.map(s => <option key={s} value={s}>{formatStatus(s)}</option>)}
                         </select>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                             <input
                                 type="date"
+                                className="tm-filter-date"
                                 value={filterDueDate}
                                 onChange={e => handleDueDateChange(e.target.value)}
                                 title="Filter by due date"
-                                style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 8px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer', color: filterDueDate ? '#0f172a' : '#64748b' }}
+                                style={{ color: filterDueDate ? '#0f172a' : '#64748b' }}
                             />
                             {filterDueDate && (
                                 <button
                                     type="button"
                                     onClick={() => handleDueDateChange('')}
                                     title="Clear due date filter"
-                                    style={{ height: 36, padding: '0 8px', borderRadius: 8, border: '1px solid var(--border)', background: '#fff', fontSize: 12, color: '#64748b', cursor: 'pointer' }}
+                                    style={{ height: 32, padding: '0 7px', borderRadius: 7, border: '1px solid var(--border)', background: '#fff', fontSize: 11.5, color: '#64748b', cursor: 'pointer' }}
                                 >
                                     Clear
                                 </button>
                             )}
                         </div>
-                        <select value={filterPrio} onChange={e => handlePrioChange(e.target.value)} style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer' }}>
+                        <select className="tm-filter-select" value={filterPrio} onChange={e => handlePrioChange(e.target.value)}>
                             <option value="">All Priorities</option>
                             {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
                         </select>
-                        <select value={filterClassification} onChange={e => handleClassificationChange(e.target.value)} style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer' }}>
-                            <option value="">All Classifications</option>
+                        <select className="tm-filter-select" value={filterClassification} onChange={e => handleClassificationChange(e.target.value)}>
+                            <option value="">All Types</option>
                             <option value="routine">Routine Daily</option>
                             <option value="special">Special Task</option>
                         </select>
-                        <SearchableSelect
-                            value={filterAssignee}
-                            onChange={handleAssigneeChange}
-                            options={assigneeOptions}
-                            placeholder="All Assignees"
-                            searchPlaceholder="Search assignees..."
-                            width={160}
-                        />
+                        <div className="tm-filter-assignee-wrap" style={{ flexShrink: 0 }}>
+                            <SearchableSelect
+                                value={filterAssignee}
+                                onChange={handleAssigneeChange}
+                                options={assigneeOptions}
+                                placeholder="All Assignees"
+                                searchPlaceholder="Search assignees..."
+                                width={136}
+                            />
+                        </div>
                     </> : undefined}
-                    headers={['', '#', 'Task', 'Assignee', 'Priority', 'Due Date', 'Status', '']}
+                    headers={[
+                        <input
+                            key="select-all-hdr"
+                            type="checkbox"
+                            checked={paginated.length > 0 && selectedIds.size === paginated.length}
+                            onChange={toggleSelectAll}
+                            title="Select all tasks on this page"
+                            aria-label="Select all tasks"
+                            style={{ cursor: 'pointer', margin: 0, verticalAlign: 'middle' }}
+                        />,
+                        'Task',
+                        'Priority & Due Date',
+                        'Status',
+                        '',
+                    ]}
+                    selectionBar={selectedIds.size > 0 ? (
+                        <div className="tm-selection-bar">
+                            <span style={{ fontWeight: 600, color: '#1e293b' }}>{selectedIds.size} selected</span>
+                            {tab !== 'bin' && (
+                                <button type="button" className="tm-selection-btn" onClick={() => { onMarkDone([...selectedIds]); setSelectedIds(new Set()); }} style={{ color: '#1e293b' }}>
+                                    Mark done
+                                </button>
+                            )}
+                            {tab !== 'bin' && (
+                                <button type="button" className="tm-selection-btn" onClick={() => { onArchive([...selectedIds]); setSelectedIds(new Set()); }} style={{ color: '#d97706' }}>
+                                    Archive
+                                </button>
+                            )}
+                            {tab === 'bin' && onRestore && (
+                                <button type="button" className="tm-selection-btn" onClick={() => { onRestore([...selectedIds]); setSelectedIds(new Set()); }} style={{ color: '#059669' }}>
+                                    Restore
+                                </button>
+                            )}
+                            <button type="button" className="tm-selection-btn" onClick={() => { onDelete([...selectedIds]); setSelectedIds(new Set()); }} style={{ color: '#dc2626' }}>
+                                Delete
+                            </button>
+                        </div>
+                    ) : undefined}
                     loading={false}
                     emptyMessage="No tasks found."
                     emptyIcon={<Package size={20} />}
@@ -1028,14 +1122,13 @@ export default function TaskManager({
                         const refDisplay = t.taskNumber || t.referenceNumber || t.id.slice(0, 8).toUpperCase();
                         const isChecked = selectedIds.has(t.id);
                         return (
-                            <tr key={t.id} onClick={() => tab !== 'bin' ? onView(t.id) : null} style={{ cursor: tab !== 'bin' ? 'pointer' : 'default', opacity: tab === 'bin' ? 0.75 : 1 }}>
+                            <tr key={t.id} className={isChecked ? 'tm-row-selected' : undefined} onClick={() => tab !== 'bin' ? onView(t.id) : null} style={{ cursor: tab !== 'bin' ? 'pointer' : 'default', opacity: tab === 'bin' ? 0.75 : 1 }}>
                                 <td onClick={e => e.stopPropagation()} style={{ textAlign: 'center' }}>
                                     <input type="checkbox" checked={isChecked} onChange={() => toggleSelect(t.id)} style={{ cursor: 'pointer' }} />
                                 </td>
-                                <td style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>#{refDisplay}</td>
-                                <td style={{ fontWeight: 600, color: tab === 'bin' ? '#94a3b8' : '#0f172a', textDecoration: tab === 'bin' ? 'line-through' : 'none' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                        <span>{t.name}</span>
+                                <td style={{ color: tab === 'bin' ? '#94a3b8' : '#0f172a', textDecoration: tab === 'bin' ? 'line-through' : 'none' }}>
+                                    <div className="tm-task-title-row">
+                                        <span className="tm-task-title-text">{t.name}</span>
                                         {tab !== 'bin' && (
                                             <span title="AI Insights available — click to view" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--teal, #00A99D)', cursor: 'help' }}>
                                                 <Brain size={13} />
@@ -1106,10 +1199,52 @@ export default function TaskManager({
                                             </span>
                                         )}
                                     </div>
+                                    <div className="tm-task-id-line">
+                                        #{refDisplay}
+                                    </div>
+                                    {(() => {
+                                        const allAssignees = (t.assignees && t.assignees.length > 0)
+                                            ? t.assignees
+                                            : (t.assignee ? [t.assignee] : []);
+                                        const groupName = t.teamName || t.departmentName;
+                                        const visibleAssignees = allAssignees.slice(0, 3);
+                                        const extraCount = allAssignees.length - visibleAssignees.length;
+                                        const allNamesTooltip = allAssignees.map(a => a.name).join(', ');
+                                        return (
+                                            <div className="tm-assigned-row">
+                                                <span className="tm-assigned-label">Assigned to:</span>
+                                                {groupName && (
+                                                    <span className="tm-assigned-group-pill" title={groupName}>
+                                                        {groupName}
+                                                    </span>
+                                                )}
+                                                {allAssignees.length > 0 ? (
+                                                    <div className="tm-assignee-list" title={allNamesTooltip}>
+                                                        {visibleAssignees.map((a, idx) => (
+                                                            <span key={a.id || `${a.name}-${idx}`} className="tm-assignee-chip">
+                                                                <AssigneeAvatar name={a.name} size={17} />
+                                                                <span>{a.name}{idx < visibleAssignees.length - 1 ? ',' : ''}</span>
+                                                            </span>
+                                                        ))}
+                                                        {extraCount > 0 && (
+                                                            <span className="tm-assignee-more" title={allNamesTooltip}>
+                                                                +{extraCount} more
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                ) : !groupName ? (
+                                                    <span style={{ fontSize: 12, color: '#94a3b8' }}>Unassigned</span>
+                                                ) : null}
+                                            </div>
+                                        );
+                                    })()}
                                 </td>
-                                <td>{t.assignee ? <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><AssigneeAvatar name={t.assignee.name} /><span style={{ fontSize: 13 }}>{t.assignee.name}</span></div> : <span style={{ color: '#94a3b8' }}>—</span>}</td>
-                                <td><PriorityBadge p={t.priority} /></td>
-                                <td><DueLabel date={t.dueDate} isSLALocked={t.isSLALocked} isCompleted={t.status === 'Done' || t.status === 'Completed' || t.status === 'Cancelled'} /></td>
+                                <td>
+                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 5 }}>
+                                        <PriorityBadge p={t.priority} />
+                                        <DueLabel date={t.dueDate} isSLALocked={t.isSLALocked} isCompleted={t.status === 'Done' || t.status === 'Completed' || t.status === 'Cancelled'} />
+                                    </div>
+                                </td>
                                 <td>
                                     <StatusBadge status={t.status} size="sm" />
                                 </td>
@@ -1138,16 +1273,6 @@ export default function TaskManager({
                         );
                     })}
                 </DataTable>
-            )}
-
-            {selectedIds.size > 0 && (viewMode === 'table' || tab !== 'active') && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 16px', background: '#f8fafc', border: '0.5px solid #e2e8f0', borderRadius: 8, marginTop: 12, fontSize: 13 }}>
-                    <span style={{ fontWeight: 600, color: '#1e293b' }}>{selectedIds.size} selected</span>
-                    {tab !== 'bin' && <button onClick={() => { onMarkDone([...selectedIds]); setSelectedIds(new Set()); }} style={{ padding: '4px 10px', borderRadius: 6, border: '0.5px solid #e2e8f0', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Mark done</button>}
-                    {tab !== 'bin' && <button onClick={() => { onArchive([...selectedIds]); setSelectedIds(new Set()); }} style={{ padding: '4px 10px', borderRadius: 6, border: '0.5px solid #e2e8f0', background: '#fff', fontSize: 12, cursor: 'pointer', color: '#d97706' }}>Archive</button>}
-                    {tab === 'bin' && onRestore && <button onClick={() => { onRestore([...selectedIds]); setSelectedIds(new Set()); }} style={{ padding: '4px 10px', borderRadius: 6, border: '0.5px solid #e2e8f0', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Restore</button>}
-                    <button onClick={() => { onDelete([...selectedIds]); setSelectedIds(new Set()); }} style={{ padding: '4px 10px', borderRadius: 6, border: '0.5px solid #e2e8f0', background: '#fff', fontSize: 12, cursor: 'pointer', color: '#dc2626' }}>Delete</button>
-                </div>
             )}
 
             {pushBackTask && (

@@ -180,12 +180,11 @@ describe('STARS ↔ DMS Integration 4: Failed Pickup / Failed Delivery Follow-up
             });
         });
 
-        it('renders the dedicated DMS Delivery Follow-up & Workload Graph Routing section', async () => {
+        it('renders the dedicated DMS Delivery Follow-up section', async () => {
             render(<TaskView task={mockFollowUpTask} />);
 
             // Section Header
-            expect(screen.getByText('DMS Delivery Follow-up & Workload Graph Routing')).toBeInTheDocument();
-            expect(screen.getByText(/Graph Routed to Optimal Coordinator/i)).toBeInTheDocument();
+            expect(screen.getByText('DMS Delivery Follow-up')).toBeInTheDocument();
 
             // Stats Banner
             expect(screen.getByText('FAILURE TYPE')).toBeInTheDocument();
@@ -196,10 +195,6 @@ describe('STARS ↔ DMS Integration 4: Failed Pickup / Failed Delivery Follow-up
             expect(screen.getByText(/Attempt #2/i)).toBeInTheDocument();
             expect(screen.getByText('SLA DEADLINE')).toBeInTheDocument();
             expect(screen.getByText('2 Business Days')).toBeInTheDocument();
-
-            // Root Cause Failure Reason
-            expect(screen.getByText('EXCEPTION ROOT CAUSE')).toBeInTheDocument();
-            expect(screen.getByText('Customer Phone Unattended on 2nd Attempt')).toBeInTheDocument();
 
             // Graph Routing Information
             expect(screen.getByText('GRAPH ROUTING ENGINE ASSIGNMENT')).toBeInTheDocument();
@@ -223,15 +218,14 @@ describe('STARS ↔ DMS Integration 4: Failed Pickup / Failed Delivery Follow-up
             expect(screen.getByText(/COORDINATOR ACTION REQUIRED:/i)).toBeInTheDocument();
             expect(screen.getAllByText(/Contact client to arrange next attempt or return to sender in DMS/i).length).toBeGreaterThanOrEqual(1);
 
-            // Quick Action Buttons
-            expect(screen.getByRole('button', { name: /View Failure Remarks & Comments/i })).toBeInTheDocument();
+            // Header Quick Action Button
             expect(screen.getAllByRole('button', { name: /Live Delivery Tracker/i }).length).toBeGreaterThanOrEqual(1);
         });
 
-        it('navigates to Comments when clicking View Failure Remarks & Comments button', () => {
+        it('navigates to Comments when clicking Comments & Recommendations button', () => {
             render(<TaskView task={mockFollowUpTask} />);
 
-            const commentsBtn = screen.getByRole('button', { name: /View Failure Remarks & Comments/i });
+            const commentsBtn = screen.getByRole('button', { name: /Comments & Recommendations/i });
             fireEvent.click(commentsBtn);
 
             // Comments panel tab is active and visible

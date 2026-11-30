@@ -85,6 +85,7 @@ import { ReportsTab, TeamTab, TeamMember, normalizeCoordinatorPriority } from '.
 import { EvaluationTemplateTab, PerformanceReviewTab } from '../OpAdmin_Dashboard/PerformanceEvaluation';
 import { KpiConfigurationTab } from '../OpAdmin_Dashboard/KpiConfiguration';
 import TaskManager from '../../components/TaskManager/TaskManager';
+import TaskSummaryTab from './TaskSummaryTab';
 import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab';
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
 import TaskView, { TaskViewTask } from '../../components/TaskView/TaskView';
@@ -101,6 +102,12 @@ import type { FomsDashboardFinancialSummary } from '../../components/FomsFinanci
 import { formatDateOnly, parseLocalDate } from '../../utils/dateUtils';
 import { formatDriverDisplay } from '../../utils/driverUtils';
 import { recordCreatedDmsOrder, syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
+
+const getLocalMockTasks = (): any[] => {
+    if (!import.meta.env.DEV) return [];
+    const mods = import.meta.glob('./localMockTasks.ts', { eager: true }) as Record<string, { LOCAL_MOCK_TASKS?: any[] }>;
+    return mods['./localMockTasks.ts']?.LOCAL_MOCK_TASKS ?? [];
+};
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -2582,17 +2589,19 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                             <select
+                                                className="mgr-table-filter-select"
                                                 value={tableRoleFilter}
                                                 onChange={e => { setTableRoleFilter(e.target.value); setTableRosterPage(1); }}
-                                                style={{ height: 32, borderRadius: 6, border: '1px solid var(--border)', padding: '0 8px', fontSize: 12, background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                                                aria-label="Filter roster by role"
                                             >
                                                 <option value="">All Roles</option>
                                                 {SYSTEM_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
                                             </select>
                                             <select
+                                                className="mgr-table-filter-select"
                                                 value={tableStatusFilter}
                                                 onChange={e => { setTableStatusFilter(e.target.value); setTableRosterPage(1); }}
-                                                style={{ height: 32, borderRadius: 6, border: '1px solid var(--border)', padding: '0 8px', fontSize: 12, background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                                                aria-label="Filter roster by status"
                                             >
                                                 <option value="">All Statuses</option>
                                                 <option value="Active">Active</option>
@@ -2658,8 +2667,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                                                     <div style={{ display: 'inline-flex', gap: 6 }}>
                                                                         <button
                                                                             type="button"
-                                                                            className="btn btn-outline btn-sm"
-                                                                            style={{ padding: '3px 8px', fontSize: 11.5 }}
+                                                                            className="btn btn-outline btn-sm mgr-row-action-btn"
                                                                             onClick={() => onSelectEmployee(emp)}
                                                                         >
                                                                             <Eye size={12} /> View
@@ -2667,8 +2675,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                                                         {onEditEmployee && (
                                                                             <button
                                                                                 type="button"
-                                                                                className="btn btn-primary btn-sm"
-                                                                                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                                                                                className="btn btn-primary btn-sm mgr-row-action-btn"
                                                                                 onClick={() => onEditEmployee(emp)}
                                                                             >
                                                                                 <Pencil size={12} /> Edit
@@ -2719,13 +2726,13 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                                     </tr>
                                                 ) : (
                                                     activityLogs.map(log => {
-                                                        let badgeBg = '#f1f5f9';
-                                                        let badgeColor = '#475569';
-                                                        if (log.activityType === 'Login') { badgeBg = '#dcfce7'; badgeColor = '#15803d'; }
-                                                        else if (log.activityType === 'Logout') { badgeBg = '#fef3c7'; badgeColor = '#b45309'; }
-                                                        else if (log.activityType === 'Profile Update') { badgeBg = '#e0f2fe'; badgeColor = '#0369a1'; }
-                                                        else if (log.activityType === 'Create') { badgeBg = '#ecfdf5'; badgeColor = '#047857'; }
-                                                        else if (log.activityType === 'Delete') { badgeBg = '#fee2e2'; badgeColor = '#b91c1c'; }
+                                                        const badgeVariant =
+                                                            log.activityType === 'Login' ? 'audit-type-badge--login'
+                                                            : log.activityType === 'Logout' ? 'audit-type-badge--logout'
+                                                            : log.activityType === 'Profile Update' ? 'audit-type-badge--update'
+                                                            : log.activityType === 'Create' ? 'audit-type-badge--create'
+                                                            : log.activityType === 'Delete' ? 'audit-type-badge--delete'
+                                                            : '';
 
                                                         return (
                                                             <tr key={log.activityLogId}>
@@ -2736,7 +2743,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                                                     </div>
                                                                 </td>
                                                                 <td>
-                                                                    <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badgeBg, color: badgeColor, display: 'inline-block' }}>
+                                                                    <span className={`audit-type-badge ${badgeVariant}`}>
                                                                         {log.activityType}
                                                                     </span>
                                                                 </td>
@@ -2898,7 +2905,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                         ) : recentEmployees.length === 0 ? (
                                             <EmptyState message="No data available" />
                                         ) : (
-                                            <div className="dashboard-table-scroll" style={{ margin: '0 -22px', width: 'calc(100% + 44px)' }}>
+                                            <div className="dashboard-table-scroll dashboard-card-table-bleed">
                                                 <table className="table-card-data-table dashboard-custom-table">
                                                     <thead>
                                                         <tr>
@@ -3020,9 +3027,9 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                                         else if (log.activityType === 'Logout') { dotColor = 'var(--status-pending)'; ringColor = 'rgba(217, 119, 6, 0.15)'; }
                                                         else if (log.activityType === 'Profile Update') { dotColor = 'var(--info, #0284C7)'; ringColor = 'rgba(2, 132, 199, 0.15)'; }
                                                         return (
-                                                            <div key={log.activityLogId} className="activity-feed-item" style={{ display: 'flex', gap: 14, marginBottom: index < arr.length - 1 ? 16 : 0, position: 'relative' }}>
-                                                                {index < arr.length - 1 && <div style={{ position: 'absolute', left: 4, top: 15, bottom: -20, width: 2, background: 'var(--border)', zIndex: 0 }} />}
-                                                                <div style={{ width: 10, height: 10, borderRadius: '50%', background: dotColor, boxShadow: `0 0 0 4px ${ringColor}`, zIndex: 1, flexShrink: 0, marginTop: 4 }} />
+                                                            <div key={log.activityLogId} className="activity-feed-item mgr-activity-item">
+                                                                {index < arr.length - 1 && <div className="mgr-activity-line" />}
+                                                                <div className="mgr-activity-dot" style={{ background: dotColor, boxShadow: `0 0 0 4px ${ringColor}` }} />
                                                                 <div className="activity-feed-content" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
                                                                     <span className="activity-feed-text" style={{ fontWeight: 500, color: 'var(--tp, #0F172A)', fontSize: 13, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{log.description}</span>
                                                                     <span className="activity-feed-time" style={{ color: 'var(--tt, #6B7280)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -3610,46 +3617,46 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
 
     return (
         <div className="dashboard-content">
-            <div className="dashboard-grid" style={{ gridTemplateColumns: '1fr 1.5fr' }}>
+            <div className="mgr-profile-grid">
                 {/* ── ID Card Profile ── */}
-                <div className="card" style={{ overflow: 'hidden' }}>
-                    <div style={{ background: 'linear-gradient(135deg, #4318ff 0%, #6a5cff 50%, #4318ff 100%)', padding: '28px 24px 20px', textAlign: 'center', marginBottom: 0 }}>
-                        <div style={{ width: 80, height: 80, borderRadius: '50%', background: 'rgba(255,255,255,0.2)', border: '3px solid rgba(255,255,255,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', fontSize: 32, fontWeight: 800, color: '#fff' }}>{avatarInitial}</div>
-                        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#fff', letterSpacing: '-0.02em' }}>{displayName}</h2>
-                        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 8 }}>
-                            <span style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', padding: '3px 12px', borderRadius: 999, fontSize: 11, fontWeight: 700, letterSpacing: '0.04em' }}>MANAGER</span>
-                            <span style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', padding: '3px 12px', borderRadius: 999, fontSize: 11, fontWeight: 700 }}>#{employeeId}</span>
+                <div className="card" style={{ overflow: 'hidden', padding: 0 }}>
+                    <div className="mgr-profile-hero">
+                        <div className="mgr-profile-avatar">{avatarInitial}</div>
+                        <h2 className="mgr-profile-name">{displayName}</h2>
+                        <div className="mgr-profile-badges">
+                            <span className="mgr-profile-badge">MANAGER</span>
+                            <span className="mgr-profile-badge">#{employeeId}</span>
                         </div>
                     </div>
-                    <div style={{ padding: '20px 24px 24px' }}>
+                    <div className="mgr-profile-body">
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>Personal Information</h3>
                             {!editingProfile && (
-                                <button className="btn btn-primary" style={{ fontSize: 11, padding: '5px 12px', borderRadius: 8 }} onClick={requestEditProfile}>
-                                    <Pencil size={11} /> Edit
+                                <button className="btn btn-primary btn-sm" onClick={requestEditProfile}>
+                                    <Pencil size={12} /> Edit
                                 </button>
                             )}
                         </div>
                         {editingProfile ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                                 {profileError && <ErrorBanner message={profileError} />}
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                    <div className="field"><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>First Name <span style={{ color: '#ef4444' }}>*</span></label><input type="text" value={profileForm.firstName} onChange={handleProfileChange('firstName')} placeholder="First name" maxLength={50} style={{ ...(validationErrors['firstName'] ? { borderColor: '#ef4444' } : {}), height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} />{validationErrors['firstName'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['firstName']}</span>}</div>
-                                    <div className="field"><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Last Name <span style={{ color: '#ef4444' }}>*</span></label><input type="text" value={profileForm.lastName} onChange={handleProfileChange('lastName')} placeholder="Last name" maxLength={50} style={{ ...(validationErrors['lastName'] ? { borderColor: '#ef4444' } : {}), height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} />{validationErrors['lastName'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['lastName']}</span>}</div>
-                                    <div className="field"><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Middle Name <span style={{ fontSize: 9, color: '#94a3b8' }}>(opt)</span></label><input type="text" value={profileForm.middleName} onChange={handleProfileChange('middleName')} placeholder="Middle name" maxLength={50} style={{ ...(validationErrors['middleName'] ? { borderColor: '#ef4444' } : {}), height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} /></div>
-                                    <div className="field"><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Suffix <span style={{ fontSize: 9, color: '#94a3b8' }}>(opt)</span></label><input type="text" value={profileForm.suffix} onChange={handleProfileChange('suffix')} placeholder="Jr., Sr., III" maxLength={10} style={{ height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} /></div>
+                                <div className="mgr-profile-info-grid">
+                                    <div className="field"><label className="mgr-profile-field-label">First Name <span style={{ color: '#ef4444' }}>*</span></label><input type="text" className={`mgr-profile-input${validationErrors['firstName'] ? ' has-error' : ''}`} value={profileForm.firstName} onChange={handleProfileChange('firstName')} placeholder="First name" maxLength={50} />{validationErrors['firstName'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['firstName']}</span>}</div>
+                                    <div className="field"><label className="mgr-profile-field-label">Last Name <span style={{ color: '#ef4444' }}>*</span></label><input type="text" className={`mgr-profile-input${validationErrors['lastName'] ? ' has-error' : ''}`} value={profileForm.lastName} onChange={handleProfileChange('lastName')} placeholder="Last name" maxLength={50} />{validationErrors['lastName'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['lastName']}</span>}</div>
+                                    <div className="field"><label className="mgr-profile-field-label">Middle Name <span style={{ fontSize: 9, color: 'var(--tt)' }}>(opt)</span></label><input type="text" className="mgr-profile-input" value={profileForm.middleName} onChange={handleProfileChange('middleName')} placeholder="Middle name" maxLength={50} /></div>
+                                    <div className="field"><label className="mgr-profile-field-label">Suffix <span style={{ fontSize: 9, color: 'var(--tt)' }}>(opt)</span></label><input type="text" className="mgr-profile-input" value={profileForm.suffix} onChange={handleProfileChange('suffix')} placeholder="Jr., Sr., III" maxLength={10} /></div>
                                 </div>
-                                <div className="field"><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Email <span style={{ color: '#ef4444' }}>*</span></label><input type="email" value={profileForm.email} onChange={handleProfileChange('email')} placeholder="e.g. name@company.com" style={{ ...(validationErrors['email'] ? { borderColor: '#ef4444' } : {}), height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} />{validationErrors['email'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['email']}</span>}</div>
-                                <div className="field"><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Contact Number</label><input type="tel" value={profileForm.contactNumber} onChange={handleProfileChange('contactNumber')} placeholder="e.g. 09170000000" style={{ ...(validationErrors['contactNumber'] ? { borderColor: '#ef4444' } : {}), height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} />{validationErrors['contactNumber'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['contactNumber']}</span>}</div>
+                                <div className="field"><label className="mgr-profile-field-label">Email <span style={{ color: '#ef4444' }}>*</span></label><input type="email" className={`mgr-profile-input${validationErrors['email'] ? ' has-error' : ''}`} value={profileForm.email} onChange={handleProfileChange('email')} placeholder="e.g. name@company.com" />{validationErrors['email'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['email']}</span>}</div>
+                                <div className="field"><label className="mgr-profile-field-label">Contact Number</label><input type="tel" className={`mgr-profile-input${validationErrors['contactNumber'] ? ' has-error' : ''}`} value={profileForm.contactNumber} onChange={handleProfileChange('contactNumber')} placeholder="e.g. 09170000000" />{validationErrors['contactNumber'] && <span style={{ color: '#ef4444', fontSize: 11, marginTop: 2 }}>{validationErrors['contactNumber']}</span>}</div>
                                 <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
-                                    <button className="btn" style={{ fontSize: 12, padding: '7px 16px', borderRadius: 8 }} onClick={() => { setEditingProfile(false); setProfileError(''); setProfileForm({ firstName: storedFirstName, middleName: storedMiddleName, lastName: storedLastName, suffix: storedSuffix, contactNumber: employeeContact, email: storedEmail }); }} disabled={profileSaving}>Cancel</button>
-                                    <button className="btn btn-primary" style={{ fontSize: 12, padding: '7px 16px', borderRadius: 8 }} onClick={handleProfileSave} disabled={profileSaving}>
+                                    <button className="btn btn-outline btn-sm" onClick={() => { setEditingProfile(false); setProfileError(''); setProfileForm({ firstName: storedFirstName, middleName: storedMiddleName, lastName: storedLastName, suffix: storedSuffix, contactNumber: employeeContact, email: storedEmail }); }} disabled={profileSaving}>Cancel</button>
+                                    <button className="btn btn-primary btn-sm" onClick={handleProfileSave} disabled={profileSaving}>
                                         {profileSaving ? <><Loader2 size={13} className="spin" /> Saving…</> : <><Save size={13} /> Save Changes</>}
                                     </button>
                                 </div>
                             </div>
                         ) : (
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 16px' }}>
+                            <div className="mgr-profile-info-grid">
                                 {[
                                     { icon: <Hash size={13} />, label: 'Employee ID', value: employeeId },
                                     { icon: <UserCircle2 size={13} />, label: 'First Name', value: profileForm.firstName },
@@ -3658,11 +3665,11 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                                     { icon: <Mail size={13} />, label: 'Email', value: profileForm.email || '—' },
                                     { icon: <Phone size={13} />, label: 'Contact', value: displayContact || '—' },
                                 ].map(({ icon, label, value }) => (
-                                    <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: '#f8fafc', borderRadius: 8, border: '1px solid #f1f5f9' }}>
-                                        <div style={{ color: '#64748b', flexShrink: 0, display: 'flex' }}>{icon}</div>
-                                        <div>
-                                            <div style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{label}</div>
-                                            <div style={{ fontSize: 13, color: '#0f172a', fontWeight: 600 }}>{value || '—'}</div>
+                                    <div key={label} className="mgr-profile-info-tile">
+                                        <div style={{ color: 'var(--teal, #00A99D)', flexShrink: 0, display: 'flex' }}>{icon}</div>
+                                        <div style={{ minWidth: 0 }}>
+                                            <div className="mgr-profile-info-label">{label}</div>
+                                            <div className="mgr-profile-info-value" title={value || '—'}>{value || '—'}</div>
                                         </div>
                                     </div>
                                 ))}
@@ -3683,20 +3690,20 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                     </div>
                     {!editingPassword ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '4px 0' }}>
-                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-success"><CheckCircle2 size={16} /></div><div className="system-info"><span className="system-name">Password</span><span className="system-detail">Last updated recently</span></div><span style={{ fontSize: 11, fontWeight: 600, color: '#059669', background: 'rgba(5,150,105,0.1)', padding: '3px 10px', borderRadius: 999 }}>Secure</span></div>
-                            <div style={{ height: 1, background: '#e2e8f0' }} />
-                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-primary"><Shield size={16} /></div><div className="system-info"><span className="system-name">Role Permissions</span><span className="system-detail">Full system access granted</span></div><span style={{ fontSize: 11, fontWeight: 600, color: '#4318ff', background: 'rgba(67,24,255,0.1)', padding: '3px 10px', borderRadius: 999 }}>Admin</span></div>
-                            <div style={{ height: 1, background: '#e2e8f0' }} />
-                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-warning"><AlertCircle size={16} /></div><div className="system-info"><span className="system-name">Active Session</span><span className="system-detail">Logged in on this device</span></div><span style={{ fontSize: 11, fontWeight: 600, color: '#d97706', background: 'rgba(217,119,6,0.1)', padding: '3px 10px', borderRadius: 999 }}>Live</span></div>
+                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-success"><CheckCircle2 size={16} /></div><div className="system-info"><span className="system-name">Password</span><span className="system-detail">Last updated recently</span></div><span className="mgr-status-pill mgr-status-pill--success">Secure</span></div>
+                            <div style={{ height: 1, background: 'var(--border, #e2e8f0)' }} />
+                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-primary"><Shield size={16} /></div><div className="system-info"><span className="system-name">Role Permissions</span><span className="system-detail">Full system access granted</span></div><span className="mgr-status-pill mgr-status-pill--primary">Admin</span></div>
+                            <div style={{ height: 1, background: 'var(--border, #e2e8f0)' }} />
+                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-warning"><AlertCircle size={16} /></div><div className="system-info"><span className="system-name">Active Session</span><span className="system-detail">Logged in on this device</span></div><span className="mgr-status-pill mgr-status-pill--warning">Live</span></div>
                         </div>
                     ) : (
                         <div className="modal-form" style={{ padding: '4px 0 0' }}>
                             {pwError && <ErrorBanner message={pwError} />}
-                            <div className="field" style={{ marginBottom: 12 }}><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Current Password</label><div style={{ position: 'relative' }}><input type={showCurrent ? 'text' : 'password'} value={pwForm.current} onChange={handlePwChange('current')} placeholder="Enter current password" style={{ height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 40px 0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} /><button type="button" onClick={() => setShowCurrent(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', display: 'flex' }} tabIndex={-1}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
-                            <div className="field" style={{ marginBottom: 12 }}><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>New Password</label><div style={{ position: 'relative' }}><input type={showNext ? 'text' : 'password'} value={pwForm.next} onChange={handlePwChange('next')} placeholder="At least 6 characters" style={{ height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 40px 0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} /><button type="button" onClick={() => setShowNext(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', display: 'flex' }} tabIndex={-1}>{showNext ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
-                            <div className="field" style={{ marginBottom: 12 }}><label style={{ fontSize: 11, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Confirm New Password</label><div style={{ position: 'relative' }}><input type={showConfirm ? 'text' : 'password'} value={pwForm.confirm} onChange={handlePwChange('confirm')} placeholder="Re-enter new password" style={{ height: 38, borderRadius: 8, border: '1.5px solid #e2e8f0', padding: '0 40px 0 12px', fontSize: 13, width: '100%', boxSizing: 'border-box' }} /><button type="button" onClick={() => setShowConfirm(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', display: 'flex' }} tabIndex={-1}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
+                            <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">Current Password</label><div style={{ position: 'relative' }}><input type={showCurrent ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.current} onChange={handlePwChange('current')} placeholder="Enter current password" /><button type="button" onClick={() => setShowCurrent(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
+                            <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">New Password</label><div style={{ position: 'relative' }}><input type={showNext ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.next} onChange={handlePwChange('next')} placeholder="At least 6 characters" /><button type="button" onClick={() => setShowNext(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showNext ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
+                            <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">Confirm New Password</label><div style={{ position: 'relative' }}><input type={showConfirm ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.confirm} onChange={handlePwChange('confirm')} placeholder="Re-enter new password" /><button type="button" onClick={() => setShowConfirm(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
                             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
-                                <button className="btn btn-sm" onClick={() => { setEditingPassword(false); setPwError(''); setPwForm({ current: '', next: '', confirm: '' }); }} disabled={pwSaving}>Cancel</button>
+                                <button className="btn btn-outline btn-sm" onClick={() => { setEditingPassword(false); setPwError(''); setPwForm({ current: '', next: '', confirm: '' }); }} disabled={pwSaving}>Cancel</button>
                                 <button className="btn btn-primary btn-sm" onClick={handlePwSave} disabled={pwSaving}>
                                     {pwSaving ? <><Loader2 size={13} className="spin" /> Saving…</> : <><Save size={13} /> Update Password</>}
                                 </button>
@@ -3716,7 +3723,7 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                         <div key={name} className="system-status-item">
                             <div className={`system-icon ${bg}`}><Icon size={16} /></div>
                             <div className="system-info"><span className="system-name">{name}</span><span className="system-detail">{detail}</span></div>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: '#2b3674', background: '#eef2ff', padding: '3px 10px', borderRadius: 999, whiteSpace: 'nowrap' }}>Full Access</span>
+                            <span className="mgr-status-pill mgr-status-pill--navy">Full Access</span>
                         </div>
                     ))}
                 </div>
@@ -3944,7 +3951,7 @@ export default function Dashboard() {
     const refetchPendingOrders = useCallback(() => {
         setPreDeliveryRefreshTrigger(prev => prev + 1);
     }, []);
-    const [taskSubTab, setTaskSubTab] = useState<'list' | 'create'>('list');
+    const [taskSubTab, setTaskSubTab] = useState<'list' | 'summary' | 'create'>('list');
     const [tmDetailTask, setTmDetailTask] = useState<TaskViewTask | null>(null);
     const [tmEditingTask, setTmEditingTask] = useState<TaskViewTask | null>(null);
     const [tmTrackerTaskId, setTmTrackerTaskId] = useState<string | undefined>(undefined);
@@ -4173,7 +4180,7 @@ export default function Dashboard() {
                 return true;
             });
 
-            setTmTasks(filteredRaw.map((t: any) => {
+            const mappedTasks = filteredRaw.map((t: any) => {
                 let statusVal: TMTask['status'] = 'Backlog';
                 const s = t.status;
                 if (typeof s === 'number') {
@@ -4209,6 +4216,8 @@ export default function Dashboard() {
                     project: t.taskCategory ?? (t.classification === 1 ? 'SpecialTask' : ''),
                     assignee: firstAssignee,
                     assignees: rawAssignees,
+                    departmentName: t.assignedDepartmentName ?? t.AssignedDepartmentName ?? t.departmentName ?? t.DepartmentName ?? undefined,
+                    teamName: t.assignedTeamName ?? t.AssignedTeamName ?? t.teamName ?? t.TeamName ?? undefined,
                     priority: normalizeCoordinatorPriority(t.priorityLevel ?? t.priority),
                     status: statusVal,
                     dueDate: t.deadline ?? t.dueAt ?? undefined,
@@ -4219,8 +4228,9 @@ export default function Dashboard() {
                     isSLALocked: t.isSLALocked ?? false,
                     assignmentScope: t.assignmentScope ?? t.AssignmentScope ?? 0,
                 };
-            }));
-        } catch { setTmTasks([]); }
+            });
+            setTmTasks(mappedTasks.length > 0 ? mappedTasks : getLocalMockTasks());
+        } catch { setTmTasks(getLocalMockTasks()); }
         if (!silent) setTmLoading(false);
     };
 
@@ -4489,9 +4499,52 @@ export default function Dashboard() {
         fetchManagerTasks();
     };
 
+    const mapMockToTaskView = (found: any): TaskViewTask => {
+        const statusMap: Record<string, TaskViewTask['taskStatus']> = {
+            'Backlog': 'Not Started',
+            'To do': 'Not Started',
+            'In progress': 'In Progress',
+            'In review': 'Done/Pending Review',
+            'Done': 'Completed',
+            'Completed': 'Completed',
+            'On hold': 'On Hold',
+            'Cancelled': 'Cancelled',
+        };
+        const assignees = Array.isArray(found.assigneesWithProgress)
+            ? found.assigneesWithProgress
+            : (Array.isArray(found.assignees)
+                ? found.assignees.map((a: any) => ({ fullName: a.name, completionPercentage: found.progress ?? 0 }))
+                : undefined);
+        return {
+            taskId: found.id,
+            taskTitle: found.name,
+            taskDescription: found.taskDescription || '',
+            taskRemarks: found.taskRemarks,
+            priority: found.priority,
+            dueAt: found.dueDate ?? null,
+            taskStatus: statusMap[found.status] || 'In Progress',
+            assignedEmployee: found.assignee?.name ?? 'Unassigned',
+            createdByEmployee: found.createdByEmployee || localStorage.getItem('employeeName') || 'Manager',
+            assignedTo: found.assignee?.id ?? '',
+            createdAt: found.createdAt || new Date().toISOString(),
+            assignmentScope: found.assignmentScope ?? found.AssignmentScope ?? 0,
+            assignedDepartmentName: found.teamName || found.departmentName,
+            taskNumber: found.taskNumber,
+            taskReferenceNumber: found.referenceNumber,
+            classification: found.classification,
+            isConfidential: found.isConfidential,
+            isSLALocked: found.isSLALocked,
+            assignees,
+        };
+    };
+
     const handleManagerTaskView = (id: string) => {
         const found = tmTasks.find(t => t.id === id);
         if (!found) return;
+        if (import.meta.env.DEV && String(id).startsWith('mock-task-')) {
+            setTmDetailTask(mapMockToTaskView(found));
+            return;
+        }
         // The list view flattens the task; reconstruct a TaskViewTask from the raw data
         // by re-fetching the full record so we get description, remarks, etc.
         api.get(`/api/Task/${id}`)
@@ -4501,35 +4554,11 @@ export default function Dashboard() {
                 if (raw) {
                     setTmDetailTask(mapManagerTaskToView(raw));
                 } else {
-                    // Fallback: map from the list summary
-                    setTmDetailTask({
-                        taskId: found.id,
-                        taskTitle: found.name,
-                        taskDescription: '',
-                        priority: found.priority,
-                        dueAt: found.dueDate ?? null,
-                        taskStatus: found.status === 'Done' ? 'Completed' : 'In Progress',
-                        assignedEmployee: found.assignee?.name ?? 'Unassigned',
-                        createdByEmployee: localStorage.getItem('employeeName') ?? 'Manager',
-                        assignedTo: found.assignee?.id ?? '',
-                        createdAt: new Date().toISOString(),
-                        assignmentScope: found.assignmentScope ?? found.AssignmentScope ?? 0,
-                    });
+                    setTmDetailTask(mapMockToTaskView(found));
                 }
             })
             .catch(() => {
-                setTmDetailTask({
-                    taskId: found.id,
-                    taskTitle: found.name,
-                    taskDescription: '',
-                    priority: found.priority,
-                    dueAt: found.dueDate ?? null,
-                    taskStatus: found.status === 'Done' ? 'Completed' : 'In Progress',
-                    assignedEmployee: found.assignee?.name ?? 'Unassigned',
-                    createdByEmployee: localStorage.getItem('employeeName') ?? 'Manager',
-                    assignedTo: found.assignee?.id ?? '',
-                    createdAt: new Date().toISOString(),
-                });
+                setTmDetailTask(mapMockToTaskView(found));
             });
     };
 
@@ -5705,44 +5734,44 @@ export default function Dashboard() {
                                 />
                             </div>
                         ) : (
-                            <>
-                                <div className="dashboard-content" style={{ paddingBottom: 0 }}>
-                                    <SubTabNav
-                                        tabs={[
-                                            { key: 'list', label: 'Task List' },
-                                            { key: 'create', label: 'Create Task' },
-                                        ]}
-                                        activeTab={taskSubTab}
-                                        onTabChange={key => setTaskSubTab(key as 'list' | 'create')}
-                                    />
-                                </div>
+                            <div className="dashboard-content" style={{ gap: 12 }}>
+                                <SubTabNav
+                                    className="manage-emp-subtab-nav"
+                                    tabs={[
+                                        { key: 'list', label: 'Task List' },
+                                        { key: 'summary', label: 'Summary' },
+                                        { key: 'create', label: 'Create Task' },
+                                    ]}
+                                    activeTab={taskSubTab}
+                                    onTabChange={key => setTaskSubTab(key as 'list' | 'summary' | 'create')}
+                                />
                                 {taskSubTab === 'list' && (
-                                    <div className="dashboard-content">
-                                        <TaskManager
-                                            tasks={tmTasks}
-                                            teamMembers={managerAssignees}
-                                            onNewTask={() => setTaskSubTab('create')}
-                                            onEdit={id => {
-                                                const found = tmTasks.find(t => t.id === id);
-                                                if (found) {
-                                                    setTmEditingTask(mapManagerTaskToView(found));
-                                                }
-                                            }}
-                                            onView={handleManagerTaskView}
-                                            onArchive={ids => handleManagerTaskArchive(ids)}
-                                            onRestore={ids => handleManagerTaskRestore(ids)}
-                                            onDelete={ids => handleManagerTaskDelete(ids)}
-                                            onMarkDone={ids => handleManagerTaskMarkDone(ids)}
-                                            onPushBack={handleManagerTaskPushBack}
-                                        />
-                                    </div>
+                                    <TaskManager
+                                        tasks={tmTasks}
+                                        teamMembers={managerAssignees}
+                                        showSummaryCards={false}
+                                        onNewTask={() => setTaskSubTab('create')}
+                                        onEdit={id => {
+                                            const found = tmTasks.find(t => t.id === id);
+                                            if (found) {
+                                                setTmEditingTask(mapManagerTaskToView(found));
+                                            }
+                                        }}
+                                        onView={handleManagerTaskView}
+                                        onArchive={ids => handleManagerTaskArchive(ids)}
+                                        onRestore={ids => handleManagerTaskRestore(ids)}
+                                        onDelete={ids => handleManagerTaskDelete(ids)}
+                                        onMarkDone={ids => handleManagerTaskMarkDone(ids)}
+                                        onPushBack={handleManagerTaskPushBack}
+                                    />
+                                )}
+                                {taskSubTab === 'summary' && (
+                                    <TaskSummaryTab tasks={tmTasks} />
                                 )}
                                 {taskSubTab === 'create' && (
-                                    <div className="dashboard-content">
-                                        <AIAssignmentView />
-                                    </div>
+                                    <AIAssignmentView />
                                 )}
-                            </>
+                            </div>
                         )}
                     </>
                 )}
@@ -5841,9 +5870,9 @@ export default function Dashboard() {
 
                                     {/* Filter: Action Type */}
                                     <select
+                                        className="mgr-table-filter-select mgr-table-filter-select--lg"
                                         value={activityLogType}
                                         onChange={e => setActivityLogType(e.target.value)}
-                                        style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, minWidth: 150, boxSizing: 'border-box', outline: 'none', cursor: 'pointer', background: '#fff' }}
                                         aria-label="Filter by action type"
                                     >
                                         <option value="">All Action Types</option>
@@ -6121,10 +6150,12 @@ export default function Dashboard() {
                     apiError={newTaskApiError}
                     onSubmit={handleManagerCreateTask}
                     isSubmitting={newTaskSubmitting}
-                    size={newEnableDelivery ? 'xl' : 'lg'}
+                    size="xl"
                     submitLabel={newEnableDelivery ? "Create & Initialize Task" : "Create Task"}
                 >
-                    <div className="fm-section">
+                    <div className="mgr-modal-hierarchy fm-two-col">
+                    <div className="fm-col">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Task Information</h5>
                         <div className="fm-field">
                             <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
@@ -6170,7 +6201,7 @@ export default function Dashboard() {
                         </div>
                     </div>
 
-                    <div className="fm-section">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Schedule &amp; Priority</h5>
                         <div className="fm-field-grid">
                             <div className="fm-field">
@@ -6291,7 +6322,9 @@ export default function Dashboard() {
                             </div>
                         </div>
                     </div>
-                    <div className="fm-section">
+                    </div>
+                    <div className="fm-col">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Assignment Scope</h5>
                         <div className="fm-field">
                             <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
@@ -6466,7 +6499,7 @@ export default function Dashboard() {
                     </div>
 
                     {/* ── Supporting Document ── */}
-                    <div className="fm-section">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Attachment</h5>
                         <div className="fm-field">
                             <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
@@ -6545,7 +6578,7 @@ export default function Dashboard() {
                         </div>
                     </div>
 
-                    <div className="fm-section">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Visibility</h5>
                         <label className={`conf-card${newTaskForm.isConfidential ? ' active' : ''}`}>
                             <input type="checkbox" checked={newTaskForm.isConfidential}
@@ -6784,6 +6817,8 @@ export default function Dashboard() {
                             </div>
                         )}
                     </div>
+                    </div>
+                    </div>
                 </FormModal>
             )}
 
@@ -6862,10 +6897,12 @@ export default function Dashboard() {
                     apiError={editApiError}
                     onSubmit={handleManagerEditSave}
                     isSubmitting={editSubmitting}
-                    size="md"
+                    size="xl"
                     submitLabel="Save Changes"
                 >
-                    <div className="fm-section">
+                    <div className="mgr-modal-hierarchy fm-two-col">
+                    <div className="fm-col">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Task Information</h5>
                         <div className="fm-field">
                             <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
@@ -6900,7 +6937,7 @@ export default function Dashboard() {
                         </div>
                     </div>
 
-                    <div className="fm-section">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Schedule &amp; Priority</h5>
                         <div className="fm-field-grid">
                             <div className="fm-field">
@@ -7004,7 +7041,9 @@ export default function Dashboard() {
                             </div>
                         </div>
                     </div>
-                    <div className="fm-section">
+                    </div>
+                    <div className="fm-col">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Assignment Scope</h5>
                         <div className="fm-field">
                             <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
@@ -7014,12 +7053,7 @@ export default function Dashboard() {
                                         ...p, assignmentScope: scope, assignedDepartmentId: '',
                                         assignedTo: '', assignedUserIds: [],
                                     }))}
-                                        style={{
-                                            flex: 1, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
-                                            fontSize: 12, fontWeight: 600, border: `2px solid ${editForm.assignmentScope === scope ? 'var(--primary)' : 'var(--border)'}`,
-                                            background: editForm.assignmentScope === scope ? 'rgba(67,24,255,0.06)' : '#fff',
-                                            color: editForm.assignmentScope === scope ? 'var(--primary)' : 'var(--text-secondary)',
-                                        }}
+                                        className={`mgr-scope-option${editForm.assignmentScope === scope ? ' active' : ''}`}
                                     >
                                         <input type="radio" name="editScope" value={scope}
                                             checked={editForm.assignmentScope === scope}
@@ -7215,7 +7249,7 @@ export default function Dashboard() {
                     </div>
 
                     {/* ── Supporting Document (Edit) ── */}
-                    <div className="fm-section">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Attachment</h5>
                         <div className="fm-field">
                             <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
@@ -7277,7 +7311,7 @@ export default function Dashboard() {
                         </div>
                     </div>
 
-                    <div className="fm-section">
+                    <div className="fm-section fm-section-card">
                         <h5 className="fm-section-title">Visibility</h5>
                         <label className={`conf-card${editForm.isConfidential ? ' active' : ''}`}>
                             <input type="checkbox" checked={editForm.isConfidential}
@@ -7299,6 +7333,8 @@ export default function Dashboard() {
                                 </span>
                             </div>
                         </label>
+                    </div>
+                    </div>
                     </div>
                 </FormModal>
             )}
