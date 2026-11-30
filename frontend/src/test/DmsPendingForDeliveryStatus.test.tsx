@@ -187,11 +187,11 @@ describe('STARS-DMS Integ 2: "Pending for Delivery" Status Display Fix', () => {
             render(<DmsDeliveryTab tasks={[]} onViewTask={vi.fn()} initialWaybillNo="WB-2026-PND-02" />);
 
             await waitFor(() => {
-                // Stepper summary must show Stage 1 of 7: Pending for Delivery
-                expect(screen.getByText(/Stage 1 of 7/i)).toBeInTheDocument();
+                // Stepper summary must show Stage 1 of 6: Pending for Delivery
+                expect(screen.getByText(/Stage 1 of 6/i)).toBeInTheDocument();
                 expect(screen.getAllByText(/Pending for Delivery/i).length).toBeGreaterThan(0);
-                // Must not claim Stage 7
-                expect(screen.queryByText(/Stage 7 of 7/i)).not.toBeInTheDocument();
+                // Must not claim Stage 6
+                expect(screen.queryByText(/Stage 6 of 6/i)).not.toBeInTheDocument();
             });
         });
         it('single click on "Sync with DMS" updates delivery status and POD immediately without multiple refreshes', async () => {
@@ -245,7 +245,7 @@ describe('STARS-DMS Integ 2: "Pending for Delivery" Status Display Fix', () => {
             render(<DmsDeliveryTab tasks={[]} onViewTask={vi.fn()} initialWaybillNo="WB-2026-SYNC-01" />);
 
             await waitFor(() => {
-                expect(screen.getByText(/Stage 1 of 7/i)).toBeInTheDocument();
+                expect(screen.getByText(/Stage 1 of 6/i)).toBeInTheDocument();
             });
 
             // Mock subsequent GET returns updated delivery after sync
