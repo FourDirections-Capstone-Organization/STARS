@@ -11129,6 +11129,8 @@ export default function OpsAdminDashboard() {
     const handleStatusTransition = async (taskId: string, newStatus: TaskStatus) => {
         const task = tasks.find(t => t.taskId === taskId);
         if (!task) { error('Task not found.'); return; }
+        const previousTasks = tasks;
+        setTasks(ts => ts.map(t => t.taskId === taskId ? { ...t, status: newStatus } : t));
         try {
             await api.patch(`/api/Task/${taskId}/status`, { newStatus: STATUS_TO_BACKEND[newStatus] || newStatus });
             if (newStatus === 'Completed') {
@@ -11139,11 +11141,11 @@ export default function OpsAdminDashboard() {
                 }
                 window.dispatchEvent(new CustomEvent('stars:dms-task-updated', { detail: { taskId } }));
             }
-            await fetchTasks();
-            await doFetchDashboard();
+            await Promise.all([fetchTasks(), doFetchDashboard()]);
             setViewingTask(null);
             success('Task status updated successfully.');
         } catch (err: any) {
+            setTasks(previousTasks);
             error(err.message ?? 'Invalid task status transition.');
         }
     };
