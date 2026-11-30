@@ -79,7 +79,7 @@ public class AuthService : IAuthService
         }
 
         // Verify password using PBKDF2 (PasswordHasher)
-        if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password))
+        if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
             return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid credentials");
 
         // Generate tokens
@@ -92,11 +92,10 @@ public class AuthService : IAuthService
 
         // Update last activity
         user.LastActivityAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync();
 
         var fullName = GetFullName(user);
 
-        await _auditLogService.LogAsync(
+        _auditLogService.StageLog(
             user.Id,
             AuditActionType.Login,
             "User",
@@ -104,6 +103,8 @@ public class AuthService : IAuthService
             ipAddress,
             $"User {fullName} logged in",
             "Authentication");
+
+        await _db.SaveChangesAsync();
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName);
 
@@ -704,7 +705,7 @@ public class AuthService : IAuthService
         return string.Join(" ", parts).Trim();
     }
 
-    private async Task<bool> VerifyPasswordAndRehashIfNeeded(User user, string password)
+    private async Task<bool> VerifyPasswordAndRehashIfNeeded(User user, string password, bool deferSave = false)
     {
         var result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
         
@@ -714,7 +715,8 @@ public class AuthService : IAuthService
         if (result == PasswordVerificationResult.SuccessRehashNeeded)
         {
             user.PasswordHash = _passwordHasher.HashPassword(user, password);
-            await _db.SaveChangesAsync();
+            if (!deferSave)
+                await _db.SaveChangesAsync();
         }
         
         return true;

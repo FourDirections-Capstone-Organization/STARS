@@ -154,4 +154,35 @@ public class LoginPerformanceOptimizationTests
         Assert.Contains("IX_Users_Lower_Username", DatabaseStartupDdl.StartupDdlSql);
         Assert.Contains("IX_Users_RefreshToken", DatabaseStartupDdl.StartupDdlSql);
     }
+
+    [Fact]
+    public async Task LoginAsync_PersistsRefreshTokenActivityAndAuditLogInSingleSave()
+    {
+        using var db = CreateDbContext();
+        var user = CreateTestUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var auditService = new AuditLogService(db, NullLogger<AuditLogService>.Instance);
+        var authService = CreateAuthService(db, auditService);
+
+        var result = await authService.LoginAsync(new LoginDTO
+        {
+            Identifier = user.EmployeeNumber,
+            Password = "Password123!"
+        }, ipAddress: "203.0.113.10");
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+
+        var savedUser = await db.Users.FindAsync(user.Id);
+        Assert.NotNull(savedUser);
+        Assert.NotNull(savedUser!.RefreshToken);
+        Assert.NotEqual(result.Data.RefreshToken, savedUser.RefreshToken);
+        Assert.NotNull(savedUser.LastActivityAt);
+
+        var auditEntry = await db.AuditLogs.FirstOrDefaultAsync(a => a.UserId == user.Id && a.ActionType == AuditActionType.Login);
+        Assert.NotNull(auditEntry);
+        Assert.Equal("203.0.113.10", auditEntry!.IpAddress);
+    }
 }
