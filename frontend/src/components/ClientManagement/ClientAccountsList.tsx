@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
     Search,
     RefreshCw,
@@ -11,10 +11,11 @@ import {
     AlertTriangle,
     Shield,
     X,
+    ChevronLeft,
+    ChevronRight,
 } from 'lucide-react';
 import { FomsClientAccount, ClientAccountsListProps } from './types';
 import { ActionsDropdown, DropdownAction } from '../ui/DataTable';
-import '../ui/DataTable.css';
 import '../ui/DataTable.css';
 import './ClientManagement.css';
 
@@ -31,6 +32,8 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
 }) => {
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'unassigned'>('all');
+    const [currentPage, setCurrentPage] = useState(1);
+    const pageSize = 8;
 
     const currentUserRole = userRole || localStorage.getItem('userRole') || localStorage.getItem('role') || 'Manager';
     const isManager = currentUserRole.toLowerCase() === 'manager' ||
@@ -73,6 +76,22 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
 
         return list;
     }, [clients, isCoordinator, currentUserId, statusFilter, searchQuery]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredClients.length / pageSize));
+    const paginatedClients = useMemo(() => {
+        const startIndex = (currentPage - 1) * pageSize;
+        return filteredClients.slice(startIndex, startIndex + pageSize);
+    }, [filteredClients, currentPage, pageSize]);
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [searchQuery, statusFilter]);
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(1);
+        }
+    }, [totalPages, currentPage]);
 
     return (
         <div className="table-card foms-table-card" style={{ width: '100%' }}>
@@ -227,7 +246,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                 </td>
                             </tr>
                         ) : (
-                            filteredClients.map(client => {
+                            paginatedClients.map(client => {
                                 const isActive = String(client.status).toLowerCase() === 'active';
                                 const isUnassigned = !client.assignedCoordinatorId ||
                                     !client.assignedCoordinatorName ||
@@ -386,6 +405,53 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                     </tbody>
                 </table>
             </div>
+
+            {/* Pagination Bar */}
+            {filteredClients.length > 0 && (
+                <div className="table-card-pagination-bar" data-testid="client-accounts-pagination">
+                    <span className="table-card-pagination-info">
+                        Showing {Math.min((currentPage - 1) * pageSize + 1, filteredClients.length)} to {Math.min(currentPage * pageSize, filteredClients.length)} of {filteredClients.length} accounts
+                    </span>
+                    <div className="table-card-pagination-controls">
+                        <div className="dt-page-btns" role="group" aria-label="Page navigation">
+                            <button
+                                type="button"
+                                className="dt-page-btn dt-page-btn--icon"
+                                disabled={currentPage === 1}
+                                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                                aria-label="Previous page"
+                                title="Previous page"
+                            >
+                                <ChevronLeft size={14} />
+                            </button>
+                            <span className="dt-page-btns-inner">
+                                {Array.from({ length: totalPages }, (_, i) => i + 1).map(pageNum => (
+                                    <button
+                                        key={pageNum}
+                                        type="button"
+                                        className={`dt-page-btn ${currentPage === pageNum ? 'dt-page-btn--active' : ''}`}
+                                        onClick={() => setCurrentPage(pageNum)}
+                                        aria-label={`Page ${pageNum}`}
+                                        aria-current={currentPage === pageNum ? 'page' : undefined}
+                                    >
+                                        {pageNum}
+                                    </button>
+                                ))}
+                            </span>
+                            <button
+                                type="button"
+                                className="dt-page-btn dt-page-btn--icon"
+                                disabled={currentPage === totalPages}
+                                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                                aria-label="Next page"
+                                title="Next page"
+                            >
+                                <ChevronRight size={14} />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

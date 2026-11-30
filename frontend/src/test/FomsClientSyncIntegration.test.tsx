@@ -487,4 +487,39 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
             expect(screen.getByText(/Total Outstanding/i)).toBeInTheDocument();
         });
     });
+
+    // ─────────────────────────────────────────────────────────────
+    // 8. ClientAccountsList Pagination
+    // ─────────────────────────────────────────────────────────────
+    describe('8. ClientAccountsList Pagination', () => {
+        it('paginates client accounts at 8 per page and resets to page 1 when filtering', () => {
+            const manyClients = Array.from({ length: 10 }, (_, idx) => ({
+                ...mockClients[0],
+                clientAccountId: `CLI-PAGE-${String(idx + 1).padStart(2, '0')}`,
+                clientName: `Paginated Client ${idx + 1}`,
+                status: idx === 9 ? 'Inactive' : 'Active',
+            }));
+
+            render(<ClientAccountsList clients={manyClients} userRole="Manager" />);
+
+            // Page 1 shows 1 to 8 of 10
+            expect(screen.getByTestId('client-accounts-pagination')).toHaveTextContent('Showing 1 to 8 of 10 accounts');
+            expect(screen.getByTestId('client-row-CLI-PAGE-01')).toBeInTheDocument();
+            expect(screen.getByTestId('client-row-CLI-PAGE-08')).toBeInTheDocument();
+            expect(screen.queryByTestId('client-row-CLI-PAGE-09')).not.toBeInTheDocument();
+
+            // Navigate to Page 2
+            fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+            expect(screen.getByTestId('client-accounts-pagination')).toHaveTextContent('Showing 9 to 10 of 10 accounts');
+            expect(screen.getByTestId('client-row-CLI-PAGE-09')).toBeInTheDocument();
+            expect(screen.getByTestId('client-row-CLI-PAGE-10')).toBeInTheDocument();
+            expect(screen.queryByTestId('client-row-CLI-PAGE-01')).not.toBeInTheDocument();
+
+            // Filtering resets back to page 1
+            fireEvent.change(screen.getByTestId('client-search-input'), { target: { value: 'Paginated Client 1' } });
+            expect(screen.getByTestId('client-accounts-pagination')).toHaveTextContent('Showing 1 to 2 of 2 accounts');
+            expect(screen.getByTestId('client-row-CLI-PAGE-01')).toBeInTheDocument();
+            expect(screen.getByTestId('client-row-CLI-PAGE-10')).toBeInTheDocument();
+        });
+    });
 });
