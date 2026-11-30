@@ -50,18 +50,36 @@ public class TaskWorkflowService : ITaskWorkflowService
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
 
-        var user = await _db.Users.FindAsync(userId);
+        var user = await _db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.Id, u.Role })
+            .FirstOrDefaultAsync();
         if (user is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("User not found");
 
         var currentStatus = task.Status;
         var newStatus = dto.NewStatus;
 
-        var transitionCheck = ValidateTransition(currentStatus, newStatus, user, task, userId);
+        var transitionCheck = ValidateTransition(currentStatus, newStatus, user.Role, task, userId);
         if (!transitionCheck.IsValid)
             return ApiResponseDTO<TaskResponseDTO>.Failure(transitionCheck.ErrorMessage!);
 
+        if (currentStatus == newStatus &&
+            string.IsNullOrWhiteSpace(dto.ProgressNotes) &&
+            !dto.CompletionPercentage.HasValue)
+        {
+            return ApiResponseDTO<TaskResponseDTO>.Success(
+                await MapToResponseDTOAsync(task, userId),
+                "Task status updated successfully");
+        }
+
         task.Status = newStatus;
+        if (newStatus == Models.Enums.TaskStatus.Completed)
+        {
+            task.IsApproved = true;
+            task.PushBackComment = null;
+        }
         if (!string.IsNullOrWhiteSpace(dto.ProgressNotes))
             task.ProgressNotes = dto.ProgressNotes.Trim();
         if (dto.CompletionPercentage.HasValue)
@@ -74,9 +92,7 @@ public class TaskWorkflowService : ITaskWorkflowService
         }
         task.UpdatedAt = DateTime.UtcNow;
 
-        await _db.SaveChangesAsync();
-
-        await _auditLogService.LogAsync(
+        _auditLogService.StageLog(
             userId,
             AuditActionType.StatusChange,
             "Task",
@@ -86,6 +102,8 @@ public class TaskWorkflowService : ITaskWorkflowService
             "TaskManagement",
             oldValue: currentStatus.ToString(),
             newValue: newStatus.ToString());
+
+        await _db.SaveChangesAsync();
 
         var assigneeIds = task.Assignments.Select(a => a.AssignedUserId).ToList();
         if (assigneeIds.Count > 0)
@@ -128,7 +146,11 @@ public class TaskWorkflowService : ITaskWorkflowService
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
 
-        var user = await _db.Users.FindAsync(userId);
+        var user = await _db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.Id, u.Role })
+            .FirstOrDefaultAsync();
         if (user is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("User not found");
 
@@ -554,8 +576,32 @@ public class TaskWorkflowService : ITaskWorkflowService
             "Task restored successfully");
     }
 
-    private (bool IsValid, string? ErrorMessage) ValidateTransition(
-        Models.Enums.TaskStatus currentStatus, Models.Enums.TaskStatus newStatus, User user, Models.Task task, Guid userId)
+    private static readonly Dictionary<(Models.Enums.TaskStatus, UserRole), Models.Enums.TaskStatus[]> AllowedTransitions = new()
+    {
+        { (Models.Enums.TaskStatus.NotStarted, UserRole.Dispatcher), new[] { Models.Enums.TaskStatus.InProgress } },
+        { (Models.Enums.TaskStatus.NotStarted, UserRole.Encoder), new[] { Models.Enums.TaskStatus.InProgress } },
+        { (Models.Enums.TaskStatus.NotStarted, UserRole.Courier), new[] { Models.Enums.TaskStatus.InProgress } },
+        { (Models.Enums.TaskStatus.NotStarted, UserRole.Accountant), new[] { Models.Enums.TaskStatus.InProgress } },
+        { (Models.Enums.TaskStatus.NotStarted, UserRole.Coordinator), new[] { Models.Enums.TaskStatus.InProgress, Models.Enums.TaskStatus.DonePendingReview, Models.Enums.TaskStatus.Completed } },
+        { (Models.Enums.TaskStatus.NotStarted, UserRole.Manager), new[] { Models.Enums.TaskStatus.InProgress, Models.Enums.TaskStatus.DonePendingReview, Models.Enums.TaskStatus.Completed } },
+
+        { (Models.Enums.TaskStatus.InProgress, UserRole.Dispatcher), new[] { Models.Enums.TaskStatus.DonePendingReview } },
+        { (Models.Enums.TaskStatus.InProgress, UserRole.Encoder), new[] { Models.Enums.TaskStatus.DonePendingReview } },
+        { (Models.Enums.TaskStatus.InProgress, UserRole.Courier), new[] { Models.Enums.TaskStatus.DonePendingReview } },
+        { (Models.Enums.TaskStatus.InProgress, UserRole.Accountant), new[] { Models.Enums.TaskStatus.DonePendingReview } },
+        { (Models.Enums.TaskStatus.InProgress, UserRole.Coordinator), new[] { Models.Enums.TaskStatus.NotStarted, Models.Enums.TaskStatus.DonePendingReview, Models.Enums.TaskStatus.Completed } },
+        { (Models.Enums.TaskStatus.InProgress, UserRole.Manager), new[] { Models.Enums.TaskStatus.NotStarted, Models.Enums.TaskStatus.DonePendingReview, Models.Enums.TaskStatus.Completed } },
+
+        { (Models.Enums.TaskStatus.DonePendingReview, UserRole.Coordinator), new[] { Models.Enums.TaskStatus.Completed } },
+        { (Models.Enums.TaskStatus.DonePendingReview, UserRole.Manager), new[] { Models.Enums.TaskStatus.Completed } },
+    };
+
+    private static (bool IsValid, string? ErrorMessage) ValidateTransition(
+        Models.Enums.TaskStatus currentStatus,
+        Models.Enums.TaskStatus newStatus,
+        UserRole userRole,
+        Models.Task task,
+        Guid userId)
     {
         if (currentStatus == Models.Enums.TaskStatus.Completed)
             return (false, "Completed tasks cannot be modified");
@@ -566,39 +612,31 @@ public class TaskWorkflowService : ITaskWorkflowService
         if (currentStatus == Models.Enums.TaskStatus.OnHold)
             return (false, "On Hold tasks must be resumed before status changes");
 
-        var allowedTransitions = new Dictionary<(Models.Enums.TaskStatus, UserRole), Models.Enums.TaskStatus[]>
+        if (userRole == UserRole.Coordinator)
         {
-            { (Models.Enums.TaskStatus.NotStarted, UserRole.Dispatcher), new[] { Models.Enums.TaskStatus.InProgress } },
-            { (Models.Enums.TaskStatus.NotStarted, UserRole.Encoder), new[] { Models.Enums.TaskStatus.InProgress } },
-            { (Models.Enums.TaskStatus.NotStarted, UserRole.Courier), new[] { Models.Enums.TaskStatus.InProgress } },
-            { (Models.Enums.TaskStatus.NotStarted, UserRole.Accountant), new[] { Models.Enums.TaskStatus.InProgress } },
-
-            { (Models.Enums.TaskStatus.InProgress, UserRole.Dispatcher), new[] { Models.Enums.TaskStatus.DonePendingReview } },
-            { (Models.Enums.TaskStatus.InProgress, UserRole.Encoder), new[] { Models.Enums.TaskStatus.DonePendingReview } },
-            { (Models.Enums.TaskStatus.InProgress, UserRole.Courier), new[] { Models.Enums.TaskStatus.DonePendingReview } },
-            { (Models.Enums.TaskStatus.InProgress, UserRole.Accountant), new[] { Models.Enums.TaskStatus.DonePendingReview } },
-
-            { (Models.Enums.TaskStatus.DonePendingReview, UserRole.Coordinator), new[] { Models.Enums.TaskStatus.Completed } },
-            { (Models.Enums.TaskStatus.DonePendingReview, UserRole.Manager), new[] { Models.Enums.TaskStatus.Completed } },
-        };
-
-        var key = (currentStatus, user.Role);
-        if (!allowedTransitions.ContainsKey(key))
-        {
-            return (false, $"Invalid status transition from {currentStatus} for role {user.Role}");
+            var isCreatorOrAssignee = task.CreatedById == userId || task.Assignments.Any(a => a.AssignedUserId == userId);
+            if (!isCreatorOrAssignee)
+                return (false, "You do not have permission to update the status of this task");
         }
-
-        var allowedNextStates = allowedTransitions[key];
-        if (!allowedNextStates.Contains(newStatus))
-        {
-            return (false, $"Status sequence violation - cannot transition from {currentStatus} to {newStatus}");
-        }
-
-        if (currentStatus == Models.Enums.TaskStatus.NotStarted || currentStatus == Models.Enums.TaskStatus.InProgress)
+        else if (userRole != UserRole.Manager)
         {
             var isAssigned = task.Assignments.Any(a => a.AssignedUserId == userId);
             if (!isAssigned)
                 return (false, "You are not the assigned employee for this task");
+        }
+
+        if (currentStatus == newStatus)
+            return (true, null);
+
+        var key = (currentStatus, userRole);
+        if (!AllowedTransitions.TryGetValue(key, out var allowedNextStates))
+        {
+            return (false, $"Invalid status transition from {currentStatus} for role {userRole}");
+        }
+
+        if (!allowedNextStates.Contains(newStatus))
+        {
+            return (false, $"Status sequence violation - cannot transition from {currentStatus} to {newStatus}");
         }
 
         return (true, null);

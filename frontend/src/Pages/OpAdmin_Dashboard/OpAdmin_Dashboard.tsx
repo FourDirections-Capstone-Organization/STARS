@@ -11148,9 +11148,12 @@ export default function OpsAdminDashboard() {
         'Not Started': 'NotStarted', 'In Progress': 'InProgress', 'Pending Admin Review': 'DonePendingReview',
         'Done/Pending Review': 'DonePendingReview', 'Completed': 'Completed', 'On Hold': 'OnHold', 'Cancelled': 'Cancelled',
     };
+    const updatingTaskIdsRef = useRef<Set<string>>(new Set());
     const handleStatusTransition = async (taskId: string, newStatus: TaskStatus) => {
+        if (updatingTaskIdsRef.current.has(taskId)) return;
         const task = tasks.find(t => t.taskId === taskId);
         if (!task) { error('Task not found.'); return; }
+        updatingTaskIdsRef.current.add(taskId);
         const previousTasks = tasks;
         setTasks(ts => ts.map(t => t.taskId === taskId ? { ...t, status: newStatus } : t));
         try {
@@ -11158,17 +11161,16 @@ export default function OpsAdminDashboard() {
             if (newStatus === 'Completed') {
                 setTaskTab('completed');
                 syncDmsTaskCompleted(taskId).catch(() => {});
-                if ((task.taskTitle || '').includes('[FOMS Endorsement]') || (task as any).title?.includes('[FOMS Endorsement]')) {
-                    api.post(`/api/foms-integration/tasks/${taskId}/resend`, {}).catch(() => {});
-                }
                 window.dispatchEvent(new CustomEvent('stars:dms-task-updated', { detail: { taskId } }));
             }
-            await Promise.all([fetchTasks(), doFetchDashboard()]);
             setViewingTask(null);
             success('Task status updated successfully.');
+            await Promise.all([fetchTasks(true), doFetchDashboard()]);
         } catch (err: any) {
             setTasks(previousTasks);
-            error(err.message ?? 'Invalid task status transition.');
+            error(err.response?.data?.message ?? err.message ?? 'Invalid task status transition.');
+        } finally {
+            updatingTaskIdsRef.current.delete(taskId);
         }
     };
 

@@ -153,7 +153,7 @@ interface TMKanbanBoardProps {
     onStatusChange?: (id: string, newStatus: string) => void;
 }
 
-const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onEdit, onMarkDone, onArchive, onPushBackRequest, onStatusChange }) => {
+export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onEdit, onMarkDone, onArchive, onPushBackRequest, onStatusChange }) => {
     const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
     const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
@@ -198,13 +198,32 @@ const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onEdit, on
 
         const task = tasks.find(t => t.id === taskId);
         if (task) {
-            const isCurrentlyInReview = task.status === 'In review';
+            const currentColKey: 'todo' | 'in-progress' | 'review' | 'done' | null =
+                task.status === 'Backlog' || task.status === 'To do'
+                    ? 'todo'
+                    : task.status === 'In progress'
+                        ? 'in-progress'
+                        : task.status === 'In review'
+                            ? 'review'
+                            : task.status === 'Done' || task.status === 'Completed'
+                                ? 'done'
+                                : null;
+
+            if (currentColKey === colKey || currentColKey === 'done') {
+                setDraggingTaskId(null);
+                return;
+            }
+
             if (colKey === 'done') {
                 onMarkDone([taskId]);
-            } else if (isCurrentlyInReview && (colKey === 'in-progress' || colKey === 'todo')) {
+            } else if (currentColKey === 'review' && (colKey === 'in-progress' || colKey === 'todo')) {
                 onPushBackRequest(task);
-            } else if (onStatusChange && colKey === 'in-progress' && (task.status === 'Backlog' || task.status === 'To do')) {
+            } else if (onStatusChange && colKey === 'in-progress') {
                 onStatusChange(taskId, 'In Progress');
+            } else if (onStatusChange && colKey === 'review') {
+                onStatusChange(taskId, 'Done/Pending Review');
+            } else if (onStatusChange && colKey === 'todo') {
+                onStatusChange(taskId, 'Not Started');
             } else {
                 onEdit(taskId);
             }
