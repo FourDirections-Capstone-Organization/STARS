@@ -232,6 +232,7 @@ public class UserService : IUserService
         pageSize = Math.Clamp(pageSize, 1, 100);
 
         var query = _db.Users
+            .AsNoTracking()
             .Include(u => u.Department)
             .Include(u => u.JobPosition)
             .AsQueryable();

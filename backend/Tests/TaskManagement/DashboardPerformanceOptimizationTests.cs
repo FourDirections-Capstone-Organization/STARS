@@ -353,4 +353,25 @@ public class DashboardPerformanceOptimizationTests
         Assert.True(second.IsSuccess);
         Assert.Equal(1, handler.CallCount);
     }
+
+    [Fact]
+    public void DatabaseStartupDdl_ContainsAllSevenDashboardPerformanceIndexes()
+    {
+        var sql = DatabaseStartupDdl.StartupDdlSql;
+        var expectedIndexes = new[]
+        {
+            "IX_TaskAssignments_AssignedUserId_TaskId",
+            "IX_BiomarkerAlerts_ScanDateTime",
+            "IX_BiomarkerAlerts_DepartmentId_ScanDateTime",
+            "IX_BiomarkerAlerts_MetricName_Severity",
+            "IX_Notifications_RecipientId_CreatedAt",
+            "IX_AuditLogs_UserId_Timestamp",
+            "IX_Users_Active_LastName_FirstName"
+        };
+
+        foreach (var indexName in expectedIndexes)
+        {
+            Assert.Contains(indexName, sql);
+        }
+    }
 }

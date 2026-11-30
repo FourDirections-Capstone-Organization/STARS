@@ -11,6 +11,9 @@ public class AuditLogService : IAuditLogService
 {
     private readonly AppDbContext _db;
     private readonly ILogger<AuditLogService> _logger;
+    private static readonly System.Text.RegularExpressions.Regex GuidRegex =
+        new(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
 
     public AuditLogService(AppDbContext db, ILogger<AuditLogService> logger)
     {
@@ -83,6 +86,7 @@ public class AuditLogService : IAuditLogService
         pageSize = Math.Clamp(pageSize, 1, 100);
 
         var query = _db.AuditLogs
+            .AsNoTracking()
             .Include(a => a.User)
             .AsQueryable();
 
@@ -115,10 +119,9 @@ public class AuditLogService : IAuditLogService
             .Take(pageSize)
             .ToListAsync();
 
-        var guidRegex = new System.Text.RegularExpressions.Regex(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
         var referencedGuids = entries
             .Where(e => !string.IsNullOrEmpty(e.Description) && e.Description.Contains("user ", StringComparison.OrdinalIgnoreCase))
-            .SelectMany(e => guidRegex.Matches(e.Description!).Select(m => Guid.TryParse(m.Value, out var g) ? g : Guid.Empty))
+            .SelectMany(e => GuidRegex.Matches(e.Description!).Select(m => Guid.TryParse(m.Value, out var g) ? g : Guid.Empty))
             .Where(g => g != Guid.Empty)
             .Distinct()
             .ToList();
@@ -127,6 +130,7 @@ public class AuditLogService : IAuditLogService
         if (referencedGuids.Count > 0)
         {
             userMap = await _db.Users
+                .AsNoTracking()
                 .Where(u => referencedGuids.Contains(u.Id))
                 .ToDictionaryAsync(u => u.Id, u => $"{u.FirstName} {u.LastName}".Trim());
         }

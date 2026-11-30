@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Backend.Data;
@@ -43,8 +44,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var filters = new KpiFilterDTO
@@ -84,8 +88,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var filters = new PerformanceReportFilterDTO
@@ -122,8 +129,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var reportResult = await _reportService.GeneratePerformanceReportAsync(
@@ -163,8 +173,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var filters = new EmployeePerformanceFilterDTO
@@ -218,8 +231,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var result = await _reportService.GetReportFilterOptionsAsync(
@@ -250,8 +266,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var result = await _reportService.GetTaskCompletionReportAsync(
@@ -284,8 +303,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var result = await _reportService.GetOperationalSummaryAsync(
@@ -319,8 +341,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var reportResult = await _reportService.GetOperationalSummaryAsync(
@@ -359,8 +384,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var reportResult = await _reportService.GetTaskCompletionReportAsync(
@@ -405,8 +433,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var result = await _reportService.GetFinancialReportAsync(
@@ -435,8 +466,11 @@ public class ReportController : ControllerBase
         Guid? requestUserDepartmentId = null;
         if (requestUserRole == UserRole.Coordinator)
         {
-            var user = await _db.Users.FindAsync(requestUserId);
-            requestUserDepartmentId = user?.DepartmentId;
+            requestUserDepartmentId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == requestUserId)
+                .Select(u => u.DepartmentId)
+                .FirstOrDefaultAsync();
         }
 
         var reportResult = await _reportService.GetFinancialReportAsync(
