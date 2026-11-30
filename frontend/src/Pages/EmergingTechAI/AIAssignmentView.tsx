@@ -2269,14 +2269,18 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                                         <input type="radio" name="ai-emp"
                                                             checked={selectedEmployeeId === emp.employeeId}
                                                             onChange={() => { }} />
-                                                        <div className="ai-emp-avatar">{getInitials(emp.employeeName)}</div>
+                                                        <div className="ai-emp-avatar-col">
+                                                            <div className="ai-emp-avatar">{getInitials(emp.employeeName)}</div>
+                                                            <span className={`ai-emp-status-badge ${emp.isAvailable ? 'active' : 'inactive'}`}>
+                                                                <span className={`ai-emp-dot ${emp.isAvailable ? 'active' : 'inactive'}`} />
+                                                                <span>{emp.availabilityStatus}</span>
+                                                            </span>
+                                                        </div>
                                                         <div className="ai-emp-info">
                                                             <span className="ai-emp-name">{emp.employeeName}</span>
                                                             <div className="ai-emp-meta">
-                                                                <span className={`ai-emp-dot ${emp.isAvailable ? 'active' : 'inactive'}`} />
-                                                                <span>{emp.availabilityStatus}</span>
                                                                 <span className="ai-emp-dept">{emp.department}</span>
-                                                                {emp.role && <span className="ai-emp-role" style={{ fontSize: 11, color: '#64748b' }}>• {emp.role}</span>}
+                                                                {emp.role && <span className="ai-emp-role">• {emp.role}</span>}
                                                             </div>
                                                             {aiEnabled && ai?.rationale && (
                                                                 <div className="ai-emp-rationale">

@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, ArrowRight, Zap } from 'lucide-react';
 import type { TMTask } from './TaskManager';
 import { getDeadlineDiffDays } from '../../utils/dateUtils';
+import Pagination from '../ui/Pagination';
 
 interface TaskCalendarViewProps {
     tasks: TMTask[];
@@ -55,6 +56,12 @@ export default function TaskCalendarView({ tasks, onView, onViewAllTable }: Task
     const [calMode, setCalMode] = useState<CalMode>('month');
     const [cursorDate, setCursorDate] = useState<Date>(() => new Date(today.getFullYear(), today.getMonth(), today.getDate()));
     const [selectedDayKey, setSelectedDayKey] = useState<string>(todayKey);
+    const [dayPage, setDayPage] = useState<number>(1);
+    const DAY_PAGE_SIZE = 6;
+
+    useEffect(() => {
+        setDayPage(1);
+    }, [selectedDayKey]);
 
     const tasksByDate = useMemo(() => {
         const map: Record<string, TMTask[]> = {};
@@ -124,6 +131,9 @@ export default function TaskCalendarView({ tasks, onView, onViewAllTable }: Task
     }, [calMode, cursorDate, weekGridDays]);
 
     const dayViewTasks = tasksByDate[selectedDayKey] || [];
+    const dayTotalPages = Math.max(1, Math.ceil(dayViewTasks.length / DAY_PAGE_SIZE));
+    const safeDayPage = Math.min(dayPage, dayTotalPages);
+    const pagedDayTasks = dayViewTasks.slice((safeDayPage - 1) * DAY_PAGE_SIZE, safeDayPage * DAY_PAGE_SIZE);
 
     return (
         <div className="tm-cal-root">
@@ -242,27 +252,41 @@ export default function TaskCalendarView({ tasks, onView, onViewAllTable }: Task
                                     <p>No tasks scheduled for this day.</p>
                                 </div>
                             ) : (
-                                <div className="tm-cal-day-list">
-                                    {dayViewTasks.map((t) => {
-                                        const st = getStatusStyle(t);
-                                        const pr = PRIO_COLORS[t.priority] || PRIO_COLORS.Medium;
-                                        return (
-                                            <div key={t.id} className="tm-cal-day-item" onClick={() => onView(t.id)}>
-                                                <span className="tm-cal-event-dot" style={{ background: st.dot, width: 9, height: 9 }} />
-                                                <div style={{ flex: 1, minWidth: 0 }}>
-                                                    <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>{t.name}</div>
-                                                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                                                        #{t.taskNumber || t.referenceNumber || t.id.slice(0, 8)} · {t.assignee?.name || 'Unassigned'}
+                                <>
+                                    <div className="tm-cal-day-list">
+                                        {pagedDayTasks.map((t) => {
+                                            const st = getStatusStyle(t);
+                                            const pr = PRIO_COLORS[t.priority] || PRIO_COLORS.Medium;
+                                            return (
+                                                <div key={t.id} className="tm-cal-day-item" onClick={() => onView(t.id)}>
+                                                    <span className="tm-cal-event-dot" style={{ background: st.dot, width: 9, height: 9 }} />
+                                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                                        <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>{t.name}</div>
+                                                        <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                                            #{t.taskNumber || t.referenceNumber || t.id.slice(0, 8)} · {t.assignee?.name || 'Unassigned'}
+                                                        </div>
                                                     </div>
+                                                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: pr.bg, color: pr.color }}>
+                                                        {t.priority}
+                                                    </span>
+                                                    <ArrowRight size={14} color="#94a3b8" />
                                                 </div>
-                                                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: pr.bg, color: pr.color }}>
-                                                    {t.priority}
-                                                </span>
-                                                <ArrowRight size={14} color="#94a3b8" />
-                                            </div>
-                                        );
-                                    })}
-                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    {dayTotalPages > 1 && (
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, paddingTop: 10, borderTop: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
+                                            <span style={{ fontSize: 12, color: '#64748b' }}>
+                                                Showing {(safeDayPage - 1) * DAY_PAGE_SIZE + 1}–{Math.min(safeDayPage * DAY_PAGE_SIZE, dayViewTasks.length)} of {dayViewTasks.length} tasks
+                                            </span>
+                                            <Pagination
+                                                currentPage={safeDayPage}
+                                                totalPages={dayTotalPages}
+                                                onPageChange={setDayPage}
+                                            />
+                                        </div>
+                                    )}
+                                </>
                             )}
                         </div>
                     )}
