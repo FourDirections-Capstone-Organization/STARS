@@ -345,7 +345,6 @@ const NAV_GROUPS = [
         items: [
             { tab: 'dashboard' as NavTab, icon: 'LayoutDashboard', label: 'Dashboard' },
             { tab: 'employees' as NavTab, icon: 'Users', label: 'Manage Employee' },
-            { tab: 'team' as NavTab, icon: 'Users', label: 'Team Management' },
         ],
     },
     {
@@ -1016,7 +1015,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                 isSubmitting={submitting}
                 submitDisabled={!isFormValidForRegistration}
                 submitLabel="Register Employee"
-                size="lg"
+                size="xl"
                 confirmOnCancel={false}
                 dirty={hasEnteredFormValues}
                 infoCard={form.employeeNumber ? {
@@ -1027,8 +1026,10 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                     badgeStatus: 'Pending',
                 } : undefined}
             >
-                {/* ── Section 1: System Access & Role Assignment ── */}
-                <SystemAccessConfigCard
+                <div className="mgr-modal-hierarchy" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18, alignItems: 'start' }}>
+                {/* ── Column 1: System Access & Role Assignment ── */}
+                <div>
+                    <SystemAccessConfigCard
                     targetSystems={form.targetSystems || []}
                     onChangeTargetSystems={next => {
                         setForm(prev => ({ ...prev, targetSystems: next, targetSystem: next.join(',') }));
@@ -1118,12 +1119,13 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                         if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
                     }}
                     errors={errors}
-                    isCollapsed={systemAccessCollapsed}
+                    isCollapsed={false}
                     onToggleCollapse={() => setSystemAccessCollapsed(prev => !prev)}
                 />
+                </div>
 
-                {/* ── Section 2: General Profile & Employment Info ── */}
-                <div className="fm-section">
+                {/* ── Column 2: General Profile & Employment Info ── */}
+                <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
                     <h5 className="fm-section-title">General Employee Profile & Employment Details</h5>
                     <div className="fm-field-grid">
                         {/* Employee Number */}
@@ -1273,7 +1275,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                         </div>
                     </div>
                 </div>
-
+                </div>
 
             </FormModal>
 
@@ -1854,7 +1856,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                 apiError={apiError}
                 onSubmit={isEditing ? handleStartSave : undefined}
                 isSubmitting={submitting}
-                size="md"
+                size="xl"
                 confirmOnCancel={true}
                 dirty={isDirty}
                 footer={
@@ -1875,48 +1877,12 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                     )
                 }
             >
+                <div className="mgr-modal-hierarchy">
                 {isEditing ? (
-                    <>
-                        <div className="fm-section">
-                            <h5 className="fm-section-title">Personal Information</h5>
-                            <div className="fm-field-grid">
-                                <div className="fm-field">
-                                    <label className="fm-label">First Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
-                                    <input type="text" value={form.firstName} onChange={handleChange('firstName')} className="fm-input" maxLength={50} />
-                                    {errors.firstName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.firstName}</span>}
-                                </div>
-                                <div className="fm-field">
-                                    <label className="fm-label">Last Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
-                                    <input type="text" value={form.lastName} onChange={handleChange('lastName')} className="fm-input" maxLength={50} />
-                                    {errors.lastName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.lastName}</span>}
-                                </div>
-                                <div className="fm-field">
-                                    <label className="fm-label">Middle Name <span className="optional">optional</span></label>
-                                    <input type="text" value={form.middleName} onChange={handleChange('middleName')} className="fm-input" maxLength={50} placeholder="None" />
-                                </div>
-                                <div className="fm-field">
-                                    <label className="fm-label">Suffix <span className="optional">optional</span></label>
-                                    <input type="text" value={form.suffix} onChange={handleChange('suffix')} className="fm-input" maxLength={10} placeholder="e.g. Jr., III" />
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="fm-section">
-                            <h5 className="fm-section-title">Contact</h5>
-                            <div className="fm-field-grid">
-                                <div className="fm-field">
-                                    <label className="fm-label">Contact Number</label>
-                                    <input type="tel" value={form.contactNumber} onChange={handleChange('contactNumber')} className="fm-input" />
-                                </div>
-                                <div className="fm-field">
-                                    <label className="fm-label">Email</label>
-                                    <input type="email" value={form.email} onChange={handleChange('email')} className="fm-input" maxLength={100} />
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* System Access & Role Configuration Collapsible Card */}
-                        <SystemAccessConfigCard
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18, alignItems: 'start' }}>
+                        {/* ── Column 1: System Access ── */}
+                        <div>
+                            <SystemAccessConfigCard
                             targetSystems={form.targetSystems}
                             onChangeTargetSystems={next => {
                                 setForm(prev => ({ ...prev, targetSystems: next }));
@@ -1999,67 +1965,121 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                                 if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
                             }}
                             errors={errors}
-                            isCollapsed={isSystemCardCollapsed}
+                            isCollapsed={false}
                             onToggleCollapse={() => setIsSystemCardCollapsed(prev => !prev)}
                         />
+                        </div>
 
-                        <div className="fm-section">
-                            <h5 className="fm-section-title">Account Status</h5>
-                            <div className="fm-field-grid">
-                                <div className="fm-field">
-                                    <label className="fm-label">Account Status</label>
-                                    <select value={form.accountStatus} onChange={handleChange('accountStatus')} className="fm-select">
-                                        <option value="Active">Active</option>
-                                        <option value="Inactive">Inactive</option>
-                                        <option value="Deactivated">Deactivated</option>
-                                        <option value="Archived">Archived</option>
-                                        {employee.accountStatus === 'On Leave' && <option value="On Leave">On Leave</option>}
-                                    </select>
+                        {/* ── Column 2: Personal Information, Contact & Account Status ── */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                            <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
+                                <h5 className="fm-section-title">Personal Information</h5>
+                                <div className="fm-field-grid">
+                                    <div className="fm-field">
+                                        <label className="fm-label">First Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                        <input type="text" value={form.firstName} onChange={handleChange('firstName')} className="fm-input" maxLength={50} />
+                                        {errors.firstName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.firstName}</span>}
+                                    </div>
+                                    <div className="fm-field">
+                                        <label className="fm-label">Last Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                        <input type="text" value={form.lastName} onChange={handleChange('lastName')} className="fm-input" maxLength={50} />
+                                        {errors.lastName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.lastName}</span>}
+                                    </div>
+                                    <div className="fm-field">
+                                        <label className="fm-label">Middle Name <span className="optional">optional</span></label>
+                                        <input type="text" value={form.middleName} onChange={handleChange('middleName')} className="fm-input" maxLength={50} placeholder="None" />
+                                    </div>
+                                    <div className="fm-field">
+                                        <label className="fm-label">Suffix <span className="optional">optional</span></label>
+                                        <input type="text" value={form.suffix} onChange={handleChange('suffix')} className="fm-input" maxLength={10} placeholder="e.g. Jr., III" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
+                                <h5 className="fm-section-title">Contact</h5>
+                                <div className="fm-field-grid">
+                                    <div className="fm-field">
+                                        <label className="fm-label">Contact Number</label>
+                                        <input type="tel" value={form.contactNumber} onChange={handleChange('contactNumber')} className="fm-input" />
+                                    </div>
+                                    <div className="fm-field">
+                                        <label className="fm-label">Email</label>
+                                        <input type="email" value={form.email} onChange={handleChange('email')} className="fm-input" maxLength={100} />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
+                                <h5 className="fm-section-title">Account Status</h5>
+                                <div className="fm-field-grid">
+                                    <div className="fm-field">
+                                        <label className="fm-label">Account Status</label>
+                                        <select value={form.accountStatus} onChange={handleChange('accountStatus')} className="fm-select">
+                                            <option value="Active">Active</option>
+                                            <option value="Inactive">Inactive</option>
+                                            <option value="Deactivated">Deactivated</option>
+                                            <option value="Archived">Archived</option>
+                                            {employee.accountStatus === 'On Leave' && <option value="On Leave">On Leave</option>}
+                                        </select>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                    </>
+                    </div>
                 ) : (
-                    <div className="detail-grid">
-                        <div className="detail-item"><span className="detail-label">Employee Number</span><span className="detail-value">{employee.employeeNumber}</span></div>
-                        <div className="detail-item">
-                            <span className="detail-label">Authorized Systems</span>
-                            <span className="detail-value" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                {form.targetSystems.map(s => (
-                                    <span key={s} style={{
-                                        padding: '2px 8px', borderRadius: 4, fontWeight: 600, fontSize: 11,
-                                        background: 'rgba(59, 130, 246, 0.15)', color: 'var(--primary, #3b82f6)'
-                                    }}>
-                                        {s}
-                                    </span>
-                                ))}
-                            </span>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16, alignItems: 'start' }}>
+                        <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
+                            <h5 className="fm-section-title">Personal & Contact Details</h5>
+                            <div className="detail-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                                <div className="detail-item"><span className="detail-label">Employee Number</span><span className="detail-value">{employee.employeeNumber}</span></div>
+                                <div className="detail-item"><span className="detail-label">Account Status</span><span className="detail-value">{form.accountStatus}</span></div>
+                                <div className="detail-item"><span className="detail-label">First Name</span><span className="detail-value">{form.firstName || '—'}</span></div>
+                                <div className="detail-item"><span className="detail-label">Last Name</span><span className="detail-value">{form.lastName || '—'}</span></div>
+                                <div className="detail-item"><span className="detail-label">Middle Name</span><span className="detail-value">{form.middleName || '—'}</span></div>
+                                <div className="detail-item"><span className="detail-label">Suffix</span><span className="detail-value">{form.suffix || '—'}</span></div>
+                                <div className="detail-item"><span className="detail-label">Contact Number</span><span className="detail-value">{form.contactNumber || '—'}</span></div>
+                                <div className="detail-item"><span className="detail-label">Email</span><span className="detail-value">{form.email || '—'}</span></div>
+                            </div>
                         </div>
-                        {form.targetSystems.includes('STARS') && (
-                            <>
-                                <div className="detail-item"><span className="detail-label">STARS Department</span><span className="detail-value">{departments.find(d => (d.departmentId ?? d.id) === form.departmentId)?.name || employee.departmentName || '—'}</span></div>
-                                <div className="detail-item"><span className="detail-label">STARS Position</span><span className="detail-value">{jobPositions.find(p => (p.jobPositionId ?? p.id) === form.jobPositionId)?.name || employee.jobPositionName || '—'}</span></div>
-                                <div className="detail-item"><span className="detail-label">STARS Role</span><span className="detail-value">{form.role || '—'}</span></div>
-                            </>
-                        )}
-                        {form.targetSystems.includes('DMS') && (
-                            <>
-                                <div className="detail-item"><span className="detail-label">DMS Role</span><span className="detail-value">{form.dmsRole || 'Encoder'}</span></div>
-                                <div className="detail-item"><span className="detail-label">DMS Hubs</span><span className="detail-value">{form.dmsAreas.join(', ') || 'Manila'}</span></div>
-                            </>
-                        )}
-                        {form.targetSystems.includes('FOMS') && (
-                            <div className="detail-item"><span className="detail-label">FOMS Role</span><span className="detail-value">{form.fomsRole || 'Accountant'}</span></div>
-                        )}
-                        <div className="detail-item"><span className="detail-label">First Name</span><span className="detail-value">{form.firstName || '—'}</span></div>
-                        <div className="detail-item"><span className="detail-label">Last Name</span><span className="detail-value">{form.lastName || '—'}</span></div>
-                        <div className="detail-item"><span className="detail-label">Middle Name</span><span className="detail-value">{form.middleName || '—'}</span></div>
-                        <div className="detail-item"><span className="detail-label">Suffix</span><span className="detail-value">{form.suffix || '—'}</span></div>
-                        <div className="detail-item"><span className="detail-label">Contact Number</span><span className="detail-value">{form.contactNumber || '—'}</span></div>
-                        <div className="detail-item"><span className="detail-label">Email</span><span className="detail-value">{form.email || '—'}</span></div>
-                        <div className="detail-item"><span className="detail-label">Account Status</span><span className="detail-value">{form.accountStatus}</span></div>
+
+                        <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
+                            <h5 className="fm-section-title">System Access & Role</h5>
+                            <div className="detail-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                                <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                                    <span className="detail-label">Authorized Systems</span>
+                                    <span className="detail-value" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        {form.targetSystems.map(s => (
+                                            <span key={s} style={{
+                                                padding: '2px 8px', borderRadius: 4, fontWeight: 600, fontSize: 11,
+                                                background: 'rgba(59, 130, 246, 0.15)', color: 'var(--primary, #3b82f6)'
+                                            }}>
+                                                {s}
+                                            </span>
+                                        ))}
+                                    </span>
+                                </div>
+                                {form.targetSystems.includes('STARS') && (
+                                    <>
+                                        <div className="detail-item"><span className="detail-label">STARS Department</span><span className="detail-value">{departments.find(d => (d.departmentId ?? d.id) === form.departmentId)?.name || employee.departmentName || '—'}</span></div>
+                                        <div className="detail-item"><span className="detail-label">STARS Position</span><span className="detail-value">{jobPositions.find(p => (p.jobPositionId ?? p.id) === form.jobPositionId)?.name || employee.jobPositionName || '—'}</span></div>
+                                        <div className="detail-item"><span className="detail-label">STARS Role</span><span className="detail-value">{form.role || '—'}</span></div>
+                                    </>
+                                )}
+                                {form.targetSystems.includes('DMS') && (
+                                    <>
+                                        <div className="detail-item"><span className="detail-label">DMS Role</span><span className="detail-value">{form.dmsRole || 'Encoder'}</span></div>
+                                        <div className="detail-item"><span className="detail-label">DMS Hubs</span><span className="detail-value">{form.dmsAreas.join(', ') || 'Manila'}</span></div>
+                                    </>
+                                )}
+                                {form.targetSystems.includes('FOMS') && (
+                                    <div className="detail-item"><span className="detail-label">FOMS Role</span><span className="detail-value">{form.fomsRole || 'Accountant'}</span></div>
+                                )}
+                            </div>
+                        </div>
                     </div>
                 )}
+                </div>
             </FormModal>
 
             {/* Discard changes confirm modal */}
@@ -2426,605 +2446,605 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
             </div>
 
             <div ref={dashboardExportRef} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {dashboardMetricsMode === 'foms' ? (
-                <FomsFinancialMetricsView
-                    embedded={true}
-                    summaryOnly={true}
-                    onSummaryDataChange={setFomsSummary}
-                    onCreateTaskForEndorsement={onCreateTaskForEndorsement}
-                    onViewClientTasks={onNavigateToFinance}
-                    onOpenTask={onOpenTask}
-                />
-            ) : (
-                <>
+                {dashboardMetricsMode === 'foms' ? (
+                    <FomsFinancialMetricsView
+                        embedded={true}
+                        summaryOnly={true}
+                        onSummaryDataChange={setFomsSummary}
+                        onCreateTaskForEndorsement={onCreateTaskForEndorsement}
+                        onViewClientTasks={onNavigateToFinance}
+                        onOpenTask={onOpenTask}
+                    />
+                ) : (
+                    <>
 
-            <div className="stats-row" style={{ padding: 0 }}>
-                {([
-                    { icon: <Users size={20} strokeWidth={2.3} />, variant: 'teal', label: 'TOTAL EMPLOYEES', value: employees.length, subtext: 'All registered staff' },
-                    { icon: <CheckCircle2 size={20} strokeWidth={2.3} />, variant: 'success', label: 'ACTIVE', value: activeCount, subtext: 'Currently active accounts' },
-                    { icon: <AlertCircle size={20} strokeWidth={2.3} />, variant: 'danger', label: 'DEACTIVATED', value: deactivatedCount, subtext: 'Accounts needing review' },
-                    { icon: <Shield size={20} strokeWidth={2.3} />, variant: 'warning', label: 'ROLES', value: rolesCount ?? SYSTEM_ROLES.length, subtext: 'Available role types' },
-                ] as const).map(({ icon, variant, label, value, subtext }) => (
-                    <StatusCard key={label} icon={icon} variant={variant} label={label} value={value} subtext={subtext} />
-                ))}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-                {/* View Options Toggle: Overview & Visuals vs Data Tables View */}
-                <div className="view-toggle-group">
-                    <button
-                        type="button"
-                        onClick={() => setDashboardViewMode('overview')}
-                        className={`view-toggle-btn ${dashboardViewMode === 'overview' ? 'active' : ''}`}
-                    >
-                        <LayoutDashboard size={14} /> Overview & Visuals
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setDashboardViewMode('tables')}
-                        className={`view-toggle-btn ${dashboardViewMode === 'tables' ? 'active' : ''}`}
-                    >
-                        <ClipboardList size={14} /> Data Tables View
-                    </button>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    <div className="header-search-wrap" style={{ margin: 0, width: 280 }}>
-                        <Search size={14} className="header-search-icon" />
-                        <input
-                            type="text"
-                            className="header-search-input"
-                            placeholder="Search employee, task…"
-                            value={searchQuery}
-                            onChange={e => { setSearchQuery(e.target.value); setTableRosterPage(1); }}
-                        />
-                    </div>
-                    {onNavigateToTeams && (
-                        <ActionButton icon={<Users size={18} />} variant="secondary" onClick={onNavigateToTeams}>
-                            Team Management
-                        </ActionButton>
-                    )}
-                    <ActionButton icon={<Users size={18} />} onClick={onAddEmployee}>
-                        Add Employee
-                    </ActionButton>
-                </div>
-            </div>
-
-            {dashboardViewMode === 'tables' ? (
-                <div className="dashboard-tables-container">
-                    {/* Table 1: Role & Workload Distribution Matrix */}
-                    <div className="dashboard-table-card">
-                        <div className="dashboard-table-header">
-                            <div className="dashboard-table-title">
-                                <Shield size={16} color="var(--teal, #00A99D)" />
-                                <span>Role Distribution & Workload Matrix</span>
-                            </div>
-                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                {roleTableSummary.length} Roles Registered
-                            </span>
+                        <div className="stats-row" style={{ padding: 0 }}>
+                            {([
+                                { icon: <Users size={20} strokeWidth={2.3} />, variant: 'teal', label: 'TOTAL EMPLOYEES', value: employees.length, subtext: 'All registered staff' },
+                                { icon: <CheckCircle2 size={20} strokeWidth={2.3} />, variant: 'success', label: 'ACTIVE', value: activeCount, subtext: 'Currently active accounts' },
+                                { icon: <AlertCircle size={20} strokeWidth={2.3} />, variant: 'danger', label: 'DEACTIVATED', value: deactivatedCount, subtext: 'Accounts needing review' },
+                                { icon: <Shield size={20} strokeWidth={2.3} />, variant: 'warning', label: 'ROLES', value: rolesCount ?? SYSTEM_ROLES.length, subtext: 'Available role types' },
+                            ] as const).map(({ icon, variant, label, value, subtext }) => (
+                                <StatusCard key={label} icon={icon} variant={variant} label={label} value={value} subtext={subtext} />
+                            ))}
                         </div>
-                        <div className="dashboard-table-scroll">
-                            <table className="table-card-data-table dashboard-custom-table">
-                                <thead>
-                                    <tr>
-                                        <th>Role Name</th>
-                                        <th style={{ textAlign: 'center' }}>Active Accounts</th>
-                                        <th style={{ textAlign: 'center' }}>Deactivated</th>
-                                        <th style={{ textAlign: 'center' }}>Total Staff</th>
-                                        <th style={{ textAlign: 'center' }}>Avg Est. Workload</th>
-                                        <th style={{ minWidth: 160 }}>Workforce Share</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {roleTableSummary.map(r => {
-                                        const pct = employees.length > 0 ? Math.round((r.total / employees.length) * 100) : 0;
-                                        return (
-                                            <tr key={r.role}>
-                                                <td>
-                                                    <RoleBadge role={r.role} size="sm" />
-                                                </td>
-                                                <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--status-active, #059669)' }}>
-                                                    {r.active}
-                                                </td>
-                                                <td style={{ textAlign: 'center', color: r.deactivated > 0 ? 'var(--status-failed, #ee5d50)' : 'var(--text-muted)' }}>
-                                                    {r.deactivated}
-                                                </td>
-                                                <td style={{ textAlign: 'center', fontWeight: 700 }}>
-                                                    {r.total}
-                                                </td>
-                                                <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                                    {r.avgWorkload ? `${r.avgWorkload} tasks/emp` : '—'}
-                                                </td>
-                                                <td>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                        <div style={{ flex: 1, height: 6, background: 'var(--border, #e2e8f0)', borderRadius: 3, overflow: 'hidden' }}>
-                                                            <div style={{ width: `${pct}%`, height: '100%', background: 'var(--teal, #00A99D)', borderRadius: 3 }} />
-                                                        </div>
-                                                        <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', minWidth: 32, textAlign: 'right' }}>
-                                                            {pct}%
-                                                        </span>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
 
-                    {/* Table 2: Complete Staff Roster */}
-                    <div className="dashboard-table-card">
-                        <div className="dashboard-table-header">
-                            <div className="dashboard-table-title">
-                                <Users size={16} color="var(--teal, #00A99D)" />
-                                <span>Staff Directory & Account Roster</span>
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <select
-                                    value={tableRoleFilter}
-                                    onChange={e => { setTableRoleFilter(e.target.value); setTableRosterPage(1); }}
-                                    style={{ height: 32, borderRadius: 6, border: '1px solid var(--border)', padding: '0 8px', fontSize: 12, background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                            {/* View Options Toggle: Overview & Visuals vs Data Tables View */}
+                            <div className="view-toggle-group">
+                                <button
+                                    type="button"
+                                    onClick={() => setDashboardViewMode('overview')}
+                                    className={`view-toggle-btn ${dashboardViewMode === 'overview' ? 'active' : ''}`}
                                 >
-                                    <option value="">All Roles</option>
-                                    {SYSTEM_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
-                                </select>
-                                <select
-                                    value={tableStatusFilter}
-                                    onChange={e => { setTableStatusFilter(e.target.value); setTableRosterPage(1); }}
-                                    style={{ height: 32, borderRadius: 6, border: '1px solid var(--border)', padding: '0 8px', fontSize: 12, background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                                    <LayoutDashboard size={14} /> Overview & Visuals
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setDashboardViewMode('tables')}
+                                    className={`view-toggle-btn ${dashboardViewMode === 'tables' ? 'active' : ''}`}
                                 >
-                                    <option value="">All Statuses</option>
-                                    <option value="Active">Active</option>
-                                    <option value="Inactive">Inactive</option>
-                                    <option value="Deactivated">Deactivated</option>
-                                </select>
-                                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                    {filteredRoster.length} employees
-                                </span>
+                                    <ClipboardList size={14} /> Data Tables View
+                                </button>
                             </div>
-                        </div>
-                        <div className="dashboard-table-scroll">
-                            <table className="table-card-data-table dashboard-custom-table">
-                                <thead>
-                                    <tr>
-                                        <th>Employee Name</th>
-                                        <th>Employee ID</th>
-                                        <th>Role</th>
-                                        <th>Contact</th>
-                                        <th>Status</th>
-                                        <th style={{ textAlign: 'center' }}>Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {paginatedRoster.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={6} style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--text-secondary)' }}>
-                                                No employees match the current filters.
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        paginatedRoster.map(emp => {
-                                            const name = getEmployeeDisplayName(emp);
-                                            return (
-                                                <tr key={emp.employeeNumber} onClick={() => onSelectEmployee(emp)} style={{ cursor: 'pointer' }}>
-                                                    <td>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                                            <div style={{ position: 'relative', flexShrink: 0 }}>
-                                                                <div className="emp-avatar">{name.charAt(0).toUpperCase()}</div>
-                                                                <span
-                                                                    style={{
-                                                                        position: 'absolute',
-                                                                        bottom: 1,
-                                                                        right: 1,
-                                                                        width: 8,
-                                                                        height: 8,
-                                                                        borderRadius: '50%',
-                                                                        background: emp.presenceStatus === 'Online' ? 'var(--status-active)' : 'var(--text-secondary)',
-                                                                        border: '2px solid var(--bg-card)',
-                                                                        display: 'block',
-                                                                    }}
-                                                                    title={emp.presenceStatus ?? 'Offline'}
-                                                                />
-                                                            </div>
-                                                            <span style={{ fontWeight: 600 }}>{name}</span>
-                                                        </div>
-                                                    </td>
-                                                    <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{emp.employeeNumber}</td>
-                                                    <td><RoleBadge role={toDisplayRole(emp.role)} size="sm" /></td>
-                                                    <td style={{ fontSize: 12 }}>{emp.contactNumber || emp.email || '—'}</td>
-                                                    <td><StatusBadge status={emp.accountStatus || 'Active'} size="sm" /></td>
-                                                    <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-                                                        <div style={{ display: 'inline-flex', gap: 6 }}>
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-outline btn-sm"
-                                                                style={{ padding: '3px 8px', fontSize: 11.5 }}
-                                                                onClick={() => onSelectEmployee(emp)}
-                                                            >
-                                                                <Eye size={12} /> View
-                                                            </button>
-                                                            {onEditEmployee && (
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-primary btn-sm"
-                                                                    style={{ padding: '3px 8px', fontSize: 11.5 }}
-                                                                    onClick={() => onEditEmployee(emp)}
-                                                                >
-                                                                    <Pencil size={12} /> Edit
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                        {rosterTotalPages > 1 && (
-                            <div style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
-                                <Pagination currentPage={tableRosterPage} totalPages={rosterTotalPages} onPageChange={setTableRosterPage} />
-                            </div>
-                        )}
-                    </div>
 
-                    {/* Table 3: System Activity Audit Table */}
-                    <div className="dashboard-table-card">
-                        <div className="dashboard-table-header">
-                            <div className="dashboard-table-title">
-                                <Activity size={16} color="var(--teal, #00A99D)" />
-                                <span>Recent System Activity Audit Log</span>
-                            </div>
-                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                Live Operations Activity
-                            </span>
-                        </div>
-                        <div className="dashboard-table-scroll">
-                            <table className="table-card-data-table dashboard-custom-table">
-                                <thead>
-                                    <tr>
-                                        <th style={{ width: 160 }}>Timestamp</th>
-                                        <th style={{ width: 140 }}>Activity Type</th>
-                                        <th>Description</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {activityLogs.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={3} style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--text-secondary)' }}>
-                                                No recent activity logs available.
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        activityLogs.map(log => {
-                                            let badgeBg = '#f1f5f9';
-                                            let badgeColor = '#475569';
-                                            if (log.activityType === 'Login') { badgeBg = '#dcfce7'; badgeColor = '#15803d'; }
-                                            else if (log.activityType === 'Logout') { badgeBg = '#fef3c7'; badgeColor = '#b45309'; }
-                                            else if (log.activityType === 'Profile Update') { badgeBg = '#e0f2fe'; badgeColor = '#0369a1'; }
-                                            else if (log.activityType === 'Create') { badgeBg = '#ecfdf5'; badgeColor = '#047857'; }
-                                            else if (log.activityType === 'Delete') { badgeBg = '#fee2e2'; badgeColor = '#b91c1c'; }
-
-                                            return (
-                                                <tr key={log.activityLogId}>
-                                                    <td style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                                                            <Clock size={11} />
-                                                            {log.createdAt ? new Date(log.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
-                                                        </div>
-                                                    </td>
-                                                    <td>
-                                                        <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badgeBg, color: badgeColor, display: 'inline-block' }}>
-                                                            {log.activityType}
-                                                        </span>
-                                                    </td>
-                                                    <td style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>
-                                                        {log.description}
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                        {activityLogs.length > 0 && activityLogTotalPages && activityLogTotalPages > 1 && (
-                            <div style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
-                                <Pagination currentPage={activityLogPage ?? 1} totalPages={activityLogTotalPages} onPageChange={p => onActivityLogPageChange?.(p)} />
-                            </div>
-                        )}
-                    </div>
-                </div>
-            ) : (
-                <>
-                    {/* ── Charts Row ── */}
-                    <div className="dashboard-bottom-row">
-                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-                            <div className="card-header-layout">
-                                <div className="card-header-title">
-                                    <BarChart3 size={16} color="var(--teal, #00A99D)" />
-                                    <h3>Role Distribution</h3>
-                                </div>
-                                <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
-                            </div>
-                            {loading || employees.length === 0 ? (
-                                <EmptyState message="No data" />
-                            ) : (
-                                <ResponsiveContainer width="100%" height={240}>
-                                    <BarChart data={roleDistribution} margin={{ top: 22, right: 12, left: -12, bottom: 4 }}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
-                                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
-                                        <YAxis tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} allowDecimals={false} />
-                                        <Tooltip
-                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
-                                            labelStyle={{ fontWeight: 700, marginBottom: 4 }}
-                                        />
-                                        <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={44}>
-                                            <LabelList dataKey="value" position="top" style={{ fontSize: 11, fontWeight: 700, fill: 'var(--tp, #0F172A)' }} />
-                                            {roleDistribution.map((_, i) => (
-                                                <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />
-                                            ))}
-                                        </Bar>
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            )}
-                        </div>
-
-                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-                            <div className="card-header-layout">
-                                <div className="card-header-title">
-                                    <PieChartIcon size={16} color="var(--info, #0284C7)" />
-                                    <h3>Account Status</h3>
-                                </div>
-                            </div>
-                            {loading || employees.length === 0 ? (
-                                <EmptyState message="No data" />
-                            ) : (
-                                <div style={{ position: 'relative', width: '100%', height: 240 }}>
-                                    <div
-                                        style={{
-                                            position: 'absolute',
-                                            top: '44%',
-                                            left: '50%',
-                                            transform: 'translate(-50%, -50%)',
-                                            textAlign: 'center',
-                                            pointerEvents: 'none',
-                                        }}
-                                    >
-                                        <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--tp, #0F172A)', lineHeight: 1.1 }}>
-                                            {employees.length > 0 ? `${Math.round((activeCount / employees.length) * 100)}%` : '0%'}
-                                        </div>
-                                        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--tt, #6B7280)', marginTop: 2 }}>
-                                            Active
-                                        </div>
-                                    </div>
-                                    <ResponsiveContainer width="100%" height={240}>
-                                        <PieChart margin={{ top: 10, right: 20, bottom: 10, left: 20 }}>
-                                            <Pie
-                                                data={statusDistribution}
-                                                cx="50%"
-                                                cy="44%"
-                                                innerRadius={54}
-                                                outerRadius={80}
-                                                paddingAngle={3}
-                                                dataKey="value"
-                                            >
-                                                {statusDistribution.map((entry) => (
-                                                    <Cell key={entry.name} fill={PIE_COLORS[entry.name] || '#94A3B8'} />
-                                                ))}
-                                            </Pie>
-                                            <Tooltip
-                                                contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
-                                            />
-                                            <Legend
-                                                verticalAlign="bottom"
-                                                iconType="circle"
-                                                iconSize={9}
-                                                formatter={(value: string) => <span style={{ fontSize: 12, color: 'var(--ts, #374151)', fontWeight: 500 }}>{value}</span>}
-                                            />
-                                        </PieChart>
-                                    </ResponsiveContainer>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-                            <div className="card-header-layout">
-                                <div className="card-header-title">
-                                    <TrendingUp size={16} color="var(--info, #0284C7)" />
-                                    <h3>Avg Workload by Role</h3>
-                                </div>
-                                <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
-                            </div>
-                            {loading || avgWorkloadByRole.length === 0 ? (
-                                <EmptyState message="No data" />
-                            ) : (
-                                <ResponsiveContainer width="100%" height={240}>
-                                    <BarChart data={avgWorkloadByRole} margin={{ top: 12, right: 32, left: 0, bottom: 4 }} layout="vertical">
-                                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" horizontal={false} />
-                                        <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} allowDecimals={false} />
-                                        <YAxis dataKey="role" type="category" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} width={88} />
-                                        <Tooltip
-                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
-                                            labelStyle={{ fontWeight: 700, marginBottom: 4 }}
-                                            formatter={(value: unknown) => [`${Number(value ?? 0)} tasks/emp`, 'Avg Workload'] as [string, string]}
-                                        />
-                                        <Bar dataKey="avg" radius={[0, 6, 6, 0]} maxBarSize={24}>
-                                            <LabelList dataKey="avg" position="right" style={{ fontSize: 11, fontWeight: 700, fill: 'var(--tp, #0F172A)' }} />
-                                            {avgWorkloadByRole.map((_, i) => (
-                                                <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />
-                                            ))}
-                                        </Bar>
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Main Content Grid */}
-                    <div className="dashboard-grid">
-                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-                            <div className="card-header-layout">
-                                <div className="card-header-title">
-                                    <Users size={16} color="var(--info, #0284C7)" />
-                                    <h3>Recent Employees</h3>
-                                </div>
-                                <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
-                            </div>
-                            {loading ? (
-                                <EmptyState icon={<Loader2 size={22} className="spin" />} message="Loading..." />
-                            ) : recentEmployees.length === 0 ? (
-                                <EmptyState message="No data available" />
-                            ) : (
-                                <div className="dashboard-table-scroll" style={{ margin: '0 -22px', width: 'calc(100% + 44px)' }}>
-                                    <table className="table-card-data-table dashboard-custom-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Employee Name</th>
-                                                <th>Employee ID</th>
-                                                <th>Role</th>
-                                                <th>Status</th>
-                                                <th>Hire Date</th>
-                                                <th style={{ width: 44 }} />
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {(() => {
-                                                const filteredRecent = (recentEmployees || []).filter(emp => {
-                                                    if (!searchQuery) return true;
-                                                    const q = searchQuery.toLowerCase();
-                                                    return getEmployeeDisplayName(emp).toLowerCase().includes(q)
-                                                        || (emp.employeeNumber && emp.employeeNumber.toLowerCase().includes(q))
-                                                        || (emp.role != null && String(emp.role).toLowerCase().includes(q));
-                                                });
-                                                const RECENT_EMP_PAGE_SIZE = 6;
-                                                const recentStart = (recentEmpPage - 1) * RECENT_EMP_PAGE_SIZE;
-                                                return filteredRecent.slice(recentStart, recentStart + RECENT_EMP_PAGE_SIZE);
-                                            })().map(emp => {
-                                                const name = getEmployeeDisplayName(emp);
-                                                return (
-                                                    <tr
-                                                        key={emp.employeeNumber}
-                                                        onClick={() => onSelectEmployee(emp)}
-                                                        style={{ cursor: 'pointer' }}
-                                                    >
-                                                        <td>
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                                                <div style={{ position: 'relative', flexShrink: 0 }}>
-                                                                    <div className="emp-avatar" style={{ width: 32, height: 32, fontSize: 12 }}>
-                                                                        {name.charAt(0).toUpperCase()}
-                                                                    </div>
-                                                                    <span
-                                                                        style={{
-                                                                            position: 'absolute',
-                                                                            bottom: 0,
-                                                                            right: 0,
-                                                                            width: 8,
-                                                                            height: 8,
-                                                                            borderRadius: '50%',
-                                                                            background: emp.presenceStatus === 'Online' ? 'var(--status-active)' : 'var(--tm, #9CA3AF)',
-                                                                            border: '2px solid var(--bg-card)',
-                                                                            display: 'block',
-                                                                        }}
-                                                                        title={emp.presenceStatus ?? 'Offline'}
-                                                                    />
-                                                                </div>
-                                                                <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--tp, #0F172A)' }}>
-                                                                    {name}
-                                                                </span>
-                                                            </div>
-                                                        </td>
-                                                        <td style={{ fontSize: 12.5, color: 'var(--ts, #374151)', fontFamily: 'var(--fm, monospace)' }}>
-                                                            {emp.employeeNumber}
-                                                        </td>
-                                                        <td>
-                                                            <RoleBadge role={toDisplayRole(emp.role)} size="sm" />
-                                                        </td>
-                                                        <td>
-                                                            <StatusBadge status={emp.accountStatus || 'Active'} size="sm" />
-                                                        </td>
-                                                        <td style={{ fontSize: 12, color: 'var(--tt, #6B7280)', whiteSpace: 'nowrap' }}>
-                                                            {emp.hireDate ? new Date(emp.hireDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
-                                                        </td>
-                                                        <td className="cell-actions" onClick={e => e.stopPropagation()}>
-                                                            <ActionsDropdown
-                                                                actions={[
-                                                                    { label: 'View Details', icon: <Eye size={13} />, onClick: () => onSelectEmployee(emp) },
-                                                                    ...(onEditEmployee ? [{ label: 'Edit Profile', icon: <Pencil size={13} />, onClick: () => onEditEmployee(emp) }] : [])
-                                                                ]}
-                                                            />
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
-                            {!loading && recentEmployees.length > 6 && (
-                                <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
-                                    <Pagination
-                                        currentPage={recentEmpPage}
-                                        totalPages={Math.max(1, Math.ceil(recentEmployees.length / 6))}
-                                        onPageChange={setRecentEmpPage}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                                <div className="header-search-wrap" style={{ margin: 0, width: 280 }}>
+                                    <Search size={14} className="header-search-icon" />
+                                    <input
+                                        type="text"
+                                        className="header-search-input"
+                                        placeholder="Search employee, task…"
+                                        value={searchQuery}
+                                        onChange={e => { setSearchQuery(e.target.value); setTableRosterPage(1); }}
                                     />
                                 </div>
-                            )}
-                        </div>
-                        <div className="card activity-card" style={{ display: 'flex', flexDirection: 'column' }}>
-                            <div className="card-header-layout">
-                                <div className="card-header-title">
-                                    <Zap size={16} color="var(--info, #0284C7)" />
-                                    <h3>Recent Activity</h3>
-                                </div>
-                                {onViewActivityLogs && (
-                                    <button type="button" className="view-all-link" onClick={onViewActivityLogs}>View All →</button>
+                                {onNavigateToTeams && (
+                                    <ActionButton icon={<Users size={18} />} variant="secondary" onClick={onNavigateToTeams}>
+                                        Team Management
+                                    </ActionButton>
                                 )}
+                                <ActionButton icon={<Users size={18} />} onClick={onAddEmployee}>
+                                    Add Employee
+                                </ActionButton>
                             </div>
-                            <div className="activity-feed-list" style={{ flex: 1 }}>
-                                {loading
-                                    ? <EmptyState icon={<Loader2 size={22} className="spin" />} message="Loading..." />
-                                    : activityLogs.length === 0
-                                        ? <EmptyState icon={<ClipboardList size={22} />} message="No recent activity" />
-                                        : (activityLogs || []).filter(log => {
-                                            if (!searchQuery) return true;
-                                            const q = searchQuery.toLowerCase();
-                                            return log.description.toLowerCase().includes(q)
-                                                || log.activityType.toLowerCase().includes(q);
-                                        }).slice(0, 6).map((log, index, arr) => {
-                                            let dotColor = 'var(--teal, #00A99D)';
-                                            let ringColor = 'rgba(0, 169, 157, 0.15)';
-                                            if (log.activityType === 'Login') { dotColor = 'var(--status-active)'; ringColor = 'rgba(5, 150, 105, 0.15)'; }
-                                            else if (log.activityType === 'Logout') { dotColor = 'var(--status-pending)'; ringColor = 'rgba(217, 119, 6, 0.15)'; }
-                                            else if (log.activityType === 'Profile Update') { dotColor = 'var(--info, #0284C7)'; ringColor = 'rgba(2, 132, 199, 0.15)'; }
-                                            return (
-                                                <div key={log.activityLogId} className="activity-feed-item" style={{ display: 'flex', gap: 14, marginBottom: index < arr.length - 1 ? 16 : 0, position: 'relative' }}>
-                                                    {index < arr.length - 1 && <div style={{ position: 'absolute', left: 4, top: 15, bottom: -20, width: 2, background: 'var(--border)', zIndex: 0 }} />}
-                                                    <div style={{ width: 10, height: 10, borderRadius: '50%', background: dotColor, boxShadow: `0 0 0 4px ${ringColor}`, zIndex: 1, flexShrink: 0, marginTop: 4 }} />
-                                                    <div className="activity-feed-content" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
-                                                        <span className="activity-feed-text" style={{ fontWeight: 500, color: 'var(--tp, #0F172A)', fontSize: 13, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{log.description}</span>
-                                                        <span className="activity-feed-time" style={{ color: 'var(--tt, #6B7280)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                                            <Clock size={10} />
-                                                            {log.createdAt ? new Date(log.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
-                                                        </span>
+                        </div>
+
+                        {dashboardViewMode === 'tables' ? (
+                            <div className="dashboard-tables-container">
+                                {/* Table 1: Role & Workload Distribution Matrix */}
+                                <div className="dashboard-table-card">
+                                    <div className="dashboard-table-header">
+                                        <div className="dashboard-table-title">
+                                            <Shield size={16} color="var(--teal, #00A99D)" />
+                                            <span>Role Distribution & Workload Matrix</span>
+                                        </div>
+                                        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                            {roleTableSummary.length} Roles Registered
+                                        </span>
+                                    </div>
+                                    <div className="dashboard-table-scroll">
+                                        <table className="table-card-data-table dashboard-custom-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Role Name</th>
+                                                    <th style={{ textAlign: 'center' }}>Active Accounts</th>
+                                                    <th style={{ textAlign: 'center' }}>Deactivated</th>
+                                                    <th style={{ textAlign: 'center' }}>Total Staff</th>
+                                                    <th style={{ textAlign: 'center' }}>Avg Est. Workload</th>
+                                                    <th style={{ minWidth: 160 }}>Workforce Share</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {roleTableSummary.map(r => {
+                                                    const pct = employees.length > 0 ? Math.round((r.total / employees.length) * 100) : 0;
+                                                    return (
+                                                        <tr key={r.role}>
+                                                            <td>
+                                                                <RoleBadge role={r.role} size="sm" />
+                                                            </td>
+                                                            <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--status-active, #059669)' }}>
+                                                                {r.active}
+                                                            </td>
+                                                            <td style={{ textAlign: 'center', color: r.deactivated > 0 ? 'var(--status-failed, #ee5d50)' : 'var(--text-muted)' }}>
+                                                                {r.deactivated}
+                                                            </td>
+                                                            <td style={{ textAlign: 'center', fontWeight: 700 }}>
+                                                                {r.total}
+                                                            </td>
+                                                            <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                                                {r.avgWorkload ? `${r.avgWorkload} tasks/emp` : '—'}
+                                                            </td>
+                                                            <td>
+                                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                                    <div style={{ flex: 1, height: 6, background: 'var(--border, #e2e8f0)', borderRadius: 3, overflow: 'hidden' }}>
+                                                                        <div style={{ width: `${pct}%`, height: '100%', background: 'var(--teal, #00A99D)', borderRadius: 3 }} />
+                                                                    </div>
+                                                                    <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', minWidth: 32, textAlign: 'right' }}>
+                                                                        {pct}%
+                                                                    </span>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                {/* Table 2: Complete Staff Roster */}
+                                <div className="dashboard-table-card">
+                                    <div className="dashboard-table-header">
+                                        <div className="dashboard-table-title">
+                                            <Users size={16} color="var(--teal, #00A99D)" />
+                                            <span>Staff Directory & Account Roster</span>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                            <select
+                                                value={tableRoleFilter}
+                                                onChange={e => { setTableRoleFilter(e.target.value); setTableRosterPage(1); }}
+                                                style={{ height: 32, borderRadius: 6, border: '1px solid var(--border)', padding: '0 8px', fontSize: 12, background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                                            >
+                                                <option value="">All Roles</option>
+                                                {SYSTEM_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+                                            </select>
+                                            <select
+                                                value={tableStatusFilter}
+                                                onChange={e => { setTableStatusFilter(e.target.value); setTableRosterPage(1); }}
+                                                style={{ height: 32, borderRadius: 6, border: '1px solid var(--border)', padding: '0 8px', fontSize: 12, background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                                            >
+                                                <option value="">All Statuses</option>
+                                                <option value="Active">Active</option>
+                                                <option value="Inactive">Inactive</option>
+                                                <option value="Deactivated">Deactivated</option>
+                                            </select>
+                                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                                {filteredRoster.length} employees
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div className="dashboard-table-scroll">
+                                        <table className="table-card-data-table dashboard-custom-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Employee Name</th>
+                                                    <th>Employee ID</th>
+                                                    <th>Role</th>
+                                                    <th>Contact</th>
+                                                    <th>Status</th>
+                                                    <th style={{ textAlign: 'center' }}>Actions</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {paginatedRoster.length === 0 ? (
+                                                    <tr>
+                                                        <td colSpan={6} style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--text-secondary)' }}>
+                                                            No employees match the current filters.
+                                                        </td>
+                                                    </tr>
+                                                ) : (
+                                                    paginatedRoster.map(emp => {
+                                                        const name = getEmployeeDisplayName(emp);
+                                                        return (
+                                                            <tr key={emp.employeeNumber} onClick={() => onSelectEmployee(emp)} style={{ cursor: 'pointer' }}>
+                                                                <td>
+                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                                                        <div style={{ position: 'relative', flexShrink: 0 }}>
+                                                                            <div className="emp-avatar">{name.charAt(0).toUpperCase()}</div>
+                                                                            <span
+                                                                                style={{
+                                                                                    position: 'absolute',
+                                                                                    bottom: 1,
+                                                                                    right: 1,
+                                                                                    width: 8,
+                                                                                    height: 8,
+                                                                                    borderRadius: '50%',
+                                                                                    background: emp.presenceStatus === 'Online' ? 'var(--status-active)' : 'var(--text-secondary)',
+                                                                                    border: '2px solid var(--bg-card)',
+                                                                                    display: 'block',
+                                                                                }}
+                                                                                title={emp.presenceStatus ?? 'Offline'}
+                                                                            />
+                                                                        </div>
+                                                                        <span style={{ fontWeight: 600 }}>{name}</span>
+                                                                    </div>
+                                                                </td>
+                                                                <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{emp.employeeNumber}</td>
+                                                                <td><RoleBadge role={toDisplayRole(emp.role)} size="sm" /></td>
+                                                                <td style={{ fontSize: 12 }}>{emp.contactNumber || emp.email || '—'}</td>
+                                                                <td><StatusBadge status={emp.accountStatus || 'Active'} size="sm" /></td>
+                                                                <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+                                                                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                                        <button
+                                                                            type="button"
+                                                                            className="btn btn-outline btn-sm"
+                                                                            style={{ padding: '3px 8px', fontSize: 11.5 }}
+                                                                            onClick={() => onSelectEmployee(emp)}
+                                                                        >
+                                                                            <Eye size={12} /> View
+                                                                        </button>
+                                                                        {onEditEmployee && (
+                                                                            <button
+                                                                                type="button"
+                                                                                className="btn btn-primary btn-sm"
+                                                                                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                                                                                onClick={() => onEditEmployee(emp)}
+                                                                            >
+                                                                                <Pencil size={12} /> Edit
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    {rosterTotalPages > 1 && (
+                                        <div style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
+                                            <Pagination currentPage={tableRosterPage} totalPages={rosterTotalPages} onPageChange={setTableRosterPage} />
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Table 3: System Activity Audit Table */}
+                                <div className="dashboard-table-card">
+                                    <div className="dashboard-table-header">
+                                        <div className="dashboard-table-title">
+                                            <Activity size={16} color="var(--teal, #00A99D)" />
+                                            <span>Recent System Activity Audit Log</span>
+                                        </div>
+                                        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                            Live Operations Activity
+                                        </span>
+                                    </div>
+                                    <div className="dashboard-table-scroll">
+                                        <table className="table-card-data-table dashboard-custom-table">
+                                            <thead>
+                                                <tr>
+                                                    <th style={{ width: 160 }}>Timestamp</th>
+                                                    <th style={{ width: 140 }}>Activity Type</th>
+                                                    <th>Description</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {activityLogs.length === 0 ? (
+                                                    <tr>
+                                                        <td colSpan={3} style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--text-secondary)' }}>
+                                                            No recent activity logs available.
+                                                        </td>
+                                                    </tr>
+                                                ) : (
+                                                    activityLogs.map(log => {
+                                                        let badgeBg = '#f1f5f9';
+                                                        let badgeColor = '#475569';
+                                                        if (log.activityType === 'Login') { badgeBg = '#dcfce7'; badgeColor = '#15803d'; }
+                                                        else if (log.activityType === 'Logout') { badgeBg = '#fef3c7'; badgeColor = '#b45309'; }
+                                                        else if (log.activityType === 'Profile Update') { badgeBg = '#e0f2fe'; badgeColor = '#0369a1'; }
+                                                        else if (log.activityType === 'Create') { badgeBg = '#ecfdf5'; badgeColor = '#047857'; }
+                                                        else if (log.activityType === 'Delete') { badgeBg = '#fee2e2'; badgeColor = '#b91c1c'; }
+
+                                                        return (
+                                                            <tr key={log.activityLogId}>
+                                                                <td style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                                                        <Clock size={11} />
+                                                                        {log.createdAt ? new Date(log.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                                                                    </div>
+                                                                </td>
+                                                                <td>
+                                                                    <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badgeBg, color: badgeColor, display: 'inline-block' }}>
+                                                                        {log.activityType}
+                                                                    </span>
+                                                                </td>
+                                                                <td style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>
+                                                                    {log.description}
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    {activityLogs.length > 0 && activityLogTotalPages && activityLogTotalPages > 1 && (
+                                        <div style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
+                                            <Pagination currentPage={activityLogPage ?? 1} totalPages={activityLogTotalPages} onPageChange={p => onActivityLogPageChange?.(p)} />
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        ) : (
+                            <>
+                                {/* ── Charts Row ── */}
+                                <div className="dashboard-bottom-row">
+                                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                                        <div className="card-header-layout">
+                                            <div className="card-header-title">
+                                                <BarChart3 size={16} color="var(--teal, #00A99D)" />
+                                                <h3>Role Distribution</h3>
+                                            </div>
+                                            <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
+                                        </div>
+                                        {loading || employees.length === 0 ? (
+                                            <EmptyState message="No data" />
+                                        ) : (
+                                            <ResponsiveContainer width="100%" height={240}>
+                                                <BarChart data={roleDistribution} margin={{ top: 22, right: 12, left: -12, bottom: 4 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
+                                                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
+                                                    <YAxis tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                                    <Tooltip
+                                                        contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
+                                                        labelStyle={{ fontWeight: 700, marginBottom: 4 }}
+                                                    />
+                                                    <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={44}>
+                                                        <LabelList dataKey="value" position="top" style={{ fontSize: 11, fontWeight: 700, fill: 'var(--tp, #0F172A)' }} />
+                                                        {roleDistribution.map((_, i) => (
+                                                            <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />
+                                                        ))}
+                                                    </Bar>
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        )}
+                                    </div>
+
+                                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                                        <div className="card-header-layout">
+                                            <div className="card-header-title">
+                                                <PieChartIcon size={16} color="var(--info, #0284C7)" />
+                                                <h3>Account Status</h3>
+                                            </div>
+                                        </div>
+                                        {loading || employees.length === 0 ? (
+                                            <EmptyState message="No data" />
+                                        ) : (
+                                            <div style={{ position: 'relative', width: '100%', height: 240 }}>
+                                                <div
+                                                    style={{
+                                                        position: 'absolute',
+                                                        top: '44%',
+                                                        left: '50%',
+                                                        transform: 'translate(-50%, -50%)',
+                                                        textAlign: 'center',
+                                                        pointerEvents: 'none',
+                                                    }}
+                                                >
+                                                    <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--tp, #0F172A)', lineHeight: 1.1 }}>
+                                                        {employees.length > 0 ? `${Math.round((activeCount / employees.length) * 100)}%` : '0%'}
+                                                    </div>
+                                                    <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                        Active
                                                     </div>
                                                 </div>
-                                            );
-                                        })}
-                            </div>
-                            {activityLogs.length > 0 && activityLogTotalPages && activityLogTotalPages > 1 && (
-                                <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
-                                    <Pagination currentPage={activityLogPage ?? 1} totalPages={activityLogTotalPages} onPageChange={p => onActivityLogPageChange?.(p)} />
+                                                <ResponsiveContainer width="100%" height={240}>
+                                                    <PieChart margin={{ top: 10, right: 20, bottom: 10, left: 20 }}>
+                                                        <Pie
+                                                            data={statusDistribution}
+                                                            cx="50%"
+                                                            cy="44%"
+                                                            innerRadius={54}
+                                                            outerRadius={80}
+                                                            paddingAngle={3}
+                                                            dataKey="value"
+                                                        >
+                                                            {statusDistribution.map((entry) => (
+                                                                <Cell key={entry.name} fill={PIE_COLORS[entry.name] || '#94A3B8'} />
+                                                            ))}
+                                                        </Pie>
+                                                        <Tooltip
+                                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
+                                                        />
+                                                        <Legend
+                                                            verticalAlign="bottom"
+                                                            iconType="circle"
+                                                            iconSize={9}
+                                                            formatter={(value: string) => <span style={{ fontSize: 12, color: 'var(--ts, #374151)', fontWeight: 500 }}>{value}</span>}
+                                                        />
+                                                    </PieChart>
+                                                </ResponsiveContainer>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                                        <div className="card-header-layout">
+                                            <div className="card-header-title">
+                                                <TrendingUp size={16} color="var(--info, #0284C7)" />
+                                                <h3>Avg Workload by Role</h3>
+                                            </div>
+                                            <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
+                                        </div>
+                                        {loading || avgWorkloadByRole.length === 0 ? (
+                                            <EmptyState message="No data" />
+                                        ) : (
+                                            <ResponsiveContainer width="100%" height={240}>
+                                                <BarChart data={avgWorkloadByRole} margin={{ top: 12, right: 32, left: 0, bottom: 4 }} layout="vertical">
+                                                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" horizontal={false} />
+                                                    <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                                    <YAxis dataKey="role" type="category" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} width={88} />
+                                                    <Tooltip
+                                                        contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
+                                                        labelStyle={{ fontWeight: 700, marginBottom: 4 }}
+                                                        formatter={(value: unknown) => [`${Number(value ?? 0)} tasks/emp`, 'Avg Workload'] as [string, string]}
+                                                    />
+                                                    <Bar dataKey="avg" radius={[0, 6, 6, 0]} maxBarSize={24}>
+                                                        <LabelList dataKey="avg" position="right" style={{ fontSize: 11, fontWeight: 700, fill: 'var(--tp, #0F172A)' }} />
+                                                        {avgWorkloadByRole.map((_, i) => (
+                                                            <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />
+                                                        ))}
+                                                    </Bar>
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        )}
+                                    </div>
                                 </div>
-                            )}
-                        </div>
-                    </div>
-                </>
-            )}
-                </>
-            )}
+
+                                {/* Main Content Grid */}
+                                <div className="dashboard-grid">
+                                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                                        <div className="card-header-layout">
+                                            <div className="card-header-title">
+                                                <Users size={16} color="var(--info, #0284C7)" />
+                                                <h3>Recent Employees</h3>
+                                            </div>
+                                            <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
+                                        </div>
+                                        {loading ? (
+                                            <EmptyState icon={<Loader2 size={22} className="spin" />} message="Loading..." />
+                                        ) : recentEmployees.length === 0 ? (
+                                            <EmptyState message="No data available" />
+                                        ) : (
+                                            <div className="dashboard-table-scroll" style={{ margin: '0 -22px', width: 'calc(100% + 44px)' }}>
+                                                <table className="table-card-data-table dashboard-custom-table">
+                                                    <thead>
+                                                        <tr>
+                                                            <th>Employee Name</th>
+                                                            <th>Employee ID</th>
+                                                            <th>Role</th>
+                                                            <th>Status</th>
+                                                            <th>Hire Date</th>
+                                                            <th style={{ width: 44 }} />
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {(() => {
+                                                            const filteredRecent = (recentEmployees || []).filter(emp => {
+                                                                if (!searchQuery) return true;
+                                                                const q = searchQuery.toLowerCase();
+                                                                return getEmployeeDisplayName(emp).toLowerCase().includes(q)
+                                                                    || (emp.employeeNumber && emp.employeeNumber.toLowerCase().includes(q))
+                                                                    || (emp.role != null && String(emp.role).toLowerCase().includes(q));
+                                                            });
+                                                            const RECENT_EMP_PAGE_SIZE = 6;
+                                                            const recentStart = (recentEmpPage - 1) * RECENT_EMP_PAGE_SIZE;
+                                                            return filteredRecent.slice(recentStart, recentStart + RECENT_EMP_PAGE_SIZE);
+                                                        })().map(emp => {
+                                                            const name = getEmployeeDisplayName(emp);
+                                                            return (
+                                                                <tr
+                                                                    key={emp.employeeNumber}
+                                                                    onClick={() => onSelectEmployee(emp)}
+                                                                    style={{ cursor: 'pointer' }}
+                                                                >
+                                                                    <td>
+                                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                                                            <div style={{ position: 'relative', flexShrink: 0 }}>
+                                                                                <div className="emp-avatar" style={{ width: 32, height: 32, fontSize: 12 }}>
+                                                                                    {name.charAt(0).toUpperCase()}
+                                                                                </div>
+                                                                                <span
+                                                                                    style={{
+                                                                                        position: 'absolute',
+                                                                                        bottom: 0,
+                                                                                        right: 0,
+                                                                                        width: 8,
+                                                                                        height: 8,
+                                                                                        borderRadius: '50%',
+                                                                                        background: emp.presenceStatus === 'Online' ? 'var(--status-active)' : 'var(--tm, #9CA3AF)',
+                                                                                        border: '2px solid var(--bg-card)',
+                                                                                        display: 'block',
+                                                                                    }}
+                                                                                    title={emp.presenceStatus ?? 'Offline'}
+                                                                                />
+                                                                            </div>
+                                                                            <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--tp, #0F172A)' }}>
+                                                                                {name}
+                                                                            </span>
+                                                                        </div>
+                                                                    </td>
+                                                                    <td style={{ fontSize: 12.5, color: 'var(--ts, #374151)', fontFamily: 'var(--fm, monospace)' }}>
+                                                                        {emp.employeeNumber}
+                                                                    </td>
+                                                                    <td>
+                                                                        <RoleBadge role={toDisplayRole(emp.role)} size="sm" />
+                                                                    </td>
+                                                                    <td>
+                                                                        <StatusBadge status={emp.accountStatus || 'Active'} size="sm" />
+                                                                    </td>
+                                                                    <td style={{ fontSize: 12, color: 'var(--tt, #6B7280)', whiteSpace: 'nowrap' }}>
+                                                                        {emp.hireDate ? new Date(emp.hireDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
+                                                                    </td>
+                                                                    <td className="cell-actions" onClick={e => e.stopPropagation()}>
+                                                                        <ActionsDropdown
+                                                                            actions={[
+                                                                                { label: 'View Details', icon: <Eye size={13} />, onClick: () => onSelectEmployee(emp) },
+                                                                                ...(onEditEmployee ? [{ label: 'Edit Profile', icon: <Pencil size={13} />, onClick: () => onEditEmployee(emp) }] : [])
+                                                                            ]}
+                                                                        />
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        })}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        )}
+                                        {!loading && recentEmployees.length > 6 && (
+                                            <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
+                                                <Pagination
+                                                    currentPage={recentEmpPage}
+                                                    totalPages={Math.max(1, Math.ceil(recentEmployees.length / 6))}
+                                                    onPageChange={setRecentEmpPage}
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="card activity-card" style={{ display: 'flex', flexDirection: 'column' }}>
+                                        <div className="card-header-layout">
+                                            <div className="card-header-title">
+                                                <Zap size={16} color="var(--info, #0284C7)" />
+                                                <h3>Recent Activity</h3>
+                                            </div>
+                                            {onViewActivityLogs && (
+                                                <button type="button" className="view-all-link" onClick={onViewActivityLogs}>View All →</button>
+                                            )}
+                                        </div>
+                                        <div className="activity-feed-list" style={{ flex: 1 }}>
+                                            {loading
+                                                ? <EmptyState icon={<Loader2 size={22} className="spin" />} message="Loading..." />
+                                                : activityLogs.length === 0
+                                                    ? <EmptyState icon={<ClipboardList size={22} />} message="No recent activity" />
+                                                    : (activityLogs || []).filter(log => {
+                                                        if (!searchQuery) return true;
+                                                        const q = searchQuery.toLowerCase();
+                                                        return log.description.toLowerCase().includes(q)
+                                                            || log.activityType.toLowerCase().includes(q);
+                                                    }).slice(0, 6).map((log, index, arr) => {
+                                                        let dotColor = 'var(--teal, #00A99D)';
+                                                        let ringColor = 'rgba(0, 169, 157, 0.15)';
+                                                        if (log.activityType === 'Login') { dotColor = 'var(--status-active)'; ringColor = 'rgba(5, 150, 105, 0.15)'; }
+                                                        else if (log.activityType === 'Logout') { dotColor = 'var(--status-pending)'; ringColor = 'rgba(217, 119, 6, 0.15)'; }
+                                                        else if (log.activityType === 'Profile Update') { dotColor = 'var(--info, #0284C7)'; ringColor = 'rgba(2, 132, 199, 0.15)'; }
+                                                        return (
+                                                            <div key={log.activityLogId} className="activity-feed-item" style={{ display: 'flex', gap: 14, marginBottom: index < arr.length - 1 ? 16 : 0, position: 'relative' }}>
+                                                                {index < arr.length - 1 && <div style={{ position: 'absolute', left: 4, top: 15, bottom: -20, width: 2, background: 'var(--border)', zIndex: 0 }} />}
+                                                                <div style={{ width: 10, height: 10, borderRadius: '50%', background: dotColor, boxShadow: `0 0 0 4px ${ringColor}`, zIndex: 1, flexShrink: 0, marginTop: 4 }} />
+                                                                <div className="activity-feed-content" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
+                                                                    <span className="activity-feed-text" style={{ fontWeight: 500, color: 'var(--tp, #0F172A)', fontSize: 13, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{log.description}</span>
+                                                                    <span className="activity-feed-time" style={{ color: 'var(--tt, #6B7280)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                                                        <Clock size={10} />
+                                                                        {log.createdAt ? new Date(log.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                        </div>
+                                        {activityLogs.length > 0 && activityLogTotalPages && activityLogTotalPages > 1 && (
+                                            <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
+                                                <Pagination currentPage={activityLogPage ?? 1} totalPages={activityLogTotalPages} onPageChange={p => onActivityLogPageChange?.(p)} />
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </>
+                        )}
+                    </>
+                )}
             </div>
         </div>
     );
@@ -3032,7 +3052,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
 
 // ─── Manage Employees Tab ─────────────────────────────────────────────────────
 
-type EmployeeSubTab = 'employees' | 'archived';
+type EmployeeSubTab = 'employees' | 'teams' | 'archived';
 
 interface ManageEmployeesTabProps {
     employees: RecentEmployee[];
@@ -3047,6 +3067,8 @@ interface ManageEmployeesTabProps {
     onViewEmployee: (emp: RecentEmployee) => void;
     rolesList?: string[];
     onNavigateToTeams?: () => void;
+    teamContent?: React.ReactNode;
+    initialSubTab?: EmployeeSubTab;
 }
 
 export function ManageEmployeesTab({
@@ -3055,12 +3077,27 @@ export function ManageEmployeesTab({
     onEditEmployee, onArchiveEmployee, onViewEmployee,
     rolesList = SYSTEM_ROLES,
     onNavigateToTeams,
+    teamContent,
+    initialSubTab = 'employees',
 }: ManageEmployeesTabProps) {
-    const [subTab, setSubTab] = useState<EmployeeSubTab>('employees');
+    const [subTab, setSubTab] = useState<EmployeeSubTab>(initialSubTab);
+
+    useEffect(() => {
+        setSubTab(initialSubTab);
+    }, [initialSubTab]);
     const [search, setSearch] = useState('');
     const [filterRole, setFilterRole] = useState('');
     const [filterStatus, setFilterStatus] = useState('');
     const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+
+    const displayEmployees = employees;
+    const displayLoading = loading;
+    const displayPage = empPage;
+    const displayTotalPages = empTotalPages;
+
+    const handlePageChange = (page: number) => {
+        onEmpPageChange(page, { search, role: filterRole, status: filterStatus });
+    };
 
     useEffect(() => {
         onEmpPageChange(1, { search, role: filterRole, status: filterStatus });
@@ -3091,16 +3128,17 @@ export function ManageEmployeesTab({
 
     // ── Shared table card wrapper ──────────────────────────────────────────────
     return (
-        <div className="dashboard-content">
+        <div className="dashboard-content" style={{ gap: 12 }}>
             {/* ── Unified sub-tab nav ── */}
             <SubTabNav
+                className="manage-emp-subtab-nav"
                 tabs={[
                     { key: 'employees', label: 'All Employees', icon: <Users size={14} /> },
                     { key: 'teams', label: 'Team Management', icon: <Users size={14} /> },
                 ]}
                 activeTab={subTab}
                 onTabChange={(key) => {
-                    if (key === 'teams' && onNavigateToTeams) {
+                    if (key === 'teams' && !teamContent && onNavigateToTeams) {
                         onNavigateToTeams();
                     } else {
                         setSubTab(key as EmployeeSubTab);
@@ -3126,29 +3164,19 @@ export function ManageEmployeesTab({
                                         { value: 'Deactivated', label: 'Deactivated' },
                                         { value: 'Archived', label: 'Archived' }
                                     ]} />
-                                {onNavigateToTeams && (
-                                    <button
-                                        type="button"
-                                        className="btn btn-outline"
-                                        onClick={onNavigateToTeams}
-                                        style={{ height: 36, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}
-                                    >
-                                        <Users size={14} /> Manage Teams
-                                    </button>
-                                )}
                                 {viewSwitcher}
                             </>
                         }
                         actionButton={{ label: 'Add Employee', icon: <Plus size={14} />, onClick: onAddEmployee }}
                         headers={['NAME', 'EMPLOYEE NO', 'ROLE', 'CONTACT', 'STATUS', 'ACTION']}
-                        loading={loading}
+                        loading={displayLoading}
                         emptyMessage="No employees match your filters"
-                        currentPage={empPage}
-                        totalPages={empTotalPages}
-                        onPageChange={p => onEmpPageChange(p, { search, role: filterRole, status: filterStatus })}
-                        totalRecords={employees.length}
+                        currentPage={displayPage}
+                        totalPages={displayTotalPages}
+                        onPageChange={handlePageChange}
+                        totalRecords={displayEmployees.length}
                     >
-                        {employees.map(emp => {
+                        {displayEmployees.map(emp => {
                             const name = getEmployeeDisplayName(emp) || 'Unknown';
                             return (
                                 <tr key={emp.employeeNumber} onClick={() => onSelectEmployee(emp)} style={{ cursor: 'pointer' }}>
@@ -3203,11 +3231,11 @@ export function ManageEmployeesTab({
                                         { value: 'Archived', label: 'Archived' }
                                     ]}
                                 />
-                                {onNavigateToTeams && (
+                                {(teamContent || onNavigateToTeams) && (
                                     <button
                                         type="button"
                                         className="btn btn-outline"
-                                        onClick={onNavigateToTeams}
+                                        onClick={() => (teamContent ? setSubTab('teams') : onNavigateToTeams?.())}
                                         style={{ height: 36, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}
                                     >
                                         <Users size={14} /> Manage Teams
@@ -3220,17 +3248,17 @@ export function ManageEmployeesTab({
                             </ActionButton>
                         </div>
 
-                        {loading ? (
+                        {displayLoading ? (
                             <div className="card" style={{ padding: 48 }}>
                                 <EmptyState icon={<Loader2 size={24} className="spin" />} message="Loading employees..." />
                             </div>
-                        ) : employees.length === 0 ? (
+                        ) : displayEmployees.length === 0 ? (
                             <div className="card" style={{ padding: 48 }}>
                                 <EmptyState message="No employees match your filters" />
                             </div>
                         ) : (
                             <div className="manage-emp-cards-grid">
-                                {employees.map(emp => {
+                                {displayEmployees.map(emp => {
                                     const name = getEmployeeDisplayName(emp) || 'Unknown';
                                     return (
                                         <div
@@ -3329,15 +3357,18 @@ export function ManageEmployeesTab({
 
                         <div style={{ marginTop: 16 }}>
                             <Pagination
-                                currentPage={empPage}
-                                totalPages={empTotalPages}
-                                onPageChange={p => onEmpPageChange(p, { search, role: filterRole, status: filterStatus })}
+                                currentPage={displayPage}
+                                totalPages={displayTotalPages}
+                                onPageChange={handlePageChange}
                             />
                         </div>
                     </div>
                 )
             )}
 
+
+            {/* ── Team Management ── */}
+            {subTab === 'teams' && teamContent}
 
         </div>
     );
@@ -3768,7 +3799,7 @@ export default function Dashboard() {
                 const params = new URLSearchParams(window.location.search);
                 const tabParam = params.get('tab') as NavTab;
                 if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
-                    return tabParam;
+                    return tabParam === 'team' ? 'employees' : tabParam;
                 }
             } catch {
                 // Ignore
@@ -3784,7 +3815,12 @@ export default function Dashboard() {
                     const params = new URLSearchParams(window.location.search);
                     const tabParam = params.get('tab') as NavTab;
                     if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
-                        setActiveTab(tabParam);
+                        if (tabParam === 'team') {
+                            setEmpSubTab('teams');
+                            setActiveTab('employees');
+                        } else {
+                            setActiveTab(tabParam);
+                        }
                     }
                 } catch {
                     // Ignore
@@ -3798,6 +3834,10 @@ export default function Dashboard() {
     // Close any open task detail/edit panels when navigating via the sidebar
     // so they don't linger over a different page.
     const handleNavChange = useCallback((tab: NavTab) => {
+        if (tab === 'team') {
+            setEmpSubTab('teams');
+            tab = 'employees';
+        }
         setActiveTab(tab);
         setTmDetailTask(null);
         setTmEditingTask(null);
@@ -3818,51 +3858,50 @@ export default function Dashboard() {
     }, []);
     const SIDEBAR_NAV_GROUPS = React.useMemo(() => [
         {
-        label: null,
-        items: [
-        {
-        label: 'Task Allocation and Review System',
-        icon: 'ti ti-clipboard-list',
-        subItems: [
-        { label: 'Dashboard', onClick: () => handleNavChange('dashboard'), active: activeTab === 'dashboard' },
-        { label: 'Manage Employee', onClick: () => handleNavChange('employees'), active: activeTab === 'employees' },
-        { label: 'Task Management', onClick: () => handleNavChange('tasks'), active: activeTab === 'tasks' },
-        { label: 'Team Management', onClick: () => handleNavChange('team'), active: activeTab === 'team' },
-        { label: 'Reports', onClick: () => handleNavChange('reports'), active: activeTab === 'reports' },
-        { label: 'Performance Reviews', onClick: () => handleNavChange('performance_reviews'), active: activeTab === 'performance_reviews' },
-        { label: 'Role Management', onClick: () => handleNavChange('roles'), active: activeTab === 'roles' },
-        { label: 'Org Structure', onClick: () => handleNavChange('org-structure'), active: activeTab === 'org-structure' },
-        { label: 'Activity Logs', onClick: () => handleNavChange('activity_logs'), active: activeTab === 'activity_logs' },
-        { label: 'Biomarker Scan', onClick: () => handleNavChange('biomarker'), active: activeTab === 'biomarker' },
-        ],
-        },
-        {
-        label: 'Delivery Management System',
-        icon: 'ti ti-truck-delivery',
-        subItems: [
-        { label: 'Delivery Summary', onClick: () => handleNavChange('delivery'), active: activeTab === 'delivery' },
-        { label: 'Pre-Delivery Validation', onClick: () => handleNavChange('pre_delivery'), active: activeTab === 'pre_delivery' },
-        ],
-        },
-        {
-        label: 'Financial Management System (FOMS)',
-        icon: 'ti ti-currency-dollar',
-        subItems: [
-        { label: 'Client Financial Status', onClick: () => handleNavChange('finance'), active: activeTab === 'finance' },
-        ],
-        },
-        {
-        label: 'General',
-        icon: 'ti ti-settings',
-        subItems: [
-        { label: 'Announcements', onClick: () => handleNavChange('announcements'), active: activeTab === 'announcements' },
-        { label: 'Settings', onClick: () => handleNavChange('settings'), active: activeTab === 'settings' },
-        { label: 'Evaluation Templates', onClick: () => handleNavChange('evaluation_templates'), active: activeTab === 'evaluation_templates' },
-        { label: 'KPI Configuration', onClick: () => handleNavChange('kpi_configuration'), active: activeTab === 'kpi_configuration' },
-        { label: 'Notifications', onClick: () => handleNavChange('notifications'), active: activeTab === 'notifications' },
-        ],
-        },
-        ],
+            label: null,
+            items: [
+                {
+                    label: 'Task Allocation and Review System',
+                    icon: 'ti ti-clipboard-list',
+                    subItems: [
+                        { label: 'Dashboard', onClick: () => handleNavChange('dashboard'), active: activeTab === 'dashboard' },
+                        { label: 'Manage Employee', onClick: () => { setEmpSubTab('employees'); handleNavChange('employees'); }, active: activeTab === 'employees' },
+                        { label: 'Task Management', onClick: () => handleNavChange('tasks'), active: activeTab === 'tasks' },
+                        { label: 'Reports', onClick: () => handleNavChange('reports'), active: activeTab === 'reports' },
+                        { label: 'Performance Reviews', onClick: () => handleNavChange('performance_reviews'), active: activeTab === 'performance_reviews' },
+                        { label: 'Role Management', onClick: () => handleNavChange('roles'), active: activeTab === 'roles' },
+                        { label: 'Org Structure', onClick: () => handleNavChange('org-structure'), active: activeTab === 'org-structure' },
+                        { label: 'Activity Logs', onClick: () => handleNavChange('activity_logs'), active: activeTab === 'activity_logs' },
+                        { label: 'Biomarker Scan', onClick: () => handleNavChange('biomarker'), active: activeTab === 'biomarker' },
+                    ],
+                },
+                {
+                    label: 'Delivery Management System',
+                    icon: 'ti ti-truck-delivery',
+                    subItems: [
+                        { label: 'Delivery Summary', onClick: () => handleNavChange('delivery'), active: activeTab === 'delivery' },
+                        { label: 'Pre-Delivery Validation', onClick: () => handleNavChange('pre_delivery'), active: activeTab === 'pre_delivery' },
+                    ],
+                },
+                {
+                    label: 'Financial Management System (FOMS)',
+                    icon: 'ti ti-currency-dollar',
+                    subItems: [
+                        { label: 'Client Financial Status', onClick: () => handleNavChange('finance'), active: activeTab === 'finance' },
+                    ],
+                },
+                {
+                    label: 'General',
+                    icon: 'ti ti-settings',
+                    subItems: [
+                        { label: 'Announcements', onClick: () => handleNavChange('announcements'), active: activeTab === 'announcements' },
+                        { label: 'Settings', onClick: () => handleNavChange('settings'), active: activeTab === 'settings' },
+                        { label: 'Evaluation Templates', onClick: () => handleNavChange('evaluation_templates'), active: activeTab === 'evaluation_templates' },
+                        { label: 'KPI Configuration', onClick: () => handleNavChange('kpi_configuration'), active: activeTab === 'kpi_configuration' },
+                        { label: 'Notifications', onClick: () => handleNavChange('notifications'), active: activeTab === 'notifications' },
+                    ],
+                },
+            ],
         },
     ], [activeTab, handleNavChange]);
     const [rolesList, setRolesList] = useState<string[]>(['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier', 'Accountant']);
@@ -3883,6 +3922,17 @@ export default function Dashboard() {
     const [empLoading, setEmpLoading] = useState(true);
     const [empPage, setEmpPage] = useState(1);
     const [empTotalPages, setEmpTotalPages] = useState(1);
+    const [empSubTab, setEmpSubTab] = useState<'employees' | 'teams'>(() => {
+        if (typeof window !== 'undefined' && window.location && window.location.search) {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                if (params.get('tab') === 'team') return 'teams';
+            } catch {
+                // Ignore
+            }
+        }
+        return 'employees';
+    });
 
     // ── Task Management ──
     const [tmTasks, setTmTasks] = useState<any[]>([]);
@@ -4101,7 +4151,7 @@ export default function Dashboard() {
             const res = await api.get('/api/Task', { pageNumber: 1, pageSize: 500 });
             const json = res.data;
             const raw = Array.isArray(json) ? json : (Array.isArray(json?.data?.items) ? json.data.items : (Array.isArray(json?.data) ? json.data : []));
-            
+
             let createdEndorsements: Set<string>;
             try {
                 createdEndorsements = new Set(JSON.parse(localStorage.getItem('stars_created_endorsements') || '[]'));
@@ -4212,7 +4262,7 @@ export default function Dashboard() {
     }, []);
 
     useEffect(() => {
-        if (activeTab === 'tasks' || activeTab === 'team') {
+        if (activeTab === 'tasks' || activeTab === 'team' || activeTab === 'employees') {
             fetchManagerTasks();
             fetchManagerTeamMembers();
         } else if (activeTab === 'reports') {
@@ -4270,7 +4320,7 @@ export default function Dashboard() {
                     setDepartments(items.map((d: any) => ({ id: d.id, name: d.name })));
                 }
             })
-            .catch(() => {});
+            .catch(() => { });
 
         api.get('/api/Team?pageNumber=1&pageSize=100')
             .then(res => {
@@ -4287,7 +4337,7 @@ export default function Dashboard() {
                     })));
                 }
             })
-            .catch(() => {});
+            .catch(() => { });
     }, []);
 
     const fetchAssignableEmployees = async (setter: (list: WorkloadInfo[]) => void, setRec: (r: any) => void) => {
@@ -4428,9 +4478,9 @@ export default function Dashboard() {
                 } else {
                     await api.patch(`/api/Task/${id}/status`, { status: 3 });
                 }
-                syncDmsTaskCompleted(id).catch(() => {});
+                syncDmsTaskCompleted(id).catch(() => { });
                 if (found && ((found.name || '').includes('[FOMS Endorsement]') || (found as any).title?.includes('[FOMS Endorsement]'))) {
-                    api.post(`/api/foms-integration/tasks/${id}/resend`, {}).catch(() => {});
+                    api.post(`/api/foms-integration/tasks/${id}/resend`, {}).catch(() => { });
                 }
                 window.dispatchEvent(new CustomEvent('stars:dms-task-updated', { detail: { taskId: id } }));
             } catch { /* ignore individual failures */ }
@@ -4636,11 +4686,11 @@ export default function Dashboard() {
                     invoiceNumber: item.invoiceNumber,
                     clientName: item.clientName,
                     invoiceAmount: item.invoiceAmount,
-                }).catch(() => {});
+                }).catch(() => { });
             }
 
             success(`Operational task for Invoice ${item.invoiceNumber} created at STARS and assigned to Test Coordinator.`);
-            fetchManagerTasks().catch(() => {});
+            fetchManagerTasks().catch(() => { });
         } catch (err: any) {
             error(err?.message || 'Failed to auto-create STARS task.');
         }
@@ -5157,7 +5207,7 @@ export default function Dashboard() {
                     setTmDetailTask(mapManagerTaskToView(raw));
                 }
             })
-            .catch(() => {});
+            .catch(() => { });
     };
     const [activityLogEmployee, setActivityLogEmployee] = useState('');
     const [activityLogType, setActivityLogType] = useState('');
@@ -5251,7 +5301,7 @@ export default function Dashboard() {
     const allActivityLogs = useMemo(() =>
         [...activityLogs].sort((a, b) =>
             new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [activityLogs]);
+        [activityLogs]);
 
     // Re-fetch activity logs when the tab becomes active or any filter changes
     useEffect(() => {
@@ -5443,20 +5493,23 @@ export default function Dashboard() {
             />
 
             <main className="main-viewport">
-                {!(activeTab === 'employees' && selectedPanelEmployee) && (
-                    <GlobalHeader
-                        title={pageTitles[activeTab]}
-                        breadcrumbs={[{ label: 'Manager' }, { label: pageTitles[activeTab] }]}
-                        notifications={mergedHeaderNotifications}
-                        profile={{
-                            name: employeeName || 'Manager',
-                            role: 'MANAGER',
-                            avatarInitials: getInitials(employeeName || 'Manager'),
-                        }}
-                        onSettings={() => handleNavChange('settings')}
-                        onLogout={handleLogout}
-                        onViewAllNotifications={() => handleNavChange('notifications')}
-                        onNotificationsUpdate={(items) => {
+                <GlobalHeader
+                    title={pageTitles[activeTab]}
+                    breadcrumbs={
+                        activeTab === 'employees' && selectedPanelEmployee
+                            ? [{ label: 'Manager' }, { label: pageTitles[activeTab] }, { label: selectedPanelEmployee.employeeName }]
+                            : [{ label: 'Manager' }, { label: pageTitles[activeTab] }]
+                    }
+                    notifications={mergedHeaderNotifications}
+                    profile={{
+                        name: employeeName || 'Manager',
+                        role: 'MANAGER',
+                        avatarInitials: getInitials(employeeName || 'Manager'),
+                    }}
+                    onSettings={() => handleNavChange('settings')}
+                    onLogout={handleLogout}
+                    onViewAllNotifications={() => handleNavChange('notifications')}
+                    onNotificationsUpdate={(items) => {
                             // GlobalHeader pushes back the full merged list (derived
                             // pins + real notifications). Keep only the real rows to
                             // avoid duplicating the pins when the list is re-merged.
@@ -5481,7 +5534,6 @@ export default function Dashboard() {
                             }
                         }}
                     />
-                )}
 
                 {activeTab === 'dashboard' && (
                     <>
@@ -5495,10 +5547,10 @@ export default function Dashboard() {
                             loading={empLoading}
                             onSelectEmployee={emp => { setEmpModalEditMode(false); setSelectedEmployee(emp); }}
                             onEditEmployee={emp => { setEmpModalEditMode(true); setSelectedEmployee(emp); }}
-                            onViewAll={() => { handleNavChange('employees'); setSelectedPanelEmployee(null); }}
+                            onViewAll={() => { setEmpSubTab('employees'); handleNavChange('employees'); setSelectedPanelEmployee(null); }}
                             onAddEmployee={() => setShowAddModal(true)}
                             onNavigateToFinance={() => handleNavChange('finance')}
-                            onNavigateToTeams={() => handleNavChange('team')}
+                            onNavigateToTeams={() => { setEmpSubTab('teams'); handleNavChange('employees'); }}
                             onViewActivityLogs={() => handleNavChange('activity_logs')}
                             rolesCount={rolesList.length}
                             activityLogPage={activityLogPage}
@@ -5519,6 +5571,16 @@ export default function Dashboard() {
                         <EmployeeDetailPanel
                             employee={selectedPanelEmployee}
                             initialSection={detailPanelInitialSection}
+                            tasks={tmTasks}
+                            onViewTask={(taskId) => {
+                                const found = tmTasks.find(t => t.id === taskId || t.taskId === taskId);
+                                if (found) {
+                                    setActiveTab('tasks');
+                                    setTmDetailTask(mapManagerTaskToView(found));
+                                } else {
+                                    openManagerTaskById(taskId);
+                                }
+                            }}
                             onBack={() => setSelectedPanelEmployee(null)}
                             onEmployeeUpdated={updated => {
                                 handleEmployeeUpdated(updated);
@@ -5532,12 +5594,27 @@ export default function Dashboard() {
                             employees={employees} loading={empLoading}
                             onSelectEmployee={emp => { setSelectedPanelEmployee(emp); setDetailPanelInitialSection('overview'); }}
                             onAddEmployee={() => setShowAddModal(true)}
-                            onNavigateToTeams={() => handleNavChange('team')}
                             empPage={empPage} empTotalPages={empTotalPages} onEmpPageChange={fetchEmployees}
                             onEditEmployee={emp => { setEmpModalEditMode(true); setSelectedEmployee(emp); }}
                             onArchiveEmployee={emp => setarchiveConfirmEmp(emp)}
                             onViewEmployee={emp => { setSelectedPanelEmployee(emp); setDetailPanelInitialSection('overview'); }}
-
+                            initialSubTab={empSubTab}
+                            teamContent={
+                                <TeamTab
+                                    embedded
+                                    tasks={tmTasks.map(t => ({ ...t, taskId: t.taskId || t.id, taskTitle: t.taskTitle || t.title }))}
+                                    teamMembers={managerTeamMembers}
+                                    onView={(taskId) => {
+                                        const found = tmTasks.find(t => t.id === taskId || t.taskId === taskId);
+                                        if (found) {
+                                            setActiveTab('tasks');
+                                            setTmDetailTask(mapManagerTaskToView(found));
+                                        } else {
+                                            openManagerTaskById(taskId);
+                                        }
+                                    }}
+                                />
+                            }
                             rolesList={rolesList}
                         />
                     )
@@ -5546,22 +5623,6 @@ export default function Dashboard() {
                 {(activeTab === 'profile' || activeTab === 'settings') && <ProfileTab onProfileUpdate={setEmployeeName} />}
 
                 {activeTab === 'roles' && <RoleManagementTab />}
-
-                {activeTab === 'team' && (
-                    <TeamTab
-                        tasks={tmTasks.map(t => ({ ...t, taskId: t.taskId || t.id, taskTitle: t.taskTitle || t.title }))}
-                        teamMembers={managerTeamMembers}
-                        onView={(taskId) => {
-                            const found = tmTasks.find(t => t.id === taskId || t.taskId === taskId);
-                            if (found) {
-                                setActiveTab('tasks');
-                                setTmDetailTask(mapManagerTaskToView(found));
-                            } else {
-                                openManagerTaskById(taskId);
-                            }
-                        }}
-                    />
-                )}
 
                 {activeTab === 'org-structure' && <OrgStructureTab />}
                 {activeTab === 'biomarker' && <BiomarkerDashboard />}
@@ -5603,7 +5664,7 @@ export default function Dashboard() {
                                     onApprove={async (id) => {
                                         try {
                                             await api.patch(`/api/Task/${id}/review`, { isApproved: true, remarks: null });
-                                            syncDmsTaskCompleted(id).catch(() => {});
+                                            syncDmsTaskCompleted(id).catch(() => { });
                                             window.dispatchEvent(new CustomEvent('stars:dms-task-updated', { detail: { taskId: id } }));
                                             let waybillMsg = '';
                                             try {
@@ -6249,7 +6310,7 @@ export default function Dashboard() {
                                     >
                                         <input type="radio" name="scope" value={scope}
                                             checked={newTaskForm.assignmentScope === scope}
-                                            onChange={() => {}} style={{ display: 'none' }} />
+                                            onChange={() => { }} style={{ display: 'none' }} />
                                         {scope === 'SingleEmployee' ? 'Single' : 'Department'}
                                     </label>
                                 ))}
@@ -6375,7 +6436,7 @@ export default function Dashboard() {
                                                         className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
                                                         onClick={() => { if (disabled) return; setNewTaskForm(p => ({ ...p, assignedTo: e.accountId })); }}
                                                     >
-                                                        <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => {}} />
+                                                        <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
                                                         <div className="emp-picker-info">
                                                             <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
                                                             <div className="emp-picker-meta">
@@ -6962,7 +7023,7 @@ export default function Dashboard() {
                                     >
                                         <input type="radio" name="editScope" value={scope}
                                             checked={editForm.assignmentScope === scope}
-                                            onChange={() => {}} style={{ display: 'none' }} />
+                                            onChange={() => { }} style={{ display: 'none' }} />
                                         {scope === 'SingleEmployee' ? 'Single' : 'Department'}
                                     </label>
                                 ))}
@@ -7078,7 +7139,7 @@ export default function Dashboard() {
                                                         className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
                                                         onClick={() => { if (disabled) return; setEditForm(p => ({ ...p, assignedTo: e.accountId })); }}
                                                     >
-                                                        <input type="radio" name="editTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => {}} />
+                                                        <input type="radio" name="editTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
                                                         <div className="emp-picker-info">
                                                             <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
                                                             <div className="emp-picker-meta">
@@ -7130,7 +7191,7 @@ export default function Dashboard() {
                                                         }));
                                                     }}
                                                 >
-                                                    <input type="checkbox" className="emp-picker-checkbox" checked={selected} disabled={disabled} onChange={() => {}} />
+                                                    <input type="checkbox" className="emp-picker-checkbox" checked={selected} disabled={disabled} onChange={() => { }} />
                                                     <div className="emp-picker-info">
                                                         <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
                                                         <div className="emp-picker-meta">

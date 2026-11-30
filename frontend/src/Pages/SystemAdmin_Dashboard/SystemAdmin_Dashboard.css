@@ -306,6 +306,48 @@
     gap: var(--gap);
 }
 
+.manage-emp-subtab-nav {
+    margin-bottom: 0 !important;
+}
+
+/* Scoped typography hierarchy for Manager Side form modals */
+.mgr-modal-hierarchy .fm-section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--navy, #1A2238);
+    letter-spacing: 0.01em;
+    margin-bottom: 10px;
+}
+
+.mgr-modal-hierarchy .fm-field label,
+.mgr-modal-hierarchy .fm-label,
+.mgr-modal-hierarchy .detail-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--tt, #6B7280);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+}
+
+.mgr-modal-hierarchy .fm-field input,
+.mgr-modal-hierarchy .fm-field select,
+.mgr-modal-hierarchy .fm-field textarea,
+.mgr-modal-hierarchy .fm-input,
+.mgr-modal-hierarchy .fm-select,
+.mgr-modal-hierarchy .detail-value {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--tp, #0F172A);
+}
+
+.mgr-modal-hierarchy .optional {
+    font-size: 10px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
 /* ─── CARD ────────────────────────────────────────────────────────────────── */
 .card {
     background: var(--bg-card);
