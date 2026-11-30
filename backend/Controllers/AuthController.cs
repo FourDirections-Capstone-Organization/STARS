@@ -93,6 +93,10 @@ public class AuthController : ControllerBase
     }
 
     [Authorize]
+    [HttpGet("ping")]
+    public IActionResult Ping() => NoContent();
+
+    [Authorize]
     [HttpGet("me")]
     public async Task<IActionResult> GetCurrentUser()
     {
