@@ -10,4 +10,7 @@ public class TaskStatusUpdateDTO
 
     [MaxLength(1000)]
     public string? ProgressNotes { get; set; }
+
+    [Range(0, 100)]
+    public int? CompletionPercentage { get; set; }
 }
