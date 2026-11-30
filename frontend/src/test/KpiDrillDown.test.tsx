@@ -13,6 +13,7 @@ import {
     ScopeFilterState
 } from '../Pages/OpAdmin_Dashboard/KpiDrillDown';
 import { ToastProvider } from '../components/Toast/Toast';
+import { clearKpiScopeCache } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView';
 import api from '../api';
 import { ReportsTab } from '../Pages/OpAdmin_Dashboard/OpAdmin_Dashboard';
 
@@ -308,6 +309,7 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
         global.URL.createObjectURL = vi.fn(() => 'blob:mock-url');
         global.URL.revokeObjectURL = vi.fn();
         vi.clearAllMocks();
+        clearKpiScopeCache();
     });
 
     describe('KpiBreadcrumbs', () => {

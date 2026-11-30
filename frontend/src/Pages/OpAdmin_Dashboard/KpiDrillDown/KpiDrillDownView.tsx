@@ -19,6 +19,13 @@ import { KpiMetricCards } from './KpiMetricCards';
 import { KpiDrillDownTable } from './KpiDrillDownTable';
 import './KpiDrillDown.css';
 
+const KPI_SCOPE_CACHE_TTL_MS = 60_000;
+const kpiScopeCache = new Map<string, { data: KpiHierarchyScopeResultDTO; ts: number }>();
+
+export const clearKpiScopeCache = () => {
+    kpiScopeCache.clear();
+};
+
 export interface KpiDrillDownViewProps {
     departments?: DepartmentOption[];
     initialDepartmentId?: string;
@@ -84,35 +91,48 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
     const [isExporting, setIsExporting] = useState<'pdf' | 'excel' | null>(null);
 
     // Fetch scope evaluation
-    const fetchScopeData = useCallback(async (currentFilters: ScopeFilterState) => {
+    const fetchScopeData = useCallback(async (currentFilters: ScopeFilterState, bypassCache = false) => {
+        const params: Record<string, any> = {
+            startDate: currentFilters.startDate,
+            endDate: currentFilters.endDate
+        };
+
+        if (currentFilters.role) {
+            params.role = currentFilters.role;
+        }
+        if (currentFilters.employeeId) {
+            params.employeeId = currentFilters.employeeId;
+        } else if (currentFilters.teamId) {
+            params.teamId = currentFilters.teamId;
+        } else if (currentFilters.departmentId) {
+            params.departmentId = currentFilters.departmentId;
+        }
+
+        const cacheKey = JSON.stringify(params);
+        if (!bypassCache) {
+            const cached = kpiScopeCache.get(cacheKey);
+            if (cached && Date.now() - cached.ts < KPI_SCOPE_CACHE_TTL_MS) {
+                setApiError(null);
+                setData(cached.data);
+                setLoading(false);
+                return;
+            }
+        }
+
         setLoading(true);
         setApiError(null);
 
         try {
-            const params: Record<string, any> = {
-                startDate: currentFilters.startDate,
-                endDate: currentFilters.endDate
-            };
-
-            if (currentFilters.role) {
-                params.role = currentFilters.role;
-            }
-            if (currentFilters.employeeId) {
-                params.employeeId = currentFilters.employeeId;
-            } else if (currentFilters.teamId) {
-                params.teamId = currentFilters.teamId;
-            } else if (currentFilters.departmentId) {
-                params.departmentId = currentFilters.departmentId;
-            }
-
             const response = await api.get('/api/kpi/scope', params);
             if (response.data?.isSuccess && response.data.data) {
+                kpiScopeCache.set(cacheKey, { data: response.data.data, ts: Date.now() });
                 setData(response.data.data);
             } else if (response.data && !response.data.isSuccess) {
                 const msg = response.data.message || 'Failed to calculate KPI evaluation.';
                 setApiError(msg);
                 error(msg);
             } else if (response.data) {
+                kpiScopeCache.set(cacheKey, { data: response.data, ts: Date.now() });
                 setData(response.data);
             }
         } catch (err: any) {
@@ -478,7 +498,7 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                 isLoading={loading}
                 onFilterChange={handleFilterChange}
                 onSearchChange={setSearchQuery}
-                onRefresh={() => fetchScopeData(filters)}
+                onRefresh={() => fetchScopeData(filters, true)}
                 onDepartmentSelect={handleDepartmentSelect}
                 onTeamSelect={availableTeams.length > 0 ? handleTeamSelect : undefined}
             />
@@ -494,7 +514,7 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                     <button
                         type="button"
                         className="kpi-retry-btn"
-                        onClick={() => fetchScopeData(filters)}
+                        onClick={() => fetchScopeData(filters, true)}
                     >
                         Retry
                     </button>
