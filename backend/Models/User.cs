@@ -94,6 +94,7 @@ public class User
 
     // Session tracking
     public DateTime? LastActivityAt { get; set; }
+    public Guid? ActiveSessionId { get; set; }
 
     // Timestamps
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
