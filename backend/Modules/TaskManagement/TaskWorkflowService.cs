@@ -50,7 +50,11 @@ public class TaskWorkflowService : ITaskWorkflowService
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
 
-        var user = await _db.Users.FindAsync(userId);
+        var user = await _db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.Id, u.Role })
+            .FirstOrDefaultAsync();
         if (user is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("User not found");
 
@@ -88,9 +92,7 @@ public class TaskWorkflowService : ITaskWorkflowService
         }
         task.UpdatedAt = DateTime.UtcNow;
 
-        await _db.SaveChangesAsync();
-
-        await _auditLogService.LogAsync(
+        _auditLogService.StageLog(
             userId,
             AuditActionType.StatusChange,
             "Task",
@@ -100,6 +102,8 @@ public class TaskWorkflowService : ITaskWorkflowService
             "TaskManagement",
             oldValue: currentStatus.ToString(),
             newValue: newStatus.ToString());
+
+        await _db.SaveChangesAsync();
 
         var assigneeIds = task.Assignments.Select(a => a.AssignedUserId).ToList();
         if (assigneeIds.Count > 0)
@@ -142,7 +146,11 @@ public class TaskWorkflowService : ITaskWorkflowService
         if (task is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("Task not found");
 
-        var user = await _db.Users.FindAsync(userId);
+        var user = await _db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.Id, u.Role })
+            .FirstOrDefaultAsync();
         if (user is null)
             return ApiResponseDTO<TaskResponseDTO>.Failure("User not found");
 
