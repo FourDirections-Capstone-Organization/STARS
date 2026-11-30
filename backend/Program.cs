@@ -257,9 +257,7 @@ builder.Services.AddRateLimiter(options =>
             return RateLimitPartition.GetNoLimiter("unlimited");
         }
 
-        var clientIp = httpContext.Connection.RemoteIpAddress?.ToString()
-            ?? httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()
-            ?? "anonymous";
+        var clientIp = ResolveClientIp(httpContext);
 
         return RateLimitPartition.GetSlidingWindowLimiter(clientIp, _ => new SlidingWindowRateLimiterOptions
         {
@@ -273,9 +271,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("AuthRateLimit", httpContext =>
     {
-        var clientIp = httpContext.Connection.RemoteIpAddress?.ToString()
-            ?? httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()
-            ?? "anonymous";
+        var clientIp = ResolveClientIp(httpContext);
 
         return RateLimitPartition.GetSlidingWindowLimiter(clientIp, _ => new SlidingWindowRateLimiterOptions
         {
@@ -286,6 +282,19 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 10
         });
     });
+
+    static string ResolveClientIp(HttpContext httpContext)
+    {
+        var forwarded = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+        {
+            var firstIp = forwarded.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(firstIp))
+                return firstIp;
+        }
+
+        return httpContext.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
+    }
 });
 
 builder.Services.Configure<GroqSettings>(builder.Configuration.GetSection(GroqSettings.SectionName));
