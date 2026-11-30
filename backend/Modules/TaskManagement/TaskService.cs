@@ -182,12 +182,6 @@ public class TaskService : ITaskService
         pageSize = Math.Clamp(pageSize, 1, 100);
 
         var query = _db.Tasks
-            .Include(t => t.CreatedBy)
-            .Include(t => t.AssignedDepartment)
-            .Include(t => t.Team)
-            .Include(t => t.Assignments)
-                .ThenInclude(a => a.AssignedUser)
-            .Include(t => t.Attachments)
             .AsNoTracking()
             .AsQueryable();
 
@@ -291,17 +285,116 @@ public class TaskService : ITaskService
 
         var totalCount = await query.CountAsync();
 
-        var tasks = await query
+        var projectedTasks = await query
             .OrderByDescending(t => t.CreatedAt)
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
+            .Select(t => new
+            {
+                t.Id,
+                t.TaskNumber,
+                t.Title,
+                t.Description,
+                t.PriorityLevel,
+                t.Classification,
+                t.Status,
+                t.AssignmentScope,
+                t.Deadline,
+                t.IsSLALocked,
+                t.SlaRiskLevel,
+                t.IsConfidential,
+                t.CreatedById,
+                CreatedByFirstName = t.CreatedBy != null ? t.CreatedBy.FirstName : null,
+                CreatedByLastName = t.CreatedBy != null ? t.CreatedBy.LastName : null,
+                t.AssignedDepartmentId,
+                AssignedDepartmentName = t.AssignedDepartment != null ? t.AssignedDepartment.Name : null,
+                t.TeamId,
+                TeamName = t.Team != null ? t.Team.Name : null,
+                t.ProgressNotes,
+                t.ReviewRemarks,
+                t.PushBackComment,
+                t.HoldReason,
+                t.CancellationReason,
+                t.IsApproved,
+                t.PreviousStatus,
+                t.RevisedDeadline,
+                t.HeldAt,
+                AttachmentCount = t.Attachments.Count(),
+                t.CreatedAt,
+                t.UpdatedAt,
+                Assignees = t.Assignments.Select(a => new
+                {
+                    a.AssignedUserId,
+                    HasUser = a.AssignedUser != null,
+                    FirstName = a.AssignedUser != null ? a.AssignedUser.FirstName : null,
+                    MiddleName = a.AssignedUser != null ? a.AssignedUser.MiddleName : null,
+                    LastName = a.AssignedUser != null ? a.AssignedUser.LastName : null,
+                    Suffix = a.AssignedUser != null ? a.AssignedUser.Suffix : null,
+                    EmployeeNumber = a.AssignedUser != null ? a.AssignedUser.EmployeeNumber : null,
+                    Role = a.AssignedUser != null ? (UserRole?)a.AssignedUser.Role : null,
+                    AvailabilityStatus = a.AssignedUser != null ? (AvailabilityStatus?)a.AssignedUser.AvailabilityStatus : null,
+                    DepartmentName = a.AssignedUser != null && a.AssignedUser.Department != null ? a.AssignedUser.Department.Name : null,
+                    a.CompletionPercentage
+                }).ToList()
+            })
             .ToListAsync();
 
-        var response = new List<TaskResponseDTO>();
-        foreach (var task in tasks)
+        var response = projectedTasks.Select(t =>
         {
-            response.Add(await MapToResponseDTOAsync(task, requestUserId));
-        }
+            var myAssignment = t.Assignees.FirstOrDefault(a => a.AssignedUserId == requestUserId);
+            return new TaskResponseDTO
+            {
+                Id = t.Id,
+                TaskNumber = string.IsNullOrWhiteSpace(t.TaskNumber)
+                    ? t.Id.ToString()[..8].ToUpper()
+                    : t.TaskNumber,
+                Title = t.Title,
+                Description = t.Description,
+                PriorityLevel = t.PriorityLevel,
+                Classification = t.Classification,
+                Status = t.Status,
+                AssignmentScope = t.AssignmentScope,
+                Deadline = t.Deadline,
+                IsSLALocked = t.IsSLALocked,
+                SlaRiskLevel = t.SlaRiskLevel,
+                IsConfidential = t.IsConfidential,
+                CreatedById = t.CreatedById,
+                CreatedByName = t.CreatedByFirstName is not null || t.CreatedByLastName is not null
+                    ? $"{t.CreatedByFirstName} {t.CreatedByLastName}".Trim()
+                    : null,
+                AssignedDepartmentId = t.AssignedDepartmentId,
+                AssignedDepartmentName = t.AssignedDepartmentName,
+                TeamId = t.TeamId,
+                TeamName = t.TeamName,
+                ProgressNotes = t.ProgressNotes,
+                ReviewRemarks = t.ReviewRemarks,
+                PushBackComment = t.PushBackComment,
+                HoldReason = t.HoldReason,
+                CancellationReason = t.CancellationReason,
+                IsApproved = t.IsApproved,
+                PreviousStatus = t.PreviousStatus,
+                RevisedDeadline = t.RevisedDeadline,
+                HeldAt = t.HeldAt,
+                Assignees = t.Assignees.Select(a => new TaskAssigneeDTO
+                {
+                    UserId = a.AssignedUserId,
+                    FullName = a.HasUser
+                        ? $"{a.FirstName} {a.MiddleName} {a.LastName} {a.Suffix}"
+                            .Replace("  ", " ").Trim()
+                        : "Unknown",
+                    EmployeeNumber = a.EmployeeNumber ?? "",
+                    Role = a.Role?.ToString(),
+                    AvailabilityStatus = a.AvailabilityStatus?.ToString(),
+                    IsAvailable = a.AvailabilityStatus == AvailabilityStatus.Active,
+                    Department = a.DepartmentName ?? "",
+                    CompletionPercentage = a.CompletionPercentage,
+                }).ToList(),
+                MyCompletionPercentage = myAssignment?.CompletionPercentage,
+                AttachmentCount = t.AttachmentCount,
+                CreatedAt = t.CreatedAt,
+                UpdatedAt = t.UpdatedAt
+            };
+        }).ToList();
 
         var paginatedResult = new TaskListResponseDTO
         {
