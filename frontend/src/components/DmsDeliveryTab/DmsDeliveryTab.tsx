@@ -382,10 +382,12 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             }
 
             try {
-                const res = await api.get(url, { responseType: 'blob' });
-                if (active) {
+                const res = await api.get(url, undefined, { responseType: 'blob' });
+                if (active && res.data instanceof Blob) {
                     createdUrl = URL.createObjectURL(res.data);
                     setPodPreviewUrl(createdUrl);
+                } else if (active) {
+                    setPodPreviewUrl(url);
                 }
             } catch {
                 if (active) {
@@ -418,7 +420,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         setPodDownloading(true);
         try {
             const endpoint = `/api/dms-integration/tasks/${selectedDelivery.taskId}/pod/download${inline ? '?inline=true' : ''}`;
-            const res = await api.get(endpoint, { responseType: 'blob' });
+            const res = await api.get(endpoint, undefined, { responseType: 'blob' });
             const blob = res.data;
             const fileName = effectivePod?.fileName || `POD_${effectivePod?.waybillNo || selectedDelivery.dmsWaybillNo || 'delivery'}.jpg`;
             const blobUrl = URL.createObjectURL(blob);
