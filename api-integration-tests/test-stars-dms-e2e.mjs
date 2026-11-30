@@ -427,6 +427,22 @@ async function main() {
   });
 
   await test("STARS approves redelivery with future date and transmits decision to DMS", async () => {
+    // Ensure DMS order is in "Failed" state via the M2M failure-followup trigger
+    const triggerRes = await call("POST", `${DMS_URL}/api/integration/stars/failure-followup/trigger`, {
+      headers: { "X-Api-Key": STARS_TO_DMS_KEY },
+      body: {
+        waybillNo: generatedWaybill,
+        starsTaskId: testTaskId,
+        failureType: "Failed Delivery",
+        failureReason: "Customer Unreachable / Delivery Address Closed",
+        attemptCount: 1,
+        timestamp: new Date().toISOString(),
+        driverId: "DRV-001",
+        driverName: "Juan Dela Cruz"
+      }
+    });
+    expect(triggerRes.status === 200, `DMS failure-followup trigger failed: ${triggerRes.status}: ${triggerRes.text}`);
+
     const futureDate = new Date(Date.now() + 2 * 86400000).toISOString();
     const res = await call("POST", `${STARS_URL}/api/integration/dms/redelivery-decision`, {
       headers: { "X-Api-Key": DMS_TO_STARS_KEY },
@@ -442,43 +458,84 @@ async function main() {
     expect(res.status === 200, `coordinator approval failed with status ${res.status}: ${res.text}`);
     const data = res.json?.data || res.json;
     expect(data?.decision === "Approved", `expected decision 'Approved', got '${data?.decision}'`);
-    return `Approved redelivery for Waybill ${data?.waybillNo}: DmsNotified=${data?.DmsNotified || data?.dmsNotified} (${res.ms}ms)`;
+    const dmsNotified = data?.DmsNotified ?? data?.dmsNotified;
+    expect(dmsNotified === true, `expected DmsNotified === true, got ${dmsNotified}`);
+    return `Approved redelivery for Waybill ${data?.waybillNo}: DmsNotified=${dmsNotified} (${res.ms}ms)`;
   });
 
-  await test("DMS processes redelivery decision endpoint directly (Approved / Return to Sender)", async () => {
-    // 1. Send Approved decision to DMS
+  await test("DMS processes redelivery decision endpoint directly (R1-R5 contract)", async () => {
+    // 1. Validation guard: missing decisionId returns 422 REJECTED_VALIDATION
     const futureDate = new Date(Date.now() + 86400000).toISOString().split("T")[0];
+    const resInvalid = await call("POST", `${DMS_URL}/api/integration/stars/redelivery-decision`, {
+      headers: { "X-Api-Key": STARS_TO_DMS_KEY },
+      body: {
+        waybillNo: generatedWaybill,
+        decision: "APPROVED",
+        redeliveryDate: futureDate,
+        approvedBy: "STARS Coordinator Roberto Cruz",
+        remarks: "Missing decisionId validation check"
+      }
+    });
+    expect(resInvalid.status === 422, `expected 422 for missing decisionId, got ${resInvalid.status}: ${resInvalid.text}`);
+    expect(resInvalid.json?.result === "REJECTED_VALIDATION", `expected REJECTED_VALIDATION, got ${resInvalid.json?.result}`);
+
+    // 2. Send APPROVED decision with valid decisionId & decidedAt -> 200 APPLIED
+    const approveDecisionId = `e2e-approve-${Date.now()}`;
+    const approveDecidedAt = new Date().toISOString();
     const resApprove = await call("POST", `${DMS_URL}/api/integration/stars/redelivery-decision`, {
       headers: { "X-Api-Key": STARS_TO_DMS_KEY },
       body: {
         waybillNo: generatedWaybill,
-        decision: "Approved",
+        decisionId: approveDecisionId,
+        decision: "APPROVED",
         redeliveryDate: futureDate,
-        approver: "STARS Coordinator Roberto Cruz",
-        remarks: "Direct API verification"
+        approvedBy: "STARS Coordinator Roberto Cruz",
+        remarks: "Direct API verification",
+        decidedAt: approveDecidedAt
       }
     });
     expect(resApprove.status === 200, `DMS direct decision failed: ${resApprove.status}: ${resApprove.text}`);
-    expect(resApprove.json?.decision === "Approved", `expected decision 'Approved'`);
-    expect(resApprove.json?.status === "Pending", `expected status 'Pending'`);
-    expect(resApprove.json?.redeliveryStatus === "Approved", `expected redeliveryStatus 'Approved'`);
+    expect(resApprove.json?.result === "APPLIED", `expected result 'APPLIED', got '${resApprove.json?.result}'`);
+    expect(resApprove.json?.decision === "APPROVED", `expected decision 'APPROVED', got '${resApprove.json?.decision}'`);
+    expect(resApprove.json?.redeliveryStatus === "Approved", `expected redeliveryStatus 'Approved', got '${resApprove.json?.redeliveryStatus}'`);
 
-    // 2. Send Return to Sender decision to DMS
+    // 3. Idempotent replay with same decisionId -> 200 DUPLICATE
+    const resDup = await call("POST", `${DMS_URL}/api/integration/stars/redelivery-decision`, {
+      headers: { "X-Api-Key": STARS_TO_DMS_KEY },
+      body: {
+        waybillNo: generatedWaybill,
+        decisionId: approveDecisionId,
+        decision: "APPROVED",
+        redeliveryDate: futureDate,
+        approvedBy: "STARS Coordinator Roberto Cruz",
+        remarks: "Direct API verification",
+        decidedAt: approveDecidedAt
+      }
+    });
+    expect(resDup.status === 200, `DMS duplicate replay failed: ${resDup.status}: ${resDup.text}`);
+    expect(resDup.json?.result === "DUPLICATE", `expected result 'DUPLICATE', got '${resDup.json?.result}'`);
+
+    // 4. Send RETURN_TO_SENDER with new decisionId & newer decidedAt -> 200 APPLIED
+    const rtsDecisionId = `e2e-rts-${Date.now()}`;
+    const rtsDecidedAt = new Date(Date.now() + 1000).toISOString();
     const resRts = await call("POST", `${DMS_URL}/api/integration/stars/redelivery-decision`, {
       headers: { "X-Api-Key": STARS_TO_DMS_KEY },
       body: {
         waybillNo: generatedWaybill,
-        decision: "Return to Sender",
-        approver: "STARS System",
-        remarks: "Parcel returned to sender"
+        decisionId: rtsDecisionId,
+        decision: "RETURN_TO_SENDER",
+        approvedBy: "STARS System",
+        remarks: "Parcel returned to sender",
+        decidedAt: rtsDecidedAt
       }
     });
     expect(resRts.status === 200, `DMS Return to Sender failed: ${resRts.status}: ${resRts.text}`);
-    expect(resRts.json?.decision === "Return to Sender", `expected decision 'Return to Sender'`);
-    expect(resRts.json?.status === "Returned", `expected status 'Returned'`);
-    expect(resRts.json?.redeliveryStatus === "Return to Sender", `expected redeliveryStatus 'Return to Sender'`);
+    expect(resRts.json?.result === "APPLIED", `expected result 'APPLIED', got '${resRts.json?.result}'`);
+    expect(resRts.json?.decision === "RETURN_TO_SENDER", `expected decision 'RETURN_TO_SENDER', got '${resRts.json?.decision}'`);
+    expect(resRts.json?.redeliveryStatus === "Rejected", `expected redeliveryStatus 'Rejected', got '${resRts.json?.redeliveryStatus}'`);
+    expect(resRts.json?.returnToSenderReason === "COORDINATOR", `expected returnToSenderReason 'COORDINATOR', got '${resRts.json?.returnToSenderReason}'`);
 
-    return `DMS updated order to Pending/Approved then Returned/Return to Sender successfully (${resApprove.ms + resRts.ms}ms)`;
+    return `DMS R1-R5 verified: 422 guard, APPLIED, DUPLICATE, RETURN_TO_SENDER (${resApprove.ms + resDup.ms + resRts.ms}ms)`;
   });
 
   await test("STARS enforces 3-attempt limit: auto sets Return to Sender and notifies DMS", async () => {
