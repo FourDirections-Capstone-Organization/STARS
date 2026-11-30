@@ -201,6 +201,8 @@ builder.Services.AddHttpClient(DmsIntegrationService.HttpClientName, c =>
 builder.Services.AddScoped<IDmsIntegrationService, DmsIntegrationService>();
 builder.Services.AddSingleton<IDmsWebhookQueue, DmsWebhookQueue>();
 builder.Services.AddHostedService<DmsWebhookProcessorService>();
+builder.Services.AddSingleton<IEmailBackgroundQueue, EmailBackgroundQueue>();
+builder.Services.AddHostedService<EmailBackgroundWorker>();
 
 builder.Services.Configure<FomsIntegrationSettings>(builder.Configuration.GetSection(FomsIntegrationSettings.SectionName));
 builder.Services.AddHttpClient(FomsIntegrationService.HttpClientName, c =>
