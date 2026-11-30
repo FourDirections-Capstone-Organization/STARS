@@ -112,3 +112,30 @@ describe('ReportsTab Performance Optimization (FE-1)', () => {
         expect(getCalls.some((u: string) => u.includes('/api/dms-integration/deliveries'))).toBe(false);
     });
 });
+
+describe('ReportsTab Filter Options Deduplication (FE-2)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('skips /api/reports/filter-options when initialDepartments and initialEmployees are provided', async () => {
+        render(
+            <MemoryRouter>
+                <ReportsTab
+                    tasks={[]}
+                    teamMembers={[{ accountId: 'emp-1', employeeName: 'John Doe' }]}
+                    initialDepartments={[{ id: 'dept-1', name: 'Logistics' }]}
+                    initialEmployees={[{ id: 'emp-1', name: 'John Doe' }]}
+                    onOpenTaskById={vi.fn()}
+                />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-kpi-drilldown')).toBeInTheDocument();
+        });
+
+        const getCalls = (api.get as any).mock.calls.map((c: any[]) => c[0]);
+        expect(getCalls.filter((u: string) => u.includes('/api/reports/filter-options')).length).toBe(0);
+    });
+});

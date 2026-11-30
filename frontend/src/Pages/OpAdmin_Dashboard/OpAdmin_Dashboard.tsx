@@ -5398,10 +5398,12 @@ const DateRangeEngineField: React.FC<{
 export const ReportsTab: React.FC<{
     teamMembers: Array<{ accountId: string; employeeName: string; role?: string }>;
     tasks?: Task[];
+    initialDepartments?: ReportFilterOption[];
+    initialEmployees?: ReportFilterOption[];
     onNavigateToTab?: (tab: NavTab) => void;
     onNavigateToConfig?: () => void;
     onViewTask?: (taskId: string) => void;
-}> = ({ teamMembers, tasks, onNavigateToTab, onNavigateToConfig, onViewTask }) => {
+}> = ({ teamMembers, tasks, initialDepartments, initialEmployees, onNavigateToTab, onNavigateToConfig, onViewTask }) => {
     const { success, error } = useToast();
     const [reportSubTab, setReportSubTab] = useState<'kpi-tracking' | 'performance-report' | 'foms-export' | 'task-completion' | 'operational-summary' | 'dms-performance'>('kpi-tracking');
 
@@ -5414,10 +5416,19 @@ export const ReportsTab: React.FC<{
     };
 
     // Shared filter options
-    const [departments, setDepartments] = useState<ReportFilterOption[]>([]);
-    const [employees, setEmployees] = useState<ReportFilterOption[]>([]);
+    const [departments, setDepartments] = useState<ReportFilterOption[]>(initialDepartments ?? []);
+    const [employees, setEmployees] = useState<ReportFilterOption[]>(initialEmployees ?? []);
 
     useEffect(() => {
+        if (initialDepartments !== undefined) setDepartments(initialDepartments);
+    }, [initialDepartments]);
+
+    useEffect(() => {
+        if (initialEmployees !== undefined) setEmployees(initialEmployees);
+    }, [initialEmployees]);
+
+    useEffect(() => {
+        if (initialDepartments !== undefined || initialEmployees !== undefined) return;
         const fetchOptions = async () => {
             try {
                 const res = await api.get('/api/reports/filter-options');
@@ -5429,7 +5440,7 @@ export const ReportsTab: React.FC<{
             } catch { }
         };
         fetchOptions();
-    }, []);
+    }, [initialDepartments, initialEmployees]);
 
     // Combine loaded employees with teamMembers fallback
     const allEmployeeOptions = useMemo(() => {
