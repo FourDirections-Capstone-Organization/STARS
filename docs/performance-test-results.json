@@ -1,5 +1,5 @@
 {
-  "testRunTimestamp": "2026-11-25T02:24:13.689Z",
+  "testRunTimestamp": "2026-11-30T06:18:53.111Z",
   "targetHost": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net",
   "loadTests": [
     {
@@ -8,26 +8,26 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/",
       "connections": 20,
-      "duration": 15.14,
-      "totalRequests": 5101,
-      "reqPerSec": 340.07,
-      "throughputBytesPerSec": 392053,
+      "duration": 15.15,
+      "totalRequests": 5687,
+      "reqPerSec": 379.14,
+      "throughputBytesPerSec": 437073,
       "latency": {
-        "avg": 58.48,
-        "min": 30,
-        "p50": 50,
-        "p90": 85,
-        "p95": 140,
-        "p99": 241,
-        "max": 410,
-        "stddev": 33.97
+        "avg": 52.5,
+        "min": 31,
+        "p50": 48,
+        "p90": 71,
+        "p95": 109,
+        "p99": 161,
+        "max": 368,
+        "stddev": 26.98
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 5101
+          "count": 5687
         }
       }
     },
@@ -38,25 +38,25 @@
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 15,
       "duration": 15.13,
-      "totalRequests": 3517,
-      "reqPerSec": 234.47,
-      "throughputBytesPerSec": 268927,
+      "totalRequests": 3453,
+      "reqPerSec": 230.2,
+      "throughputBytesPerSec": 264052,
       "latency": {
-        "avg": 63.45,
-        "min": 31,
-        "p50": 44,
-        "p90": 71,
-        "p95": 130,
-        "p99": 228,
-        "max": 2512,
-        "stddev": 154.61
+        "avg": 64.92,
+        "min": 30,
+        "p50": 41,
+        "p90": 78,
+        "p95": 129,
+        "p99": 256,
+        "max": 3153,
+        "stddev": 197.92
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 3517
+          "count": 3453
         }
       }
     },
@@ -66,19 +66,19 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 10,
-      "duration": 15.17,
+      "duration": 15.2,
       "totalRequests": 30,
       "reqPerSec": 2,
       "throughputBytesPerSec": 2192,
       "latency": {
-        "avg": 246.54,
-        "min": 106,
-        "p50": 189,
-        "p90": 421,
-        "p95": 428,
-        "p99": 428,
-        "max": 428,
-        "stddev": 117.57
+        "avg": 137.27,
+        "min": 52,
+        "p50": 92,
+        "p90": 266,
+        "p95": 276,
+        "p99": 276,
+        "max": 276,
+        "stddev": 82.88
       },
       "errors": 10,
       "timeouts": 10,
@@ -95,24 +95,28 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
       "connections": 10,
-      "duration": 15.17,
-      "totalRequests": 0,
-      "reqPerSec": 0,
-      "throughputBytesPerSec": 0,
+      "duration": 15.23,
+      "totalRequests": 80,
+      "reqPerSec": 5.34,
+      "throughputBytesPerSec": 5882,
       "latency": {
-        "avg": 0,
-        "min": 0,
-        "p50": 0,
-        "p90": 0,
-        "p95": 0,
-        "p99": 0,
-        "max": 0,
-        "stddev": 0
+        "avg": 738.03,
+        "min": 249,
+        "p50": 672,
+        "p90": 1345,
+        "p95": 1581,
+        "p99": 1669,
+        "max": 1669,
+        "stddev": 391.78
       },
-      "errors": 10,
-      "timeouts": 10,
+      "errors": 0,
+      "timeouts": 0,
       "non2xx": 0,
-      "statusCodes": {}
+      "statusCodes": {
+        "200": {
+          "count": 80
+        }
+      }
     },
     {
       "name": "Task API Guard (JWT Authorization Enforcement)",
@@ -121,28 +125,25 @@
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/task?pageNumber=1&pageSize=10",
       "connections": 20,
       "duration": 15.14,
-      "totalRequests": 1481,
-      "reqPerSec": 98.74,
-      "throughputBytesPerSec": 112484,
+      "totalRequests": 1614,
+      "reqPerSec": 107.6,
+      "throughputBytesPerSec": 123194,
       "latency": {
-        "avg": 53.74,
-        "min": 30,
-        "p50": 44,
-        "p90": 79,
-        "p95": 137,
-        "p99": 195,
-        "max": 226,
-        "stddev": 27.87
+        "avg": 46.16,
+        "min": 35,
+        "p50": 41,
+        "p90": 55,
+        "p95": 77,
+        "p99": 191,
+        "max": 270,
+        "stddev": 21.1
       },
       "errors": 15,
       "timeouts": 15,
-      "non2xx": 1481,
+      "non2xx": 1614,
       "statusCodes": {
-        "401": {
-          "count": 60
-        },
         "429": {
-          "count": 1421
+          "count": 1614
         }
       }
     }
@@ -154,26 +155,26 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 25,
-      "duration": 12.14,
-      "totalRequests": 3517,
-      "reqPerSec": 293.09,
-      "throughputBytesPerSec": 336114,
+      "duration": 12.13,
+      "totalRequests": 4328,
+      "reqPerSec": 360.67,
+      "throughputBytesPerSec": 413638,
       "latency": {
-        "avg": 85.06,
+        "avg": 69.09,
         "min": 31,
-        "p50": 67,
-        "p90": 117,
-        "p95": 189,
-        "p99": 233,
-        "max": 1947,
-        "stddev": 144.22
+        "p50": 51,
+        "p90": 82,
+        "p95": 119,
+        "p99": 175,
+        "max": 2355,
+        "stddev": 152.85
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 3517
+          "count": 4328
         }
       }
     },
@@ -183,26 +184,26 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 50,
-      "duration": 12.13,
-      "totalRequests": 3711,
-      "reqPerSec": 309.25,
-      "throughputBytesPerSec": 354672,
+      "duration": 12.15,
+      "totalRequests": 5177,
+      "reqPerSec": 431.42,
+      "throughputBytesPerSec": 494853,
       "latency": {
-        "avg": 161.43,
+        "avg": 115.89,
         "min": 31,
-        "p50": 89,
-        "p90": 180,
-        "p95": 489,
-        "p99": 3343,
-        "max": 5121,
-        "stddev": 454.97
+        "p50": 79,
+        "p90": 141,
+        "p95": 286,
+        "p99": 612,
+        "max": 3815,
+        "stddev": 278.49
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 3711
+          "count": 5177
         }
       }
     },
@@ -212,26 +213,26 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 100,
-      "duration": 12.21,
-      "totalRequests": 4010,
-      "reqPerSec": 334.17,
-      "throughputBytesPerSec": 383308,
+      "duration": 12.22,
+      "totalRequests": 2506,
+      "reqPerSec": 208.84,
+      "throughputBytesPerSec": 239554,
       "latency": {
-        "avg": 200.85,
+        "avg": 477.55,
         "min": 32,
-        "p50": 150,
-        "p90": 250,
-        "p95": 516,
-        "p99": 870,
-        "max": 5774,
-        "stddev": 345.73
+        "p50": 181,
+        "p90": 681,
+        "p95": 5121,
+        "p99": 7161,
+        "max": 8068,
+        "stddev": 1144.85
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 4010
+          "count": 2506
         }
       }
     },
@@ -241,26 +242,26 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 200,
-      "duration": 12.25,
-      "totalRequests": 6072,
-      "reqPerSec": 506,
-      "throughputBytesPerSec": 580401,
+      "duration": 12.26,
+      "totalRequests": 2077,
+      "reqPerSec": 173.09,
+      "throughputBytesPerSec": 198485,
       "latency": {
-        "avg": 293.94,
-        "min": 91,
-        "p50": 270,
-        "p90": 432,
-        "p95": 633,
-        "p99": 688,
-        "max": 756,
-        "stddev": 107.9
+        "avg": 576.06,
+        "min": 42,
+        "p50": 377,
+        "p90": 729,
+        "p95": 3666,
+        "p99": 5975,
+        "max": 8568,
+        "stddev": 905.13
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 6072
+          "count": 2077
         }
       }
     },
@@ -270,19 +271,19 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 10,
-      "duration": 12.14,
+      "duration": 12.18,
       "totalRequests": 30,
       "reqPerSec": 2.5,
       "throughputBytesPerSec": 2741,
       "latency": {
-        "avg": 3280.8,
-        "min": 1156,
-        "p50": 3916,
-        "p90": 4220,
-        "p95": 5983,
-        "p99": 5983,
-        "max": 5983,
-        "stddev": 1375.89
+        "avg": 1627.6,
+        "min": 261,
+        "p50": 1153,
+        "p90": 3442,
+        "p95": 3511,
+        "p99": 3511,
+        "max": 3511,
+        "stddev": 1334.12
       },
       "errors": 0,
       "timeouts": 0,
@@ -299,26 +300,26 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 25,
-      "duration": 12.17,
-      "totalRequests": 380,
-      "reqPerSec": 31.67,
-      "throughputBytesPerSec": 36255,
+      "duration": 12.16,
+      "totalRequests": 434,
+      "reqPerSec": 36.17,
+      "throughputBytesPerSec": 41407,
       "latency": {
-        "avg": 65.73,
-        "min": 32,
-        "p50": 45,
-        "p90": 137,
-        "p95": 204,
-        "p99": 214,
-        "max": 223,
-        "stddev": 43.85
+        "avg": 56.89,
+        "min": 31,
+        "p50": 48,
+        "p90": 76,
+        "p95": 186,
+        "p99": 193,
+        "max": 200,
+        "stddev": 34.43
       },
       "errors": 25,
       "timeouts": 25,
-      "non2xx": 380,
+      "non2xx": 434,
       "statusCodes": {
         "429": {
-          "count": 380
+          "count": 434
         }
       }
     },
@@ -329,25 +330,25 @@
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 50,
       "duration": 12.16,
-      "totalRequests": 2589,
-      "reqPerSec": 215.75,
-      "throughputBytesPerSec": 247048,
+      "totalRequests": 3694,
+      "reqPerSec": 307.84,
+      "throughputBytesPerSec": 352448,
       "latency": {
-        "avg": 159.29,
-        "min": 38,
-        "p50": 136,
-        "p90": 287,
-        "p95": 392,
-        "p99": 452,
-        "max": 541,
-        "stddev": 85.88
+        "avg": 114.12,
+        "min": 33,
+        "p50": 100,
+        "p90": 186,
+        "p95": 250,
+        "p99": 280,
+        "max": 441,
+        "stddev": 52.02
       },
       "errors": 15,
       "timeouts": 15,
-      "non2xx": 2589,
+      "non2xx": 3694,
       "statusCodes": {
         "429": {
-          "count": 2589
+          "count": 3694
         }
       }
     },
@@ -357,26 +358,26 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 100,
-      "duration": 12.19,
-      "totalRequests": 3920,
-      "reqPerSec": 326.67,
-      "throughputBytesPerSec": 374000,
+      "duration": 12.2,
+      "totalRequests": 5114,
+      "reqPerSec": 426.17,
+      "throughputBytesPerSec": 487920,
       "latency": {
-        "avg": 259.7,
-        "min": 69,
-        "p50": 242,
-        "p90": 401,
-        "p95": 471,
-        "p99": 486,
-        "max": 581,
-        "stddev": 90.69
+        "avg": 196.21,
+        "min": 38,
+        "p50": 181,
+        "p90": 306,
+        "p95": 477,
+        "p99": 539,
+        "max": 603,
+        "stddev": 96.29
       },
       "errors": 15,
       "timeouts": 15,
-      "non2xx": 3920,
+      "non2xx": 5114,
       "statusCodes": {
         "429": {
-          "count": 3920
+          "count": 5114
         }
       }
     },
@@ -386,24 +387,28 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
       "connections": 10,
-      "duration": 12.16,
-      "totalRequests": 0,
-      "reqPerSec": 0,
-      "throughputBytesPerSec": 0,
+      "duration": 12.18,
+      "totalRequests": 14,
+      "reqPerSec": 1.17,
+      "throughputBytesPerSec": 1287,
       "latency": {
-        "avg": 0,
-        "min": 0,
-        "p50": 0,
-        "p90": 0,
-        "p95": 0,
-        "p99": 0,
-        "max": 0,
-        "stddev": 0
+        "avg": 4386.86,
+        "min": 1247,
+        "p50": 5081,
+        "p90": 5991,
+        "p95": 6263,
+        "p99": 6263,
+        "max": 6263,
+        "stddev": 1739.44
       },
-      "errors": 10,
-      "timeouts": 10,
+      "errors": 0,
+      "timeouts": 0,
       "non2xx": 0,
-      "statusCodes": {}
+      "statusCodes": {
+        "200": {
+          "count": 14
+        }
+      }
     },
     {
       "name": "Webhook Ingestion Stress - 30 Concurrency",
@@ -411,7 +416,7 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
       "connections": 30,
-      "duration": 12.17,
+      "duration": 12.21,
       "totalRequests": 0,
       "reqPerSec": 0,
       "throughputBytesPerSec": 0,
@@ -436,26 +441,26 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
       "connections": 60,
-      "duration": 12.18,
-      "totalRequests": 35,
-      "reqPerSec": 2.92,
-      "throughputBytesPerSec": 3339,
+      "duration": 12.2,
+      "totalRequests": 714,
+      "reqPerSec": 59.5,
+      "throughputBytesPerSec": 68139,
       "latency": {
-        "avg": 990.98,
-        "min": 974,
-        "p50": 990,
-        "p90": 1000,
-        "p95": 1092,
-        "p99": 1092,
-        "max": 1092,
-        "stddev": 19.02
+        "avg": 112.39,
+        "min": 31,
+        "p50": 79,
+        "p90": 172,
+        "p95": 547,
+        "p99": 554,
+        "max": 571,
+        "stddev": 110.2
       },
       "errors": 60,
       "timeouts": 60,
-      "non2xx": 35,
+      "non2xx": 714,
       "statusCodes": {
         "429": {
-          "count": 35
+          "count": 714
         }
       }
     },
@@ -465,26 +470,26 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
       "connections": 120,
-      "duration": 12.22,
-      "totalRequests": 1548,
-      "reqPerSec": 129,
-      "throughputBytesPerSec": 147699,
+      "duration": 12.16,
+      "totalRequests": 6444,
+      "reqPerSec": 537,
+      "throughputBytesPerSec": 614805,
       "latency": {
-        "avg": 801.46,
-        "min": 257,
-        "p50": 826,
-        "p90": 1078,
-        "p95": 1204,
-        "p99": 1213,
-        "max": 1284,
-        "stddev": 202.51
+        "avg": 194.07,
+        "min": 36,
+        "p50": 178,
+        "p90": 280,
+        "p95": 433,
+        "p99": 592,
+        "max": 720,
+        "stddev": 86.23
       },
       "errors": 15,
       "timeouts": 15,
-      "non2xx": 1548,
+      "non2xx": 6444,
       "statusCodes": {
         "429": {
-          "count": 1548
+          "count": 6444
         }
       }
     }
@@ -496,24 +501,28 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 5,
-      "duration": 8.1,
-      "totalRequests": 0,
-      "reqPerSec": 0,
-      "throughputBytesPerSec": 0,
+      "duration": 8.09,
+      "totalRequests": 840,
+      "reqPerSec": 105,
+      "throughputBytesPerSec": 120436,
       "latency": {
-        "avg": 0,
-        "min": 0,
-        "p50": 0,
-        "p90": 0,
-        "p95": 0,
-        "p99": 0,
-        "max": 0,
-        "stddev": 0
+        "avg": 47.27,
+        "min": 31,
+        "p50": 41,
+        "p90": 60,
+        "p95": 110,
+        "p99": 191,
+        "max": 482,
+        "stddev": 38.8
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
-      "statusCodes": {}
+      "statusCodes": {
+        "200": {
+          "count": 840
+        }
+      }
     },
     {
       "name": "Sudden Traffic Surge (250 VUs Burst)",
@@ -521,26 +530,26 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 250,
-      "duration": 15.4,
-      "totalRequests": 250,
-      "reqPerSec": 16.67,
-      "throughputBytesPerSec": 19414,
+      "duration": 15.32,
+      "totalRequests": 1229,
+      "reqPerSec": 81.94,
+      "throughputBytesPerSec": 95069,
       "latency": {
-        "avg": 4074.6,
-        "min": 3941,
-        "p50": 4095,
-        "p90": 4219,
-        "p95": 4233,
-        "p99": 4246,
-        "max": 4255,
-        "stddev": 91.06
+        "avg": 1951.21,
+        "min": 150,
+        "p50": 1313,
+        "p90": 2868,
+        "p95": 8148,
+        "p99": 9206,
+        "max": 9979,
+        "stddev": 1804.62
       },
-      "errors": 250,
-      "timeouts": 250,
+      "errors": 125,
+      "timeouts": 125,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 250
+          "count": 1229
         }
       }
     },
@@ -550,26 +559,26 @@
       "method": "GET",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
       "connections": 5,
-      "duration": 10.13,
-      "totalRequests": 10,
-      "reqPerSec": 1,
-      "throughputBytesPerSec": 1166,
+      "duration": 10.1,
+      "totalRequests": 1152,
+      "reqPerSec": 115.2,
+      "throughputBytesPerSec": 134102,
       "latency": {
-        "avg": 4401.8,
-        "min": 2909,
-        "p50": 2932,
-        "p90": 5945,
-        "p95": 6149,
-        "p99": 6149,
-        "max": 6149,
-        "stddev": 1487.98
+        "avg": 43.03,
+        "min": 32,
+        "p50": 40,
+        "p90": 52,
+        "p95": 79,
+        "p99": 120,
+        "max": 458,
+        "stddev": 26.41
       },
       "errors": 0,
       "timeouts": 0,
       "non2xx": 0,
       "statusCodes": {
         "200": {
-          "count": 10
+          "count": 1152
         }
       }
     },
@@ -579,19 +588,19 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 5,
-      "duration": 8.13,
+      "duration": 8.15,
       "totalRequests": 30,
       "reqPerSec": 3.75,
       "throughputBytesPerSec": 4110,
       "latency": {
-        "avg": 678.3,
-        "min": 64,
-        "p50": 130,
-        "p90": 2642,
-        "p95": 3444,
-        "p99": 3444,
-        "max": 3444,
-        "stddev": 1064.9
+        "avg": 93.27,
+        "min": 50,
+        "p50": 71,
+        "p90": 207,
+        "p95": 223,
+        "p99": 223,
+        "max": 223,
+        "stddev": 53.84
       },
       "errors": 0,
       "timeouts": 0,
@@ -608,26 +617,26 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 150,
-      "duration": 15.21,
-      "totalRequests": 8262,
-      "reqPerSec": 550.8,
-      "throughputBytesPerSec": 630639,
+      "duration": 15.23,
+      "totalRequests": 7586,
+      "reqPerSec": 505.74,
+      "throughputBytesPerSec": 579076,
       "latency": {
-        "avg": 231.97,
-        "min": 40,
-        "p50": 206,
-        "p90": 370,
-        "p95": 478,
-        "p99": 548,
-        "max": 638,
-        "stddev": 93.1
+        "avg": 247.64,
+        "min": 64,
+        "p50": 220,
+        "p90": 325,
+        "p95": 784,
+        "p99": 837,
+        "max": 930,
+        "stddev": 135.85
       },
       "errors": 25,
       "timeouts": 25,
-      "non2xx": 8262,
+      "non2xx": 7586,
       "statusCodes": {
         "429": {
-          "count": 8262
+          "count": 7586
         }
       }
     },
@@ -637,7 +646,7 @@
       "method": "POST",
       "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
       "connections": 5,
-      "duration": 10.14,
+      "duration": 10.18,
       "totalRequests": 0,
       "reqPerSec": 0,
       "throughputBytesPerSec": 0,

@@ -156,6 +156,7 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""DmsRole"" character varying(50) NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""DmsAreas"" character varying(250) NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FomsRole"" character varying(50) NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""ActiveSessionId"" uuid NULL;
         ALTER TABLE ""Teams"" ADD COLUMN IF NOT EXISTS ""TeamLeaderId"" uuid NULL;
 
         CREATE TABLE IF NOT EXISTS ""KpiConfigurations"" (

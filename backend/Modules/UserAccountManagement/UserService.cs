@@ -23,6 +23,7 @@ public class UserService : IUserService
     private readonly IFomsIntegrationService _fomsService;
     private readonly string _frontendUrl;
     private readonly ILogger<UserService> _logger;
+    private readonly Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? _sessionStateCache;
 
     public UserService(
         AppDbContext db,
@@ -32,7 +33,8 @@ public class UserService : IUserService
         IDmsIntegrationService dmsService,
         IFomsIntegrationService fomsService,
         IConfiguration configuration,
-        ILogger<UserService> logger)
+        ILogger<UserService> logger,
+        Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null)
     {
         _db = db;
         _emailService = emailService;
@@ -42,6 +44,7 @@ public class UserService : IUserService
         _fomsService = fomsService;
         _frontendUrl = configuration["AppSettings:FrontendUrl"] ?? "http://localhost:5173";
         _logger = logger;
+        _sessionStateCache = sessionStateCache;
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto)
@@ -614,9 +617,11 @@ public class UserService : IUserService
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
+        user.ActiveSessionId = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
