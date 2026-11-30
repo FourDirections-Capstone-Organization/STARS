@@ -15,13 +15,20 @@ public class NotificationService : INotificationService
     private readonly IEmailService _emailService;
     private readonly IAuditLogService _auditLogService;
     private readonly ILogger<NotificationService> _logger;
+    private readonly IEmailBackgroundQueue? _emailQueue;
 
-    public NotificationService(AppDbContext db, IEmailService emailService, IAuditLogService auditLogService, ILogger<NotificationService> logger)
+    public NotificationService(
+        AppDbContext db,
+        IEmailService emailService,
+        IAuditLogService auditLogService,
+        ILogger<NotificationService> logger,
+        IEmailBackgroundQueue? emailQueue = null)
     {
         _db = db;
         _emailService = emailService;
         _auditLogService = auditLogService;
         _logger = logger;
+        _emailQueue = emailQueue;
     }
 
     private async Task AuditNotificationAsync(Guid? userId, Guid? taskId, string action, string description)
@@ -59,33 +66,123 @@ public class NotificationService : INotificationService
         return notification;
     }
 
+    private async Task DispatchEmailAsync(string toEmail, string toName, string title, string message)
+    {
+        if (string.IsNullOrWhiteSpace(toEmail))
+            return;
+
+        if (_emailQueue is not null)
+        {
+            await _emailQueue.EnqueueAsync(new EmailQueueItem(toEmail, toName, title, message));
+            return;
+        }
+
+        try
+        {
+            await _emailService.SendTaskNotificationEmailAsync(toEmail, toName, title, message);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send email notification to {Email}", toEmail);
+        }
+    }
+
     public async Task SendNotificationAsync(
         Guid recipientId, NotificationType type, string title, string message, Guid? taskId = null)
     {
-        await CreateNotificationAsync(recipientId, type, title, message, taskId);
+        var recipient = await _db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == recipientId)
+            .Select(u => new { u.Email, u.FirstName, u.LastName })
+            .FirstOrDefaultAsync();
 
-        var recipient = await _db.Users.FindAsync(recipientId);
+        var recipientName = recipient is not null
+            ? $"{recipient.FirstName} {recipient.LastName}".Trim()
+            : recipientId.ToString();
+
+        var notification = new Notification
+        {
+            RecipientId = recipientId,
+            Type = type,
+            Title = title,
+            Message = message,
+            RelatedTaskId = taskId,
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _db.Notifications.Add(notification);
+        await _db.SaveChangesAsync();
+
+        await AuditNotificationAsync(recipientId, taskId, "created",
+            $"Notification sent to {recipientName}: {title}");
+
         if (recipient is not null)
         {
-            var fullName = $"{recipient.FirstName} {recipient.LastName}".Trim();
-            try
-            {
-                await _emailService.SendTaskNotificationEmailAsync(
-                    recipient.Email, fullName, title, message);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to send email notification to {Email}", recipient.Email);
-            }
+            await DispatchEmailAsync(recipient.Email, recipientName, title, message);
         }
     }
 
     public async Task SendBulkNotificationAsync(
         List<Guid> recipientIds, NotificationType type, string title, string message, Guid? taskId = null)
     {
-        foreach (var recipientId in recipientIds)
+        var distinctIds = recipientIds.Distinct().ToList();
+        if (distinctIds.Count == 0)
+            return;
+
+        var recipients = await _db.Users
+            .AsNoTracking()
+            .Where(u => distinctIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.Email, u.FirstName, u.LastName })
+            .ToDictionaryAsync(u => u.Id);
+
+        var now = DateTime.UtcNow;
+        var notifications = new List<Notification>(distinctIds.Count);
+        var auditLogs = new List<AuditLog>(distinctIds.Count);
+
+        foreach (var recipientId in distinctIds)
         {
-            await SendNotificationAsync(recipientId, type, title, message, taskId);
+            notifications.Add(new Notification
+            {
+                RecipientId = recipientId,
+                Type = type,
+                Title = title,
+                Message = message,
+                RelatedTaskId = taskId,
+                IsRead = false,
+                CreatedAt = now
+            });
+
+            var recipientName = recipients.TryGetValue(recipientId, out var r)
+                ? $"{r.FirstName} {r.LastName}".Trim()
+                : recipientId.ToString();
+
+            var desc = $"Notification sent to {recipientName}: {title}";
+            if (desc.Length > 500) desc = desc[..500];
+
+            auditLogs.Add(new AuditLog
+            {
+                UserId = recipientId,
+                ActionType = AuditActionType.Create,
+                TargetEntity = "Notification",
+                TargetEntityId = taskId,
+                Description = desc,
+                Module = "Notifications",
+                Timestamp = now
+            });
+        }
+
+        _db.Notifications.AddRange(notifications);
+        _db.AuditLogs.AddRange(auditLogs);
+        await _db.SaveChangesAsync();
+
+        foreach (var recipientId in distinctIds)
+        {
+            if (recipients.TryGetValue(recipientId, out var r))
+            {
+                var fullName = $"{r.FirstName} {r.LastName}".Trim();
+                await DispatchEmailAsync(r.Email, fullName, title, message);
+            }
         }
     }
 
