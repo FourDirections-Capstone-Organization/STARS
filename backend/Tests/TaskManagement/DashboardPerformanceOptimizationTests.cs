@@ -3,7 +3,9 @@ using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Models.Enums;
 using Backend.Modules.TaskManagement;
+using Backend.Modules.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Xunit;
 using TaskStatus = Backend.Models.Enums.TaskStatus;
 using TaskItem = Backend.Models.Task;
@@ -182,5 +184,87 @@ public class DashboardPerformanceOptimizationTests
         Assert.Equal("Alice Alpha", result.Data.Items[0].FullName);
         Assert.Equal("Logistics", result.Data.Items[0].Department);
         Assert.True(result.Data.Items[0].IsAvailable);
+    }
+
+    [Fact]
+    public async Task TaskService_GetAllAsync_ProjectsAttachmentCountAssigneesAndSummaryCounts()
+    {
+        await using var db = CreateInMemoryDb();
+
+        var dept = new Department { Id = Guid.NewGuid(), Name = "Operations" };
+        db.Departments.Add(dept);
+
+        var manager = new User
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Mina",
+            LastName = "Mgr",
+            Email = "mgr@example.com",
+            EmployeeNumber = "M-1",
+            Role = UserRole.Manager,
+            DepartmentId = dept.Id,
+            IsActive = true,
+            AvailabilityStatus = AvailabilityStatus.Active
+        };
+        var encoder = new User
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Ed",
+            LastName = "Enc",
+            Email = "ed@example.com",
+            EmployeeNumber = "E-1",
+            Role = UserRole.Encoder,
+            DepartmentId = dept.Id,
+            IsActive = true,
+            AvailabilityStatus = AvailabilityStatus.Active
+        };
+        db.Users.AddRange(manager, encoder);
+
+        var task = new TaskItem
+        {
+            Id = Guid.NewGuid(),
+            Title = "Projected Task",
+            Description = "Details",
+            Status = TaskStatus.InProgress,
+            CreatedById = manager.Id,
+            AssignedDepartmentId = dept.Id,
+            Deadline = DateTime.UtcNow.AddDays(2),
+            CreatedAt = DateTime.UtcNow
+        };
+        db.Tasks.Add(task);
+        db.TaskAssignments.Add(new TaskAssignment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = task.Id,
+            AssignedUserId = encoder.Id,
+            CompletionPercentage = 75
+        });
+        db.TaskAttachments.AddRange(
+            new TaskAttachment { Id = Guid.NewGuid(), TaskId = task.Id, FileName = "a.pdf", FilePath = "/a.pdf", UploadedById = manager.Id },
+            new TaskAttachment { Id = Guid.NewGuid(), TaskId = task.Id, FileName = "b.pdf", FilePath = "/b.pdf", UploadedById = manager.Id }
+        );
+        await db.SaveChangesAsync();
+
+        var taskService = new TaskService(
+            db,
+            Mock.Of<INotificationService>(),
+            Mock.Of<IDashboardService>(),
+            Mock.Of<IAuditLogService>(),
+            Mock.Of<ISlaRiskPredictionService>());
+
+        var mgrResult = await taskService.GetAllAsync(manager.Id, UserRole.Manager, dept.Id);
+        Assert.True(mgrResult.IsSuccess);
+        Assert.Single(mgrResult.Data!.Items);
+        Assert.Equal(2, mgrResult.Data.Items[0].AttachmentCount);
+        Assert.Single(mgrResult.Data.Items[0].Assignees);
+        Assert.Equal("Operations", mgrResult.Data.Items[0].Assignees[0].Department);
+        Assert.Equal(75, mgrResult.Data.Items[0].Assignees[0].CompletionPercentage);
+        Assert.Equal(1, mgrResult.Data.InProgressCount);
+        Assert.Equal(1, mgrResult.Data.ActiveCount);
+
+        var encResult = await taskService.GetAllAsync(encoder.Id, UserRole.Encoder, dept.Id);
+        Assert.True(encResult.IsSuccess);
+        Assert.Single(encResult.Data!.Items);
+        Assert.Equal(75, encResult.Data.Items[0].MyCompletionPercentage);
     }
 }
