@@ -357,6 +357,13 @@ public static class DatabaseStartupDdl
         CREATE INDEX IF NOT EXISTS ""IX_Tasks_TaskNumber"" ON ""Tasks"" (""TaskNumber"");
         CREATE INDEX IF NOT EXISTS ""IX_TaskDeliveryDetails_DmsOrderId"" ON ""TaskDeliveryDetails"" (""DmsOrderId"");
 
+        -- Reports & KPI Performance Composite Indexes (BE-4)
+        CREATE INDEX IF NOT EXISTS ""IX_Tasks_UpdatedAt"" ON ""Tasks"" (""UpdatedAt"");
+        CREATE INDEX IF NOT EXISTS ""IX_Tasks_Status_UpdatedAt"" ON ""Tasks"" (""Status"", ""UpdatedAt"");
+        CREATE INDEX IF NOT EXISTS ""IX_DmsDeliveryPerformances_CompletedAt"" ON ""DmsDeliveryPerformances"" (""CompletedAt"" DESC);
+        CREATE INDEX IF NOT EXISTS ""IX_DmsDeliveryPerformances_DriverId_CompletedAt"" ON ""DmsDeliveryPerformances"" (""DriverId"", ""CompletedAt"" DESC);
+        CREATE INDEX IF NOT EXISTS ""IX_TaskDeliveryDetails_Waybill_Status"" ON ""TaskDeliveryDetails"" (""DmsStatus"") WHERE ""DmsWaybillNo"" IS NOT NULL;
+
         -- Authentication & Login Functional / Partial Indexes (BE-2)
         CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_EmployeeNumber"" ON ""Users"" (LOWER(""EmployeeNumber""));
         CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_Email"" ON ""Users"" (LOWER(""Email""));
