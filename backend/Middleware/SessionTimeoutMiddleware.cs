@@ -46,9 +46,14 @@ public class SessionTimeoutMiddleware
             return;
         }
 
-        // Get the user from database
-        var user = await db.Users.FindAsync(userId);
-        if (user is null)
+        // Lightweight no-tracking projection on the hot path
+        var sessionState = await db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.IsActive, u.IsDeactivated, u.LastActivityAt })
+            .FirstOrDefaultAsync();
+
+        if (sessionState is null)
         {
             context.Response.StatusCode = 401;
             await context.Response.WriteAsJsonAsync(new { message = "User not found" });
@@ -56,7 +61,7 @@ public class SessionTimeoutMiddleware
         }
 
         // Check if user is deactivated
-        if (user.IsDeactivated || !user.IsActive)
+        if (sessionState.IsDeactivated || !sessionState.IsActive)
         {
             context.Response.StatusCode = 401;
             await context.Response.WriteAsJsonAsync(new { message = "Account is deactivated" });
@@ -64,7 +69,7 @@ public class SessionTimeoutMiddleware
         }
 
         // SEC-08: If user has no active session timestamp (logged out or terminated), reject and do NOT resuscitate
-        if (!user.LastActivityAt.HasValue)
+        if (!sessionState.LastActivityAt.HasValue)
         {
             context.Response.StatusCode = 401;
             await context.Response.WriteAsJsonAsync(new
@@ -75,13 +80,19 @@ public class SessionTimeoutMiddleware
             return;
         }
 
+        var inactiveMinutes = (DateTime.UtcNow - sessionState.LastActivityAt.Value).TotalMinutes;
+
         // Check if session timed out due to inactivity
-        if ((DateTime.UtcNow - user.LastActivityAt.Value).TotalMinutes > _sessionSettings.InactivityTimeoutInMinutes)
+        if (inactiveMinutes > _sessionSettings.InactivityTimeoutInMinutes)
         {
-            user.RefreshToken = null;
-            user.RefreshTokenExpiry = null;
-            user.LastActivityAt = null;
-            await db.SaveChangesAsync();
+            var user = await db.Users.FindAsync(userId);
+            if (user is not null)
+            {
+                user.RefreshToken = null;
+                user.RefreshTokenExpiry = null;
+                user.LastActivityAt = null;
+                await db.SaveChangesAsync();
+            }
 
             context.Response.StatusCode = 401;
             await context.Response.WriteAsJsonAsync(new
@@ -93,10 +104,14 @@ public class SessionTimeoutMiddleware
         }
 
         // Update last activity time (throttled to at most once per minute)
-        if ((DateTime.UtcNow - user.LastActivityAt.Value).TotalMinutes >= 1)
+        if (inactiveMinutes >= 1)
         {
-            user.LastActivityAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
+            var user = await db.Users.FindAsync(userId);
+            if (user is not null)
+            {
+                user.LastActivityAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+            }
         }
         
         await _next(context);
