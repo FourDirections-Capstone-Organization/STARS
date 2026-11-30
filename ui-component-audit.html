@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STARS OneUI — System-Wide UI Component &amp; Consistency Audit</title>
+  <style>
+    :root {
+      --teal: #00A99D;
+      --teal-hover: #009189;
+      --teal-bg: rgba(0, 169, 157, 0.08);
+      --teal-r: rgba(0, 169, 157, 0.22);
+      --navy: #1A2238;
+      --s0: #FFFFFF;
+      --s1: #F7F9FF;
+      --s2: #F0F4FF;
+      --tp: #0F172A;
+      --ts: #374151;
+      --tt: #6B7280;
+      --tm: #9CA3AF;
+      --border: #E2E8F0;
+      --ok: #059669;
+      --ok-bg: rgba(5, 150, 105, 0.1);
+      --warn: #D97706;
+      --warn-bg: rgba(217, 119, 6, 0.1);
+      --err: #DC2626;
+      --err-bg: rgba(220, 38, 38, 0.1);
+      --info: #0284C7;
+      --info-bg: rgba(2, 132, 199, 0.1);
+      --new: #4F46E5;
+      --new-bg: rgba(79, 70, 229, 0.1);
+      --r-sm: 8px;
+      --r-md: 12px;
+      --r-lg: 16px;
+      --r-full: 9999px;
+      --sh1: 0 1px 3px rgba(15, 23, 42, 0.04);
+      --sh2: 0 4px 12px rgba(15, 23, 42, 0.07);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #F8FAFC;
+      color: var(--tp);
+      line-height: 1.5;
+    }
+
+    .topbar {
+      background: var(--navy);
+      color: #fff;
+      padding: 20px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      border-bottom: 3px solid var(--teal);
+    }
+    .topbar h1 { margin: 0; font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em; }
+    .topbar p { margin: 4px 0 0; font-size: 0.82rem; color: #CBD5E1; }
+    .topbar-meta {
+      display: flex; gap: 10px; flex-wrap: wrap;
+    }
+    .meta-pill {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.18);
+      padding: 5px 12px;
+      border-radius: var(--r-full);
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px 28px 60px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* Summary KPI Row (Global StatusCard style) */
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+    }
+    .status-card {
+      background: var(--s0);
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      padding: 16px 18px;
+      box-shadow: var(--sh1);
+      border-left: 4px solid var(--accent, var(--teal));
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .status-card-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--tt);
+    }
+    .status-card-val {
+      font-size: 1.65rem;
+      font-weight: 800;
+      color: var(--tp);
+      margin: 2px 0;
+    }
+    .status-card-sub {
+      font-size: 0.75rem;
+      color: var(--ts);
+    }
+    .status-card-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--ibg, var(--teal-bg));
+      color: var(--accent, var(--teal));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    /* Filter Toolbar */
+    .toolbar {
+      background: var(--s0);
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      box-shadow: var(--sh1);
+      position: sticky;
+      top: 12px;
+      z-index: 20;
+    }
+    .filter-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .filter-pill {
+      border: 1px solid var(--border);
+      background: var(--s0);
+      color: var(--ts);
+      padding: 6px 12px;
+      border-radius: var(--r-full);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .filter-pill:hover { background: var(--s1); color: var(--tp); }
+    .filter-pill.active {
+      background: var(--navy);
+      color: #fff;
+      border-color: var(--navy);
+    }
+    .search-input {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      min-width: 240px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-bg); }
+
+    /* Audit Section Card */
+    .audit-section {
+      background: var(--s0);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      padding: 20px 22px;
+      box-shadow: var(--sh1);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .section-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--tp);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .section-head p {
+      margin: 4px 0 0;
+      font-size: 0.8rem;
+      color: var(--tt);
+    }
+    .severity-badge {
+      padding: 3px 10px;
+      border-radius: var(--r-full);
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .sev-high { background: var(--err-bg); color: var(--err); }
+    .sev-med { background: var(--warn-bg); color: var(--warn); }
+    .sev-ok { background: var(--ok-bg); color: var(--ok); }
+
+    /* Side-by-side comparison */
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+    }
+    .compare-box {
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      padding: 16px;
+      background: #FAFBFD;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .compare-box.standard {
+      border-color: var(--teal-r);
+      background: linear-gradient(180deg, rgba(0,169,157,0.03) 0%, #FFFFFF 100%);
+    }
+    .compare-box.inconsistent {
+      border-color: rgba(217, 119, 6, 0.35);
+      background: linear-gradient(180deg, rgba(217,119,6,0.03) 0%, #FFFFFF 100%);
+    }
+    .box-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .box-tag.std { color: var(--teal); }
+    .box-tag.warn { color: var(--warn); }
+
+    .file-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 0.76rem;
+      color: var(--ts);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .file-list li { margin-bottom: 3px; }
+
+    /* Live Preview Helpers */
+    .preview-surface {
+      background: #FFFFFF;
+      border: 1px dashed var(--border);
+      border-radius: var(--r-sm);
+      padding: 12px;
+    }
+    .custom-kpi-mock {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+    }
+    .demo-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.76rem;
+    }
+    .demo-table th {
+      text-align: left;
+      padding: 8px 10px;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .demo-table td {
+      padding: 8px 10px;
+      border-top: 1px solid var(--border);
+    }
+    .demo-table.global th {
+      background: var(--s1);
+      color: #64748B;
+      border-bottom: 1px solid var(--border);
+    }
+    .demo-table.dark th {
+      background: #0d1b2e;
+      color: rgba(255,255,255,0.8);
+    }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn-global {
+      background: var(--teal); color: #fff; border: none; border-radius: 8px;
+      padding: 7px 14px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+    }
+    .btn-navy {
+      background: var(--navy); color: #fff; border: none; border-radius: 8px;
+      padding: 7px 14px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+    }
+    .btn-pill {
+      background: #fff; color: var(--tp); border: 1px solid var(--border); border-radius: 9999px;
+      padding: 6px 14px; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+    }
+    .pill {
+      display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 9999px;
+      font-size: 0.68rem; font-weight: 700;
+    }
+
+    /* Inventory Table */
+    .inv-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+    }
+    .inv-table th {
+      background: var(--s1);
+      color: #64748B;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    .inv-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .inv-table tr:hover td { background: var(--s1); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 0.76rem;
+      background: var(--s2);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--navy);
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>STARS OneUI — System-Wide UI Component &amp; Consistency Audit</h1>
+      <p>Static inventory of <code>frontend/src/components</code> &amp; <code>frontend/src/Pages</code> against <code>global.css</code></p>
+    </div>
+    <div class="topbar-meta">
+      <span class="meta-pill">172 TSX Files Scanned</span>
+      <span class="meta-pill">40 Component Folders</span>
+      <span class="meta-pill">15 UI Primitives</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Summary Stats -->
+    <section class="stats-row">
+      <div class="status-card" style="--accent: var(--teal); --ibg: var(--teal-bg);">
+        <div>
+          <div class="status-card-label">StatusCard Adoption</div>
+          <div class="status-card-val">16 vs 7</div>
+          <div class="status-card-sub">16 use global <code>&lt;StatusCard /&gt;</code>; 7 use custom <code>kpi-card</code></div>
+        </div>
+        <div class="status-card-icon">KPI</div>
+      </div>
+      <div class="status-card" style="--accent: var(--warn); --ibg: var(--warn-bg);">
+        <div>
+          <div class="status-card-label">Table Consistency</div>
+          <div class="status-card-val">17 vs 14</div>
+          <div class="status-card-sub">17 use <code>DataTable</code>/<code>table-card-data-table</code>; 14 use custom tables</div>
+        </div>
+        <div class="status-card-icon">TBL</div>
+      </div>
+      <div class="status-card" style="--accent: var(--info); --ibg: var(--info-bg);">
+        <div>
+          <div class="status-card-label">SubTabNav Adoption</div>
+          <div class="status-card-val">4 vs 5+</div>
+          <div class="status-card-sub">4 use <code>&lt;SubTabNav /&gt;</code>; others use custom tab bars</div>
+        </div>
+        <div class="status-card-icon">TAB</div>
+      </div>
+      <div class="status-card" style="--accent: var(--err); --ibg: var(--err-bg);">
+        <div>
+          <div class="status-card-label">Duplicate Component Sets</div>
+          <div class="status-card-val">5 Pairs</div>
+          <div class="status-card-sub">Overlapping folders (e.g. <code>ConfirmModal</code> vs <code>ConfirmationModal</code>)</div>
+        </div>
+        <div class="status-card-icon">DUP</div>
+      </div>
+    </section>
+
+    <!-- Filter Toolbar -->
+    <div class="toolbar">
+      <div class="filter-pills" id="filterPills">
+        <button class="filter-pill active" data-filter="all">All Categories</button>
+        <button class="filter-pill" data-filter="cards">Status Cards</button>
+        <button class="filter-pill" data-filter="tables">Tables</button>
+        <button class="filter-pill" data-filter="tabs">Tabs &amp; Sub-Nav</button>
+        <button class="filter-pill" data-filter="buttons">Buttons &amp; Badges</button>
+        <button class="filter-pill" data-filter="modals">Modals &amp; Duplicates</button>
+        <button class="filter-pill" data-filter="inventory">Full Inventory</button>
+      </div>
+      <input type="text" id="searchInput" class="search-input" placeholder="Search component or file path..." />
+    </div>
+
+    <!-- 1. STATUS CARDS -->
+    <section class="audit-section" data-cat="cards">
+      <div class="section-head">
+        <div>
+          <h2>1. Status / KPI Cards</h2>
+          <p>Global <code>&lt;StatusCard /&gt;</code> (left-accent bar, uppercase label, <code>global.css</code> tokens) vs custom <code>.foms-kpi-card</code> / <code>.kpi-card</code> implementations.</p>
+        </div>
+        <span class="severity-badge sev-high">High Inconsistency (7 custom files)</span>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-box standard">
+          <span class="box-tag std">Global Standard: &lt;StatusCard /&gt; (16 files)</span>
+          <div class="preview-surface">
+            <div class="status-card" style="--accent: var(--teal); --ibg: var(--teal-bg);">
+              <div>
+                <div class="status-card-label">TOTAL EMPLOYEES</div>
+                <div class="status-card-val">25</div>
+                <div class="status-card-sub">All registered staff</div>
+              </div>
+              <div class="status-card-icon">U</div>
+            </div>
+          </div>
+          <ul class="file-list">
+            <li>SystemAdmin_Dashboard.tsx</li>
+            <li>ClientManagementView.tsx (standardized)</li>
+            <li>LiquidationCorrectionsView.tsx (standardized)</li>
+            <li>OpAdmin_Dashboard.tsx, OpEmployee_Dashboard.tsx</li>
+          </ul>
+        </div>
+        <div class="compare-box inconsistent">
+          <span class="box-tag warn">Custom Variants: .foms-kpi-card / .kpi-card (7 files)</span>
+          <div class="preview-surface">
+            <div class="custom-kpi-mock">
+              <div>
+                <div style="font-size:0.75rem;color:#64748b;font-weight:600;">Total Outstanding</div>
+                <div style="font-size:1.3rem;font-weight:800;color:#0f172a;margin-top:2px;">₱1,485,250.00</div>
+                <div style="font-size:0.7rem;color:#64748b;margin-top:2px;">Active billing across all clients</div>
+              </div>
+              <div style="width:34px;height:34px;border-radius:8px;background:#e6faf8;color:#00A99D;display:flex;align-items:center;justify-content:center;font-weight:700;">₱</div>
+            </div>
+          </div>
+          <ul class="file-list">
+            <li>FomsFinancialMetrics/FomsFinancialMetricsView.tsx</li>
+            <li>FomsFinancialMetrics/FomsGraphRoutingPanel.tsx</li>
+            <li>FomsFinancialMetrics/FomsEndorsementPanel.tsx</li>
+            <li>FomsFinancialMetrics/CollectionAlertsView.tsx</li>
+            <li>OpAdmin_Dashboard/KpiConfiguration/KpiConfigurationTab.tsx</li>
+            <li>OpAdmin_Dashboard/KpiDrillDown/KpiMetricCards.tsx</li>
+            <li>SystemAdmin_Dashboard/OrgStructureTab/EmployeeDashboard/EmployeeDashboard.tsx</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. TABLES -->
+    <section class="audit-section" data-cat="tables">
+      <div class="section-head">
+        <div>
+          <h2>2. Data Tables</h2>
+          <p><code>DataTable.tsx</code> / <code>.table-card-data-table</code> (light <code>--s1</code> header, consistent row borders) vs legacy <code>.data-table</code> (dark <code>#0d1b2e</code> header) and custom tables.</p>
+        </div>
+        <span class="severity-badge sev-high">High Inconsistency (14 non-DataTable files)</span>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-box standard">
+          <span class="box-tag std">Global Standard: .table-card &amp; .table-card-data-table (17 files)</span>
+          <div class="preview-surface" style="padding:0;overflow:hidden;">
+            <table class="demo-table global">
+              <thead><tr><th>Client Name</th><th>Status</th><th>Balance</th></tr></thead>
+              <tbody>
+                <tr><td>Apex Commercial Holdings</td><td><span class="pill" style="background:var(--err-bg);color:var(--err);">Overdue</span></td><td>₱185,000.00</td></tr>
+                <tr><td>Northstar Retail Group</td><td><span class="pill" style="background:var(--ok-bg);color:var(--ok);">Active</span></td><td>₱215,000.00</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <ul class="file-list">
+            <li>components/ui/DataTable.tsx (9 consumers)</li>
+            <li>FomsFinancialMetricsView.tsx, FomsGraphRoutingPanel.tsx, FomsEndorsementPanel.tsx</li>
+            <li>ClientAccountsList.tsx &amp; LiquidationTasksList.tsx (standardized)</li>
+          </ul>
+        </div>
+        <div class="compare-box inconsistent">
+          <span class="box-tag warn">Legacy / Custom Tables (14 files)</span>
+          <div class="preview-surface" style="padding:0;overflow:hidden;">
+            <table class="demo-table dark">
+              <thead><tr><th>Employee</th><th>Role</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td>Kenneth Adams</td><td>Coordinator</td><td>Active</td></tr>
+                <tr><td>Hermione Benitez</td><td>Encoder</td><td>Active</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <ul class="file-list">
+            <li>DmsDeliveryTab/DmsDeliveryTab.tsx</li>
+            <li>PreDeliveryTab/PreDeliveryTab.tsx</li>
+            <li>EmployeeScorecard/EmployeeScorecardView.tsx</li>
+            <li>SystemAdmin_Dashboard.tsx (custom .dashboard-custom-table)</li>
+            <li>OpAdmin_Dashboard.tsx, RoleManagementTab.tsx, AIAssignmentView.tsx</li>
+            <li>KpiDrillDownTable.tsx, TaskTemplatesTab.tsx, EvaluationTemplateEditor.tsx</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. TABS & SUB-NAV -->
+    <section class="audit-section" data-cat="tabs">
+      <div class="section-head">
+        <div>
+          <h2>3. Tabs &amp; Sub-Navigation Bars</h2>
+          <p><code>&lt;SubTabNav /&gt;</code> vs custom tab groups (<code>.foms-hub-nav</code>, <code>.view-toggle-group</code>, <code>.foms-table-tab-toggle</code>).</p>
+        </div>
+        <span class="severity-badge sev-med">Medium Inconsistency</span>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-box standard">
+          <span class="box-tag std">Global Standard: &lt;SubTabNav /&gt; (4 files)</span>
+          <div class="preview-surface">
+            <div style="display:inline-flex;background:var(--s1);padding:4px;border-radius:9999px;border:1px solid var(--border);gap:4px;">
+              <span style="background:var(--teal);color:#fff;padding:6px 14px;border-radius:9999px;font-size:0.76rem;font-weight:600;">Operations &amp; Workload</span>
+              <span style="color:var(--ts);padding:6px 14px;border-radius:9999px;font-size:0.76rem;font-weight:600;">FOMS Financial Status</span>
+            </div>
+          </div>
+          <ul class="file-list">
+            <li>SystemAdmin_Dashboard.tsx</li>
+            <li>OpAdmin_Dashboard.tsx</li>
+            <li>RoleManagementTab.tsx</li>
+          </ul>
+        </div>
+        <div class="compare-box inconsistent">
+          <span class="box-tag warn">Custom Tab Bars (Multiple styles)</span>
+          <div class="preview-surface">
+            <div style="display:inline-flex;background:#fff;padding:4px;border-radius:10px;border:1px solid var(--border);gap:4px;">
+              <span style="background:var(--navy);color:#fff;padding:5px 10px;border-radius:7px;font-size:0.74rem;font-weight:600;">Client Balances</span>
+              <span style="color:var(--tt);padding:5px 10px;border-radius:7px;font-size:0.74rem;font-weight:600;">Collection Alerts</span>
+            </div>
+          </div>
+          <ul class="file-list">
+            <li>FomsFinancialMetricsView.tsx (.foms-hub-nav — navy active pill)</li>
+            <li>SystemAdmin_Dashboard.tsx (.view-toggle-group)</li>
+            <li>FomsEndorsementPanel.tsx &amp; DmsDeliveryTab.tsx (custom sub-tabs)</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. BUTTONS & BADGES -->
+    <section class="audit-section" data-cat="buttons">
+      <div class="section-head">
+        <div>
+          <h2>4. Buttons &amp; Status Badges</h2>
+          <p><code>ActionButton</code> (only 2 files) vs <code>.btn</code>, <code>.foms-btn-sync</code>, <code>.pre-delivery-btn</code>, <code>.liq-btn</code>; and <code>StatusBadge</code> (11 files) vs custom pills.</p>
+        </div>
+        <span class="severity-badge sev-med">Medium Inconsistency</span>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-box standard">
+          <span class="box-tag std">Global Primitives: ActionButton &amp; StatusBadge</span>
+          <div class="preview-surface btn-row">
+            <button class="btn-global">+ Add Employee</button>
+            <button class="btn-pill">View All &gt;</button>
+            <span class="pill" style="background:var(--ok-bg);color:var(--ok);">Active</span>
+            <span class="pill" style="background:var(--warn-bg);color:var(--warn);">Pending</span>
+            <span class="pill" style="background:var(--err-bg);color:var(--err);">Overdue</span>
+          </div>
+          <ul class="file-list">
+            <li>ActionButton/ActionButton.tsx (used in 2 files)</li>
+            <li>ui/StatusBadge.tsx (used in 11 files)</li>
+            <li>ui/RoleBadge.tsx</li>
+          </ul>
+        </div>
+        <div class="compare-box inconsistent">
+          <span class="box-tag warn">Module-Specific Buttons &amp; Pills</span>
+          <div class="preview-surface btn-row">
+            <button class="btn-navy">Sync Now</button>
+            <span class="pill" style="background:rgba(79,70,229,0.12);color:#4F46E5;">30-Day Term</span>
+            <span class="pill" style="background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;">Live FOMS Feed</span>
+          </div>
+          <ul class="file-list">
+            <li>.foms-btn-sync, .pre-delivery-btn, .liq-btn, .btn-client-action</li>
+            <li>.foms-status-pill, .foms-tab-badge, .badge-red/.badge-yellow</li>
+            <li>components/Buttons/ vs components/ActionButton/</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. MODALS & DUPLICATES -->
+    <section class="audit-section" data-cat="modals">
+      <div class="section-head">
+        <div>
+          <h2>5. Modals, Overlays &amp; Duplicate Component Folders</h2>
+          <p><code>&lt;FormModal /&gt;</code> (16 files) is well adopted, but there are 5 duplicate/overlapping component pairs across <code>frontend/src/components</code>.</p>
+        </div>
+        <span class="severity-badge sev-high">5 Duplicate Pairs Found</span>
+      </div>
+      <table class="inv-table">
+        <thead>
+          <tr><th>Area</th><th>Duplicate / Overlapping Files</th><th>Impact</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Confirmation Dialogs</strong></td>
+            <td><code>components/ConfirmationModal/</code> vs <code>components/ConfirmModal/</code></td>
+            <td>Two separate confirmation modal implementations with different props &amp; styling.</td>
+          </tr>
+          <tr>
+            <td><strong>Client Accounts</strong></td>
+            <td><code>components/ClientAccountsList/</code> vs <code>components/ClientManagement/ClientAccountsList.tsx</code></td>
+            <td>Duplicate folder names; <code>ClientManagementView</code> exists at both root and subfolder.</td>
+          </tr>
+          <tr>
+            <td><strong>Liquidation</strong></td>
+            <td><code>components/LiquidationCorrectionsView/</code> &amp; <code>components/LiquidationTasksList/</code> vs <code>components/LiquidationCorrections/</code></td>
+            <td>Parallel folder structure for the same feature.</td>
+          </tr>
+          <tr>
+            <td><strong>AI Recommendations</strong></td>
+            <td><code>components/AiRecommendationPanel/</code> vs <code>Pages/OpAdmin_Dashboard/PerformanceEvaluation/AiRecommendationPanel.tsx</code></td>
+            <td>Separate AI recommendation panels in components and Pages.</td>
+          </tr>
+          <tr>
+            <td><strong>Buttons</strong></td>
+            <td><code>components/ActionButton/</code> vs <code>components/Buttons/</code></td>
+            <td>Two button wrapper folders alongside raw <code>.btn</code> classes.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 6. FULL INVENTORY -->
+    <section class="audit-section" data-cat="inventory">
+      <div class="section-head">
+        <div>
+          <h2>6. Shared UI Primitives Inventory (<code>frontend/src/components/ui</code>)</h2>
+          <p>All 15 reusable UI primitives available for system-wide standardization.</p>
+        </div>
+        <span class="severity-badge sev-ok">15 Shared Primitives</span>
+      </div>
+      <table class="inv-table">
+        <thead>
+          <tr><th>Primitive</th><th>File</th><th>Adoption</th><th>Notes</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>DataTable</code></td><td><code>components/ui/DataTable.tsx</code></td><td>9 files (+8 CSS-only)</td><td>Standard table, toolbar, density toggle, and <code>ActionsDropdown</code></td></tr>
+          <tr><td><code>StatusCard</code></td><td><code>components/StatusCard/StatusCard.tsx</code></td><td>16 files</td><td>Standard KPI/stat card using <code>global.css</code> tokens</td></tr>
+          <tr><td><code>SubTabNav</code></td><td><code>components/ui/SubTabNav.tsx</code></td><td>4 files</td><td>Standard pill sub-navigation</td></tr>
+          <tr><td><code>FormModal</code></td><td><code>components/FormModal/FormModal.tsx</code></td><td>16 files</td><td>Standard modal shell</td></tr>
+          <tr><td><code>Pagination</code></td><td><code>components/ui/Pagination.tsx</code></td><td>10 files</td><td>Standard page controls (<code>.table-pagination</code>)</td></tr>
+          <tr><td><code>StatusBadge</code> / <code>RoleBadge</code></td><td><code>components/ui/StatusBadge.tsx</code></td><td>11 files</td><td>6-tier semantic status badges</td></tr>
+          <tr><td><code>SearchBar</code> / <code>Select</code> / <code>SearchableSelect</code> / <code>DateRangePicker</code></td><td><code>components/ui/</code></td><td>Shared</td><td>Form &amp; filter controls</td></tr>
+          <tr><td><code>EmptyState</code> / <code>ErrorBanner</code></td><td><code>components/ui/</code></td><td>4 files</td><td>Standard empty &amp; error states (underused in FOMS/Liquidation)</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const pills = document.querySelectorAll('.filter-pill');
+    const sections = document.querySelectorAll('.audit-section');
+    const searchInput = document.getElementById('searchInput');
+    let activeFilter = 'all';
+
+    function applyFilters() {
+      const q = searchInput.value.toLowerCase().trim();
+      sections.forEach(sec => {
+        const cat = sec.getAttribute('data-cat');
+        const matchesCat = activeFilter === 'all' || cat === activeFilter;
+        const matchesSearch = !q || sec.textContent.toLowerCase().includes(q);
+        sec.classList.toggle('hidden', !(matchesCat && matchesSearch));
+      });
+    }
+
+    pills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        pills.forEach(p => p.classList.remove('active'));
+        pill.classList.add('active');
+        activeFilter = pill.getAttribute('data-filter');
+        applyFilters();
+      });
+    });
+
+    searchInput.addEventListener('input', applyFilters);
+  </script>
+</body>
+</html>

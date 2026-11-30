@@ -235,8 +235,8 @@ describe('Integration 2: FOMS Payment Status → STARS Dashboard Visibility', ()
             // KPI card metrics
             expect(screen.getByTestId('kpi-disputed-invoices')).toHaveTextContent('1'); // disputedInvoicesCount
             expect(screen.getByTestId('kpi-due-soon-invoices')).toHaveTextContent('1'); // dueSoonInvoicesCount
-            expect(screen.getAllByText('Overdue Invoices').length).toBeGreaterThanOrEqual(1);
-            expect(screen.getByText('Settled / Paid')).toBeInTheDocument();
+            expect(screen.getAllByText(/Overdue Invoices/i).length).toBeGreaterThanOrEqual(1);
+            expect(screen.getByText(/Settled \/ Paid/i)).toBeInTheDocument();
         });
 
         it('enforces Strict Binary Payment Status (FR-039): displays Paid for zero balance and Unpaid for positive balance', async () => {

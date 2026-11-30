@@ -99,6 +99,7 @@ export const CollectionAlertsView: React.FC<CollectionAlertsViewProps> = ({
                     label="ROUTED COLLECTION ALERTS"
                     value={totalAlertsCount}
                     subtext="Active [Collection Follow-up] tasks in STARS"
+                    testId="kpi-total-alerts"
                 />
                 <StatusCard
                     icon={<ShieldAlert size={20} strokeWidth={2.3} />}
@@ -106,6 +107,7 @@ export const CollectionAlertsView: React.FC<CollectionAlertsViewProps> = ({
                     label="URGENT COLLECTION TASKS"
                     value={urgentCount}
                     subtext=">= 30 days overdue (Priority: Urgent)"
+                    testId="kpi-urgent-alerts"
                 />
                 <StatusCard
                     icon={<Clock size={20} strokeWidth={2.3} />}

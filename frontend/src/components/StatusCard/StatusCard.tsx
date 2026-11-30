@@ -18,6 +18,7 @@ export interface StatusCardProps {
   polarity?: 'higher-is-better' | 'lower-is-better';
   loading?: boolean;
   onClick?: () => void;
+  testId?: string;
 }
 
 const variantColors: Record<StatusCardVariant, { accent: string; bg: string }> = {
@@ -42,6 +43,7 @@ export const StatusCard: React.FC<StatusCardProps> = ({
   subtext,
   loading = false,
   onClick,
+  testId,
 }) => {
   const colors = variantColors[variant] || variantColors.teal;
   
@@ -92,6 +94,7 @@ export const StatusCard: React.FC<StatusCardProps> = ({
     <div
       className={`kpi ${onClick ? 'kpi-clickable' : ''}`}
       style={customStyles}
+      data-testid={testId}
       onClick={onClick}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}

@@ -5509,34 +5509,66 @@ export const ReportsTab: React.FC<{
     const [dmsCopiedWb, setDmsCopiedWb] = useState<string | null>(null);
     const [dmsExportFormat, setDmsExportFormat] = useState<'Csv' | 'Excel'>('Csv');
 
+    const isDriverIdPlaceholder = useCallback((val?: string | null): boolean => {
+        const s = (val || '').trim();
+        if (!s) return true;
+        const lower = s.toLowerCase();
+        if (lower === 'unassigned' || lower === 'field courier' || lower === 'auto / pool') return true;
+        return /^(emp|drv|usr|courier)[-_]?\d+$/i.test(s) || /^\d{3,}$/.test(s);
+    }, []);
+
     const augmentDmsRecords = useCallback(async (summaryData: any) => {
         if (!summaryData || !Array.isArray(summaryData.records)) return summaryData;
 
         const needsEnrichment = summaryData.records.some((r: any) => {
             const dName = (r.driverName || '').trim();
             const dId = (r.driverId || '').trim();
-            const hasResolvedName = dName.length > 0 && dName !== dId && dName.toLowerCase() !== 'unassigned';
+            const hasResolvedName = dName.length > 0 && dName !== dId && !isDriverIdPlaceholder(dName);
             const hasValidTaskId = Boolean(r.starsTaskId && String(r.starsTaskId).trim().length > 0);
             return !hasResolvedName || !hasValidTaskId;
         });
         if (!needsEnrichment) return summaryData;
 
-        let deliveryList: any[] = [];
-        try {
-            const delRes = await api.get('/api/dms-integration/deliveries');
-            const list = delRes?.data?.data ?? delRes?.data;
-            if (Array.isArray(list)) deliveryList = list;
-        } catch {
-            deliveryList = [];
-        }
+        const [delRes, pendRes, userRes] = await Promise.allSettled([
+            api.get('/api/dms-integration/deliveries'),
+            api.get('/api/dms-integration/pending-orders'),
+            api.get('/api/User?pageNumber=1&pageSize=200'),
+        ]);
+
+        const deliveryList: any[] = delRes.status === 'fulfilled'
+            ? (Array.isArray(delRes.value?.data?.data ?? delRes.value?.data) ? (delRes.value?.data?.data ?? delRes.value?.data) : [])
+            : [];
+        const pendingList: any[] = pendRes.status === 'fulfilled'
+            ? (Array.isArray(pendRes.value?.data?.data ?? pendRes.value?.data) ? (pendRes.value?.data?.data ?? pendRes.value?.data) : [])
+            : [];
+        const userList: any[] = userRes.status === 'fulfilled'
+            ? (
+                userRes.value?.data?.data?.items ??
+                (Array.isArray(userRes.value?.data?.data) ? userRes.value?.data?.data : null) ??
+                userRes.value?.data?.items ??
+                (Array.isArray(userRes.value?.data) ? userRes.value?.data : [])
+            )
+            : [];
 
         const waybillToDeliveryMap = new Map<string, any>();
         const driverIdToNameMap = new Map<string, { name: string; isActive?: boolean }>();
 
+        if (Array.isArray(userList)) {
+            userList.forEach((u: any) => {
+                const name = (u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.employeeName || '').trim();
+                if (!name || isDriverIdPlaceholder(name)) return;
+                const empNo = (u.employeeNumber || u.EmployeeNumber || '').toLowerCase().trim();
+                const uid = (u.id || u.userId || '').toLowerCase().trim();
+                const isActive = u.isActive !== false && u.isDeactivated !== true;
+                if (empNo) driverIdToNameMap.set(empNo, { name, isActive });
+                if (uid && !driverIdToNameMap.has(uid)) driverIdToNameMap.set(uid, { name, isActive });
+            });
+        }
+
         if (Array.isArray(teamMembers)) {
             teamMembers.forEach(tm => {
                 const name = (tm.employeeName || (tm as any).fullName || '').trim();
-                if (!name) return;
+                if (!name || isDriverIdPlaceholder(name)) return;
                 const empNo = ((tm as any).employeeNumber || '').toLowerCase().trim();
                 const accId = (tm.accountId || '').toLowerCase().trim();
                 if (empNo) driverIdToNameMap.set(empNo, { name, isActive: (tm as any).presenceStatus !== 'Inactive' });
@@ -5549,20 +5581,41 @@ export const ReportsTab: React.FC<{
                 const taskId = t.taskId || t.id;
                 const wb = (t.deliveryDetails?.dmsWaybillNo || t.taskReferenceNumber || '').toLowerCase().trim();
                 if (wb && taskId) {
-                    waybillToDeliveryMap.set(wb, { taskId, courierFullName: t.deliveryDetails?.courierFullName });
+                    waybillToDeliveryMap.set(wb, {
+                        taskId,
+                        courierEmployeeId: t.deliveryDetails?.courierEmployeeId,
+                        courierFullName: t.deliveryDetails?.courierFullName,
+                    });
                 }
 
                 if (Array.isArray(t.assignees)) {
                     t.assignees.forEach((a: any) => {
                         const aName = (a.fullName || a.employeeName || '').trim();
                         const aEmpNo = (a.employeeNumber || a.employeeId || a.userId || '').toLowerCase().trim();
-                        if (aName && aEmpNo) {
+                        if (aName && aEmpNo && !isDriverIdPlaceholder(aName)) {
                             driverIdToNameMap.set(aEmpNo, { name: aName, isActive: a.isActive !== false });
                         }
                     });
                 }
             });
         }
+
+        pendingList.forEach(p => {
+            const wb = (p.waybillNo || '').toLowerCase().trim();
+            if (wb && !waybillToDeliveryMap.has(wb)) {
+                waybillToDeliveryMap.set(wb, {
+                    taskId: p.taskId,
+                    courierEmployeeId: p.driverEmployeeId || p.driverId,
+                    courierFullName: p.driverName || p.courierFullName,
+                    courierIsActive: p.driverIsActive,
+                });
+            }
+            const empId = (p.driverEmployeeId || p.driverId || '').toLowerCase().trim();
+            const fullName = (p.driverName || p.courierFullName || '').trim();
+            if (empId && fullName && fullName.toLowerCase() !== empId && !isDriverIdPlaceholder(fullName)) {
+                driverIdToNameMap.set(empId, { name: fullName, isActive: p.driverIsActive });
+            }
+        });
 
         deliveryList.forEach(d => {
             const wb = (d.dmsWaybillNo || d.waybillNo || '').toLowerCase().trim();
@@ -5571,32 +5624,50 @@ export const ReportsTab: React.FC<{
             }
             const empId = (d.courierEmployeeId || d.driverEmployeeId || d.driverId || '').toLowerCase().trim();
             const fullName = (d.courierFullName || d.driverName || '').trim();
-            if (empId && fullName && fullName.toLowerCase() !== empId && fullName.toLowerCase() !== 'unassigned') {
+            if (empId && fullName && fullName.toLowerCase() !== empId && !isDriverIdPlaceholder(fullName)) {
                 driverIdToNameMap.set(empId, { name: fullName, isActive: d.courierIsActive });
             }
         });
 
         const augmentedRecords = summaryData.records.map((r: any) => {
             const wbKey = (r.waybillNo || '').toLowerCase().trim();
-            const driverKey = (r.driverId || '').toLowerCase().trim();
             const matchedDel = wbKey ? waybillToDeliveryMap.get(wbKey) : null;
+
+            let resolvedDriverId = (r.driverId || '').trim();
+            if ((!resolvedDriverId || resolvedDriverId.toLowerCase() === 'field courier' || resolvedDriverId.toLowerCase() === 'unassigned') && matchedDel?.courierEmployeeId) {
+                resolvedDriverId = String(matchedDel.courierEmployeeId).trim();
+            }
+
+            const driverKey = resolvedDriverId.toLowerCase();
             const matchedDriver = driverKey ? driverIdToNameMap.get(driverKey) : null;
 
-            let resolvedDriverName = r.driverName;
+            let resolvedDriverName = (r.driverName || '').trim();
+            if (isDriverIdPlaceholder(resolvedDriverName) || resolvedDriverName.toLowerCase() === driverKey) {
+                resolvedDriverName = '';
+            }
+
             let resolvedDriverIsActive = r.driverIsActive;
 
-            if (!resolvedDriverName || resolvedDriverName.toLowerCase().trim() === driverKey || resolvedDriverName.toLowerCase().trim() === 'unassigned') {
+            if (!resolvedDriverName) {
                 if (matchedDriver?.name) {
                     resolvedDriverName = matchedDriver.name;
                     if (resolvedDriverIsActive === undefined || resolvedDriverIsActive === null) {
                         resolvedDriverIsActive = matchedDriver.isActive;
                     }
-                } else if (matchedDel?.courierFullName && matchedDel.courierFullName.toLowerCase().trim() !== driverKey) {
-                    resolvedDriverName = matchedDel.courierFullName;
+                } else if (
+                    matchedDel?.courierFullName &&
+                    !isDriverIdPlaceholder(matchedDel.courierFullName) &&
+                    matchedDel.courierFullName.toLowerCase().trim() !== driverKey
+                ) {
+                    resolvedDriverName = matchedDel.courierFullName.trim();
                     if (resolvedDriverIsActive === undefined || resolvedDriverIsActive === null) {
                         resolvedDriverIsActive = matchedDel.courierIsActive;
                     }
                 }
+            }
+
+            if (resolvedDriverId.toLowerCase() === 'field courier' && !resolvedDriverName) {
+                resolvedDriverId = 'Auto / Pool';
             }
 
             let resolvedTaskId = r.starsTaskId;
@@ -5608,7 +5679,8 @@ export const ReportsTab: React.FC<{
 
             return {
                 ...r,
-                driverName: resolvedDriverName || r.driverName,
+                driverId: resolvedDriverId || r.driverId,
+                driverName: resolvedDriverName || undefined,
                 driverIsActive: resolvedDriverIsActive !== undefined ? resolvedDriverIsActive : r.driverIsActive,
                 starsTaskId: resolvedTaskId || r.starsTaskId,
             };
@@ -5618,7 +5690,7 @@ export const ReportsTab: React.FC<{
             ...summaryData,
             records: augmentedRecords,
         };
-    }, [teamMembers, tasks]);
+    }, [teamMembers, tasks, isDriverIdPlaceholder]);
 
     const fetchDmsPerfData = useCallback(async (driver?: string) => {
         setDmsPerfLoading(true);
@@ -5789,17 +5861,18 @@ export const ReportsTab: React.FC<{
         }> = {};
         for (const r of dmsPerfData.records) {
             const dId = r.driverId || 'Unassigned / Field';
+            const validName = r.driverName && !isDriverIdPlaceholder(r.driverName) && r.driverName !== dId ? r.driverName : undefined;
             if (!driverMap[dId]) {
                 driverMap[dId] = {
                     driverId: dId,
-                    driverName: r.driverName,
+                    driverName: validName,
                     driverIsActive: r.driverIsActive,
                     total: 0,
                     onTime: 0,
                     late: 0,
                 };
-            } else if ((!driverMap[dId].driverName || driverMap[dId].driverName === dId) && r.driverName && r.driverName !== dId) {
-                driverMap[dId].driverName = r.driverName;
+            } else if (!driverMap[dId].driverName && validName) {
+                driverMap[dId].driverName = validName;
                 driverMap[dId].driverIsActive = r.driverIsActive;
             }
             driverMap[dId].total += 1;
@@ -5810,7 +5883,7 @@ export const ReportsTab: React.FC<{
             ...d,
             onTimeRate: d.total > 0 ? Math.round((d.onTime / d.total) * 1000) / 10 : 100,
         })).sort((a, b) => b.total - a.total);
-    }, [dmsPerfData?.records]);
+    }, [dmsPerfData?.records, isDriverIdPlaceholder]);
 
     const dmsFilteredRecords = useMemo(() => {
         if (!dmsPerfData?.records) return [];

@@ -532,6 +532,125 @@ describe('Delivery Analytics - Driver Full Names, Search/Filter, Charts & CSV Ex
             expect(screen.getAllByText('Pending Creation').length).toBeGreaterThanOrEqual(1);
             expect(screen.getByText('EMP-008 · Ricardo Bautista')).toBeInTheDocument();
         });
+
+        it('Scenario 4: resolves missing/ID-placeholder driver names from pending-orders & /api/User and normalizes Field Courier to Auto / Pool', async () => {
+            const perfWithMissingNames = {
+                totalDeliveries: 4,
+                onTimeCount: 4,
+                lateCount: 0,
+                onTimePercentage: 100,
+                driverFilter: null,
+                records: [
+                    {
+                        waybillNo: 'PN-2026-335991',
+                        starsTaskId: '00000000-0000-0000-0000-000000000000',
+                        driverId: 'EMP-004',
+                        driverName: 'EMP-004',
+                        driverIsActive: null,
+                        completedAt: '2026-11-30T09:10:00Z',
+                        slaTargetAt: '2026-12-02T01:00:00Z',
+                        isOnTime: true,
+                    },
+                    {
+                        waybillNo: 'PN-2026-352915',
+                        starsTaskId: '00000000-0000-0000-0000-000000000000',
+                        driverId: 'EMP-008',
+                        driverName: 'EMP-008',
+                        driverIsActive: null,
+                        completedAt: '2026-11-27T06:49:00Z',
+                        slaTargetAt: '2026-11-30T08:59:00Z',
+                        isOnTime: true,
+                    },
+                    {
+                        waybillNo: 'WB-EMP003-01',
+                        starsTaskId: '00000000-0000-0000-0000-000000000000',
+                        driverId: 'EMP-003',
+                        driverName: 'EMP-012',
+                        driverIsActive: true,
+                        completedAt: '2026-11-28T10:00:00Z',
+                        slaTargetAt: '2026-11-29T10:00:00Z',
+                        isOnTime: true,
+                    },
+                    {
+                        waybillNo: 'WB-CANC-258323',
+                        starsTaskId: '00000000-0000-0000-0000-000000000000',
+                        driverId: 'Field Courier',
+                        driverName: 'Field Courier',
+                        driverIsActive: null,
+                        completedAt: '2026-11-30T11:07:00Z',
+                        slaTargetAt: '2026-11-30T11:07:00Z',
+                        isOnTime: true,
+                    },
+                ],
+            };
+
+            (api.get as any).mockImplementation((url: string) => {
+                if (url.includes('/api/integration/dms/performance-summary')) {
+                    return Promise.resolve({ data: { isSuccess: true, data: perfWithMissingNames } });
+                }
+                if (url.includes('/api/dms-integration/deliveries')) {
+                    return Promise.resolve({ data: { isSuccess: true, data: [] } });
+                }
+                if (url.includes('/api/dms-integration/pending-orders')) {
+                    return Promise.resolve({
+                        data: {
+                            isSuccess: true,
+                            data: [
+                                {
+                                    orderId: 501,
+                                    waybillNo: 'PN-2026-335991',
+                                    driverEmployeeId: 'EMP-004',
+                                    driverName: 'Carlos Mendoza',
+                                    driverIsActive: true,
+                                },
+                            ],
+                        },
+                    });
+                }
+                if (url.includes('/api/User')) {
+                    return Promise.resolve({
+                        data: {
+                            isSuccess: true,
+                            data: {
+                                items: [
+                                    { id: 'u-8', employeeNumber: 'EMP-008', firstName: 'Ricardo', lastName: 'Bautista', isActive: true },
+                                ],
+                            },
+                        },
+                    });
+                }
+                if (url.includes('/api/Task')) {
+                    return Promise.resolve({ data: { isSuccess: true, data: { items: [], totalCount: 0 } } });
+                }
+                if (url.includes('/api/Department')) {
+                    return Promise.resolve({ data: { isSuccess: true, data: [] } });
+                }
+                return Promise.resolve({ data: { isSuccess: true, data: {} } });
+            });
+
+            render(
+                <MemoryRouter initialEntries={['/OpAdmin_Dashboard']}>
+                    <OpAdmin_Dashboard />
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                fireEvent.click(screen.getByText('Reports'));
+            });
+            await waitFor(() => {
+                fireEvent.click(screen.getByText('Delivery Analytics'));
+            });
+
+            await waitFor(() => {
+                expect(screen.getByTestId('dms-record-driver-PN-2026-335991')).toHaveTextContent('EMP-004 · Carlos Mendoza');
+            });
+
+            expect(screen.getByTestId('dms-record-driver-PN-2026-352915')).toHaveTextContent('EMP-008 · Ricardo Bautista');
+            expect(screen.getByTestId('dms-record-driver-WB-EMP003-01')).toHaveTextContent('EMP-003');
+            expect(screen.getByTestId('dms-record-driver-WB-EMP003-01')).not.toHaveTextContent('EMP-012');
+            expect(screen.getByTestId('dms-record-driver-WB-CANC-258323')).toHaveTextContent('Auto / Pool');
+            expect(screen.queryByText('Field Courier')).not.toBeInTheDocument();
+        });
     });
 });
 

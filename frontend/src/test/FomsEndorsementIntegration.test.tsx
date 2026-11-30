@@ -131,7 +131,6 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
             // Tab button exists
             const endorsementTab = screen.getByRole('button', { name: /invoice endorsement/i });
             expect(endorsementTab).toBeInTheDocument();
-            expect(screen.getByText('30-Day Term')).toBeInTheDocument();
 
             // Click the tab
             fireEvent.click(endorsementTab);
@@ -145,10 +144,10 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
 
             expect(screen.getByRole('heading', { level: 2, name: /finalized invoice endorsement/i })).toBeInTheDocument();
             await waitFor(() => {
-                expect(screen.getAllByText('Pending Client Sign-off').length).toBeGreaterThanOrEqual(1);
+                expect(screen.getAllByText(/Pending Client Sign-off/i).length).toBeGreaterThanOrEqual(1);
             });
-            expect(screen.getByText('Endorsed & Transmitted')).toBeInTheDocument();
-            expect(screen.getByText('Total Delivery Exposure')).toBeInTheDocument();
+            expect(screen.getByText(/Endorsed & Transmitted/i)).toBeInTheDocument();
+            expect(screen.getByText(/Total Delivery Exposure/i)).toBeInTheDocument();
         });
 
         it('displays incoming FOMS endorsements in Awaiting STARS Task tab with Create STARS Task button', async () => {

@@ -736,13 +736,21 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                 <span className="foms-beacon-dot" />
                                 <span>Live FOMS Feed</span>
                             </div>
-                            {isCoordinator && (
+                            {isCoordinator ? (
                                 <span
                                     className="foms-badge-scope foms-badge-scope-coordinator"
                                     data-testid="foms-role-scope-badge"
                                     title="Role Scoping (FR-011): Dashboard figures are automatically filtered to your assigned client accounts only"
                                 >
                                     <UserCheck size={12} /> Assigned Clients Scope (Coordinator)
+                                </span>
+                            ) : (
+                                <span
+                                    className="foms-badge-scope foms-badge-scope-manager"
+                                    data-testid="foms-role-scope-badge"
+                                    title="Role Scoping (FR-012): Company-wide aggregate figures across all clients and invoices"
+                                >
+                                    <Building size={12} /> Company-Wide Financial Scope (Manager)
                                 </span>
                             )}
                         </div>
@@ -926,6 +934,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                             label="DISPUTED INVOICES"
                             value={disputedCount}
                             subtext="Inquiry / dispute pending"
+                            testId="kpi-disputed-invoices"
                         />
                         <StatusCard
                             icon={<Calendar size={20} strokeWidth={2.3} />}
@@ -933,6 +942,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                             label="DUE SOON INVOICES"
                             value={dueSoonCount}
                             subtext="Within 7-day payment window"
+                            testId="kpi-due-soon-invoices"
                         />
                     </div>
 
