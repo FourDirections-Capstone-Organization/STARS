@@ -256,7 +256,7 @@ flowchart LR
        - Unit test & TypeScript/Vite build verification results.
        - Before vs. after end-to-end login latency and network waterfall comparison.
 
-- [ ] **Step 12: Gated Production Pushes & Backup Verification (Both Repos)**
+- [x] **Step 12: Gated Production Pushes & Backup Verification (Both Repos)**
   - **Actions (ONLY after all verifications succeed and user gives explicit confirmation):**
     1. **STARS (`origin/refactoring/bug-fix`):**
        - Confirm `backup/refactoring-bug-fix-before-login-optimization` exists and is pushed to `origin`.
