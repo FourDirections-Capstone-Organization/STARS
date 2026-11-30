@@ -164,12 +164,14 @@ async function main() {
       dmsStatus: "Out for Delivery",
       timestamp: new Date().toISOString(),
       driverId: "DRV-001",
+      driverName: "Juan Dela Cruz",
       latitude: 14.5547,
       longitude: 121.0509,
       recipientName: "Engr. Roberto Cruz",
       recipientContact: "09171234567",
       deliveryAddress: "Tower 2, High Street South, Bonifacio Global City, Taguig",
-      area: "Taguig"
+      area: "Taguig",
+      podImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
     };
 
     const res = await call("POST", `${STARS_URL}/api/integration/dms/status`, {
@@ -188,8 +190,10 @@ async function main() {
     expect(saved?.recipientName === "Engr. Roberto Cruz", `expected recipient 'Engr. Roberto Cruz' but got '${saved?.recipientName}'`);
     expect(saved?.recipientContact === "09171234567", `expected contact '09171234567' but got '${saved?.recipientContact}'`);
     expect(saved?.deliveryAddress?.includes("Taguig"), `expected Taguig address but got '${saved?.deliveryAddress}'`);
+    expect(saved?.courierFullName === "Juan Dela Cruz" || saved?.driverName === "Juan Dela Cruz", `expected courier name 'Juan Dela Cruz' but got '${saved?.courierFullName || saved?.driverName}'`);
+    expect(saved?.podUrl, `expected podUrl to be populated after POD payload, got '${saved?.podUrl}'`);
 
-    return `Updated to 'In Transit' (Recipient: ${saved.recipientName}, Address: ${saved.deliveryAddress}) (${res.ms}ms)`;
+    return `Updated to 'In Transit' (Recipient: ${saved.recipientName}, Courier: ${saved.courierFullName}, POD: ${saved.podUrl}) (${res.ms}ms)`;
   });
 
   console.log("\n[4] Integration 3: DMS -> STARS Performance Analytics Sync");
@@ -200,6 +204,7 @@ async function main() {
       records: [
         {
           driverId: "DRV-001",
+          driverName: "Juan Dela Cruz",
           waybillNo: waybill,
           starsTaskId: testTaskId,
           completedAt: new Date(Date.now() - 3600_000).toISOString(),
@@ -227,7 +232,9 @@ async function main() {
     const data = res.json?.data || res.json;
     expect(typeof data?.totalDeliveries === "number", "missing totalDeliveries");
     expect(typeof data?.onTimePercentage === "number", "missing onTimePercentage");
-    return `Total: ${data.totalDeliveries}, On-Time: ${data.onTimeCount} (${data.onTimePercentage}%)`;
+    const matched = (data?.records || []).find((r) => r.waybillNo === (generatedWaybill || "WB-2026-TEST01"));
+    expect(matched?.driverName === "Juan Dela Cruz", `expected driverName 'Juan Dela Cruz' in performance summary, got '${matched?.driverName}'`);
+    return `Total: ${data.totalDeliveries}, On-Time: ${data.onTimeCount} (${data.onTimePercentage}%), Courier: ${matched.driverName}`;
   });
 
   console.log("\n[5] Integration 4: Failed Delivery / Pickup -> Follow-up Task Creation");

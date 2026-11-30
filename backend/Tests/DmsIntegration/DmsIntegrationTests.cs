@@ -2427,4 +2427,91 @@ public class DmsIntegrationTests : IDisposable
         Assert.Equal("CreatedTask", apiRes.Data!.ActionTaken);
         Assert.Equal("WB-AUTH-001", apiRes.Data.WaybillNo);
     }
+
+    [Fact]
+    public async Task ProcessStatusUpdate_PersistsDriverNameAndPodImage()
+    {
+        var taskId = Guid.NewGuid();
+        var task = new Models.Task
+        {
+            Id = taskId,
+            Title = "Integ 2 Driver & POD",
+            Deadline = DateTime.UtcNow.AddDays(1)
+        };
+        _db.Tasks.Add(task);
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "WB-INT2-POD-01"
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+        var res = await service.ProcessStatusUpdateAsync(new DmsStatusWebhookDTO
+        {
+            WaybillNo = "WB-INT2-POD-01",
+            StarsTaskId = taskId,
+            Status = "Delivered",
+            DmsStatus = "Delivered",
+            DriverId = "DRV-999",
+            DriverName = "Juan Dela Cruz",
+            PodImage = "data:image/png;base64,iVBORw0KGgo=",
+            Timestamp = DateTime.UtcNow
+        });
+
+        Assert.True(res.IsSuccess);
+        var detail = await _db.TaskDeliveryDetails.FirstAsync(d => d.TaskId == taskId);
+        Assert.Equal("Juan Dela Cruz", detail.CourierFullName);
+        var pod = await _db.TaskAttachments.FirstOrDefaultAsync(a => a.TaskId == taskId && a.Description!.Contains("Proof of Delivery"));
+        Assert.NotNull(pod);
+        Assert.Equal("data:image/png;base64,iVBORw0KGgo=", pod!.FilePath);
+    }
+
+    [Fact]
+    public async Task ProcessPerformanceBatch_BackfillsDriverNameAndResolvesInSummary()
+    {
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task { Id = taskId, Title = "Integ 3 Batch", Deadline = DateTime.UtcNow.AddDays(1) });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "WB-INT3-DRV-01",
+            DmsStatus = "In Transit"
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+        var batchRes = await service.ProcessPerformanceBatchAsync(new DmsPerformanceBatchDTO
+        {
+            Records =
+            {
+                new DmsPerformanceRecordDTO
+                {
+                    WaybillNo = "WB-INT3-DRV-01",
+                    StarsTaskId = taskId,
+                    DriverId = "DRV-888",
+                    DriverName = "Pedro Penduko",
+                    CompletedAt = DateTime.UtcNow,
+                    SlaTargetAt = DateTime.UtcNow.AddHours(2),
+                    IsOnTime = true
+                }
+            }
+        });
+
+        Assert.True(batchRes.IsSuccess);
+        Assert.Equal(1, batchRes.Data);
+
+        var summaryRes = await service.GetPerformanceSummaryAsync();
+        Assert.True(summaryRes.IsSuccess);
+        var rec = Assert.Single(summaryRes.Data!.Records, r => r.WaybillNo == "WB-INT3-DRV-01");
+        Assert.Equal("Pedro Penduko", rec.DriverName);
+    }
 }
