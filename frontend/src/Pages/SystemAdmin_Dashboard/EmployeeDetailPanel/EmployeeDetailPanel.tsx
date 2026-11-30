@@ -29,6 +29,8 @@ import {
     Building,
     Briefcase,
     Calendar,
+    Maximize2,
+    Minimize2,
 } from 'lucide-react';
 import './EmployeeDetailPanel.css';
 import { useToast } from '../../../components/Toast/Toast';
@@ -549,55 +551,13 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                 apiError={apiError}
                 onSubmit={handleStartSave}
                 isSubmitting={submitting}
-                size="md"
+                size="xl"
                 confirmOnCancel={true}
                 dirty={isDirty}
             >
-                <div className="fm-section">
-                    <h5 className="fm-section-title">Personal Information</h5>
-                    <div className="fm-field-grid">
-                        <div className="fm-field">
-                            <label className="fm-label">First Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
-                            <input type="text" value={form.firstName} onChange={setField('firstName')} className="fm-input" maxLength={50} placeholder="e.g. Juan" />
-                            {errors.firstName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.firstName}</span>}
-                        </div>
-                        <div className="fm-field">
-                            <label className="fm-label">Middle Initial <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 400 }}>(optional)</span></label>
-                            <input type="text" value={form.middleName} onChange={setField('middleName')} className="fm-input" maxLength={50} placeholder="e.g. S" />
-                        </div>
-                        <div className="fm-field">
-                            <label className="fm-label">Last Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
-                            <input type="text" value={form.lastName} onChange={setField('lastName')} className="fm-input" maxLength={50} placeholder="e.g. Dela Cruz" />
-                            {errors.lastName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.lastName}</span>}
-                        </div>
-                        <div className="fm-field">
-                            <label className="fm-label">Suffix <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 400 }}>(optional)</span></label>
-                            <input type="text" value={form.suffix} onChange={setField('suffix')} className="fm-input" maxLength={10} placeholder="e.g. Jr., III" />
-                        </div>
-                        <div className="fm-field">
-                            <label className="fm-label">Email</label>
-                            <input
-                                type="email"
-                                value={form.email}
-                                onChange={setField('email')}
-                                onBlur={() => {
-                                    const corrected = autoCorrectEmail(form.email);
-                                    if (corrected.wasCorrected) {
-                                        setForm(prev => ({ ...prev, email: corrected.email }));
-                                    }
-                                }}
-                                className="fm-input"
-                            />
-                        </div>
-                        <div className="fm-field">
-                            <label className="fm-label">Contact Number</label>
-                            <input type="tel" value={form.contactNumber} onChange={setField('contactNumber')} className="fm-input" />
-                        </div>
-                    </div>
-                </div>
-
-                {/* System Access & Role Configuration Collapsible Card */}
-                <SystemAccessConfigCard
+                <div className="mgr-modal-hierarchy" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18, alignItems: 'start' }}>
+                <div>
+                    <SystemAccessConfigCard
                     targetSystems={form.targetSystems}
                     onChangeTargetSystems={next => {
                         setForm(prev => ({ ...prev, targetSystems: next }));
@@ -680,25 +640,72 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                         if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
                     }}
                     errors={errors}
-                    isCollapsed={isSystemCardCollapsed}
+                    isCollapsed={false}
                     onToggleCollapse={() => setIsSystemCardCollapsed(prev => !prev)}
                 />
+                </div>
 
-                <div className="fm-section">
-                    <h5 className="fm-section-title">Account Status</h5>
-                    <div className="fm-field-grid">
-                        <div className="fm-field">
-                            <label className="fm-label">Account Status</label>
-                            <select value={form.accountStatus} onChange={setField('accountStatus')} className="fm-select">
-                                <option value="Active">Active</option>
-                                <option value="Inactive">Inactive</option>
-                                <option value="Deactivated">Deactivated</option>
-                                <option value="Archived">Archived</option>
-                                {profile.accountStatus === 'On Leave' && <option value="On Leave">On Leave</option>}
-                                {profile.accountStatus === 'Emergency Overriden' && <option value="Emergency Overriden">Emergency Overriden</option>}
-                            </select>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
+                        <h5 className="fm-section-title">Personal Information</h5>
+                        <div className="fm-field-grid">
+                            <div className="fm-field">
+                                <label className="fm-label">First Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                <input type="text" value={form.firstName} onChange={setField('firstName')} className="fm-input" maxLength={50} placeholder="e.g. Juan" />
+                                {errors.firstName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.firstName}</span>}
+                            </div>
+                            <div className="fm-field">
+                                <label className="fm-label">Middle Initial <span className="optional">(optional)</span></label>
+                                <input type="text" value={form.middleName} onChange={setField('middleName')} className="fm-input" maxLength={50} placeholder="e.g. S" />
+                            </div>
+                            <div className="fm-field">
+                                <label className="fm-label">Last Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                <input type="text" value={form.lastName} onChange={setField('lastName')} className="fm-input" maxLength={50} placeholder="e.g. Dela Cruz" />
+                                {errors.lastName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.lastName}</span>}
+                            </div>
+                            <div className="fm-field">
+                                <label className="fm-label">Suffix <span className="optional">(optional)</span></label>
+                                <input type="text" value={form.suffix} onChange={setField('suffix')} className="fm-input" maxLength={10} placeholder="e.g. Jr., III" />
+                            </div>
+                            <div className="fm-field">
+                                <label className="fm-label">Email</label>
+                                <input
+                                    type="email"
+                                    value={form.email}
+                                    onChange={setField('email')}
+                                    onBlur={() => {
+                                        const corrected = autoCorrectEmail(form.email);
+                                        if (corrected.wasCorrected) {
+                                            setForm(prev => ({ ...prev, email: corrected.email }));
+                                        }
+                                    }}
+                                    className="fm-input"
+                                />
+                            </div>
+                            <div className="fm-field">
+                                <label className="fm-label">Contact Number</label>
+                                <input type="tel" value={form.contactNumber} onChange={setField('contactNumber')} className="fm-input" />
+                            </div>
                         </div>
                     </div>
+
+                    <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
+                        <h5 className="fm-section-title">Account Status</h5>
+                        <div className="fm-field-grid">
+                            <div className="fm-field">
+                                <label className="fm-label">Account Status</label>
+                                <select value={form.accountStatus} onChange={setField('accountStatus')} className="fm-select">
+                                    <option value="Active">Active</option>
+                                    <option value="Inactive">Inactive</option>
+                                    <option value="Deactivated">Deactivated</option>
+                                    <option value="Archived">Archived</option>
+                                    {profile.accountStatus === 'On Leave' && <option value="On Leave">On Leave</option>}
+                                    {profile.accountStatus === 'Emergency Overriden' && <option value="Emergency Overriden">Emergency Overriden</option>}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 </div>
             </FormModal>
 
@@ -799,9 +806,26 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
 
 // ─── Main Panel Component ────────────────────────────────────────────────────
 
+interface AssignedTaskItem {
+    id?: string;
+    taskId?: string;
+    title?: string;
+    taskTitle?: string;
+    taskStatus?: string;
+    status?: string;
+    priority?: string;
+    dueDate?: string;
+    deadline?: string;
+    assignedEmployee?: string;
+    assignedEmployeeNumber?: string;
+    assignedTo?: string;
+}
+
 interface EmployeeDetailPanelProps {
     employee: RecentEmployee;
-    initialSection?: 'overview' | 'activity' | 'recommendations';
+    initialSection?: 'overview' | 'tasks' | 'activity' | 'recommendations';
+    tasks?: AssignedTaskItem[];
+    onViewTask?: (taskId: string, task?: AssignedTaskItem) => void;
     onBack: () => void;
     onEmployeeUpdated: (updated: RecentEmployee) => void;
     rolesList?: string[];
@@ -810,6 +834,8 @@ interface EmployeeDetailPanelProps {
 export default function EmployeeDetailPanel({
     employee,
     initialSection = 'overview',
+    tasks = [],
+    onViewTask,
     onBack,
     onEmployeeUpdated,
     rolesList,
@@ -822,7 +848,11 @@ export default function EmployeeDetailPanel({
     const [loadingLogs, setLoadingLogs] = useState(true);
     const [showEdit, setShowEdit] = useState(false);
     const [deleting, setDeleting] = useState(false);
-    const [activeSection, setActiveSection] = useState<'overview' | 'activity' | 'recommendations'>(initialSection);
+    const [activeSection, setActiveSection] = useState<'overview' | 'tasks' | 'activity' | 'recommendations'>(initialSection);
+    const [isRecordsExpanded, setIsRecordsExpanded] = useState(false);
+    const [taskSearch, setTaskSearch] = useState('');
+    const [taskPage, setTaskPage] = useState(1);
+    const TASK_PAGE_SIZE = 10;
     const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
     const [loadingDeliveries, setLoadingDeliveries] = useState(false);
     const [recommendations, setRecommendations] = useState<RecommendationRecord[]>([]);
@@ -1083,271 +1113,277 @@ export default function EmployeeDetailPanel({
         showPasswordGate(`${next === 'Active' ? 'Activate' : 'Deactivate'} Employee`, `Are you sure you want to ${next === 'Deactivated' ? 'deactivate' : 'activate'} ${profile.employeeName}?`, 'warning', { type: 'toggle', nextStatus: next });
     };
 
-    const completedCount = deliveries.filter(d => d.status?.toLowerCase() === 'delivered').length;
-    const transitCount = deliveries.filter(d => d.status?.toLowerCase() === 'in-transit').length;
-    const failedCount = deliveries.filter(d => ['failed', 'returned'].includes(d.status?.toLowerCase())).length;
+    const employeeTasks = tasks.filter(t => {
+        const empNameLower = (profile.employeeName || '').trim().toLowerCase();
+        const assignedNameLower = (t.assignedEmployee || '').trim().toLowerCase();
+        return (empNameLower && assignedNameLower === empNameLower) ||
+            (t.assignedEmployeeNumber && t.assignedEmployeeNumber === profile.employeeNumber);
+    });
+
+    const completedCount = employeeTasks.filter(t => (t.taskStatus || t.status || '').toLowerCase() === 'completed').length;
+    const inProgressCount = employeeTasks.filter(t => ['in progress', 'in review'].includes((t.taskStatus || t.status || '').toLowerCase())).length;
+    const pendingCount = employeeTasks.filter(t => ['pending', 'overdue', 'for review'].includes((t.taskStatus || t.status || '').toLowerCase())).length;
+
+    const filteredEmployeeTasks = taskSearch.trim()
+        ? employeeTasks.filter(t => {
+            const q = taskSearch.trim().toLowerCase();
+            return (t.taskTitle || t.title || '').toLowerCase().includes(q) ||
+                (t.taskStatus || t.status || '').toLowerCase().includes(q) ||
+                (t.priority || '').toLowerCase().includes(q);
+        })
+        : employeeTasks;
+    const taskTotalPages = Math.max(1, Math.ceil(filteredEmployeeTasks.length / TASK_PAGE_SIZE));
+    const safeTaskPage = Math.min(taskPage, taskTotalPages);
+    const pagedEmployeeTasks = filteredEmployeeTasks.slice((safeTaskPage - 1) * TASK_PAGE_SIZE, safeTaskPage * TASK_PAGE_SIZE);
+    const recordsExpandedActive = isRecordsExpanded;
 
     return (
         <div className="ed-main" style={{ minHeight: 'calc(100vh - 84px)', display: 'flex', flexDirection: 'column' }}>
-            {/* Top actions bar */}
-            <div className="ed-topbar">
-                <button className="ed-btn ed-btn-ghost" onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {/* Compact back action row under GlobalHeader */}
+            <div style={{ padding: '14px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <button className="ed-btn ed-btn-ghost" onClick={onBack} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 13 }}>
                     <ChevronLeft size={16} /> Back to Employees
                 </button>
-                <div className="ed-topbar-actions">
-                    {profile.accountStatus !== 'Archived' && (
-                        <>
-                            <button
-                                className={`ed-btn ed-btn-ghost ${['Active', 'On Leave', 'Emergency Overriden'].includes(profile.accountStatus) ? 'deactivate' : 'activate'}`}
-                                onClick={handleToggleStatus}
-                            >
-                                {['Active', 'On Leave', 'Emergency Overriden'].includes(profile.accountStatus) ? (
-                                    <>
-                                        <ToggleLeft size={15} /> Deactivate
-                                    </>
-                                ) : (
-                                    <>
-                                        <ToggleRight size={15} /> Activate
-                                    </>
-                                )}
-                            </button>
-                            <button
-                                type="button"
-                                className="ed-btn ed-btn-secondary"
-                                onClick={handleSendVerification}
-                                disabled={resendCooldown > 0 || sendingVerification}
-                                title={resendCooldown > 0 ? `Please wait ${resendCooldown}s before sending another verification email` : 'Send verification email'}
-                                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                            >
-                                {sendingVerification ? (
-                                    <>
-                                        <Loader2 size={14} className="spin" /> Sending...
-                                    </>
-                                ) : resendCooldown > 0 ? (
-                                    <>
-                                        <Clock size={14} /> Resend in {resendCooldown}s
-                                    </>
-                                ) : (
-                                    <>
-                                        <Mail size={14} /> Send Verification
-                                    </>
-                                )}
-                            </button>
-                            <button className="ed-btn ed-btn-secondary" onClick={() => setShowEdit(true)}>
-                                <Pencil size={14} /> Edit Profile
-                            </button>
-                            <button className="ed-btn ed-btn-warning" onClick={handleArchive} disabled={deleting}>
-                                {deleting ? <Loader2 size={14} className="spin" /> : <Archive size={14} />} Archive
-                            </button>
-                        </>
-                    )}
-                </div>
             </div>
 
-            {/* Hero banner */}
-            <div className="ed-hero">
-                <div className="ed-hero-inner">
-                    <div className="ed-hero-avatar">{profile.employeeName.charAt(0).toUpperCase()}</div>
-                    <div className="ed-hero-info">
-                        <div className="ed-hero-name-row">
-                            <h1>{profile.employeeName}</h1>
-                            <span className={`ed-status-pill ${profile.accountStatus.toLowerCase().replace(/\s+/g, '-')}`}>
-                                {profile.accountStatus}
-                            </span>
-                        </div>
-                        <div className="ed-hero-meta">
-                            <span>
-                                <Hash size={13} /> {profile.employeeNumber}
-                            </span>
-                            <span>
-                                <Mail size={13} /> {profile.email || '—'}
-                            </span>
-                            <span>
-                                <Shield size={13} /> {toDisplayRole(profile.role)}
-                            </span>
-                            <span>
-                                <Phone size={13} /> {profile.contactNumber || '—'}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="ed-hero-stats">
-                    {[
-                        { label: 'Total Deliveries', value: deliveries.length, cls: '' },
-                        { label: 'Completed', value: completedCount, cls: 'green' },
-                        { label: 'In Transit', value: transitCount, cls: 'amber' },
-                        { label: 'Failed / Returned', value: failedCount, cls: 'red' },
-                        { label: 'Activity Logs', value: activityLogs.length, cls: '' },
-                    ].map(({ label, value, cls }) => (
-                        <div key={label} className="ed-hero-stat">
-                            <span className={`ed-hero-stat-value ${cls}`}>
-                                {loadingDeliveries ? '—' : value}
-                            </span>
-                            <span className="ed-hero-stat-label">{label}</span>
-                        </div>
-                    ))}
-                </div>
-            </div>
-
-            {/* Section tabs */}
-            <div className="ed-section-tabs">
-                {([
-                    { key: 'overview', icon: User, label: 'Overview' },
-                    { key: 'deliveries', icon: Truck, label: 'Deliveries' },
-                    { key: 'activity', icon: ClipboardList, label: 'Activity Logs' },
-                    { key: 'recommendations', icon: Lightbulb, label: 'Recommendations' },
-                ] as const).map(({ key, icon: Icon, label }) => (
-                    <button
-                        key={key}
-                        className={`ed-section-tab ${activeSection === key ? 'active' : ''}`}
-                        onClick={() => setActiveSection(key)}
-                    >
-                        <Icon size={15} /> {label}
-                    </button>
-                ))}
-            </div>
-
-            {/* Body content */}
-            <div className="ed-body" style={{ flex: 1 }}>
-                {activeSection === 'overview' && (
-                    <div className="ed-overview-grid">
-                        {/* Personal Information */}
-                        <div className="ed-card">
-                            <div className="ed-card-header">
-                                <h3>
-                                    <User size={15} /> Personal Information
-                                </h3>
-                            </div>
-                            <div className="ed-field-list">
-                                {[
-                                    { label: 'Employee Number', value: profile.employeeNumber, icon: Hash },
-                                    { label: 'Full Name', value: profile.employeeName, icon: User },
-                                    { label: 'Email', value: profile.email || '—', icon: Mail },
-                                    { label: 'Contact Number', value: profile.contactNumber || '—', icon: Phone },
-                                    { label: 'Role', value: toDisplayRole(profile.role), icon: Shield },
-                                    { label: 'Department', value: profile.departmentName || '—', icon: Building },
-                                    { label: 'Employment Status', value: profile.employmentStatus || 'Regular', icon: Briefcase },
-                                    { label: 'Hire Date', value: fmtDate(profile.hireDate ?? null), icon: Calendar },
-                                    { label: 'Authorized Systems', value: profile.allowedSystems || profile.targetSystems?.join(', ') || 'STARS', icon: Shield },
-                                    { label: 'Account Status', value: profile.accountStatus, icon: CheckCircle2 },
-                                ].map(({ label, value, icon: Icon }) => (
-                                    <div key={label} className="ed-info-row">
-                                        <span className="ed-info-label">
-                                            <Icon size={12} /> {label}
-                                        </span>
-                                        <span
-                                            className={`ed-info-value ${label === 'Account Status' ? `status-${value.toLowerCase()}` : ''
-                                                }`}
-                                        >
-                                            {value}
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-
-                        {/* Recent Activity */}
-                        <div className="ed-card">
-                            <div className="ed-card-header">
-                                <h3>
-                                    <Clock size={15} /> Recent Activity
-                                </h3>
-                                <button className="ed-view-all" onClick={() => setActiveSection('activity')}>
-                                    View all →
-                                </button>
-                            </div>
-                            {loadingLogs ? (
-                                <div className="ed-log-list">
-                                    {[1, 2, 3].map(i => (
-                                        <div key={i} className="ed-log-item">
-                                            <Skeleton w="70%" />
-                                            <Skeleton w="25%" />
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : activityLogs.length === 0 ? (
-                                <div className="ed-empty">
-                                    <ClipboardList size={18} />
-                                    <p>No activity recorded</p>
-                                </div>
-                            ) : (
-                                <div className="ed-log-list">
-                                    {activityLogs.slice(0, 5).map(log => (
-                                        <div key={log.id} className="ed-log-item">
-                                            <span className="ed-log-dot" />
-                                            <span className="ed-log-desc">{log.description}</span>
-                                            <span className="ed-log-time">{fmtDateTime(log.timestamp)}</span>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Uploaded Documents */}
-                        <div className="ed-card ed-card-full" style={{ marginTop: 20 }}>
-                            <div className="ed-card-header">
-                                <h3>
-                                    <FileText size={15} /> Uploaded Documents / Attachments
-                                </h3>
-                                <span className="ed-badge-count">
-                                    {profile.attachments?.length ?? 0} files
+            {/* 3-Column One-View Workspace (expands to 1-column when record subtabs are expanded) */}
+            <div className={`ed-workspace-grid${recordsExpandedActive ? ' ed-workspace-grid--expanded' : ''}`}>
+                {/* ── Left Column: Profile Card + Account Access ── */}
+                {!recordsExpandedActive && (
+                <aside style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <div className="ed-profile-card">
+                        <div className="ed-profile-top">
+                            <div className="ed-profile-status-wrap">
+                                <span className={`ed-status-pill ${profile.accountStatus.toLowerCase().replace(/\s+/g, '-')}`}>
+                                    {profile.accountStatus}
                                 </span>
                             </div>
-                            <div style={{ padding: '20px' }}>
-                                {!profile.attachments || profile.attachments.length === 0 ? (
-                                    <div className="ed-empty" style={{ padding: '24px 0' }}>
-                                        <FileText size={20} />
-                                        <p>No documents uploaded yet</p>
+                            <div className="ed-profile-avatar-lg">
+                                {profile.employeeName.charAt(0).toUpperCase()}
+                            </div>
+                            <h2 className="ed-profile-name">{profile.employeeName}</h2>
+                            <span className="ed-profile-id">{profile.employeeNumber}</span>
+                        </div>
+
+                        <div className="ed-profile-meta-list">
+                            {[
+                                { icon: Building, label: 'Department', value: profile.departmentName || '—' },
+                                { icon: Shield, label: 'Role', value: toDisplayRole(profile.role) },
+                                { icon: Mail, label: 'Email', value: profile.email || '—' },
+                                { icon: Phone, label: 'Contact Number', value: profile.contactNumber || '—' },
+                                { icon: Calendar, label: 'Hire Date', value: fmtDate(profile.hireDate ?? null) },
+                            ].map(({ icon: Icon, label, value }) => (
+                                <div key={label} className="ed-profile-meta-item">
+                                    <span className="ed-profile-meta-icon"><Icon size={13} /></span>
+                                    <div style={{ minWidth: 0, flex: 1 }}>
+                                        <span className="ed-profile-meta-label">{label}</span>
+                                        <span className="ed-profile-meta-value">{value}</span>
                                     </div>
-                                ) : (
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 }}>
-                                        {profile.attachments.map(att => {
-                                            const sizeMB = (att.fileSize / (1024 * 1024)).toFixed(2);
-                                            return (
-                                                <div key={att.employeeAttachmentId} style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', background: 'var(--bg-main)', borderRadius: 12, border: '1px solid var(--border)', justifyContent: 'space-between' }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                                                        <div style={{ width: 36, height: 36, borderRadius: 8, background: 'rgba(67, 24, 255, 0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                                            <FileText size={16} color="var(--primary)" />
-                                                        </div>
-                                                        <div style={{ minWidth: 0 }}>
-                                                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={att.fileName}>
-                                                                {att.fileName}
-                                                            </div>
-                                                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                                                                {sizeMB} MB
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                    <a href={att.fileUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 6, border: '1.5px solid var(--border)', color: 'var(--text-secondary)', transition: 'all 0.15s ease' }} title="Download / Open file">
-                                                        <Download size={14} />
-                                                    </a>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                )}
+                                </div>
+                            ))}
+                        </div>
+
+                        {profile.accountStatus !== 'Archived' && (
+                            <button
+                                type="button"
+                                className="btn btn-outline"
+                                onClick={() => setShowEdit(true)}
+                                style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4 }}
+                            >
+                                <Pencil size={14} /> Edit Employee
+                            </button>
+                        )}
+                    </div>
+
+                    {/* Account Access moved to Left Column to balance layout */}
+                    <div className="ed-detail-section-card">
+                        <div className="ed-detail-section-head">
+                            <h4><Shield size={15} style={{ color: 'var(--info, #0284C7)' }} /> Account Access</h4>
+                            {profile.accountStatus !== 'Archived' && (
+                                <button type="button" className="ed-inline-edit-btn" onClick={() => setShowEdit(true)}>Edit</button>
+                            )}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            <div className="ed-kv-row">
+                                <span className="ed-kv-label">Authorized Systems</span>
+                                <span className="ed-kv-val">{profile.allowedSystems || profile.targetSystems?.join(', ') || 'STARS'}</span>
+                            </div>
+                            <div className="ed-kv-row">
+                                <span className="ed-kv-label">Account Status</span>
+                                <span className={`ed-status-pill ${profile.accountStatus.toLowerCase().replace(/\s+/g, '-')}`}>
+                                    {profile.accountStatus}
+                                </span>
                             </div>
                         </div>
                     </div>
+                </aside>
                 )}
 
-                {activeSection === 'deliveries' && (
+                {/* ── Center Column: Tabs + Overview / Section Content ── */}
+                <div className="ed-center-col">
+                    <div className="ed-tabs-bar">
+                        {([
+                            { key: 'overview', icon: User, label: 'Overview' },
+                            { key: 'tasks', icon: ClipboardList, label: 'Tasks' },
+                            { key: 'activity', icon: Activity, label: 'Activity Logs' },
+                            { key: 'recommendations', icon: Lightbulb, label: 'Recommendations' },
+                        ] as const).map(({ key, icon: Icon, label }) => (
+                            <button
+                                key={key}
+                                type="button"
+                                className={`ed-tab-pill ${activeSection === key ? 'active' : ''}`}
+                                onClick={() => setActiveSection(key)}
+                            >
+                                <Icon size={13} /> {label}
+                            </button>
+                        ))}
+                        <button
+                            type="button"
+                            className={`ed-tab-expand-btn${isRecordsExpanded ? ' active' : ''}`}
+                            onClick={() => setIsRecordsExpanded(prev => !prev)}
+                            title={isRecordsExpanded ? 'Compact view' : 'Expand view'}
+                            aria-label={isRecordsExpanded ? 'Compact view' : 'Expand view'}
+                        >
+                            {isRecordsExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                        </button>
+                    </div>
+
+                    {activeSection === 'overview' && (
+                        <>
+                            {/* Dark Navy Employee Summary Banner */}
+                            <div className="ed-summary-banner">
+                                <h3 className="ed-summary-banner-title">
+                                    <Activity size={15} style={{ color: 'var(--teal, #00A99D)' }} /> Employee Summary
+                                </h3>
+                                <div className="ed-summary-kpi-grid">
+                                    {[
+                                        { label: 'Total Tasks', value: employeeTasks.length, icon: Package, color: '#60A5FA' },
+                                        { label: 'Completed', value: completedCount, icon: CheckCircle2, color: '#34D399' },
+                                        { label: 'In Progress', value: inProgressCount, icon: Clock, color: '#FBBF24' },
+                                        { label: 'Pending', value: pendingCount, icon: AlertCircle, color: '#F87171' },
+                                        { label: 'Activity Logs', value: activityLogs.length, icon: ClipboardList, color: '#A78BFA' },
+                                    ].map(({ label, value, icon: KpiIcon, color }) => (
+                                        <div key={label} className="ed-summary-kpi">
+                                            <KpiIcon size={16} style={{ color }} />
+                                            <span className="ed-summary-kpi-val">{value}</span>
+                                            <span className="ed-summary-kpi-lbl">{label}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Personal Information */}
+                            <div className="ed-detail-section-card">
+                                <div className="ed-detail-section-head">
+                                    <h4><User size={15} style={{ color: 'var(--navy, #1A2238)' }} /> Personal Information</h4>
+                                    {profile.accountStatus !== 'Archived' && (
+                                        <button type="button" className="ed-inline-edit-btn" onClick={() => setShowEdit(true)}>Edit</button>
+                                    )}
+                                </div>
+                                <div className="ed-kv-grid">
+                                    <div className="ed-kv-row"><span className="ed-kv-label">First Name</span><span className="ed-kv-val">{profile.firstName || '—'}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Email Address</span><span className="ed-kv-val">{profile.email || '—'}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Last Name</span><span className="ed-kv-val">{profile.lastName || '—'}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Contact Number</span><span className="ed-kv-val">{profile.contactNumber || '—'}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Middle Name</span><span className="ed-kv-val">{profile.middleName || '—'}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Suffix</span><span className="ed-kv-val">{profile.suffix || '—'}</span></div>
+                                </div>
+                            </div>
+
+                            {/* Employment Details */}
+                            <div className="ed-detail-section-card">
+                                <div className="ed-detail-section-head">
+                                    <h4><Briefcase size={15} style={{ color: 'var(--teal-dark, #007A72)' }} /> Employment Details</h4>
+                                    {profile.accountStatus !== 'Archived' && (
+                                        <button type="button" className="ed-inline-edit-btn" onClick={() => setShowEdit(true)}>Edit</button>
+                                    )}
+                                </div>
+                                <div className="ed-kv-grid">
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Department</span><span className="ed-kv-val">{profile.departmentName || '—'}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Hire Date</span><span className="ed-kv-val">{fmtDate(profile.hireDate ?? null)}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Role</span><span className="ed-kv-val">{toDisplayRole(profile.role)}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Employee No.</span><span className="ed-kv-val">{profile.employeeNumber}</span></div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Employment Type</span><span className="ed-kv-val">{profile.employmentStatus || 'Regular'}</span></div>
+                                </div>
+                            </div>
+                        </>
+                    )}
+
+                {activeSection === 'tasks' && (
                     <div className="ed-card">
                         <div className="ed-card-header">
                             <h3>
-                                <Truck size={15} /> Delivery History
+                                <ClipboardList size={15} /> Assigned Tasks — {profile.employeeName}
                             </h3>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span className="ed-badge-count">{filteredEmployeeTasks.length} tasks</span>
+                            </div>
                         </div>
-                        <div className="ed-empty" style={{ padding: '48px 24px' }}>
-                            <Package size={32} style={{ opacity: 0.4, marginBottom: 8 }} />
-                            <p style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 4 }}>
-                                Delivery tracking is coming soon.
-                            </p>
-                            <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                                This feature will be available in a future update.
-                            </p>
-                        </div>
+                        {employeeTasks.length === 0 ? (
+                            <div className="ed-empty" style={{ padding: '40px 24px' }}>
+                                <ClipboardList size={28} style={{ opacity: 0.4, marginBottom: 8 }} />
+                                <p style={{ fontSize: 13.5, color: 'var(--ts, var(--text-secondary))', marginBottom: 2 }}>
+                                    No tasks assigned to {profile.employeeName} yet.
+                                </p>
+                            </div>
+                        ) : (
+                            <DataTable
+                                searchQuery={taskSearch}
+                                onSearchChange={val => { setTaskSearch(val); setTaskPage(1); }}
+                                searchPlaceholder="Search tasks by title, status, or priority…"
+                                headers={['Task Title', 'Status', 'Priority', 'Due Date']}
+                                loading={false}
+                                emptyMessage="No tasks match your search"
+                                currentPage={safeTaskPage}
+                                totalPages={taskTotalPages}
+                                onPageChange={setTaskPage}
+                                totalRecords={filteredEmployeeTasks.length}
+                            >
+                                {pagedEmployeeTasks.map((t, idx) => {
+                                    const taskTitle = t.taskTitle || t.title || 'Untitled Task';
+                                    const statusText = t.taskStatus || t.status || 'Pending';
+                                    const priorityText = t.priority || 'Medium';
+                                    const due = t.dueDate || t.deadline;
+                                    const statusLower = statusText.toLowerCase();
+                                    const priorityLower = priorityText.toLowerCase();
+                                    const statusStyle = statusLower === 'completed'
+                                        ? { background: 'var(--ok-bg, rgba(5,150,105,0.1))', color: 'var(--ok, #059669)' }
+                                        : statusLower === 'in progress' || statusLower === 'in review'
+                                            ? { background: 'var(--info-bg, rgba(2,132,199,0.1))', color: 'var(--info, #0284C7)' }
+                                            : { background: 'var(--warn-bg, rgba(217,119,6,0.1))', color: 'var(--warn, #D97706)' };
+                                    const priorityStyle = priorityLower === 'high' || priorityLower === 'urgent'
+                                        ? { background: 'var(--err-bg, rgba(220,38,38,0.1))', color: 'var(--err, #DC2626)' }
+                                        : priorityLower === 'medium'
+                                            ? { background: 'var(--warn-bg, rgba(217,119,6,0.1))', color: 'var(--warn, #D97706)' }
+                                            : { background: 'var(--s2, #F0F4FF)', color: 'var(--ts, #374151)' };
+                                    return (
+                                        <tr
+                                            key={t.id || t.taskId || idx}
+                                            onClick={() => {
+                                                const id = t.taskId || t.id;
+                                                if (id && onViewTask) onViewTask(id, t);
+                                            }}
+                                            style={{ cursor: onViewTask ? 'pointer' : undefined }}
+                                        >
+                                            <td style={{ fontSize: 13, fontWeight: 600, color: 'var(--tp, #0F172A)' }}>{taskTitle}</td>
+                                            <td>
+                                                <span style={{ ...statusStyle, fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 999 }}>
+                                                    {statusText}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <span style={{ ...priorityStyle, fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 999 }}>
+                                                    {priorityText}
+                                                </span>
+                                            </td>
+                                            <td style={{ fontSize: 12.5, color: 'var(--tt, #6B7280)', whiteSpace: 'nowrap' }}>
+                                                {fmtDate(due ?? null)}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </DataTable>
+                        )}
                     </div>
                 )}
 
@@ -1460,6 +1496,143 @@ export default function EmployeeDetailPanel({
                     </div>
                 )}
 
+                </div>
+
+                {/* ── Right Sidebar: Quick Actions & Recent Activity ── */}
+                {!recordsExpandedActive && (
+                <aside className="ed-right-col">
+                    {profile.accountStatus !== 'Archived' && (
+                        <div className="ed-side-card">
+                            <div className="ed-side-card-head">
+                                <h4><Shield size={15} style={{ color: 'var(--teal-dark, #007A72)' }} /> Quick Actions</h4>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                <button
+                                    type="button"
+                                    className="ed-quick-action-btn"
+                                    onClick={handleSendVerification}
+                                    disabled={resendCooldown > 0 || sendingVerification}
+                                    title={resendCooldown > 0 ? `Please wait ${resendCooldown}s before sending another verification email` : 'Send verification email'}
+                                >
+                                    {sendingVerification ? (
+                                        <><Loader2 size={14} className="spin" /> Sending...</>
+                                    ) : resendCooldown > 0 ? (
+                                        <><Clock size={14} /> Resend in {resendCooldown}s</>
+                                    ) : (
+                                        <><Mail size={14} style={{ color: 'var(--info, #0284C7)' }} /> Send Verification</>
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="ed-quick-action-btn ed-quick-action-btn--warn"
+                                    onClick={handleToggleStatus}
+                                >
+                                    {['Active', 'On Leave', 'Emergency Overriden'].includes(profile.accountStatus) ? (
+                                        <><ToggleLeft size={15} /> Deactivate Account</>
+                                    ) : (
+                                        <><ToggleRight size={15} /> Activate Account</>
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="ed-quick-action-btn ed-quick-action-btn--danger"
+                                    onClick={handleArchive}
+                                    disabled={deleting}
+                                >
+                                    {deleting ? <Loader2 size={14} className="spin" /> : <Archive size={14} />} Archive Employee
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="ed-side-card">
+                        <div className="ed-side-card-head">
+                            <h4><Clock size={15} style={{ color: 'var(--info, #0284C7)' }} /> Recent Activity</h4>
+                            <button type="button" className="ed-inline-edit-btn" onClick={() => setActiveSection('activity')}>
+                                View All &rarr;
+                            </button>
+                        </div>
+                        {loadingLogs ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                {[1, 2, 3].map(i => (
+                                    <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                        <Skeleton w="85%" />
+                                        <Skeleton w="45%" />
+                                    </div>
+                                ))}
+                            </div>
+                        ) : activityLogs.length === 0 ? (
+                            <div className="ed-empty" style={{ padding: '18px 0' }}>
+                                <ClipboardList size={18} />
+                                <p style={{ margin: 0, fontSize: 12 }}>No activity recorded</p>
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                {activityLogs.slice(0, 4).map(log => (
+                                    <div key={log.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                                        <span style={{
+                                            width: 7,
+                                            height: 7,
+                                            borderRadius: '50%',
+                                            background: 'var(--info, #0284C7)',
+                                            marginTop: 6,
+                                            flexShrink: 0,
+                                        }} />
+                                        <div style={{ minWidth: 0, flex: 1 }}>
+                                            <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--tp, #0F172A)', lineHeight: 1.4 }}>
+                                                {log.description}
+                                            </div>
+                                            <div style={{ fontSize: 11, color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                {fmtDateTime(log.timestamp)}
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Uploaded Documents moved to Right Column to balance layout */}
+                    <div className="ed-side-card">
+                        <div className="ed-side-card-head">
+                            <h4><FileText size={15} style={{ color: 'var(--navy, #1A2238)' }} /> Uploaded Documents</h4>
+                            <span className="ed-badge-count">{profile.attachments?.length ?? 0} files</span>
+                        </div>
+                        {!profile.attachments || profile.attachments.length === 0 ? (
+                            <div className="ed-empty" style={{ padding: '14px 0' }}>
+                                <FileText size={18} />
+                                <p style={{ margin: 0, fontSize: 12 }}>No documents uploaded yet</p>
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {profile.attachments.map(att => {
+                                    const sizeMB = (att.fileSize / (1024 * 1024)).toFixed(2);
+                                    return (
+                                        <div key={att.employeeAttachmentId} style={{ display: 'flex', alignItems: 'center', padding: '8px 10px', background: 'var(--s1, #F7F9FF)', borderRadius: 9, border: '1px solid var(--border, #E2E8F0)', justifyContent: 'space-between', gap: 8 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                                                <div style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--info-bg, rgba(2, 132, 199, 0.1))', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                                    <FileText size={14} color="var(--info, #0284C7)" />
+                                                </div>
+                                                <div style={{ minWidth: 0 }}>
+                                                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--tp, #0F172A)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={att.fileName}>
+                                                        {att.fileName}
+                                                    </div>
+                                                    <div style={{ fontSize: 10.5, color: 'var(--tt, #6B7280)' }}>
+                                                        {sizeMB} MB
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <a href={att.fileUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, border: '1px solid var(--border, #E2E8F0)', color: 'var(--ts, #374151)', background: 'var(--s0, #FFFFFF)', flexShrink: 0 }} title="Download / Open file">
+                                                <Download size={12} />
+                                            </a>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                </aside>
+                )}
             </div>
 
             {showEdit && (

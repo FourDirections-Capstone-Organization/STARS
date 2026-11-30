@@ -3648,7 +3648,8 @@ export const TeamTab: React.FC<{
     tasks: Task[];
     teamMembers: TeamMember[];
     onView: (id: string) => void;
-}> = ({ tasks, teamMembers, onView }) => {
+    embedded?: boolean;
+}> = ({ tasks, teamMembers, onView, embedded = false }) => {
     const [teams, setTeams] = useState<TeamDTO[]>([]);
     const [teamsLoading, setTeamsLoading] = useState(false);
     const [teamsError, setTeamsError] = useState('');
@@ -3662,6 +3663,7 @@ export const TeamTab: React.FC<{
     const [deptEmployees, setDeptEmployees] = useState<Array<{ id: string; fullName: string; role?: string; employeeNumber?: string }>>([]);
     const [deptEmployeesLoading, setDeptEmployeesLoading] = useState(false);
     const [teamMemberSearch, setTeamMemberSearch] = useState('');
+    const [teamSearch, setTeamSearch] = useState('');
     const [teamForm, setTeamForm] = useState({
         name: '',
         description: '',
@@ -3834,12 +3836,20 @@ export const TeamTab: React.FC<{
     }, [teams, filterDept]);
 
     const filteredTeams = useMemo(() => {
+        const q = teamSearch.trim().toLowerCase();
         return teams.filter(t => {
             if (filterDept && (t.departmentName || 'Unassigned') !== filterDept) return false;
             if (filterTeamId && t.id !== filterTeamId) return false;
+            if (q) {
+                const matchName = (t.name || '').toLowerCase().includes(q);
+                const matchDept = (t.departmentName || '').toLowerCase().includes(q);
+                const matchLeader = (t.teamLeaderName || '').toLowerCase().includes(q);
+                const matchMember = t.members.some(m => (m.fullName || '').toLowerCase().includes(q));
+                if (!matchName && !matchDept && !matchLeader && !matchMember) return false;
+            }
             return true;
         });
-    }, [teams, filterDept, filterTeamId]);
+    }, [teams, filterDept, filterTeamId, teamSearch]);
 
     const groupedTeams = useMemo(() => {
         const map = new Map<string, TeamDTO[]>();
@@ -4047,86 +4057,136 @@ export const TeamTab: React.FC<{
     // Selected member's tasks (used when a member is picked from a team dropdown)
     const selectedEmployeeName = teamMembers.find(m => m.accountId === selectedMemberId)?.employeeName;
 
+    const deptSelect = (
+        <select
+            className={embedded ? 'dt-filter-select' : undefined}
+            value={filterDept}
+            onChange={e => {
+                const newDept = e.target.value;
+                setFilterDept(newDept);
+                if (filterTeamId) {
+                    const team = teams.find(t => t.id === filterTeamId);
+                    if (team && (team.departmentName || 'Unassigned') !== newDept) {
+                        setFilterTeamId('');
+                    }
+                }
+            }}
+            style={embedded ? undefined : { height: 32, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 12, background: '#fff', outline: 'none' }}
+        >
+            <option value="">All Departments</option>
+            {departmentOptions.map(dept => (
+                <option key={dept} value={dept}>{dept}</option>
+            ))}
+        </select>
+    );
+
+    const teamSelect = (
+        <select
+            className={embedded ? 'dt-filter-select' : undefined}
+            value={filterTeamId}
+            onChange={e => {
+                const newTeamId = e.target.value;
+                setFilterTeamId(newTeamId);
+                if (newTeamId) {
+                    const team = teams.find(t => t.id === newTeamId);
+                    if (team?.departmentName && !filterDept) {
+                        setFilterDept(team.departmentName);
+                    }
+                }
+            }}
+            style={embedded ? undefined : { height: 32, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 12, background: '#fff', outline: 'none' }}
+        >
+            <option value="">All Teams ({availableTeamsForFilter.length})</option>
+            {availableTeamsForFilter.map(t => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+        </select>
+    );
+
     return (
-        <div className="dashboard-content">
-            <div className="card" style={{ marginBottom: 16 }}>
-                <div className="card-header-layout" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px' }}>
-                    <h3 style={{ margin: 0, fontSize: 16 }}>Team Management</h3>
-                    <button className="btn btn-teal btn-sm" onClick={openCreate} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Plus size={14} /> Create Team
-                    </button>
-                </div>
-
-                {/* Department > Team Hierarchy Filter Bar */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '0 20px 16px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', marginBottom: 16 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                        <Filter size={15} style={{ color: 'var(--primary)' }} />
-                        <span>Filter:</span>
+        <div className={embedded ? undefined : 'dashboard-content'}>
+            <div className={embedded ? 'card table-card' : 'card'} style={{ marginBottom: 16 }}>
+                {embedded ? (
+                    <div style={{ padding: '16px 20px 14px', borderBottom: '1px solid var(--border)', marginBottom: 16 }}>
+                        <div className="dt-toolbar" style={{ marginBottom: 0 }}>
+                            <div className="dt-toolbar-left" style={{ flex: 1, minWidth: 0 }}>
+                                <div className="dt-search-wrap" style={{ width: 'auto', minWidth: 200, maxWidth: 320 }}>
+                                    <div className="table-card-search-input-wrap">
+                                        <Search size={14} className="table-card-search-icon" />
+                                        <input
+                                            type="text"
+                                            placeholder="Search by team or member…"
+                                            value={teamSearch}
+                                            onChange={e => setTeamSearch(e.target.value)}
+                                            className="table-card-search-input"
+                                        />
+                                    </div>
+                                </div>
+                                {deptSelect}
+                                {teamSelect}
+                                {(filterDept || filterTeamId || teamSearch) && (
+                                    <button
+                                        type="button"
+                                        className="btn btn-outline btn-sm"
+                                        onClick={() => { setFilterDept(''); setFilterTeamId(''); setTeamSearch(''); }}
+                                        style={{ padding: '0 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                    >
+                                        <X size={12} /> Clear
+                                    </button>
+                                )}
+                            </div>
+                            <div className="dt-toolbar-right" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                                <button className="btn btn-primary" onClick={openCreate} style={{ marginLeft: 'auto' }}>
+                                    <Plus size={14} /><span>Create Team</span>
+                                </button>
+                            </div>
+                        </div>
                     </div>
+                ) : (
+                    <>
+                        <div className="card-header-layout" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px' }}>
+                            <h3 style={{ margin: 0, fontSize: 16 }}>Team Management</h3>
+                            <button className="btn btn-teal btn-sm" onClick={openCreate} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <Plus size={14} /> Create Team
+                            </button>
+                        </div>
 
-                    {/* Department Filter */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Department:</span>
-                        <select
-                            value={filterDept}
-                            onChange={e => {
-                                const newDept = e.target.value;
-                                setFilterDept(newDept);
-                                if (filterTeamId) {
-                                    const team = teams.find(t => t.id === filterTeamId);
-                                    if (team && (team.departmentName || 'Unassigned') !== newDept) {
-                                        setFilterTeamId('');
-                                    }
-                                }
-                            }}
-                            style={{ height: 32, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 12, background: '#fff', outline: 'none' }}
-                        >
-                            <option value="">All Departments</option>
-                            {departmentOptions.map(dept => (
-                                <option key={dept} value={dept}>{dept}</option>
-                            ))}
-                        </select>
-                    </div>
+                        {/* Department > Team Hierarchy Filter Bar */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '0 20px 16px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', marginBottom: 16 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                <Filter size={15} style={{ color: 'var(--primary)' }} />
+                                <span>Filter:</span>
+                            </div>
 
-                    {/* Team Filter */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Team:</span>
-                        <select
-                            value={filterTeamId}
-                            onChange={e => {
-                                const newTeamId = e.target.value;
-                                setFilterTeamId(newTeamId);
-                                if (newTeamId) {
-                                    const team = teams.find(t => t.id === newTeamId);
-                                    if (team?.departmentName && !filterDept) {
-                                        setFilterDept(team.departmentName);
-                                    }
-                                }
-                            }}
-                            style={{ height: 32, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 12, background: '#fff', outline: 'none' }}
-                        >
-                            <option value="">All Teams ({availableTeamsForFilter.length})</option>
-                            {availableTeamsForFilter.map(t => (
-                                <option key={t.id} value={t.id}>{t.name}</option>
-                            ))}
-                        </select>
-                    </div>
+                            {/* Department Filter */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Department:</span>
+                                {deptSelect}
+                            </div>
 
-                    {/* Reset Button */}
-                    {(filterDept || filterTeamId) && (
-                        <button
-                            className="btn btn-outline btn-sm"
-                            onClick={() => { setFilterDept(''); setFilterTeamId(''); }}
-                            style={{ height: 30, padding: '0 8px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                        >
-                            <X size={12} /> Clear Filter
-                        </button>
-                    )}
+                            {/* Team Filter */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Team:</span>
+                                {teamSelect}
+                            </div>
 
-                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginLeft: 'auto' }}>
-                        Showing <strong>{filteredTeams.length}</strong> of <strong>{teams.length}</strong> teams
-                    </span>
-                </div>
+                            {/* Reset Button */}
+                            {(filterDept || filterTeamId) && (
+                                <button
+                                    className="btn btn-outline btn-sm"
+                                    onClick={() => { setFilterDept(''); setFilterTeamId(''); }}
+                                    style={{ height: 30, padding: '0 8px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                >
+                                    <X size={12} /> Clear Filter
+                                </button>
+                            )}
+
+                            <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginLeft: 'auto' }}>
+                                Showing <strong>{filteredTeams.length}</strong> of <strong>{teams.length}</strong> teams
+                            </span>
+                        </div>
+                    </>
+                )}
 
                 {teamsLoading ? (
                     <div className="empty-state"><Loader2 size={22} className="spin" /><p>Loading teams...</p></div>
@@ -4141,20 +4201,65 @@ export const TeamTab: React.FC<{
                         {Array.from(groupedTeams.entries()).map(([deptName, deptTeams]) => (
                             <div key={deptName} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                                 <div className="team-dept-group-header">
-                                    <Building size={15} style={{ color: 'var(--primary)' }} />
-                                    <span className="team-dept-group-title">{deptName}</span>
+                                    {embedded ? (
+                                        <span style={{
+                                            width: 28,
+                                            height: 28,
+                                            borderRadius: 8,
+                                            background: 'var(--teal-bg, rgba(0, 169, 157, 0.08))',
+                                            color: 'var(--teal-dark, #007A72)',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            flexShrink: 0,
+                                        }}>
+                                            <Building size={15} />
+                                        </span>
+                                    ) : (
+                                        <Building size={15} style={{ color: 'var(--primary)' }} />
+                                    )}
+                                    <span className="team-dept-group-title" style={embedded ? { color: 'var(--navy, #1A2238)' } : undefined}>{deptName}</span>
                                     <span className="badge badge-blue" style={{ fontSize: 11 }}>
                                         {deptTeams.length} team{deptTeams.length !== 1 ? 's' : ''}
                                     </span>
                                     <div className="team-dept-group-line" />
                                 </div>
 
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: embedded && deptTeams.length === 1 ? '1fr' : 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
                                     {deptTeams.map(t => (
-                                        <div key={t.id} className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                        <div
+                                            key={t.id}
+                                            className="card"
+                                            style={embedded ? {
+                                                padding: 18,
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: 12,
+                                                background: 'linear-gradient(135deg, rgba(0, 169, 157, 0.13) 0%, rgba(2, 132, 199, 0.08) 42%, var(--s1, #F7F9FF) 78%, var(--s0, #FFFFFF) 100%)',
+                                                border: '1px solid var(--border-h, #CBD5E1)',
+                                                borderTop: '3px solid var(--teal, #00A99D)',
+                                                borderRadius: 12,
+                                                boxShadow: '0 4px 14px rgba(0, 169, 157, 0.08), 0 1px 4px rgba(15, 23, 42, 0.04)',
+                                            } : { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}
+                                        >
                                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-                                                    <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
+                                                    {embedded && (
+                                                        <span style={{
+                                                            width: 28,
+                                                            height: 28,
+                                                            borderRadius: 8,
+                                                            background: 'var(--info-bg, rgba(2, 132, 199, 0.1))',
+                                                            color: 'var(--info, #0284C7)',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            flexShrink: 0,
+                                                        }}>
+                                                            <Users size={14} />
+                                                        </span>
+                                                    )}
+                                                    <span style={{ fontWeight: 700, fontSize: embedded ? 15 : 14, color: 'var(--tp, var(--text-primary))', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
                                                     <span className="badge badge-blue">{t.memberCount} member{t.memberCount !== 1 ? 's' : ''}</span>
                                                 </div>
                                                 <ActionsDropdown
@@ -4164,23 +4269,69 @@ export const TeamTab: React.FC<{
                                                     ]}
                                                 />
                                             </div>
-                                            {t.description && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{t.description}</div>}
-                                            {t.departmentName && <div style={{ fontSize: 11, color: '#94a3b8' }}>Department: {t.departmentName}</div>}
-                                            {t.teamLeaderName && (
-                                                <div style={{ fontSize: 11, color: 'var(--primary, #2563eb)', fontWeight: 600 }}>
-                                                    Team Leader: {t.teamLeaderName}
+                                            {t.description && (
+                                                <div style={{ fontSize: embedded ? 13 : 12, lineHeight: 1.5, color: embedded ? 'var(--ts, #374151)' : 'var(--text-secondary)' }}>
+                                                    {t.description}
                                                 </div>
+                                            )}
+                                            {embedded ? (
+                                                (t.departmentName || t.teamLeaderName) && (
+                                                    <div style={{
+                                                        display: 'flex',
+                                                        flexWrap: 'wrap',
+                                                        alignItems: 'center',
+                                                        gap: '8px 20px',
+                                                        padding: '9px 12px',
+                                                        borderRadius: 8,
+                                                        background: 'var(--s2, #F0F4FF)',
+                                                        border: '1px solid var(--border-h, #CBD5E1)',
+                                                        fontSize: 12,
+                                                    }}>
+                                                        {t.departmentName && (
+                                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ts, #374151)' }}>
+                                                                <Building size={13} style={{ color: 'var(--info, #0284C7)' }} />
+                                                                <span style={{ color: 'var(--tt, #6B7280)', fontWeight: 500 }}>Department:</span>
+                                                                <span style={{ color: 'var(--tp, #0F172A)', fontWeight: 600 }}>{t.departmentName}</span>
+                                                            </div>
+                                                        )}
+                                                        {t.teamLeaderName && (
+                                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ts, #374151)' }}>
+                                                                <Users size={13} style={{ color: 'var(--teal-dark, #007A72)' }} />
+                                                                <span style={{ color: 'var(--tt, #6B7280)', fontWeight: 500 }}>Team Leader:</span>
+                                                                <span style={{ color: 'var(--teal-dark, #007A72)', fontWeight: 700 }}>{t.teamLeaderName}</span>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )
+                                            ) : (
+                                                <>
+                                                    {t.departmentName && <div style={{ fontSize: 11, color: '#94a3b8' }}>Department: {t.departmentName}</div>}
+                                                    {t.teamLeaderName && (
+                                                        <div style={{ fontSize: 11, color: 'var(--primary, #2563eb)', fontWeight: 600 }}>
+                                                            Team Leader: {t.teamLeaderName}
+                                                        </div>
+                                                    )}
+                                                </>
                                             )}
 
                                             {/* Member dropdown */}
-                                            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>MEMBERS</div>
+                                            <div style={embedded ? {
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                                letterSpacing: '0.05em',
+                                                color: 'var(--navy, #1A2238)',
+                                                paddingTop: 8,
+                                                borderTop: '1px solid var(--divider, #E2E8F0)',
+                                            } : { fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                                MEMBERS
+                                            </div>
                                             {t.members.length === 0 ? (
-                                                <div style={{ fontSize: 12, color: '#94a3b8' }}>No members assigned.</div>
+                                                <div style={{ fontSize: 12, color: embedded ? 'var(--tt, #6B7280)' : '#94a3b8' }}>No members assigned.</div>
                                             ) : (
                                                 <select
                                                     value={selectedMemberId && t.members.some(m => m.userId === selectedMemberId) ? selectedMemberId : ''}
                                                     onChange={e => setSelectedMemberId(e.target.value)}
-                                                    style={{ height: 34, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 8px', fontSize: 12, width: '100%', boxSizing: 'border-box', outline: 'none', background: '#fff' }}
+                                                    style={{ height: 36, borderRadius: 8, border: '1px solid var(--border, #E2E8F0)', padding: '0 10px', fontSize: 12.5, color: 'var(--tp, #0F172A)', width: '100%', boxSizing: 'border-box', outline: 'none', background: embedded ? 'var(--s1, #F7F9FF)' : 'var(--s0, #FFFFFF)' }}
                                                 >
                                                     <option value="">Select a member…</option>
                                                     {t.members.map(m => (
@@ -4190,37 +4341,91 @@ export const TeamTab: React.FC<{
                                             )}
 
                                             {/* Member rows with transfer + remove */}
-                                            {t.members.map(m => (
-                                                <div key={m.userId} style={{ display: 'flex', alignItems: 'center', gap: 8, border: '1px solid var(--border)', borderRadius: 8, padding: '6px 8px' }}>
-                                                    <div style={{ flex: 1, minWidth: 0 }}>
-                                                        <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                            <span>{m.fullName}</span>
-                                                            {(m.isLeader || (t.teamLeaderId && m.userId === t.teamLeaderId)) && (
-                                                                <span style={{ fontSize: 9, fontWeight: 700, color: '#2563eb', background: '#dbeafe', padding: '1px 5px', borderRadius: 4 }}>
-                                                                    Leader
-                                                                </span>
-                                                            )}
+                                            <div style={embedded && deptTeams.length === 1 ? {
+                                                display: 'grid',
+                                                gridTemplateColumns: t.members.length <= 1 ? '1fr' : 'repeat(auto-fit, minmax(360px, 1fr))',
+                                                gap: 10,
+                                            } : { display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                                {t.members.map(m => {
+                                                    const isLeader = Boolean(m.isLeader || (t.teamLeaderId && m.userId === t.teamLeaderId));
+                                                    return (
+                                                    <div
+                                                        key={m.userId}
+                                                        style={{
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: 10,
+                                                            border: embedded && isLeader ? '1px solid var(--teal-ring, rgba(0, 169, 157, 0.22))' : '1px solid var(--border, #E2E8F0)',
+                                                            borderRadius: 8,
+                                                            padding: embedded ? '9px 12px' : '6px 8px',
+                                                            background: embedded ? (isLeader ? 'var(--teal-bg, rgba(0, 169, 157, 0.08))' : 'var(--s1, #F7F9FF)') : 'var(--s0, #FFFFFF)',
+                                                        }}
+                                                    >
+                                                        {embedded && (
+                                                            <div style={{
+                                                                width: 32,
+                                                                height: 32,
+                                                                borderRadius: '50%',
+                                                                background: isLeader ? 'var(--teal, #00A99D)' : 'var(--s2, #F0F4FF)',
+                                                                color: isLeader ? '#FFFFFF' : 'var(--navy, #1A2238)',
+                                                                border: isLeader ? 'none' : '1px solid var(--border-h, #CBD5E1)',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                fontSize: 12,
+                                                                fontWeight: 700,
+                                                                flexShrink: 0,
+                                                            }}>
+                                                                {m.fullName.charAt(0).toUpperCase()}
+                                                            </div>
+                                                        )}
+                                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                                            <div style={{ fontSize: embedded ? 13 : 12, fontWeight: 600, color: 'var(--tp, #0F172A)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.fullName}</span>
+                                                                {isLeader && (
+                                                                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--info, #0284C7)', background: 'var(--info-bg, rgba(2, 132, 199, 0.1))', padding: '1px 6px', borderRadius: 4, flexShrink: 0 }}>
+                                                                        Leader
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div style={{ fontSize: embedded ? 11.5 : 10, color: embedded ? 'var(--tt, #6B7280)' : '#94a3b8' }}>
+                                                                {m.employeeNumber}{m.department ? ` · ${m.department}` : ''}{embedded && m.role ? ` · ${m.role}` : ''}
+                                                            </div>
                                                         </div>
-                                                        <div style={{ fontSize: 10, color: '#94a3b8' }}>{m.employeeNumber}{m.department ? ` · ${m.department}` : ''}</div>
+                                                        <button
+                                                            className="btn btn-sm"
+                                                            onClick={() => openRecommendations(m.userId, m.fullName)}
+                                                            title="Recommendation history"
+                                                            style={embedded ? {
+                                                                padding: '5px 10px',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: 5,
+                                                                fontSize: 12,
+                                                                background: 'var(--s0, #FFFFFF)',
+                                                                border: '1px solid var(--border-h, #CBD5E1)',
+                                                                color: 'var(--navy, #1A2238)',
+                                                            } : { padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}
+                                                        >
+                                                            <Lightbulb size={12} style={embedded ? { color: 'var(--warn, #D97706)' } : undefined} /> Recs
+                                                        </button>
+                                                        <button
+                                                            className="btn btn-sm"
+                                                            onClick={() => setRemoveMemberConfirm({ teamId: t.id, memberId: m.userId, memberName: m.fullName, teamName: t.name })}
+                                                            title="Remove from team"
+                                                            style={embedded ? {
+                                                                padding: '5px 7px',
+                                                                color: 'var(--err, #DC2626)',
+                                                                background: 'var(--err-bg, rgba(220, 38, 38, 0.1))',
+                                                                border: '1px solid var(--err-r, rgba(220, 38, 38, 0.2))',
+                                                            } : { padding: '4px 6px', color: 'var(--err, #dc2626)' }}
+                                                        >
+                                                            <X size={13} />
+                                                        </button>
                                                     </div>
-                                                    <button
-                                                        className="btn btn-sm"
-                                                        onClick={() => openRecommendations(m.userId, m.fullName)}
-                                                        title="Recommendation history"
-                                                        style={{ padding: '4px 6px', display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                                                    >
-                                                        <Lightbulb size={11} /> Recs
-                                                    </button>
-                                                    <button
-                                                        className="btn btn-sm"
-                                                        onClick={() => setRemoveMemberConfirm({ teamId: t.id, memberId: m.userId, memberName: m.fullName, teamName: t.name })}
-                                                        title="Remove from team"
-                                                        style={{ padding: '4px 6px', color: '#dc2626' }}
-                                                    >
-                                                        <X size={12} />
-                                                    </button>
-                                                </div>
-                                            ))}
+                                                    );
+                                                })}
+                                            </div>
 
                                             {/* Add members (filtered to same department) */}
                                             {(() => {
@@ -4474,7 +4679,7 @@ export const TeamTab: React.FC<{
                 onClose={() => setShowTeamModal(false)}
                 title={editingTeam ? 'Edit Team' : 'Create Team'}
                 subtitle={editingTeam ? `Editing ${editingTeam.name}` : 'Create a team, assign a team leader, and select department members.'}
-                size="md"
+                size={embedded ? 'xl' : 'md'}
                 footer={
                     <>
                         <button className="fm-btn fm-btn-cancel" onClick={() => setShowTeamModal(false)} disabled={teamSaving}>Cancel</button>
@@ -4494,78 +4699,92 @@ export const TeamTab: React.FC<{
                 }
             >
                 {teamError && <div className="fm-api-error"><AlertCircle size={14} /><span>{teamError}</span></div>}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Team Name *</label>
-                        <input
-                            type="text"
-                            value={teamForm.name}
-                            onChange={e => setTeamForm(p => ({ ...p, name: e.target.value }))}
-                            placeholder="e.g. Last Mile Squad"
-                            maxLength={100}
-                            style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none' }}
-                        />
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Department *</label>
-                        <select
-                            value={teamForm.departmentId}
-                            onChange={e => handleDeptChange(e.target.value)}
-                            style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}
-                        >
-                            <option value="">Select Department</option>
-                            {departmentsList.map(d => (
-                                <option key={d.id} value={d.id}>{d.name}</option>
-                            ))}
-                        </select>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                            Team Leader <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Optional)</span>
-                        </label>
-                        <select
-                            value={teamForm.teamLeaderId}
-                            onChange={e => {
-                                const leaderId = e.target.value;
-                                setTeamForm(p => {
-                                    const nextMembers = leaderId && !p.memberUserIds.includes(leaderId)
-                                        ? [...p.memberUserIds, leaderId]
-                                        : p.memberUserIds;
-                                    return { ...p, teamLeaderId: leaderId, memberUserIds: nextMembers };
-                                });
-                            }}
-                            disabled={!teamForm.departmentId}
-                            style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}
-                        >
-                            <option value="">— Select Team Leader (Optional) —</option>
-                            {deptEmployees.map(emp => (
-                                <option key={emp.id} value={emp.id}>
-                                    {emp.fullName} {emp.role ? `(${emp.role})` : ''}
-                                </option>
-                            ))}
-                        </select>
-                        {!teamForm.departmentId ? (
-                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                Please select a department first to assign a team leader.
-                            </span>
-                        ) : (
-                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                Team Leader is automatically included in team members.
-                            </span>
+                <div className={embedded ? 'mgr-modal-hierarchy' : undefined} style={embedded ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 18, alignItems: 'start' } : { display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div style={embedded ? { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' } : { display: 'contents' }}>
+                        {embedded && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingBottom: 8, borderBottom: '1px solid var(--divider, #E2E8F0)', fontSize: 13, fontWeight: 700, color: 'var(--navy, #1A2238)' }}>
+                                <Building size={15} style={{ color: 'var(--teal, #00A99D)' }} />
+                                <span>Team Information</span>
+                            </div>
                         )}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={{ fontSize: 11, fontWeight: 600, color: embedded ? 'var(--tt, #6B7280)' : 'var(--ts, var(--text-secondary))', textTransform: embedded ? 'uppercase' : undefined, letterSpacing: embedded ? '0.04em' : undefined }}>Team Name *</label>
+                            <input
+                                type="text"
+                                value={teamForm.name}
+                                onChange={e => setTeamForm(p => ({ ...p, name: e.target.value }))}
+                                placeholder="e.g. Last Mile Squad"
+                                maxLength={100}
+                                style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: 'var(--s0, #FFFFFF)' }}
+                            />
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--ts, var(--text-secondary))' }}>Department *</label>
+                            <select
+                                value={teamForm.departmentId}
+                                onChange={e => handleDeptChange(e.target.value)}
+                                style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: 'var(--s0, var(--bg-primary))', color: 'var(--tp, var(--text-primary))' }}
+                            >
+                                <option value="">Select Department</option>
+                                {departmentsList.map(d => (
+                                    <option key={d.id} value={d.id}>{d.name}</option>
+                                ))}
+                            </select>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--ts, var(--text-secondary))' }}>
+                                Team Leader <span style={{ fontWeight: 400, color: 'var(--tt, var(--text-muted))' }}>(Optional)</span>
+                            </label>
+                            <select
+                                value={teamForm.teamLeaderId}
+                                onChange={e => {
+                                    const leaderId = e.target.value;
+                                    setTeamForm(p => {
+                                        const nextMembers = leaderId && !p.memberUserIds.includes(leaderId)
+                                            ? [...p.memberUserIds, leaderId]
+                                            : p.memberUserIds;
+                                        return { ...p, teamLeaderId: leaderId, memberUserIds: nextMembers };
+                                    });
+                                }}
+                                disabled={!teamForm.departmentId}
+                                style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: 'var(--s0, var(--bg-primary))', color: 'var(--tp, var(--text-primary))' }}
+                            >
+                                <option value="">— Select Team Leader (Optional) —</option>
+                                {deptEmployees.map(emp => (
+                                    <option key={emp.id} value={emp.id}>
+                                        {emp.fullName} {emp.role ? `(${emp.role})` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                            {!teamForm.departmentId ? (
+                                <span style={{ fontSize: 11, color: 'var(--tt, var(--text-muted))' }}>
+                                    Please select a department first to assign a team leader.
+                                </span>
+                            ) : (
+                                <span style={{ fontSize: 11, color: 'var(--tt, var(--text-muted))' }}>
+                                    Team Leader is automatically included in team members.
+                                </span>
+                            )}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--ts, var(--text-secondary))' }}>Description</label>
+                            <input
+                                type="text"
+                                value={teamForm.description}
+                                onChange={e => setTeamForm(p => ({ ...p, description: e.target.value }))}
+                                placeholder="Optional description"
+                                maxLength={500}
+                                style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: 'var(--s0, #FFFFFF)' }}
+                            />
+                        </div>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Description</label>
-                        <input
-                            type="text"
-                            value={teamForm.description}
-                            onChange={e => setTeamForm(p => ({ ...p, description: e.target.value }))}
-                            placeholder="Optional description"
-                            maxLength={500}
-                            style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none' }}
-                        />
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={embedded ? { display: 'flex', flexDirection: 'column', gap: 10, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' } : { display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {embedded && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingBottom: 8, borderBottom: '1px solid var(--divider, #E2E8F0)', fontSize: 13, fontWeight: 700, color: 'var(--navy, #1A2238)' }}>
+                                <Users size={15} style={{ color: 'var(--info, #0284C7)' }} />
+                                <span>Team Members</span>
+                            </div>
+                        )}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>
                                 Assign Employees {teamForm.memberUserIds.length > 0 && `(${teamForm.memberUserIds.length} selected)`}
