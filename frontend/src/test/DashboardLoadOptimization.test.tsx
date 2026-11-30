@@ -34,4 +34,43 @@ describe('DashboardLoadOptimization — Phase 3 Frontend Calling Patterns', () =
             expect(src).toContain('if (hasCachedProfile) return;');
         });
     });
+
+    describe('OpAdmin_Dashboard (FE-1, FE-4)', () => {
+        const src = readSource('src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx');
+
+        it('FE-1: fetchAwaitingReview uses targeted status=2 and isOverdue=true queries with pageSize=25 instead of pageSize=100', () => {
+            const fnStart = src.indexOf('const fetchAwaitingReview');
+            const fnSlice = src.slice(fnStart, fnStart + 1000);
+            expect(fnSlice).not.toContain('pageSize: 100');
+            expect(fnSlice).toContain("api.get('/api/Task', { pageNumber: 1, pageSize: 25, status: 2 })");
+            expect(fnSlice).toContain("api.get('/api/Task', { pageNumber: 1, pageSize: 25, isOverdue: true })");
+        });
+
+        it('FE-4: /api/Auth/me is skipped on mount when firstName, lastName, and email are cached in localStorage', () => {
+            expect(src).toContain('const hasCachedProfile = Boolean(');
+            expect(src).toContain('if (hasCachedProfile) return;');
+        });
+    });
+
+    describe('OpEmployee_Dashboard (FE-4)', () => {
+        const src = readSource('src/Pages/OpEmployee_Dashboard/OpEmployee_Dashboard.tsx');
+
+        it('FE-4: skips /api/Auth/me when cached and does not eagerly call fetchActivityLogs(1) on initial mount', () => {
+            expect(src).toContain('const hasCachedProfile = Boolean(');
+            expect(src).toContain('if (hasCachedProfile) {');
+            const mountStart = src.indexOf("localStorage.getItem('employeeId')");
+            const mountSlice = src.slice(mountStart, mountStart + 2500);
+            expect(mountSlice).not.toContain('fetchActivityLogs(1)');
+        });
+    });
+
+    describe('BiomarkerDashboard (FE-5)', () => {
+        const src = readSource('src/Pages/EmergingTechAI/BiomarkerDashboard.tsx');
+
+        it('FE-5: consolidates dropdown fetches into Promise.allSettled with a 2-minute TTL cache', () => {
+            expect(src).toContain('BIOMARKER_OPTIONS_TTL_MS = 2 * 60 * 1000');
+            expect(src).toContain('biomarkerDropdownCache');
+            expect(src).toContain('Promise.allSettled([');
+        });
+    });
 });

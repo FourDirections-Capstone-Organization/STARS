@@ -23,6 +23,14 @@ import {
 
 type FilterTab = 'all' | 'sla_breach' | 'workload_overload' | 'biomarker_flag';
 
+const BIOMARKER_OPTIONS_TTL_MS = 2 * 60 * 1000;
+let biomarkerDropdownCache: {
+    departments: { value: string; label: string }[];
+    teams: { value: string; label: string }[];
+    employees: { value: string; label: string }[];
+    fetchedAt: number;
+} | null = null;
+
 // ─── Helpers ─────────────────────────────────────────────────────────────
 
 const severityClass = (s: Severity) =>
@@ -98,42 +106,65 @@ export default function BiomarkerDashboard() {
     const [teamOptions, setTeamOptions] = useState<{ value: string; label: string }[]>([]);
 
     useEffect(() => {
-        // Fetch all departments
-        api.get('/api/Department', { pageSize: 100 }).then((res: any) => {
-            const payload = res.data;
-            const depts = payload?.data?.items ?? (Array.isArray(payload) ? payload : []);
-            setDepartmentOptions(
-                depts
+        let cancelled = false;
+        const cached = biomarkerDropdownCache;
+        if (cached && Date.now() - cached.fetchedAt < BIOMARKER_OPTIONS_TTL_MS) {
+            setDepartmentOptions(cached.departments);
+            setTeamOptions(cached.teams);
+            setEmployeeOptions(cached.employees);
+            return;
+        }
+
+        Promise.allSettled([
+            api.get('/api/Department', { pageSize: 100 }),
+            api.get('/api/Team?pageNumber=1&pageSize=200'),
+            api.get('/api/User', { pageNumber: 1, pageSize: 200 }),
+        ]).then(([deptRes, teamRes, userRes]) => {
+            if (cancelled) return;
+
+            let departments: { value: string; label: string }[] = [];
+            if (deptRes.status === 'fulfilled') {
+                const payload = deptRes.value.data;
+                const depts = payload?.data?.items ?? (Array.isArray(payload) ? payload : []);
+                departments = depts
                     .filter((d: any) => d.isActive !== false)
                     .map((d: any) => ({ value: d.id ?? d.Id, label: d.name ?? d.Name }))
-                    .sort((a: any, b: any) => a.label.localeCompare(b.label))
-            );
-        }).catch(() => {});
+                    .sort((a: any, b: any) => a.label.localeCompare(b.label));
+                setDepartmentOptions(departments);
+            }
 
-        // Fetch all teams
-        api.get('/api/Team?pageNumber=1&pageSize=200').then((res: any) => {
-            const raw = res.data?.data?.items ?? (Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.data) ? res.data?.data : []));
-            setTeamOptions(
-                raw
+            let teams: { value: string; label: string }[] = [];
+            if (teamRes.status === 'fulfilled') {
+                const raw = teamRes.value.data?.data?.items ?? (Array.isArray(teamRes.value.data) ? teamRes.value.data : (Array.isArray(teamRes.value.data?.data) ? teamRes.value.data?.data : []));
+                teams = raw
                     .filter((t: any) => t.isActive !== false)
                     .map((t: any) => ({ value: t.name ?? t.Name ?? t.id, label: t.name ?? t.Name }))
-                    .sort((a: any, b: any) => a.label.localeCompare(b.label))
-            );
-        }).catch(() => {});
+                    .sort((a: any, b: any) => a.label.localeCompare(b.label));
+                setTeamOptions(teams);
+            }
 
-        // Fetch users, filter to non-manager couriers with employee numbers
-        api.get('/api/User', { pageNumber: 1, pageSize: 200 }).then((res: any) => {
-            const raw: any[] = res.data?.data?.items ?? (Array.isArray(res.data) ? res.data : []);
-            setEmployeeOptions(
-                raw
+            let employees: { value: string; label: string }[] = [];
+            if (userRes.status === 'fulfilled') {
+                const raw: any[] = userRes.value.data?.data?.items ?? (Array.isArray(userRes.value.data) ? userRes.value.data : []);
+                employees = raw
                     .filter((u: any) => u.employeeNumber && u.employeeNumber !== '-' && u.isActive !== false && !u.isDeactivated)
                     .map((u: any) => ({
                         value: u.employeeNumber,
                         label: `${u.employeeName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`} (${u.employeeNumber})`
                     }))
-                    .sort((a: any, b: any) => a.label.localeCompare(b.label))
-            );
-        }).catch(() => {});
+                    .sort((a: any, b: any) => a.label.localeCompare(b.label));
+                setEmployeeOptions(employees);
+            }
+
+            biomarkerDropdownCache = {
+                departments,
+                teams,
+                employees,
+                fetchedAt: Date.now(),
+            };
+        });
+
+        return () => { cancelled = true; };
     }, []);
 
     // ── Reset page when filters change ──
