@@ -153,7 +153,7 @@ interface TMKanbanBoardProps {
     onStatusChange?: (id: string, newStatus: string) => void;
 }
 
-const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onEdit, onMarkDone, onArchive, onPushBackRequest, onStatusChange }) => {
+export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onEdit, onMarkDone, onArchive, onPushBackRequest, onStatusChange }) => {
     const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
     const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
