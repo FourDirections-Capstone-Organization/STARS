@@ -276,8 +276,33 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                 podFileName: ddData.podFileName || prev.podFileName,
                                 podUploadedAt: ddData.podUploadedAt || prev.podUploadedAt,
                                 podUploadedBy: ddData.podUploadedBy || prev.podUploadedBy,
+                                dmsFailureReason: ddData.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || matchedPending?.dmsFailureReason || prev.dmsFailureReason,
                             };
                         });
+                    }
+                }
+
+                // Fallback: if cancelled/failed and dmsFailureReason is still missing, check task comments for [Order Cancelled in DMS]
+                const effectiveReason = ddData?.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || selectedDelivery.dmsFailureReason;
+                const combinedSt = `${ddData?.dmsStatus || selectedDelivery.dmsStatus || ''} ${ddData?.dmsRawStatus || selectedDelivery.dmsRawStatus || ''}`.toLowerCase();
+                if (active && !effectiveReason && (combinedSt.includes('cancel') || combinedSt.includes('fail'))) {
+                    try {
+                        const cRes = await api.get(`/api/tasks/${selectedDelivery.taskId}/comments`);
+                        const cList = cRes?.data?.data ?? cRes?.data;
+                        if (Array.isArray(cList)) {
+                            const cancelComment = cList.find((c: any) =>
+                                typeof c?.content === 'string' && c.content.includes('[Order Cancelled in DMS]')
+                            );
+                            if (cancelComment) {
+                                const match = cancelComment.content.match(/Reason:\s*([^|]+)/i);
+                                const parsedReason = match?.[1]?.trim();
+                                if (parsedReason && active) {
+                                    setSelectedDelivery(prev => prev && prev.taskId === selectedDelivery.taskId ? { ...prev, dmsFailureReason: parsedReason } : prev);
+                                }
+                            }
+                        }
+                    } catch {
+                        // Ignore comment fallback failure
                     }
                 }
 
@@ -609,6 +634,10 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                             if (matchedPending.driverEmployeeId && !item.courierEmployeeId) {
                                 item.courierEmployeeId = matchedPending.driverEmployeeId;
                             }
+                            const pendingReason = matchedPending.cancellationReason || matchedPending.failureReason || matchedPending.dmsFailureReason || matchedPending.reason;
+                            if (pendingReason && !item.dmsFailureReason) {
+                                item.dmsFailureReason = pendingReason;
+                            }
                         }
 
                         const s = String(item.dmsStatus || item.dmsRawStatus || '').toLowerCase();
@@ -672,6 +701,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                 dmsOrderId: p.orderId,
                                 dmsStatus: (p.status?.toLowerCase() === 'pending' || p.status?.toLowerCase() === 'pending approval') ? 'Pending for Delivery' : (p.status || 'Pending for Delivery'),
                                 dmsRawStatus: p.status || 'Pending',
+                                dmsFailureReason: p.cancellationReason || p.failureReason || p.dmsFailureReason || p.reason,
                                 syncStatus: 'Synced',
                                 createdAt: p.orderDate || p.createdAt,
                                 expectedDelivery: p.expectedDelivery,

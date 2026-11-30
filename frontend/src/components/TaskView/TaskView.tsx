@@ -1395,9 +1395,30 @@ const TaskView: React.FC<TaskViewProps> = ({
                 }
                 if (!weight) weight = '1.0 kg';
 
+                let resolvedFailureReason = data.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || matchedPending?.dmsFailureReason || matchedPending?.reason;
+                const combinedStatus = `${data.dmsStatus || ''} ${data.dmsRawStatus || ''}`.toLowerCase();
+                if (!resolvedFailureReason && (combinedStatus.includes('cancel') || combinedStatus.includes('fail'))) {
+                    try {
+                        const cRes = await api.get<any>(`/api/tasks/${task.taskId}/comments`);
+                        const cList = cRes?.data?.data ?? cRes?.data;
+                        if (Array.isArray(cList)) {
+                            const cancelComment = cList.find((c: any) =>
+                                typeof c?.content === 'string' && c.content.includes('[Order Cancelled in DMS]')
+                            );
+                            const match = cancelComment?.content?.match(/Reason:\s*([^|]+)/i);
+                            if (match?.[1]?.trim()) {
+                                resolvedFailureReason = match[1].trim();
+                            }
+                        }
+                    } catch {
+                        // Ignore comment fallback failure
+                    }
+                }
+
                 const enriched: TaskDeliveryDetailData = {
                     ...data,
                     courierFullName: resolvedCourierName || data.courierFullName,
+                    dmsFailureReason: resolvedFailureReason || data.dmsFailureReason,
                     taskType,
                     packageType,
                     weight,
