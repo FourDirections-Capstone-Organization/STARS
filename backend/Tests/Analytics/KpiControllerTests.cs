@@ -103,14 +103,12 @@ public class KpiControllerTests
     }
 
     [Theory]
-    [InlineData("EvaluateHierarchicalScope")]
     [InlineData("GetAllConfigurations")]
     [InlineData("CreateConfiguration")]
     [InlineData("UpdateConfiguration")]
     [InlineData("DeleteConfiguration")]
     [InlineData("GetFormulaVariables")]
     [InlineData("TestFormula")]
-    [InlineData("ExportHierarchyScope")]
     public void ManagerEndpoints_HaveManagerOnlyAuthorizePolicy(string methodName)
     {
         var method = typeof(KpiController).GetMethod(methodName);
@@ -120,6 +118,63 @@ public class KpiControllerTests
             .ToList();
         authorizeAttrs.Should().NotBeEmpty();
         authorizeAttrs.Should().Contain(a => a.Policy == AuthorizationPolicies.ManagerOnly);
+    }
+
+    [Theory]
+    [InlineData("EvaluateHierarchicalScope")]
+    [InlineData("ExportHierarchyScope")]
+    [InlineData("EvaluateDepartmentKpi")]
+    [InlineData("EvaluateTeamKpi")]
+    public void CoordinatorAndAboveEndpoints_HaveCoordinatorAndAboveAuthorizePolicy(string methodName)
+    {
+        var method = typeof(KpiController).GetMethod(methodName);
+        method.Should().NotBeNull();
+        var authorizeAttrs = method!.GetCustomAttributes(typeof(AuthorizeAttribute), inherit: true)
+            .Cast<AuthorizeAttribute>()
+            .ToList();
+        authorizeAttrs.Should().NotBeEmpty();
+        authorizeAttrs.Should().Contain(a => a.Policy == AuthorizationPolicies.CoordinatorAndAbove);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task EvaluateEmployeeKpi_AsCoordinatorForAnotherEmployee_Returns200Ok()
+    {
+        var targetEmployeeId = Guid.NewGuid();
+        var expectedResult = new EmployeeKpiEvaluationResultDTO
+        {
+            EmployeeId = targetEmployeeId,
+            EmployeeName = "Jane Doe",
+            OverallScore = 90.0
+        };
+
+        var engineMock = new Mock<IKpiCalculationEngine>();
+        engineMock.Setup(e => e.CalculateEmployeeKpiAsync(
+                targetEmployeeId,
+                It.IsAny<DateTime>(),
+                It.IsAny<DateTime>(),
+                null,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expectedResult);
+
+        var controller = CreateController(engineMock, callerRole: UserRole.Coordinator);
+        var result = await controller.EvaluateEmployeeKpi(new KpiEvaluationRequestDTO { EmployeeId = targetEmployeeId });
+
+        var okResult = result.Should().BeOfType<OkObjectResult>().Subject;
+        var payload = okResult.Value.Should().BeOfType<ApiResponseDTO<EmployeeKpiEvaluationResultDTO>>().Subject;
+        payload.IsSuccess.Should().BeTrue();
+        payload.Data!.EmployeeId.Should().Be(targetEmployeeId);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task EvaluateEmployeeKpi_AsCourierForAnotherEmployee_Returns403Forbidden()
+    {
+        var targetEmployeeId = Guid.NewGuid();
+        var controller = CreateController(callerRole: UserRole.Courier);
+
+        var result = await controller.EvaluateEmployeeKpi(new KpiEvaluationRequestDTO { EmployeeId = targetEmployeeId });
+
+        var statusResult = result.Should().BeOfType<ObjectResult>().Subject;
+        statusResult.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
     }
 
     #region Evaluation Endpoint Tests

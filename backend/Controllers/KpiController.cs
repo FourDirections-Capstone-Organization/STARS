@@ -195,7 +195,7 @@ public class KpiController : ControllerBase
 
     /// <summary>
     /// Exports an employee's scorecard to PDF or Excel.
-    /// Non-managers may only export their own scorecard.
+    /// Employees below Coordinator may only export their own scorecard.
     /// </summary>
     [HttpGet("export/scorecard")]
     [HttpGet("scorecard/export")]
@@ -268,11 +268,11 @@ public class KpiController : ControllerBase
     }
 
     /// <summary>
-    /// Exports hierarchical scope KPI results to PDF or Excel (Manager only).
+    /// Exports hierarchical scope KPI results to PDF or Excel (Coordinator and Manager).
     /// </summary>
     [HttpGet("export/scope")]
     [HttpGet("scope/export")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> ExportHierarchyScope(
         [FromQuery] KpiScopeFilterDTO? filter = null,
         [FromQuery] string? format = "pdf",
@@ -385,7 +385,7 @@ public class KpiController : ControllerBase
     /// </summary>
     [HttpGet("scope")]
     [HttpGet("hierarchy")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> EvaluateHierarchicalScope(
         [FromQuery] KpiScopeFilterDTO? filter = null,
         CancellationToken cancellationToken = default)
@@ -501,7 +501,7 @@ public class KpiController : ControllerBase
     /// Evaluates KPI metrics aggregated for a specific department with optional role, timeframe, and configuration filters.
     /// </summary>
     [HttpGet("department/{departmentId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> EvaluateDepartmentKpi(
         [FromRoute] Guid departmentId,
         [FromQuery] DateTime? startDate = null,
@@ -564,7 +564,7 @@ public class KpiController : ControllerBase
     /// Evaluates KPI metrics aggregated for a specific team with optional role, timeframe, and configuration filters.
     /// </summary>
     [HttpGet("team/{teamId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> EvaluateTeamKpi(
         [FromRoute] Guid teamId,
         [FromQuery] DateTime? startDate = null,
@@ -1191,12 +1191,13 @@ public class KpiController : ControllerBase
         return Guid.TryParse(idStr, out var id) ? id : null;
     }
 
-    private bool IsManagerOrAdmin()
+    private bool IsCoordinatorOrAbove()
     {
         if (ControllerContext?.HttpContext == null)
             return true;
 
         return User?.IsInRole(UserRole.Manager.ToString()) == true ||
+               User?.IsInRole(UserRole.Coordinator.ToString()) == true ||
                User?.IsInRole("Admin") == true ||
                User?.IsInRole("SystemAdmin") == true;
     }
@@ -1206,7 +1207,7 @@ public class KpiController : ControllerBase
         if (ControllerContext?.HttpContext == null)
             return true;
 
-        if (IsManagerOrAdmin())
+        if (IsCoordinatorOrAbove())
             return true;
 
         var currentUserId = GetCurrentUserId();
