@@ -239,6 +239,72 @@ describe('TaskView & DmsDeliveryTab - Defect 58 Specification Tests', () => {
                 expect(screen.getByTestId('tv-dms-item-count')).toHaveTextContent('4 item(s)');
             });
         });
+
+        it('renders POD section, preview modal, and download button in TaskView when POD is available', async () => {
+            vi.mocked(api.get).mockImplementation(async (url: string) => {
+                if (url.includes('/delivery-details')) {
+                    return {
+                        data: {
+                            isSuccess: true,
+                            data: {
+                                taskId: mockTask.taskId,
+                                recipientName: 'Acme Logistics',
+                                deliveryAddress: '123 Harbor Rd',
+                                dmsWaybillNo: 'WB-2026-449612',
+                                dmsStatus: 'Delivered',
+                                syncStatus: 'Synced',
+                                courierEmployeeId: 'DRV-001',
+                                courierFullName: 'Juan Dela Cruz',
+                                courierIsActive: true,
+                            },
+                        },
+                    };
+                }
+                if (url.includes(`/api/dms-integration/tasks/${mockTask.taskId}/pod/download`)) {
+                    return { data: new Blob(['mock-image'], { type: 'image/jpeg' }) };
+                }
+                if (url.includes(`/api/dms-integration/tasks/${mockTask.taskId}/pod`)) {
+                    return {
+                        data: {
+                            isSuccess: true,
+                            data: {
+                                taskId: mockTask.taskId,
+                                waybillNo: 'WB-2026-449612',
+                                fileName: 'POD_WB-2026-449612.jpg',
+                                contentType: 'image/jpeg',
+                                fileSize: 102400,
+                                uploadedAt: '2026-11-01T10:30:00Z',
+                                uploadedByName: 'Juan Dela Cruz',
+                                podUrl: `/api/dms-integration/tasks/${mockTask.taskId}/pod/download?inline=true`,
+                                downloadUrl: `/api/dms-integration/tasks/${mockTask.taskId}/pod/download`,
+                                hasPod: true,
+                            },
+                        },
+                    };
+                }
+                return { data: { isSuccess: true, data: null } };
+            });
+
+            render(<TaskView task={mockTask} />);
+
+            await waitFor(() => {
+                expect(screen.getByTestId('tv-pod-section')).toBeInTheDocument();
+                expect(screen.getByTestId('tv-pod-card')).toBeInTheDocument();
+            });
+
+            expect(screen.getByText('POD_WB-2026-449612.jpg')).toBeInTheDocument();
+            expect(screen.getByTestId('tv-pod-download-btn')).toBeInTheDocument();
+
+            fireEvent.click(screen.getByTestId('tv-pod-view-btn'));
+            await waitFor(() => {
+                expect(screen.getByTestId('tv-pod-preview-modal')).toBeInTheDocument();
+            });
+
+            fireEvent.click(screen.getByTestId('tv-pod-modal-close-btn'));
+            await waitFor(() => {
+                expect(screen.queryByTestId('tv-pod-preview-modal')).not.toBeInTheDocument();
+            });
+        });
     });
 
     describe('DmsDeliveryTab Dedicated POD Card & Preview Modal', () => {

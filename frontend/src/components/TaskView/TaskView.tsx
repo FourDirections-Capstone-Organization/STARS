@@ -5,7 +5,7 @@ import {
     FileText, Download, Trash2, Paperclip, MessageSquare, Lightbulb, Loader2, AlertCircle, Upload,
     Truck, MapPin, Copy, Check, Send, ExternalLink, RefreshCw, Save, Plus,
     DollarSign, Phone, Mail, ShieldAlert, Sparkles, Zap, FileCheck, Calendar,
-    Receipt, AlertOctagon, User,
+    Receipt, AlertOctagon, User, Eye,
 } from 'lucide-react';
 import TaskComments from '../TaskComments/TaskComments';
 import TaskRecommendations from '../TaskRecommendations/TaskRecommendations';
@@ -681,6 +681,13 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [savingDelivery, setSavingDelivery] = useState(false);
     const [resendingDms, setResendingDms] = useState(false);
     const [copiedWaybill, setCopiedWaybill] = useState(false);
+    const [podData, setPodData] = useState<TaskPodData | null>(null);
+    const [podLoading, setPodLoading] = useState(false);
+    const [podError, setPodError] = useState<string | null>(null);
+    const [podPreviewUrl, setPodPreviewUrl] = useState<string | null>(null);
+    const [podImageError, setPodImageError] = useState(false);
+    const [podDownloading, setPodDownloading] = useState(false);
+    const [showPodModal, setShowPodModal] = useState(false);
 
     // ─── DMS Delivery Follow-up (Integration 4) ──────────────────────────────────
     const dmsFollowUp = useMemo(
@@ -1178,9 +1185,151 @@ const TaskView: React.FC<TaskViewProps> = ({
         }
     };
 
-    const fetchPodData = useCallback(async (_silent: boolean = false) => {
-        // Safe stub for DMS POD data handling in TaskView
-    }, []);
+    const fetchPodData = useCallback(async (silent: boolean = false) => {
+        if (!task.taskId) return;
+        if (!silent) {
+            setPodLoading(true);
+            setPodError(null);
+            setPodImageError(false);
+        }
+        try {
+            const res = await api.get<any>(`/api/dms-integration/tasks/${task.taskId}/pod`);
+            const json = res?.data;
+            const d = json?.data ?? json;
+            if (d && (d.hasPod || d.podUrl || d.downloadUrl || d.fileUrl)) {
+                setPodData(d);
+            } else {
+                setPodData(null);
+            }
+        } catch (err: any) {
+            if (err?.response?.status === 403) {
+                setPodError('Access denied: You do not have permission to view Proof of Delivery.');
+            } else if (err?.response?.status && err.response.status !== 404) {
+                setPodError('Unable to load Proof of Delivery details.');
+            } else {
+                setPodData(null);
+            }
+        } finally {
+            if (!silent) setPodLoading(false);
+        }
+    }, [task.taskId]);
+
+    useEffect(() => {
+        if (task.taskId && (deliveryDetail?.dmsWaybillNo || deliveryDetail?.podUrl)) {
+            fetchPodData(false);
+        } else {
+            setPodData(null);
+            setPodPreviewUrl(null);
+        }
+    }, [task.taskId, deliveryDetail?.dmsWaybillNo, deliveryDetail?.podUrl, fetchPodData]);
+
+    const effectivePod = useMemo<TaskPodData | null>(() => {
+        const rawPod = podData && (podData.hasPod || podData.podUrl || podData.downloadUrl || podData.fileUrl) ? podData : null;
+        const detailPod = deliveryDetail?.podUrl ? {
+            taskId: task.taskId,
+            waybillNo: deliveryDetail.dmsWaybillNo,
+            hasPod: true,
+            podUrl: deliveryDetail.podUrl,
+            downloadUrl: `/api/dms-integration/tasks/${task.taskId}/pod/download`,
+            fileName: deliveryDetail.podFileName || `POD_${deliveryDetail.dmsWaybillNo || 'delivery'}.jpg`,
+            uploadedAt: deliveryDetail.podUploadedAt,
+            uploadedByName: deliveryDetail.podUploadedBy || deliveryDetail.courierFullName,
+        } as TaskPodData : null;
+
+        const base = rawPod || detailPod;
+        if (!base) return null;
+
+        const fileName = base.fileName || (base.waybillNo || deliveryDetail?.dmsWaybillNo ? `POD_${base.waybillNo || deliveryDetail?.dmsWaybillNo}.jpg` : 'POD_Document.jpg');
+        const ext = (base.fileType || (fileName.includes('.') ? fileName.substring(fileName.lastIndexOf('.')) : '.jpg')).toLowerCase();
+        const contentType = base.contentType || (ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : 'image/jpeg');
+        const podUrl = base.podUrl || base.fileUrl || (task.taskId ? `/api/dms-integration/tasks/${task.taskId}/pod/download?inline=true` : undefined);
+        const downloadUrl = base.downloadUrl || (task.taskId ? `/api/dms-integration/tasks/${task.taskId}/pod/download` : podUrl);
+
+        return {
+            ...base,
+            taskId: base.taskId || task.taskId,
+            waybillNo: base.waybillNo || deliveryDetail?.dmsWaybillNo,
+            fileName,
+            fileType: ext,
+            contentType,
+            podUrl,
+            downloadUrl,
+            fileUrl: podUrl || downloadUrl,
+            hasPod: true,
+        };
+    }, [podData, deliveryDetail?.podUrl, deliveryDetail?.podFileName, deliveryDetail?.podUploadedAt, deliveryDetail?.podUploadedBy, deliveryDetail?.courierFullName, deliveryDetail?.dmsWaybillNo, task.taskId]);
+
+    useEffect(() => {
+        let active = true;
+        let createdUrl: string | null = null;
+
+        const loadPreview = async () => {
+            const url = effectivePod?.podUrl || effectivePod?.downloadUrl || effectivePod?.fileUrl;
+            if (!url) {
+                setPodPreviewUrl(null);
+                return;
+            }
+            if (url.startsWith('data:') || url.startsWith('blob:')) {
+                setPodPreviewUrl(url);
+                return;
+            }
+            try {
+                const res = await api.get(url, undefined, { responseType: 'blob' });
+                if (active && res.data instanceof Blob) {
+                    createdUrl = URL.createObjectURL(res.data);
+                    setPodPreviewUrl(createdUrl);
+                } else if (active) {
+                    setPodPreviewUrl(url);
+                }
+            } catch {
+                if (active) {
+                    setPodPreviewUrl(url);
+                }
+            }
+        };
+
+        if (effectivePod?.hasPod) {
+            setPodImageError(false);
+            loadPreview();
+        } else {
+            setPodPreviewUrl(null);
+        }
+
+        return () => {
+            active = false;
+            if (createdUrl) {
+                URL.revokeObjectURL(createdUrl);
+            }
+        };
+    }, [effectivePod?.podUrl, effectivePod?.downloadUrl, effectivePod?.fileUrl, effectivePod?.hasPod]);
+
+    const handleDownloadPod = async (inline: boolean = false) => {
+        if (!task.taskId) return;
+        setPodDownloading(true);
+        try {
+            const endpoint = `/api/dms-integration/tasks/${task.taskId}/pod/download${inline ? '?inline=true' : ''}`;
+            const res = await api.get(endpoint, undefined, { responseType: 'blob' });
+            const blob = res.data;
+            const fileName = effectivePod?.fileName || `POD_${effectivePod?.waybillNo || deliveryDetail?.dmsWaybillNo || 'delivery'}.jpg`;
+            const blobUrl = URL.createObjectURL(blob);
+
+            if (inline) {
+                window.open(blobUrl, '_blank');
+            } else {
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+            }
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        } catch {
+            toastError('Unable to download Proof of Delivery file.');
+        } finally {
+            setPodDownloading(false);
+        }
+    };
 
     const fetchDeliveryDetail = useCallback(async (silent: boolean = false) => {
         if (!task.taskId) return;
@@ -3356,6 +3505,183 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                 {resendingDms ? <Loader2 size={11} className="spin" /> : <RefreshCw size={11} />}
                                                 {resendingDms ? 'Syncing…' : 'Re-sync DMS'}
                                             </button>
+                                        </div>
+                                    )}
+
+                                    {(podLoading || effectivePod || podError) && (
+                                        <div
+                                            className="tv-pod-section"
+                                            data-testid="tv-pod-section"
+                                            style={{
+                                                marginTop: 12,
+                                                padding: '10px 12px',
+                                                borderRadius: 8,
+                                                border: '1px solid var(--border)',
+                                                background: 'var(--bg-secondary, #f8fafc)',
+                                            }}
+                                        >
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                                                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                                    <FileText size={13} /> Proof of Delivery (POD)
+                                                </span>
+                                                {effectivePod?.uploadedAt && (
+                                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                                        {fmtDateTime(effectivePod.uploadedAt)}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            {podLoading ? (
+                                                <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <Loader2 size={12} className="spin" /> Loading Proof of Delivery…
+                                                </div>
+                                            ) : podError ? (
+                                                <div style={{ fontSize: 12, color: 'var(--status-failed, #dc2626)' }}>{podError}</div>
+                                            ) : effectivePod ? (
+                                                <div data-testid="tv-pod-card" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                                                    {(() => {
+                                                        const isImg = isImageFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
+                                                        const displayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                                        if (isImg && displayUrl && !podImageError) {
+                                                            return (
+                                                                <img
+                                                                    src={displayUrl}
+                                                                    alt="Proof of Delivery"
+                                                                    onClick={() => setShowPodModal(true)}
+                                                                    onError={() => setPodImageError(true)}
+                                                                    style={{
+                                                                        width: 72,
+                                                                        height: 72,
+                                                                        objectFit: 'cover',
+                                                                        borderRadius: 6,
+                                                                        border: '1px solid var(--border)',
+                                                                        cursor: 'pointer',
+                                                                        flexShrink: 0,
+                                                                    }}
+                                                                    title="Click to preview Proof of Delivery"
+                                                                />
+                                                            );
+                                                        }
+                                                        return (
+                                                            <div
+                                                                onClick={() => setShowPodModal(true)}
+                                                                style={{
+                                                                    width: 56,
+                                                                    height: 56,
+                                                                    borderRadius: 6,
+                                                                    border: '1px solid var(--border)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    background: '#fff',
+                                                                    cursor: 'pointer',
+                                                                    flexShrink: 0,
+                                                                }}
+                                                            >
+                                                                <FileText size={22} color="var(--primary)" />
+                                                            </div>
+                                                        );
+                                                    })()}
+                                                    <div style={{ flex: 1, minWidth: 160 }}>
+                                                        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
+                                                            {effectivePod.fileName}
+                                                        </div>
+                                                        <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                                                            {effectivePod.fileSize ? `${formatFileSize(effectivePod.fileSize)} • ` : ''}
+                                                            {effectivePod.uploadedByName || 'Courier'}
+                                                        </div>
+                                                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                                                            <button
+                                                                type="button"
+                                                                className="tv-btn tv-btn-outline-sm"
+                                                                data-testid="tv-pod-view-btn"
+                                                                onClick={() => setShowPodModal(true)}
+                                                            >
+                                                                <Eye size={11} /> Preview
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="tv-btn tv-btn-outline-sm"
+                                                                data-testid="tv-pod-download-btn"
+                                                                onClick={() => handleDownloadPod(false)}
+                                                                disabled={podDownloading}
+                                                            >
+                                                                {podDownloading ? <Loader2 size={11} className="spin" /> : <Download size={11} />}
+                                                                Download
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            ) : null}
+                                        </div>
+                                    )}
+
+                                    {showPodModal && effectivePod && (
+                                        <div
+                                            className="tv-modal-overlay"
+                                            data-testid="tv-pod-preview-modal"
+                                            onClick={() => setShowPodModal(false)}
+                                            style={{
+                                                position: 'fixed',
+                                                inset: 0,
+                                                background: 'rgba(15, 23, 42, 0.72)',
+                                                zIndex: 10050,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                padding: 20,
+                                            }}
+                                        >
+                                            <div
+                                                onClick={e => e.stopPropagation()}
+                                                style={{
+                                                    background: '#fff',
+                                                    borderRadius: 12,
+                                                    maxWidth: 760,
+                                                    width: '100%',
+                                                    maxHeight: '90vh',
+                                                    overflow: 'hidden',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
+                                                }}
+                                            >
+                                                <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                    <span style={{ fontWeight: 700, fontSize: 14 }}>
+                                                        Proof of Delivery — {effectivePod.waybillNo || effectivePod.fileName}
+                                                    </span>
+                                                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                                        <button
+                                                            type="button"
+                                                            className="tv-btn tv-btn-outline-sm"
+                                                            onClick={() => handleDownloadPod(false)}
+                                                            disabled={podDownloading}
+                                                        >
+                                                            <Download size={12} /> Download
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="tv-btn tv-btn-outline-sm"
+                                                            data-testid="tv-pod-modal-close-btn"
+                                                            onClick={() => setShowPodModal(false)}
+                                                        >
+                                                            <X size={14} />
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div style={{ padding: 16, overflow: 'auto', textAlign: 'center', background: '#f8fafc' }}>
+                                                    {(() => {
+                                                        const displayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                                        const isPdf = isPdfFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
+                                                        if (isPdf && displayUrl) {
+                                                            return <iframe src={displayUrl} title="Proof of Delivery PDF" style={{ width: '100%', height: '65vh', border: 'none' }} />;
+                                                        }
+                                                        if (displayUrl && !podImageError) {
+                                                            return <img src={displayUrl} alt="Proof of Delivery" style={{ maxWidth: '100%', maxHeight: '68vh', borderRadius: 8 }} />;
+                                                        }
+                                                        return <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>Preview unavailable. Use Download to view the file.</p>;
+                                                    })()}
+                                                </div>
+                                            </div>
                                         </div>
                                     )}
                                 </div>
