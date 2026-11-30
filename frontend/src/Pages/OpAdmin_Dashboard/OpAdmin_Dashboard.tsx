@@ -11836,82 +11836,77 @@ export default function OpsAdminDashboard() {
                                 />
                             </div>
                         ) : (
-                            <>
-                                <div className="dashboard-content" style={{ paddingBottom: 0 }}>
-                                    <SubTabNav
-                                        className="tasks-subtab-nav"
-                                        tabs={[
-                                            { key: 'list', label: 'Task List' },
-                                            { key: 'summary', label: 'Summary' },
-                                            { key: 'create', label: 'Create Task' },
-                                        ]}
-                                        activeTab={taskSubTab}
-                                        onTabChange={key => setTaskSubTab(key as 'list' | 'summary' | 'create')}
-                                    />
-                                </div>
+                            <div className="dashboard-content" style={{ gap: 12 }}>
+                                <SubTabNav
+                                    className="tasks-subtab-nav"
+                                    tabs={[
+                                        { key: 'list', label: 'Task List' },
+                                        { key: 'summary', label: 'Summary' },
+                                        { key: 'create', label: 'Create Task' },
+                                    ]}
+                                    activeTab={taskSubTab}
+                                    onTabChange={key => setTaskSubTab(key as 'list' | 'summary' | 'create')}
+                                />
                                 {taskSubTab === 'list' && (
-                                    <div className="dashboard-content">
-                                        <TaskManager
-                                            tasks={tmTasks}
-                                            summary={taskSummary}
-                                            showSummaryCards={false}
-                                            activeTab={taskTab}
-                                            onTabChange={tab => { setTaskTab(tab); setTaskFilterStatus(''); setTaskPage(1); }}
-                                            filterPrio={taskFilterPrio}
-                                            onFilterPrioChange={val => { setTaskFilterPrio(val); setTaskPage(1); }}
-                                            filterStatus={taskFilterStatus}
-                                            onFilterStatusChange={val => { setTaskFilterStatus(val); setTaskPage(1); }}
-                                            filterClassification={taskFilterClassification}
-                                            onFilterClassificationChange={val => { setTaskFilterClassification(val); setTaskPage(1); }}
-                                            filterAssignee={taskFilterAssignee}
-                                            onFilterAssigneeChange={val => { setTaskFilterAssignee(val); setTaskPage(1); }}
-                                            teamMembers={teamMembers.map(m => ({ accountId: m.accountId, employeeName: m.employeeName }))}
-                                            onNewTask={() => { setTaskSubTab('create'); setShowNew(false); }}
-                                            onEdit={id => setEditingTask(tasks.find(t => t.taskId === id) ?? null)}
-                                            onView={id => setDetailTask(tasks.find(t => t.taskId === id) ?? null)}
-                                            onArchive={ids => { ids.forEach(id => handleDeleteTask(id)); }}
-                                            onRestore={ids => { ids.forEach(id => handleRestoreTask(id)); }}
-                                            onDelete={ids => { ids.forEach(id => handleDeleteTask(id)); }}
-                                            onMarkDone={ids => { ids.forEach(id => handleStatusTransition(id, 'Completed')); }}
-                                            onPushBack={(taskId, reason) => handleReviewTask(taskId, 'Return for Rework', reason)}
-                                            onStatusChange={(taskId, status) => handleStatusTransition(taskId, status as any)}
-                                            serverPagination={{
-                                                currentPage: taskPage,
-                                                totalPages: taskTotalPages,
-                                                totalRecords: taskTotalRecords,
-                                                pageSize: taskPageSize,
-                                                onPageChange: (page) => { setTaskPage(page); },
-                                                onPageSizeChange: (size) => { setTaskPageSize(size); setTaskPage(1); },
-                                            }}
-                                        />
-                                    </div>
+                                    <TaskManager
+                                        tasks={tmTasks}
+                                        summary={taskSummary}
+                                        showSummaryCards={false}
+                                        activeTab={taskTab}
+                                        onTabChange={tab => { setTaskTab(tab); setTaskFilterStatus(''); setTaskPage(1); }}
+                                        filterPrio={taskFilterPrio}
+                                        onFilterPrioChange={val => { setTaskFilterPrio(val); setTaskPage(1); }}
+                                        filterStatus={taskFilterStatus}
+                                        onFilterStatusChange={val => { setTaskFilterStatus(val); setTaskPage(1); }}
+                                        filterClassification={taskFilterClassification}
+                                        onFilterClassificationChange={val => { setTaskFilterClassification(val); setTaskPage(1); }}
+                                        filterAssignee={taskFilterAssignee}
+                                        onFilterAssigneeChange={val => { setTaskFilterAssignee(val); setTaskPage(1); }}
+                                        teamMembers={teamMembers.map(m => ({ accountId: m.accountId, employeeName: m.employeeName }))}
+                                        onNewTask={() => { setTaskSubTab('create'); setShowNew(false); }}
+                                        onEdit={id => setEditingTask(tasks.find(t => t.taskId === id) ?? null)}
+                                        onView={id => setDetailTask(tasks.find(t => t.taskId === id) ?? null)}
+                                        onArchive={ids => { ids.forEach(id => handleDeleteTask(id)); }}
+                                        onRestore={ids => { ids.forEach(id => handleRestoreTask(id)); }}
+                                        onDelete={ids => { ids.forEach(id => handleDeleteTask(id)); }}
+                                        onMarkDone={ids => { ids.forEach(id => handleStatusTransition(id, 'Completed')); }}
+                                        onPushBack={(taskId, reason) => handleReviewTask(taskId, 'Return for Rework', reason)}
+                                        onStatusChange={(taskId, status) => handleStatusTransition(taskId, status as any)}
+                                        serverPagination={{
+                                            currentPage: taskPage,
+                                            totalPages: taskTotalPages,
+                                            totalRecords: taskTotalRecords,
+                                            pageSize: taskPageSize,
+                                            onPageChange: (page) => { setTaskPage(page); },
+                                            onPageSizeChange: (size) => { setTaskPageSize(size); setTaskPage(1); },
+                                        }}
+                                    />
                                 )}
                                 {taskSubTab === 'summary' && (
-                                    <div className="dashboard-content">
-                                        <TaskSummaryTab tasks={tmTasks} />
-                                    </div>
+                                    <TaskSummaryTab tasks={tmTasks} />
                                 )}
                                 {taskSubTab === 'create' && (
-                                    <div className="dashboard-content">
-                                        <AIAssignmentView
-                                            onTaskCreated={() => {
-                                                setTaskSubTab('list');
-                                                fetchTasks().catch(() => { });
-                                                doFetchDashboard().catch(() => { });
-                                            }}
-                                        />
-                                    </div>
+                                    <AIAssignmentView
+                                        onTaskCreated={() => {
+                                            setTaskSubTab('list');
+                                            fetchTasks().catch(() => { });
+                                            doFetchDashboard().catch(() => { });
+                                        }}
+                                    />
                                 )}
-                            </>
+                            </div>
                         )}
                     </>
                 )}
                 {activeTab === 'team' && (
-                    <TeamTab
-                        tasks={tasks}
-                        teamMembers={teamMembers}
-                        onView={id => setViewingTask(tasks.find(t => t.taskId === id) ?? null)}
-                    />
+                    <div className="dashboard-content">
+                        <TeamTab
+                            embedded
+                            tasks={tasks}
+                            teamMembers={teamMembers}
+                            onView={id => setViewingTask(tasks.find(t => t.taskId === id) ?? null)}
+                        />
+                    </div>
                 )}
                 {activeTab === 'templates' && <TemplateTab teamMembers={teamMembers} />}
                 {activeTab === 'approvals' && <ApprovalsWrapper />}
