@@ -809,8 +809,10 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
 interface AssignedTaskItem {
     id?: string;
     taskId?: string;
+    name?: string;
     title?: string;
     taskTitle?: string;
+    taskNumber?: string;
     taskStatus?: string;
     status?: string;
     priority?: string;
@@ -819,6 +821,8 @@ interface AssignedTaskItem {
     assignedEmployee?: string;
     assignedEmployeeNumber?: string;
     assignedTo?: string;
+    assignee?: { id?: string; name?: string };
+    assignees?: Array<{ id?: string; name?: string }>;
 }
 
 interface EmployeeDetailPanelProps {
@@ -1113,21 +1117,35 @@ export default function EmployeeDetailPanel({
         showPasswordGate(`${next === 'Active' ? 'Activate' : 'Deactivate'} Employee`, `Are you sure you want to ${next === 'Deactivated' ? 'deactivate' : 'activate'} ${profile.employeeName}?`, 'warning', { type: 'toggle', nextStatus: next });
     };
 
+    const norm = (s?: string) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const empFullName = norm(profile.employeeName);
+    const empShortName = norm([profile.firstName, profile.lastName].filter(Boolean).join(' '));
+
     const employeeTasks = tasks.filter(t => {
-        const empNameLower = (profile.employeeName || '').trim().toLowerCase();
-        const assignedNameLower = (t.assignedEmployee || '').trim().toLowerCase();
-        return (empNameLower && assignedNameLower === empNameLower) ||
-            (t.assignedEmployeeNumber && t.assignedEmployeeNumber === profile.employeeNumber);
+        if (t.assignedEmployeeNumber && t.assignedEmployeeNumber === profile.employeeNumber) {
+            return true;
+        }
+        const candidateNames = [
+            t.assignedEmployee,
+            t.assignee?.name,
+            ...(Array.isArray(t.assignees) ? t.assignees.map(a => a.name) : []),
+        ]
+            .map(norm)
+            .filter(Boolean);
+
+        return candidateNames.some(
+            n => (empFullName && n === empFullName) || (empShortName && n === empShortName)
+        );
     });
 
-    const completedCount = employeeTasks.filter(t => (t.taskStatus || t.status || '').toLowerCase() === 'completed').length;
-    const inProgressCount = employeeTasks.filter(t => ['in progress', 'in review'].includes((t.taskStatus || t.status || '').toLowerCase())).length;
-    const pendingCount = employeeTasks.filter(t => ['pending', 'overdue', 'for review'].includes((t.taskStatus || t.status || '').toLowerCase())).length;
+    const completedCount = employeeTasks.filter(t => ['completed', 'done'].includes(norm(t.taskStatus || t.status))).length;
+    const inProgressCount = employeeTasks.filter(t => ['in progress', 'in review'].includes(norm(t.taskStatus || t.status))).length;
+    const pendingCount = employeeTasks.filter(t => ['to do', 'backlog', 'pending', 'overdue', 'for review', 'on hold'].includes(norm(t.taskStatus || t.status))).length;
 
     const filteredEmployeeTasks = taskSearch.trim()
         ? employeeTasks.filter(t => {
             const q = taskSearch.trim().toLowerCase();
-            return (t.taskTitle || t.title || '').toLowerCase().includes(q) ||
+            return (t.name || t.taskTitle || t.title || '').toLowerCase().includes(q) ||
                 (t.taskStatus || t.status || '').toLowerCase().includes(q) ||
                 (t.priority || '').toLowerCase().includes(q);
         })
@@ -1340,13 +1358,13 @@ export default function EmployeeDetailPanel({
                                 totalRecords={filteredEmployeeTasks.length}
                             >
                                 {pagedEmployeeTasks.map((t, idx) => {
-                                    const taskTitle = t.taskTitle || t.title || 'Untitled Task';
+                                    const taskTitle = t.name || t.taskTitle || t.title || 'Untitled Task';
                                     const statusText = t.taskStatus || t.status || 'Pending';
                                     const priorityText = t.priority || 'Medium';
                                     const due = t.dueDate || t.deadline;
                                     const statusLower = statusText.toLowerCase();
                                     const priorityLower = priorityText.toLowerCase();
-                                    const statusStyle = statusLower === 'completed'
+                                    const statusStyle = statusLower === 'completed' || statusLower === 'done'
                                         ? { background: 'var(--ok-bg, rgba(5,150,105,0.1))', color: 'var(--ok, #059669)' }
                                         : statusLower === 'in progress' || statusLower === 'in review'
                                             ? { background: 'var(--info-bg, rgba(2,132,199,0.1))', color: 'var(--info, #0284C7)' }
