@@ -204,7 +204,7 @@ flowchart LR
        - Security audit verification results (21/21 domains).
        - Before vs. after performance benchmark & Board View drag-and-drop latency comparison.
 
-- [ ] **Step 11: Gated Promotion to `origin/refactoring/bug-fix` (Production) & Backup Verification**
+- [x] **Step 11: Gated Promotion to `origin/refactoring/bug-fix` (Production) & Backup Verification**
   - **Actions (ONLY after all verifications succeed and user gives explicit confirmation):**
     1. Confirm backup branch `backup/refactoring-bug-fix-before-task-board-optimization` exists and is pushed to `origin` as a recovery point.
     2. Merge `feature/task-board-update-optimization` into `refactoring/bug-fix`.
