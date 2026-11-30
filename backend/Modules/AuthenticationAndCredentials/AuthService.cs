@@ -79,7 +79,7 @@ public class AuthService : IAuthService
         }
 
         // Verify password using PBKDF2 (PasswordHasher)
-        if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password))
+        if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
             return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid credentials");
 
         // Generate tokens
@@ -92,11 +92,10 @@ public class AuthService : IAuthService
 
         // Update last activity
         user.LastActivityAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync();
 
         var fullName = GetFullName(user);
 
-        await _auditLogService.LogAsync(
+        _auditLogService.StageLog(
             user.Id,
             AuditActionType.Login,
             "User",
@@ -105,23 +104,9 @@ public class AuthService : IAuthService
             $"User {fullName} logged in",
             "Authentication");
 
-        var response = new AuthResponseDTO
-        {
-            AccessToken = accessToken,
-            RefreshToken = refreshToken,
-            UserId = user.Id,
-            EmployeeNumber = user.EmployeeNumber,
-            Email = user.Email,
-            FullName = fullName,
-            Role = user.Role,
-            IsPasswordChanged = user.IsPasswordChanged,
-            IsEmailVerified = user.IsEmailVerified,
-            HasAcceptedTerms = user.HasAcceptedTerms,
-            TermsVersionAccepted = user.TermsVersionAccepted,
-            AllowedSystems = user.AllowedSystems ?? "STARS",
-            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtSettings.ExpirationInMinutes),
-            RefreshTokenExpiresAt = user.RefreshTokenExpiry!.Value
-        };
+        await _db.SaveChangesAsync();
+
+        var response = BuildAuthResponse(user, accessToken, refreshToken, fullName);
 
         _logger.LogInformation("User logged in: {EmployeeNumber}", user.EmployeeNumber);
 
@@ -383,7 +368,6 @@ public class AuthService : IAuthService
     {
         var tokenHash = TokenHasher.HashToken(refreshToken);
         var user = await _db.Users
-            .Include(u => u.Department)
             .FirstOrDefaultAsync(u => u.RefreshToken == tokenHash || u.RefreshToken == refreshToken);
 
         if (user is null)
@@ -407,22 +391,7 @@ public class AuthService : IAuthService
 
         var fullName = GetFullName(user);
 
-        var response = new AuthResponseDTO
-        {
-            AccessToken = accessToken,
-            RefreshToken = newRefreshToken,
-            UserId = user.Id,
-            EmployeeNumber = user.EmployeeNumber,
-            Email = user.Email,
-            FullName = fullName,
-            Role = user.Role,
-            IsPasswordChanged = user.IsPasswordChanged,
-            IsEmailVerified = user.IsEmailVerified,
-            HasAcceptedTerms = user.HasAcceptedTerms,
-            TermsVersionAccepted = user.TermsVersionAccepted,
-            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtSettings.ExpirationInMinutes),
-            RefreshTokenExpiresAt = user.RefreshTokenExpiry.Value
-        };
+        var response = BuildAuthResponse(user, accessToken, newRefreshToken, fullName);
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Token refreshed successfully");
     }
@@ -714,17 +683,18 @@ public class AuthService : IAuthService
     private async Task<User?> FindUserByIdentifier(string identifier)
     {
         var normalizedIdentifier = identifier.Trim().ToLowerInvariant();
-        var correctedIdentifier = normalizedIdentifier.Contains('@')
-            ? EmailHelper.AutoCorrectEmail(normalizedIdentifier).ToLowerInvariant()
-            : normalizedIdentifier;
-        
+        if (normalizedIdentifier.Contains('@'))
+        {
+            var correctedIdentifier = EmailHelper.AutoCorrectEmail(normalizedIdentifier).ToLowerInvariant();
+            return await _db.Users
+                .FirstOrDefaultAsync(u =>
+                    u.Email.ToLower() == normalizedIdentifier ||
+                    u.Email.ToLower() == correctedIdentifier);
+        }
+
         return await _db.Users
-            .Include(u => u.Department)
-            .Include(u => u.JobPosition)
             .FirstOrDefaultAsync(u =>
                 u.EmployeeNumber.ToLower() == normalizedIdentifier ||
-                u.Email.ToLower() == normalizedIdentifier ||
-                u.Email.ToLower() == correctedIdentifier ||
                 (u.Username != null && u.Username.ToLower() == normalizedIdentifier));
     }
 
@@ -735,7 +705,7 @@ public class AuthService : IAuthService
         return string.Join(" ", parts).Trim();
     }
 
-    private async Task<bool> VerifyPasswordAndRehashIfNeeded(User user, string password)
+    private async Task<bool> VerifyPasswordAndRehashIfNeeded(User user, string password, bool deferSave = false)
     {
         var result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
         
@@ -745,9 +715,33 @@ public class AuthService : IAuthService
         if (result == PasswordVerificationResult.SuccessRehashNeeded)
         {
             user.PasswordHash = _passwordHasher.HashPassword(user, password);
-            await _db.SaveChangesAsync();
+            if (!deferSave)
+                await _db.SaveChangesAsync();
         }
         
         return true;
     }
+
+    private AuthResponseDTO BuildAuthResponse(User user, string accessToken, string refreshToken, string fullName) => new()
+    {
+        AccessToken = accessToken,
+        RefreshToken = refreshToken,
+        UserId = user.Id,
+        EmployeeNumber = user.EmployeeNumber,
+        Email = user.Email,
+        FirstName = user.FirstName,
+        MiddleName = user.MiddleName,
+        LastName = user.LastName,
+        Suffix = user.Suffix,
+        ContactNumber = user.ContactNumber,
+        FullName = fullName,
+        Role = user.Role,
+        IsPasswordChanged = user.IsPasswordChanged,
+        IsEmailVerified = user.IsEmailVerified,
+        HasAcceptedTerms = user.HasAcceptedTerms,
+        TermsVersionAccepted = user.TermsVersionAccepted,
+        AllowedSystems = user.AllowedSystems ?? "STARS",
+        ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtSettings.ExpirationInMinutes),
+        RefreshTokenExpiresAt = user.RefreshTokenExpiry!.Value
+    };
 }
