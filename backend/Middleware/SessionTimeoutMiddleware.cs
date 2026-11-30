@@ -1,6 +1,9 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Backend.Data;
+using Backend.Modules.AuthenticationAndCredentials;
 using Backend.Modules.AuthenticationAndCredentials.Jwt;
 
 namespace Backend.Middleware;
@@ -46,12 +49,23 @@ public class SessionTimeoutMiddleware
             return;
         }
 
-        // Lightweight no-tracking projection on the hot path
-        var sessionState = await db.Users
-            .AsNoTracking()
-            .Where(u => u.Id == userId)
-            .Select(u => new { u.IsActive, u.IsDeactivated, u.LastActivityAt })
-            .FirstOrDefaultAsync();
+        var sessionStateCache = context.RequestServices?.GetService<ISessionStateCache>();
+        var sessionState = sessionStateCache?.Get(userId);
+
+        if (sessionState is null)
+        {
+            // Lightweight no-tracking projection on cache miss
+            sessionState = await db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new SessionCacheEntry(u.IsActive, u.IsDeactivated, u.ActiveSessionId, u.LastActivityAt))
+                .FirstOrDefaultAsync();
+
+            if (sessionState is not null)
+            {
+                sessionStateCache?.Set(userId, sessionState);
+            }
+        }
 
         if (sessionState is null)
         {
@@ -80,6 +94,22 @@ public class SessionTimeoutMiddleware
             return;
         }
 
+        // Instant concurrent session eviction: if JWT carries a 'sid' claim, it must match ActiveSessionId
+        var sidClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sid)?.Value;
+        if (!string.IsNullOrEmpty(sidClaim) && sessionState.ActiveSessionId.HasValue)
+        {
+            if (!Guid.TryParse(sidClaim, out var tokenSid) || tokenSid != sessionState.ActiveSessionId.Value)
+            {
+                context.Response.StatusCode = 401;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    message = "Your session has been ended because your account was signed in on another device. Please log in again.",
+                    code = "SESSION_SUPERSEDED"
+                });
+                return;
+            }
+        }
+
         var inactiveMinutes = (DateTime.UtcNow - sessionState.LastActivityAt.Value).TotalMinutes;
 
         // Check if session timed out due to inactivity
@@ -91,8 +121,11 @@ public class SessionTimeoutMiddleware
                 user.RefreshToken = null;
                 user.RefreshTokenExpiry = null;
                 user.LastActivityAt = null;
+                user.ActiveSessionId = null;
                 await db.SaveChangesAsync();
             }
+
+            sessionStateCache?.Invalidate(userId);
 
             context.Response.StatusCode = 401;
             await context.Response.WriteAsJsonAsync(new
@@ -106,12 +139,15 @@ public class SessionTimeoutMiddleware
         // Update last activity time (throttled to at most once per minute)
         if (inactiveMinutes >= 1)
         {
+            var now = DateTime.UtcNow;
             var user = await db.Users.FindAsync(userId);
             if (user is not null)
             {
-                user.LastActivityAt = DateTime.UtcNow;
+                user.LastActivityAt = now;
                 await db.SaveChangesAsync();
             }
+
+            sessionStateCache?.Set(userId, sessionState with { LastActivityAt = now });
         }
         
         await _next(context);

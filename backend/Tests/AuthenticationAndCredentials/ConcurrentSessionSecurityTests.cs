@@ -1,6 +1,9 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text.Json;
 using Backend.Controllers;
 using Backend.Data;
+using Backend.Middleware;
 using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Models.Enums;
@@ -8,11 +11,13 @@ using Backend.Modules.AuthenticationAndCredentials;
 using Backend.Modules.AuthenticationAndCredentials.Jwt;
 using Backend.Modules.TaskManagement;
 using Backend.Modules.Email;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -154,5 +159,81 @@ public class ConcurrentSessionSecurityTests
         Assert.True(logout.IsSuccess);
         Assert.Null(user.ActiveSessionId);
         Assert.Null(sessionCache.Get(user.Id));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task SessionTimeoutMiddleware_RejectsSupersededSid_AndAllowsMatchingSid()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var db = new AppDbContext(options);
+
+        var userId = Guid.NewGuid();
+        var pcSid = Guid.NewGuid();
+        var mobileSid = Guid.NewGuid();
+
+        db.Users.Add(new User
+        {
+            Id = userId,
+            EmployeeNumber = "EMP-MW-001",
+            Username = "mwuser",
+            Email = "mw@example.com",
+            FirstName = "MW",
+            LastName = "User",
+            IsActive = true,
+            IsDeactivated = false,
+            ActiveSessionId = mobileSid,
+            LastActivityAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var sessionCache = new MemorySessionStateCache(memoryCache);
+        var services = new ServiceCollection()
+            .AddSingleton<ISessionStateCache>(sessionCache)
+            .BuildServiceProvider();
+
+        var nextCalled = false;
+        var middleware = new SessionTimeoutMiddleware(
+            _ => { nextCalled = true; return System.Threading.Tasks.Task.CompletedTask; },
+            new SessionSettings { InactivityTimeoutInMinutes = 30 });
+
+        // 1. PC token with old sid -> 401 SESSION_SUPERSEDED
+        var pcContext = new DefaultHttpContext
+        {
+            RequestServices = services,
+            Response = { Body = new MemoryStream() }
+        };
+        pcContext.Request.Path = "/api/tasks";
+        pcContext.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+            new Claim(JwtRegisteredClaimNames.Sid, pcSid.ToString())
+        }, "TestAuth"));
+
+        await middleware.InvokeAsync(pcContext, db);
+        Assert.False(nextCalled);
+        Assert.Equal(401, pcContext.Response.StatusCode);
+
+        pcContext.Response.Body.Seek(0, SeekOrigin.Begin);
+        var pcBody = await JsonDocument.ParseAsync(pcContext.Response.Body);
+        Assert.Equal("SESSION_SUPERSEDED", pcBody.RootElement.GetProperty("code").GetString());
+
+        // 2. Mobile token with current sid -> 200 OK (and hits cache)
+        var mobileContext = new DefaultHttpContext
+        {
+            RequestServices = services
+        };
+        mobileContext.Request.Path = "/api/tasks";
+        mobileContext.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+            new Claim(JwtRegisteredClaimNames.Sid, mobileSid.ToString())
+        }, "TestAuth"));
+
+        await middleware.InvokeAsync(mobileContext, db);
+        Assert.True(nextCalled);
+        Assert.NotNull(sessionCache.Get(userId));
     }
 }
