@@ -28,6 +28,7 @@ public class AuthService : IAuthService
     private readonly IAuditLogService _auditLogService;
     private readonly IDmsIntegrationService? _dmsService;
     private readonly IFomsIntegrationService? _fomsService;
+    private readonly ISessionStateCache? _sessionStateCache;
     private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthService(
@@ -37,7 +38,8 @@ public class AuthService : IAuthService
         IAuditLogService auditLogService,
         ILogger<AuthService> logger,
         IDmsIntegrationService? dmsService = null,
-        IFomsIntegrationService? fomsService = null)
+        IFomsIntegrationService? fomsService = null,
+        ISessionStateCache? sessionStateCache = null)
     {
         _db = db;
         _jwtSettings = jwtSettings.Value;
@@ -46,6 +48,7 @@ public class AuthService : IAuthService
         _logger = logger;
         _dmsService = dmsService;
         _fomsService = fomsService;
+        _sessionStateCache = sessionStateCache;
     }
 
     public async Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(LoginDTO dto, string? ipAddress = null)
@@ -82,6 +85,10 @@ public class AuthService : IAuthService
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
             return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid credentials");
 
+        // Rotate single-active-session ID (latest login wins)
+        var hadPriorActiveSession = user.ActiveSessionId.HasValue && user.LastActivityAt.HasValue;
+        user.ActiveSessionId = Guid.NewGuid();
+
         // Generate tokens
         var accessToken = GenerateJwtToken(user);
         var refreshToken = GenerateRefreshToken();
@@ -94,6 +101,9 @@ public class AuthService : IAuthService
         user.LastActivityAt = DateTime.UtcNow;
 
         var fullName = GetFullName(user);
+        var auditDescription = hadPriorActiveSession
+            ? $"User {fullName} logged in (prior active session superseded)"
+            : $"User {fullName} logged in";
 
         _auditLogService.StageLog(
             user.Id,
@@ -101,10 +111,14 @@ public class AuthService : IAuthService
             "User",
             user.Id,
             ipAddress,
-            $"User {fullName} logged in",
+            auditDescription,
             "Authentication");
 
         await _db.SaveChangesAsync();
+
+        _sessionStateCache?.Set(
+            user.Id,
+            new SessionCacheEntry(user.IsActive, user.IsDeactivated, user.ActiveSessionId, user.LastActivityAt));
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName);
 
@@ -198,9 +212,11 @@ public class AuthService : IAuthService
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
+        user.ActiveSessionId = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -283,9 +299,11 @@ public class AuthService : IAuthService
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
+        user.ActiveSessionId = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -357,9 +375,11 @@ public class AuthService : IAuthService
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
+        user.ActiveSessionId = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
 
         return ApiResponseDTO<bool>.Success(true, "Logged out successfully");
     }
@@ -379,6 +399,8 @@ public class AuthService : IAuthService
         if (user.IsDeactivated || !user.IsActive)
             return ApiResponseDTO<AuthResponseDTO>.Failure("Account is inactive");
 
+        user.ActiveSessionId ??= Guid.NewGuid();
+
         // Generate new tokens
         var accessToken = GenerateJwtToken(user);
         var newRefreshToken = GenerateRefreshToken();
@@ -388,6 +410,10 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = DateTime.UtcNow.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
         user.LastActivityAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
+
+        _sessionStateCache?.Set(
+            user.Id,
+            new SessionCacheEntry(user.IsActive, user.IsDeactivated, user.ActiveSessionId, user.LastActivityAt));
 
         var fullName = GetFullName(user);
 
@@ -399,6 +425,7 @@ public class AuthService : IAuthService
     public async Task<ApiResponseDTO<UserResponseDTO>> GetCurrentUserAsync(Guid userId)
     {
         var user = await _db.Users
+            .AsNoTracking()
             .Include(u => u.Department)
             .Include(u => u.JobPosition)
             .FirstOrDefaultAsync(u => u.Id == userId);
@@ -501,6 +528,11 @@ public class AuthService : IAuthService
             new Claim("EmployeeNumber", user.EmployeeNumber),
             new Claim("FullName", GetFullName(user))
         };
+
+        if (user.ActiveSessionId.HasValue)
+        {
+            claims.Add(new Claim(JwtRegisteredClaimNames.Sid, user.ActiveSessionId.Value.ToString()));
+        }
 
         var tokenDescriptor = new SecurityTokenDescriptor
         {
@@ -623,9 +655,11 @@ public class AuthService : IAuthService
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
+        user.ActiveSessionId = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
 
         var fullName = GetFullName(user);
 
