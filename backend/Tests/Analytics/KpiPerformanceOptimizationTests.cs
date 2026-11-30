@@ -182,4 +182,18 @@ public class KpiPerformanceOptimizationTests
         Assert.Equal(0, emptyResult.TotalAssignedTasks);
         Assert.True(emptyResult.OverallScore >= 0.0);
     }
+
+    [Fact]
+    public void StartupDdlSql_ContainsAllReportingCompositeIndexes_AndPassesValidation()
+    {
+        var ddl = DatabaseStartupDdl.StartupDdlSql;
+        var errors = DatabaseStartupDdl.ValidateKpiDdl(ddl);
+        Assert.Empty(errors);
+
+        Assert.Contains("IX_Tasks_UpdatedAt", ddl);
+        Assert.Contains("IX_Tasks_Status_UpdatedAt", ddl);
+        Assert.Contains("IX_DmsDeliveryPerformances_CompletedAt", ddl);
+        Assert.Contains("IX_DmsDeliveryPerformances_DriverId_CompletedAt", ddl);
+        Assert.Contains("IX_TaskDeliveryDetails_Waybill_Status", ddl);
+    }
 }
