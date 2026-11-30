@@ -396,16 +396,22 @@ describe('Pre-Delivery Due Date Unlocking & Courier Selection Fix (Step 4)', () 
     // ─────────────────────────────────────────────────────────────────────────
     describe('3. QA Defect Scenarios: Midnight Deadline No-Shift & Paired Driver Labels', () => {
         it('Scenario 1: normalizes UTC midnight expected delivery to date-only without 08:00 AM shift and renders date-only display', async () => {
+            const future = new Date();
+            future.setDate(future.getDate() + 5);
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const futureYmd = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}`;
+            const futureDmy = `${pad(future.getDate())}/${pad(future.getMonth() + 1)}/${future.getFullYear()}`;
+
             const midnightOrder: DmsPendingOrder = {
                 ...baseOrder,
-                expectedDelivery: '2026-11-25T00:00:00Z',
-                expectedDeliveryDate: '2026-11-25',
+                expectedDelivery: `${futureYmd}T00:00:00Z`,
+                expectedDeliveryDate: futureYmd,
                 driverEmployeeId: 'emp-001',
             };
 
             const taskInitial = buildPreDeliveryTaskInitialData(midnightOrder);
             // Verify date value in dueAt string is formatted without timezone hour shift
-            expect(taskInitial.dueAt).toBe('2026-11-25T00:00');
+            expect(taskInitial.dueAt).toBe(`${futureYmd}T00:00`);
 
             const { container } = render(
                 <TaskModal
@@ -427,10 +433,10 @@ describe('Pre-Delivery Due Date Unlocking & Courier Selection Fix (Step 4)', () 
             // DMS Locked badge is shown
             expect(screen.getByText(/🔒 DMS PRE-SET DEADLINE/i)).toBeInTheDocument();
 
-            // Date-only display element shows 25/11/2026
+            // Date-only display element shows DD/MM/YYYY
             const dateOnlyEl = screen.getByTestId('dms-dateonly-display');
             expect(dateOnlyEl).toBeInTheDocument();
-            expect(dateOnlyEl).toHaveTextContent('25/11/2026');
+            expect(dateOnlyEl).toHaveTextContent(futureDmy);
         });
 
         it('Scenario 2: formats paired driver label as EMP-ID · Driver Name in pre-delivery forms', async () => {
