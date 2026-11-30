@@ -31,6 +31,9 @@ export interface TaskDeliveryDetailData {
     recipientContact: string;
     deliveryAddress: string;
     area?: string;
+    route?: string;
+    clientName?: string;
+    clientType?: string;
     packageDescription?: string;
     senderAddress?: string;
     specialInstructions?: string;
@@ -79,6 +82,9 @@ export interface UpsertDeliveryDetailPayload {
     recipientContact: string;
     deliveryAddress: string;
     area?: string;
+    route?: string;
+    clientName?: string;
+    clientType?: string;
     packageDescription?: string;
     senderAddress?: string;
     specialInstructions?: string;
@@ -1419,6 +1425,9 @@ const TaskView: React.FC<TaskViewProps> = ({
                     ...data,
                     courierFullName: resolvedCourierName || data.courierFullName,
                     dmsFailureReason: resolvedFailureReason || data.dmsFailureReason,
+                    clientName: matchedPending?.clientName || (data as any).clientName,
+                    clientType: matchedPending?.clientType || (data as any).clientType,
+                    route: matchedPending?.route || (data as any).route,
                     taskType,
                     packageType,
                     weight,
@@ -3493,6 +3502,20 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                 </a>
                                             </div>
                                         )}
+                                        {deliveryDetail.clientName && (
+                                            <div className="tv-dms-grid-item" data-testid="tv-dms-client">
+                                                <span className="tv-dms-grid-label">Client</span>
+                                                <span className="tv-dms-grid-value">
+                                                    {deliveryDetail.clientName}{deliveryDetail.clientType ? ` (${deliveryDetail.clientType})` : ''}
+                                                </span>
+                                            </div>
+                                        )}
+                                        {deliveryDetail.route && (
+                                            <div className="tv-dms-grid-item" data-testid="tv-dms-route">
+                                                <span className="tv-dms-grid-label">Route</span>
+                                                <span className="tv-dms-grid-value">{deliveryDetail.route}</span>
+                                            </div>
+                                        )}
                                         {deliveryDetail.dmsOrderId && (
                                             <div className="tv-dms-grid-item">
                                                 <span className="tv-dms-grid-label">DMS Order ID</span>
@@ -3503,6 +3526,12 @@ const TaskView: React.FC<TaskViewProps> = ({
                                             <div className="tv-dms-grid-item">
                                                 <span className="tv-dms-grid-label">Last Synced</span>
                                                 <span className="tv-dms-grid-value">{fmtDateTime(deliveryDetail.dmsLastSyncedAt)}</span>
+                                            </div>
+                                        )}
+                                        {deliveryDetail.updatedAt && (
+                                            <div className="tv-dms-grid-item" data-testid="tv-dms-updated-at">
+                                                <span className="tv-dms-grid-label">Last Updated</span>
+                                                <span className="tv-dms-grid-value">{fmtDateTime(deliveryDetail.updatedAt)}</span>
                                             </div>
                                         )}
                                     </div>

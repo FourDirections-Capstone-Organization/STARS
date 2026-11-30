@@ -676,11 +676,17 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                                 <td>
                                                     <div style={{ fontWeight: 600 }}>{order.recipientName}</div>
                                                     <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{order.recipientContact}</div>
+                                                    {order.clientName && (
+                                                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }} data-testid="pre-delivery-client">
+                                                            Client: {order.clientName}{order.clientType ? ` (${order.clientType})` : ''}
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td>
                                                     <div>{order.recipientAddress}</div>
                                                     <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
                                                         <MapPin size={12} /> {order.area || order.route || 'Unassigned Area'}
+                                                        {order.area && order.route && order.route !== order.area ? ` • Route: ${order.route}` : ''}
                                                     </div>
                                                 </td>
                                                 <td>

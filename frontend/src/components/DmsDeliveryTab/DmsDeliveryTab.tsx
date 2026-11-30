@@ -53,6 +53,9 @@ export interface DmsDeliveryItem {
     recipientContact: string;
     deliveryAddress: string;
     area?: string;
+    route?: string;
+    clientName?: string;
+    clientType?: string;
     packageDescription?: string;
     senderAddress?: string;
     specialInstructions?: string;
@@ -75,6 +78,7 @@ export interface DmsDeliveryItem {
     dmsLongitude?: number;
     syncStatus: string;
     createdAt?: string;
+    updatedAt?: string;
     expectedDelivery?: string;
     expectedDeliveryDate?: string;
     taskType?: string;
@@ -277,6 +281,9 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                 podUploadedAt: ddData.podUploadedAt || prev.podUploadedAt,
                                 podUploadedBy: ddData.podUploadedBy || prev.podUploadedBy,
                                 dmsFailureReason: ddData.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || matchedPending?.dmsFailureReason || prev.dmsFailureReason,
+                                clientName: matchedPending?.clientName || prev.clientName,
+                                clientType: matchedPending?.clientType || prev.clientType,
+                                route: matchedPending?.route || prev.route,
                             };
                         });
                     }
@@ -628,6 +635,15 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                             if (matchedPending.area && !item.area) {
                                 item.area = matchedPending.area;
                             }
+                            if (matchedPending.route && !item.route) {
+                                item.route = matchedPending.route;
+                            }
+                            if (matchedPending.clientName && !item.clientName) {
+                                item.clientName = matchedPending.clientName;
+                            }
+                            if (matchedPending.clientType && !item.clientType) {
+                                item.clientType = matchedPending.clientType;
+                            }
                             if ((matchedPending.driverName || matchedPending.courierFullName) && (!item.courierFullName || item.courierFullName === 'Unassigned')) {
                                 item.courierFullName = matchedPending.driverName || matchedPending.courierFullName;
                             }
@@ -687,6 +703,9 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                 recipientContact: p.recipientContact || p.contactNumber || '—',
                                 deliveryAddress: p.recipientAddress || 'Metro Manila',
                                 area: p.area || '',
+                                route: p.route || '',
+                                clientName: p.clientName || '',
+                                clientType: p.clientType || '',
                                 packageDescription: p.packageDescription || '',
                                 senderAddress: p.senderAddress,
                                 specialInstructions: p.specialInstructions,
@@ -1948,6 +1967,21 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                     <span className="dms-detail-val">{selectedDelivery.senderAddress}</span>
                                 </div>
                             )}
+                            {selectedDelivery.clientName && (
+                                <div className="dms-detail-row" data-testid="dms-detail-client">
+                                    <span className="dms-detail-label">Client</span>
+                                    <span className="dms-detail-val">
+                                        {selectedDelivery.clientName}
+                                        {selectedDelivery.clientType ? ` (${selectedDelivery.clientType})` : ''}
+                                    </span>
+                                </div>
+                            )}
+                            {selectedDelivery.route && (
+                                <div className="dms-detail-row" data-testid="dms-detail-route">
+                                    <span className="dms-detail-label">Route</span>
+                                    <span className="dms-detail-val">{selectedDelivery.route}</span>
+                                </div>
+                            )}
                             <div className="dms-detail-row">
                                 <span className="dms-detail-label">Fulfillment Channel</span>
                                 <span className="dms-detail-val">DMS Express Dispatch</span>
@@ -1958,6 +1992,14 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                     {selectedDelivery.createdAt ? new Date(selectedDelivery.createdAt).toLocaleString() : '—'}
                                 </span>
                             </div>
+                            {selectedDelivery.updatedAt && (
+                                <div className="dms-detail-row" data-testid="dms-detail-updated-at">
+                                    <span className="dms-detail-label">Last Updated</span>
+                                    <span className="dms-detail-val">
+                                        {new Date(selectedDelivery.updatedAt).toLocaleString()}
+                                    </span>
+                                </div>
+                            )}
                         </div>
                     </div>
 
