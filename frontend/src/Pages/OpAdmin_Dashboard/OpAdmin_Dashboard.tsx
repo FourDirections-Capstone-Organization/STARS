@@ -5501,6 +5501,15 @@ export const ReportsTab: React.FC<{
     const augmentDmsRecords = useCallback(async (summaryData: any) => {
         if (!summaryData || !Array.isArray(summaryData.records)) return summaryData;
 
+        const needsEnrichment = summaryData.records.some((r: any) => {
+            const dName = (r.driverName || '').trim();
+            const dId = (r.driverId || '').trim();
+            const hasResolvedName = dName.length > 0 && dName !== dId && dName.toLowerCase() !== 'unassigned';
+            const hasValidTaskId = Boolean(r.starsTaskId && String(r.starsTaskId).trim().length > 0);
+            return !hasResolvedName || !hasValidTaskId;
+        });
+        if (!needsEnrichment) return summaryData;
+
         let deliveryList: any[] = [];
         try {
             const delRes = await api.get('/api/dms-integration/deliveries');
@@ -5752,8 +5761,10 @@ export const ReportsTab: React.FC<{
     }, [tasks, augmentDmsRecords]);
 
     useEffect(() => {
-        fetchDmsPerfData(dmsDriverFilter);
-    }, [dmsDriverFilter, fetchDmsPerfData]);
+        if (reportSubTab === 'dms-performance') {
+            fetchDmsPerfData(dmsDriverFilter);
+        }
+    }, [reportSubTab, dmsDriverFilter, fetchDmsPerfData]);
 
     const dmsDriverBreakdown = useMemo(() => {
         if (!dmsPerfData?.records) return [];
