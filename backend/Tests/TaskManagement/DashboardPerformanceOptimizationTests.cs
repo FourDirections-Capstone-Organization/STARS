@@ -1,10 +1,13 @@
+using Backend.Controllers;
 using Backend.Data;
 using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Models.Enums;
 using Backend.Modules.TaskManagement;
 using Backend.Modules.Notifications;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 using TaskStatus = Backend.Models.Enums.TaskStatus;
@@ -266,5 +269,39 @@ public class DashboardPerformanceOptimizationTests
         Assert.True(encResult.IsSuccess);
         Assert.Single(encResult.Data!.Items);
         Assert.Equal(75, encResult.Data.Items[0].MyCompletionPercentage);
+    }
+
+    [Fact]
+    public async Task AnalyticsBiomarkerController_GetLatestBiomarkerResults_SingleAggregationWorksForEmptyAndPopulated()
+    {
+        await using var db = CreateInMemoryDb();
+        var controller = new AnalyticsBiomarkerController(
+            db,
+            null!,
+            NullLogger<AnalyticsBiomarkerController>.Instance);
+
+        // Empty table edge case
+        var emptyAction = await controller.GetLatestBiomarkerResults(new PaginationQueryDTO { PageNumber = 1, PageSize = 10 });
+        var emptyOk = Assert.IsType<OkObjectResult>(emptyAction);
+        Assert.NotNull(emptyOk.Value);
+
+        // Populated table
+        var deptId = Guid.NewGuid();
+        db.BiomarkerAlerts.AddRange(
+            new BiomarkerAlert { Id = Guid.NewGuid(), DepartmentId = deptId, DepartmentName = "Ops", MetricName = "OnTimeRate", Severity = "Critical", Description = "SLA breach", ScanDateTime = DateTime.UtcNow },
+            new BiomarkerAlert { Id = Guid.NewGuid(), DepartmentId = deptId, DepartmentName = "Ops", MetricName = "HighWorkload", Severity = "Warning", Description = "Overload", ScanDateTime = DateTime.UtcNow.AddMinutes(-1) },
+            new BiomarkerAlert { Id = Guid.NewGuid(), DepartmentId = deptId, DepartmentName = "Ops", MetricName = "OtherMetric", Severity = "Info", Description = "Flag", ScanDateTime = DateTime.UtcNow.AddMinutes(-2) }
+        );
+        await db.SaveChangesAsync();
+
+        var filteredAction = await controller.GetLatestBiomarkerResults(
+            new PaginationQueryDTO { PageNumber = 1, PageSize = 10 },
+            type: "sla_breach");
+        var filteredOk = Assert.IsType<OkObjectResult>(filteredAction);
+        var json = System.Text.Json.JsonSerializer.Serialize(filteredOk.Value);
+        Assert.Contains("\"TotalViolations\":3", json);
+        Assert.Contains("\"TotalSlaBreaches\":1", json);
+        Assert.Contains("\"TotalWorkloadOverloads\":1", json);
+        Assert.Contains("\"TotalCount\":1", json);
     }
 }
