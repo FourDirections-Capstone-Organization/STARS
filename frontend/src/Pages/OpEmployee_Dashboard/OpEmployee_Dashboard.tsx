@@ -2596,6 +2596,8 @@ export default function EmployeeDashboard() {
         assigned: 0, 'in-progress': 1, 'pending-review': 2, done: 2, completed: 3,
     };
 
+    const pendingMoveIdsRef = useRef<Set<string>>(new Set());
+
     const handleSaveProgress = async (
         id: string, status: TaskStatus, progress: number, remarks: string
     ): Promise<void> => {
@@ -2603,31 +2605,45 @@ export default function EmployeeDashboard() {
         const currentTaskStatus = task ? (task.status === 'overdue' ? 'in-progress' : task.status) : 'in-progress';
         const newStatus = STATUS_TO_BACKEND[status] ?? 1;
         const currentBackendStatus = STATUS_TO_BACKEND[currentTaskStatus] ?? 0;
+        const finalProgress = status === 'done' || status === 'completed' || status === 'pending-review' ? 100 : progress;
+        const isStatusChanging = status !== currentTaskStatus && newStatus !== currentBackendStatus;
 
-        try {
-            // Only send status change PATCH if status is actually changing
-            if (status !== currentTaskStatus && newStatus !== currentBackendStatus) {
-                await api.patch(`/api/Task/${id}/status`, { newStatus, progressNotes: remarks.trim() || undefined });
-            }
-            // Persist the employee's reported completion percentage so
-            // Coordinators and Managers can see it in the Task Details and Task Manager.
-            const finalProgress = status === 'done' || status === 'completed' || status === 'pending-review' ? 100 : progress;
-            await api.patch(`/api/Task/${id}/progress`, { completionPercentage: finalProgress });
-        } catch (err: any) {
-            const msg = err?.response?.data?.message || err?.response?.data?.Message || 'Failed to update task progress.';
-            throw new Error(msg);
-        }
+        // Snapshot previous state for optimistic rollback on failure
+        const previousTask = task ? { ...task } : null;
+
+        // Optimistically update local state immediately
         setTasks(ts => ts.map(t => t.id === id ? {
             ...t,
             status: status === 'overdue' ? 'in-progress' : status,
-            progress: (status === 'done' || status === 'completed' || status === 'pending-review') ? 100 : progress,
+            progress: finalProgress,
             remarks: remarks.trim() || t.remarks,
         } : t));
+
+        try {
+            if (isStatusChanging) {
+                // Single-request status + completionPercentage update
+                await api.patch(`/api/Task/${id}/status`, {
+                    newStatus,
+                    progressNotes: remarks.trim() || undefined,
+                    completionPercentage: finalProgress,
+                });
+            } else {
+                // Progress-only update when status is unchanged
+                await api.patch(`/api/Task/${id}/progress`, { completionPercentage: finalProgress });
+            }
+        } catch (err: any) {
+            if (previousTask) {
+                setTasks(ts => ts.map(t => t.id === id ? previousTask : t));
+            }
+            const msg = err?.response?.data?.message || err?.response?.data?.Message || 'Failed to update task progress.';
+            throw new Error(msg);
+        }
     };
 
     const { success: toastSuccess, error: toastError } = useToast();
 
     const handleKanbanMove = async (taskId: string, targetCol: 'todo' | 'in-progress' | 'done') => {
+        if (pendingMoveIdsRef.current.has(taskId)) return;
         const task = tasks.find(t => t.id === taskId);
         if (!task) return;
 
@@ -2656,12 +2672,15 @@ export default function EmployeeDashboard() {
                 toastError('Tasks awaiting review or already approved cannot be moved back to In Progress.');
                 return;
             }
+            pendingMoveIdsRef.current.add(taskId);
             try {
                 const initialProgress = task.progress > 0 ? task.progress : 25;
                 await handleSaveProgress(task.id, 'in-progress', initialProgress, task.remarks || '');
                 toastSuccess(`Task "${task.name}" moved to In Progress.`);
             } catch (err: any) {
                 toastError(err.message || 'Failed to update task status.');
+            } finally {
+                pendingMoveIdsRef.current.delete(taskId);
             }
             return;
         }
@@ -2675,11 +2694,14 @@ export default function EmployeeDashboard() {
                 toastError('FSM Rule: Cannot jump directly from To Do to Done. Please move the task to In Progress first.');
                 return;
             }
+            pendingMoveIdsRef.current.add(taskId);
             try {
                 await handleSaveProgress(task.id, 'pending-review', 100, task.remarks || '');
                 toastSuccess(`Task "${task.name}" submitted for Coordinator review.`);
             } catch (err: any) {
                 toastError(err.message || 'Failed to submit task for review.');
+            } finally {
+                pendingMoveIdsRef.current.delete(taskId);
             }
             return;
         }
