@@ -56,6 +56,36 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
         setTeamMembersPage(1);
     }, [query, deptTab, data.scopeId, data.scopeLevel]);
 
+    const renderTasksProgressCell = (completed: number, total: number, rating: TrafficLightRating) => {
+        const taskPct = total > 0 ? Math.round((completed / total) * 1000) / 10 : 0;
+        const barColor =
+            rating === 'Green' ? '#059669' :
+            rating === 'Amber' ? '#d97706' :
+            '#dc2626';
+        return (
+            <div className="kpi-task-progress-cell">
+                <span className="kpi-task-ratio">{completed} / {total}</span>
+                <div className="kpi-mini-progress-track">
+                    <div
+                        className="kpi-mini-progress-fill"
+                        style={{ width: `${Math.min(100, taskPct)}%`, background: barColor }}
+                    />
+                </div>
+                <span className="kpi-task-pct">{taskPct.toFixed(1)}%</span>
+            </div>
+        );
+    };
+
+    const renderPerformanceCell = (score: number, rating: TrafficLightRating) => (
+        <div className="kpi-score-status-cell">
+            <span className="kpi-dept-score-val">{score.toFixed(1)}%</span>
+            <span className={`kpi-rating-badge ${getRatingBadgeClass(rating)}`}>
+                {getRatingIcon(rating)}
+                <span>{getComprehensiveRatingLabel(rating)}</span>
+            </span>
+        </div>
+    );
+
     // ──────────────────────────────────────────────
     // 1. Company Level View: Departments Table
     // ──────────────────────────────────────────────
@@ -84,64 +114,84 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                     <div className="kpi-empty-message">No departments match your filter.</div>
                 ) : (
                     <div className="kpi-table-responsive">
-                        <table className="table-card-data-table kpi-table">
+                        <table className="table-card-data-table kpi-table kpi-dept-table">
                             <thead>
                                 <tr>
-                                    <th>Department Name</th>
-                                    <th className="text-center">Teams</th>
-                                    <th className="text-center">Employees</th>
-                                    <th className="text-center">Tasks (Comp/Total)</th>
-                                    <th className="text-center">Score</th>
-                                    <th className="text-center">Status</th>
+                                    <th>Department</th>
+                                    <th className="text-center">Tasks</th>
+                                    <th className="text-center">Performance</th>
                                     <th className="text-right">Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {pagedDepartments.map((dept) => (
-                                    <tr
-                                        key={dept.departmentId}
-                                        className="kpi-clickable-row"
-                                        onClick={() => onDrillToDepartment(dept)}
-                                        data-testid={`dept-row-${dept.departmentId}`}
-                                    >
-                                        <td className="font-semibold">
-                                            <div className="kpi-name-cell">
-                                                <Layers size={16} className="text-muted" />
-                                                <span>{dept.departmentName}</span>
-                                            </div>
-                                        </td>
-                                        <td className="text-center">{dept.totalTeams}</td>
-                                        <td className="text-center">{dept.totalEmployees}</td>
-                                        <td className="text-center">
-                                            {dept.completedTasksCount} / {dept.totalAssignedTasks}
-                                        </td>
-                                        <td className="text-center font-bold">
-                                            {dept.overallScore.toFixed(1)}%
-                                        </td>
-                                        <td className="text-center">
-                                            <span
-                                                className={`kpi-rating-badge ${getRatingBadgeClass(dept.overallRating)}`}
-                                            >
-                                                {getRatingIcon(dept.overallRating)}
-                                                <span>{getComprehensiveRatingLabel(dept.overallRating)}</span>
-                                            </span>
-                                        </td>
-                                        <td className="text-right">
-                                            <button
-                                                type="button"
-                                                className="kpi-drill-btn"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    onDrillToDepartment(dept);
-                                                }}
-                                                aria-label={`Drill down into ${dept.departmentName}`}
-                                            >
-                                                <span>Drill Down</span>
-                                                <ChevronRight size={14} />
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))}
+                                {pagedDepartments.map((dept) => {
+                                    const taskPct = dept.totalAssignedTasks > 0
+                                        ? Math.round((dept.completedTasksCount / dept.totalAssignedTasks) * 1000) / 10
+                                        : 0;
+                                    const barColor =
+                                        dept.overallRating === 'Green' ? '#059669' :
+                                        dept.overallRating === 'Amber' ? '#d97706' :
+                                        '#dc2626';
+                                    return (
+                                        <tr
+                                            key={dept.departmentId}
+                                            className="kpi-clickable-row"
+                                            onClick={() => onDrillToDepartment(dept)}
+                                            data-testid={`dept-row-${dept.departmentId}`}
+                                        >
+                                            <td>
+                                                <div className="kpi-dept-primary-cell">
+                                                    <div className="kpi-dept-name-row">
+                                                        <Layers size={13} className="kpi-dept-icon" />
+                                                        <span className="kpi-dept-name-text">{dept.departmentName}</span>
+                                                    </div>
+                                                    <span className="kpi-dept-submeta">
+                                                        {dept.totalEmployees} {dept.totalEmployees === 1 ? 'Employee' : 'Employees'} &middot; {dept.totalTeams} {dept.totalTeams === 1 ? 'Team' : 'Teams'}
+                                                    </span>
+                                                </div>
+                                            </td>
+                                            <td className="text-center">
+                                                <div className="kpi-task-progress-cell">
+                                                    <span className="kpi-task-ratio">
+                                                        {dept.completedTasksCount} / {dept.totalAssignedTasks}
+                                                    </span>
+                                                    <div className="kpi-mini-progress-track">
+                                                        <div
+                                                            className="kpi-mini-progress-fill"
+                                                            style={{ width: `${Math.min(100, taskPct)}%`, background: barColor }}
+                                                        />
+                                                    </div>
+                                                    <span className="kpi-task-pct">{taskPct.toFixed(1)}%</span>
+                                                </div>
+                                            </td>
+                                            <td className="text-center">
+                                                <div className="kpi-score-status-cell">
+                                                    <span className="kpi-dept-score-val">{dept.overallScore.toFixed(1)}%</span>
+                                                    <span
+                                                        className={`kpi-rating-badge ${getRatingBadgeClass(dept.overallRating)}`}
+                                                    >
+                                                        {getRatingIcon(dept.overallRating)}
+                                                        <span>{getComprehensiveRatingLabel(dept.overallRating)}</span>
+                                                    </span>
+                                                </div>
+                                            </td>
+                                            <td className="text-right">
+                                                <button
+                                                    type="button"
+                                                    className="kpi-drill-btn"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onDrillToDepartment(dept);
+                                                    }}
+                                                    aria-label={`Drill down into ${dept.departmentName}`}
+                                                >
+                                                    <span>Details</span>
+                                                    <ChevronRight size={13} />
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                             </tbody>
                         </table>
                         {filteredDepartments.length > 0 && (
@@ -216,12 +266,9 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                             <table className="table-card-data-table kpi-table">
                                 <thead>
                                     <tr>
-                                        <th>Team Name</th>
-                                        <th>Team Leader</th>
-                                        <th className="text-center">Members</th>
-                                        <th className="text-center">Tasks (Comp/Total)</th>
-                                        <th className="text-center">Score</th>
-                                        <th className="text-center">Status</th>
+                                        <th>Team</th>
+                                        <th className="text-center">Tasks</th>
+                                        <th className="text-center">Performance</th>
                                         <th className="text-right">Action</th>
                                     </tr>
                                 </thead>
@@ -233,27 +280,22 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                             onClick={() => onDrillToTeam(team)}
                                             data-testid={`team-row-${team.teamId}`}
                                         >
-                                            <td className="font-semibold">
-                                                <div className="kpi-name-cell">
-                                                    <Users size={16} className="text-muted" />
-                                                    <span>{team.teamName}</span>
+                                            <td>
+                                                <div className="kpi-dept-primary-cell">
+                                                    <div className="kpi-dept-name-row">
+                                                        <Users size={13} className="kpi-dept-icon" />
+                                                        <span className="kpi-dept-name-text">{team.teamName}</span>
+                                                    </div>
+                                                    <span className="kpi-dept-submeta">
+                                                        {team.teamLeaderName || 'Unassigned'} &middot; {team.memberCount} {team.memberCount === 1 ? 'Member' : 'Members'}
+                                                    </span>
                                                 </div>
                                             </td>
-                                            <td>{team.teamLeaderName || '—'}</td>
-                                            <td className="text-center">{team.memberCount}</td>
                                             <td className="text-center">
-                                                {team.completedTasksCount} / {team.totalAssignedTasks}
-                                            </td>
-                                            <td className="text-center font-bold">
-                                                {team.overallScore.toFixed(1)}%
+                                                {renderTasksProgressCell(team.completedTasksCount, team.totalAssignedTasks, team.overallRating)}
                                             </td>
                                             <td className="text-center">
-                                                <span
-                                                    className={`kpi-rating-badge ${getRatingBadgeClass(team.overallRating)}`}
-                                                >
-                                                    {getRatingIcon(team.overallRating)}
-                                                    <span>{getComprehensiveRatingLabel(team.overallRating)}</span>
-                                                </span>
+                                                {renderPerformanceCell(team.overallScore, team.overallRating)}
                                             </td>
                                             <td className="text-right">
                                                 <button
@@ -265,8 +307,8 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                                     }}
                                                     aria-label={`Drill down into ${team.teamName}`}
                                                 >
-                                                    <span>Drill Down</span>
-                                                    <ChevronRight size={14} />
+                                                    <span>Details</span>
+                                                    <ChevronRight size={13} />
                                                 </button>
                                             </td>
                                         </tr>
@@ -295,11 +337,8 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                             <thead>
                                 <tr>
                                     <th>Employee</th>
-                                    <th>Role</th>
-                                    <th>Job Title</th>
-                                    <th className="text-center">Tasks (Comp/Total)</th>
-                                    <th className="text-center">Score</th>
-                                    <th className="text-center">Status</th>
+                                    <th className="text-center">Tasks</th>
+                                    <th className="text-center">Performance</th>
                                     <th className="text-right">Action</th>
                                 </tr>
                             </thead>
@@ -312,30 +351,24 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                         data-testid={`employee-row-${emp.employeeId}`}
                                     >
                                         <td>
-                                            <div className="kpi-emp-cell">
-                                                <span className="font-semibold">{emp.employeeName}</span>
-                                                <span className="text-muted text-xs">
-                                                    #{emp.employeeNumber}
-                                                </span>
+                                            <div className="kpi-dept-primary-cell">
+                                                <div className="kpi-dept-name-row">
+                                                    <User size={13} className="kpi-dept-icon" />
+                                                    <span className="kpi-dept-name-text">{emp.employeeName}</span>
+                                                </div>
+                                                <div className="kpi-emp-role-row">
+                                                    {emp.role && <span className="kpi-role-badge">{emp.role}</span>}
+                                                    <span className="kpi-dept-submeta kpi-dept-submeta--inline">
+                                                        #{emp.employeeNumber}{emp.jobPositionTitle ? ` · ${emp.jobPositionTitle}` : ''}
+                                                    </span>
+                                                </div>
                                             </div>
                                         </td>
-                                        <td>
-                                            <span className="kpi-role-badge">{emp.role || '—'}</span>
-                                        </td>
-                                        <td>{emp.jobPositionTitle || '—'}</td>
                                         <td className="text-center">
-                                            {emp.completedTasksCount} / {emp.totalAssignedTasks}
-                                        </td>
-                                        <td className="text-center font-bold">
-                                            {emp.overallScore.toFixed(1)}%
+                                            {renderTasksProgressCell(emp.completedTasksCount, emp.totalAssignedTasks, emp.overallRating)}
                                         </td>
                                         <td className="text-center">
-                                            <span
-                                                className={`kpi-rating-badge ${getRatingBadgeClass(emp.overallRating)}`}
-                                            >
-                                                {getRatingIcon(emp.overallRating)}
-                                                <span>{getComprehensiveRatingLabel(emp.overallRating)}</span>
-                                            </span>
+                                            {renderPerformanceCell(emp.overallScore, emp.overallRating)}
                                         </td>
                                         <td className="text-right">
                                             <button
@@ -347,8 +380,8 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                                 }}
                                                 aria-label={`View scorecard for ${emp.employeeName}`}
                                             >
-                                                <span>Scorecard</span>
-                                                <ChevronRight size={14} />
+                                                <span>Details</span>
+                                                <ChevronRight size={13} />
                                             </button>
                                         </td>
                                     </tr>
@@ -408,76 +441,56 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                         <table className="table-card-data-table kpi-table">
                             <thead>
                                 <tr>
-                                    <th>Member Name</th>
-                                    <th>Role</th>
-                                    <th className="text-center">Tasks (Comp/Total)</th>
-                                    <th className="text-center">OTIF</th>
-                                    <th className="text-center">Accuracy</th>
-                                    <th className="text-center">Score</th>
-                                    <th className="text-center">Status</th>
+                                    <th>Member</th>
+                                    <th className="text-center">Tasks</th>
+                                    <th className="text-center">Performance</th>
                                     <th className="text-right">Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {pagedTeamMembers.map((emp) => {
-                                    const otifMetric = emp.metrics?.find((m) => m.metricCode === 'OTIF');
-                                    const accMetric = emp.metrics?.find((m) => m.metricCode === 'ORDER_ACCURACY');
-
-                                    return (
-                                        <tr
-                                            key={emp.employeeId}
-                                            className="kpi-clickable-row"
-                                            onClick={() => onDrillToEmployee(emp)}
-                                            data-testid={`team-member-row-${emp.employeeId}`}
-                                        >
-                                            <td>
-                                                <div className="kpi-emp-cell">
-                                                    <span className="font-semibold">{emp.employeeName}</span>
-                                                    <span className="text-muted text-xs">
-                                                        #{emp.employeeNumber}
+                                {pagedTeamMembers.map((emp) => (
+                                    <tr
+                                        key={emp.employeeId}
+                                        className="kpi-clickable-row"
+                                        onClick={() => onDrillToEmployee(emp)}
+                                        data-testid={`team-member-row-${emp.employeeId}`}
+                                    >
+                                        <td>
+                                            <div className="kpi-dept-primary-cell">
+                                                <div className="kpi-dept-name-row">
+                                                    <User size={13} className="kpi-dept-icon" />
+                                                    <span className="kpi-dept-name-text">{emp.employeeName}</span>
+                                                </div>
+                                                <div className="kpi-emp-role-row">
+                                                    {emp.role && <span className="kpi-role-badge">{emp.role}</span>}
+                                                    <span className="kpi-dept-submeta kpi-dept-submeta--inline">
+                                                        #{emp.employeeNumber}{emp.jobPositionTitle ? ` · ${emp.jobPositionTitle}` : ''}
                                                     </span>
                                                 </div>
-                                            </td>
-                                            <td>
-                                                <span className="kpi-role-badge">{emp.role || '—'}</span>
-                                            </td>
-                                            <td className="text-center">
-                                                {emp.completedTasksCount} / {emp.totalAssignedTasks}
-                                            </td>
-                                            <td className="text-center">
-                                                {otifMetric ? `${otifMetric.actualValue.toFixed(1)}%` : '—'}
-                                            </td>
-                                            <td className="text-center">
-                                                {accMetric ? `${accMetric.actualValue.toFixed(1)}%` : '—'}
-                                            </td>
-                                            <td className="text-center font-bold">
-                                                {emp.overallScore.toFixed(1)}%
-                                            </td>
-                                            <td className="text-center">
-                                                <span
-                                                    className={`kpi-rating-badge ${getRatingBadgeClass(emp.overallRating)}`}
-                                                >
-                                                    {getRatingIcon(emp.overallRating)}
-                                                    <span>{getComprehensiveRatingLabel(emp.overallRating)}</span>
-                                                </span>
-                                            </td>
-                                            <td className="text-right">
-                                                <button
-                                                    type="button"
-                                                    className="kpi-drill-btn"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onDrillToEmployee(emp);
-                                                    }}
-                                                    aria-label={`View scorecard for ${emp.employeeName}`}
-                                                >
-                                                    <span>Scorecard</span>
-                                                    <ChevronRight size={14} />
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
+                                            </div>
+                                        </td>
+                                        <td className="text-center">
+                                            {renderTasksProgressCell(emp.completedTasksCount, emp.totalAssignedTasks, emp.overallRating)}
+                                        </td>
+                                        <td className="text-center">
+                                            {renderPerformanceCell(emp.overallScore, emp.overallRating)}
+                                        </td>
+                                        <td className="text-right">
+                                            <button
+                                                type="button"
+                                                className="kpi-drill-btn"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    onDrillToEmployee(emp);
+                                                }}
+                                                aria-label={`View scorecard for ${emp.employeeName}`}
+                                            >
+                                                <span>Details</span>
+                                                <ChevronRight size={13} />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
                             </tbody>
                         </table>
                         {filteredEmployees.length > 0 && (

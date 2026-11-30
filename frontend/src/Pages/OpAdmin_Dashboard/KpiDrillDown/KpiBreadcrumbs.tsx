@@ -13,6 +13,7 @@ interface KpiBreadcrumbsProps {
     breadcrumbs: BreadcrumbItem[];
     onNavigate: (item: BreadcrumbItem, index: number) => void;
     onBack: () => void;
+    embedded?: boolean;
 }
 
 const getScopeIcon = (level: ScopeLevel) => {
@@ -33,12 +34,16 @@ const getScopeIcon = (level: ScopeLevel) => {
 export const KpiBreadcrumbs: React.FC<KpiBreadcrumbsProps> = ({
     breadcrumbs,
     onNavigate,
-    onBack
+    onBack,
+    embedded = false
 }) => {
-    const canGoBack = breadcrumbs.length > 1;
+    const canGoBack = breadcrumbs.length > 1 && !embedded;
 
     return (
-        <nav className="kpi-breadcrumbs-container" aria-label="KPI Hierarchy Breadcrumbs">
+        <nav
+            className={`kpi-breadcrumbs-container${embedded ? ' kpi-breadcrumbs-container--embedded' : ''}`}
+            aria-label="KPI Hierarchy Breadcrumbs"
+        >
             {canGoBack && (
                 <button
                     type="button"

@@ -5120,7 +5120,7 @@ const NotificationSettingsTab: React.FC<{ onTabChange?: (tab: NavTab) => void }>
 
     return (
         <div className="dashboard-content" style={{ padding: '24px 32px' }}>
-            <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
+            <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {onTabChange && (
                     <SubTabNav
                         tabs={[
@@ -6838,6 +6838,7 @@ export const ReportsTab: React.FC<{
     return (
         <div className="dashboard-content reports-dashboard-content">
             <SubTabNav
+                className="reports-subtab-nav"
                 tabs={[
                     { key: 'kpi-tracking', label: 'KPI Tracking', icon: <BarChart3 size={14} /> },
                     { key: 'task-completion', label: 'Task Completion', icon: <FileText size={14} /> },
@@ -6889,16 +6890,22 @@ export const ReportsTab: React.FC<{
                             }
                         />
                     ) : (
-                        <>
+                        <div className="report-two-col-grid">
+                            <div className="report-two-col-left">
                             <div className="card report-filter-card">
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-                                    <div>
-                                        <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                                            📊 KPI Tracking &amp; SLA Performance
-                                        </h3>
-                                        <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
-                                            Track on-time task delivery rates, identify overdue trends, and evaluate employee SLA compliance.
-                                        </p>
+                                <div className="report-section-header">
+                                    <div className="report-section-title-group">
+                                        <div className="report-header-icon-box">
+                                            <BarChart3 size={18} />
+                                        </div>
+                                        <div>
+                                            <h3 className="report-section-title">
+                                                📊 KPI Tracking &amp; SLA Performance
+                                            </h3>
+                                            <p className="report-section-subtitle">
+                                                Track on-time task delivery rates, identify overdue trends, and evaluate employee SLA compliance.
+                                            </p>
+                                        </div>
                                     </div>
                                     <div className="kpi-header-actions-group">
                                         <div className="kpi-mode-toggle-bar" role="group" aria-label="KPI View Mode">
@@ -6975,7 +6982,6 @@ export const ReportsTab: React.FC<{
                                                 </button>
                                             </div>
                                         )}
-                                        <button type="button" className="btn btn-secondary" onClick={handleConfigClick} title="Configure KPI weights and thresholds" style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Sliders size={14} /> Configure KPIs</button>
                                         <button className="btn btn-teal" onClick={() => handleKpiGenerate()} disabled={kpiLoading} style={{ height: 34 }}>
                                             {kpiLoading ? <><Loader2 size={14} className="spin" /> Generating...</> : <><Filter size={14} /> Generate Report</>}
                                         </button>
@@ -7048,15 +7054,6 @@ export const ReportsTab: React.FC<{
 
                     {kpiData && !kpiError && !kpiNoRecords && (
                         <>
-                            <div className="stats-row stats-row-3" style={{ marginTop: 16 }}>
-                                {[
-                                    { label: 'Total Completed', value: kpiData.totalCompletedTasks, icon: <CheckCircle2 size={18} />, variant: 'teal', subtext: 'Completed tasks' },
-                                    { label: 'On-Time Tasks', value: kpiData.totalOnTimeTasks, icon: <CheckCircle2 size={18} />, variant: 'success', subtext: `${kpiData.overallOnTimeRate}% on-time rate` },
-                                    { label: 'Late Tasks', value: kpiData.totalLateTasks, icon: <AlertCircle size={18} />, variant: 'danger', subtext: `${kpiData.overallLateRate}% late rate` },
-                                ].map(s => (
-                                    <StatusCard key={s.label} icon={s.icon} variant={s.variant as any} label={s.label} value={s.value} subtext={s.subtext} />
-                                ))}
-                            </div>
 
                             {/* Unified DMS Delivery SLA Performance Sync (Integration 3) */}
                             {dmsPerfData && (
@@ -7160,7 +7157,7 @@ export const ReportsTab: React.FC<{
                                                 <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                                                 <YAxis tick={{ fontSize: 11 }} />
                                                 <Tooltip />
-                                                <Legend />
+                                                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
                                                 <Bar dataKey="On-Time" fill="#05cd99" radius={[4, 4, 0, 0]} />
                                                 <Bar dataKey="Late" fill="#ee5d50" radius={[4, 4, 0, 0]} />
                                             </BarChart>
@@ -7169,6 +7166,21 @@ export const ReportsTab: React.FC<{
                                 </div>
                             </div>
 
+                        </>
+                    )}
+                            </div>
+                            <div className="report-two-col-right">
+                    {kpiData && !kpiError && !kpiNoRecords && (
+                        <>
+                            <div className="stats-row stats-row-3">
+                                {[
+                                    { label: 'Total Completed', value: kpiData.totalCompletedTasks, icon: <CheckCircle2 size={18} />, variant: 'teal', subtext: 'Completed tasks' },
+                                    { label: 'On-Time Tasks', value: kpiData.totalOnTimeTasks, icon: <CheckCircle2 size={18} />, variant: 'success', subtext: `${kpiData.overallOnTimeRate}% on-time rate` },
+                                    { label: 'Late Tasks', value: kpiData.totalLateTasks, icon: <AlertCircle size={18} />, variant: 'danger', subtext: `${kpiData.overallLateRate}% late rate` },
+                                ].map(s => (
+                                    <StatusCard key={s.label} icon={s.icon} variant={s.variant as any} label={s.label} value={s.value} subtext={s.subtext} />
+                                ))}
+                            </div>
                             <div className="card" style={{ marginTop: 16 }}>
                                 <div className="card-header-layout">
                                     <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Per-Employee Breakdown</h4>
@@ -7233,7 +7245,8 @@ export const ReportsTab: React.FC<{
                             </div>
                         </>
                     )}
-                        </>
+                            </div>
+                        </div>
                     )}
                 </>
             )}
@@ -7241,15 +7254,23 @@ export const ReportsTab: React.FC<{
 
             {/* 2. Task Completion Report */}
             {reportSubTab === 'task-completion' && (
-                <>
+                <div className="report-two-col-grid">
+                    <div className="report-two-col-left">
                     <div className="card report-filter-card">
-                        <div style={{ marginBottom: 12 }}>
-                            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                                📋 Task Completion Reports &amp; Logs
-                            </h3>
-                            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
-                                Audit granular task completion logs, individual performance metrics, and export data.
-                            </p>
+                        <div className="report-section-header">
+                            <div className="report-section-title-group">
+                                <div className="report-header-icon-box">
+                                    <FileText size={18} />
+                                </div>
+                                <div>
+                                    <h3 className="report-section-title">
+                                        Task Completion Reports &amp; Logs
+                                    </h3>
+                                    <p className="report-section-subtitle">
+                                        Audit granular task completion logs, individual performance metrics, and export data.
+                                    </p>
+                                </div>
+                            </div>
                         </div>
                         <div className="report-filter-bar">
                             <div className="report-filter-fields">
@@ -7332,21 +7353,25 @@ export const ReportsTab: React.FC<{
                         </div>
                     </div>
 
-                    {tcError && <div className="report-error-msg">{tcError}</div>}
-                    {tcNoRecords && <div className="report-empty-state"><FileText size={22} /><p>No records found for selected criteria.</p></div>}
+                    {tcError && (
+                        <div className="card" style={{ marginTop: 16 }}>
+                            <div className="report-error-msg">
+                                <AlertCircle size={18} />
+                                <span>{tcError}</span>
+                            </div>
+                        </div>
+                    )}
+                    {tcNoRecords && (
+                        <div className="card" style={{ marginTop: 16 }}>
+                            <div className="report-empty-state">
+                                <FileText size={26} />
+                                <p>No records found for selected criteria.</p>
+                            </div>
+                        </div>
+                    )}
 
                     {tcReport && (
                         <>
-                            <div className="report-summary-grid">
-                                <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="ASSIGNED" value={String(tcReport.totalTasksAssigned)} subtext="Total tasks" />
-                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(tcReport.totalTasksCompleted)} subtext="Tasks finished" />
-                                <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="IN PROGRESS" value={String(tcReport.totalTasksInProgress)} subtext="Ongoing" />
-                                <StatusCard icon={<Eye size={20} strokeWidth={2.3} />} variant='teal' label="PENDING REVIEW" value={String(tcReport.totalTasksPendingReview)} subtext="Awaiting review" />
-                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(tcReport.totalOverdueTasks)} subtext="Past deadline" />
-                                <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${tcReport.taskCompletionRate}%`} subtext="Completion rate" />
-                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${tcReport.overallOnTimeRate ?? 0}%`} subtext="On-time delivery" />
-                                <StatusCard icon={<Calendar size={20} strokeWidth={2.3} />} variant="warning" label="AVG TIME" value={`${(tcReport.averageTaskCompletionTimeHours ?? 0).toFixed(1)}h`} subtext="Per task avg" />
-                            </div>
 
                             {/* Visual Charts for Task Completion */}
                             <div className="report-charts-grid">
@@ -7364,9 +7389,9 @@ export const ReportsTab: React.FC<{
                                                     <Pie
                                                         data={tcChartData}
                                                         cx="50%"
-                                                        cy="50%"
-                                                        innerRadius={50}
-                                                        outerRadius={75}
+                                                        cy="43%"
+                                                        innerRadius={40}
+                                                        outerRadius={60}
                                                         paddingAngle={3}
                                                         dataKey="value"
                                                     >
@@ -7375,7 +7400,7 @@ export const ReportsTab: React.FC<{
                                                         ))}
                                                     </Pie>
                                                     <Tooltip />
-                                                    <Legend />
+                                                    <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
                                                 </PieChart>
                                             </ResponsiveContainer>
                                         )}
@@ -7405,8 +7430,79 @@ export const ReportsTab: React.FC<{
                                 </div>
                             </div>
 
-                            {/* Granular Task Logs */}
+                        </>
+                    )}
+                    </div>
+                    <div className="report-two-col-right">
+                    {tcReport && (
+                        <>
+                            <div className="report-summary-grid">
+                                <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="ASSIGNED" value={String(tcReport.totalTasksAssigned)} subtext="Total tasks" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(tcReport.totalTasksCompleted)} subtext="Tasks finished" />
+                                <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="IN PROGRESS" value={String(tcReport.totalTasksInProgress)} subtext="Ongoing" />
+                                <StatusCard icon={<Eye size={20} strokeWidth={2.3} />} variant='teal' label="PENDING REVIEW" value={String(tcReport.totalTasksPendingReview)} subtext="Awaiting review" />
+                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(tcReport.totalOverdueTasks)} subtext="Past deadline" />
+                                <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${tcReport.taskCompletionRate}%`} subtext="Completion rate" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${tcReport.overallOnTimeRate ?? 0}%`} subtext="On-time delivery" />
+                                <StatusCard icon={<Calendar size={20} strokeWidth={2.3} />} variant="warning" label="AVG TIME" value={`${(tcReport.averageTaskCompletionTimeHours ?? 0).toFixed(1)}h`} subtext="Per task avg" />
+                            </div>
                             <div className="card" style={{ marginTop: 16 }}>
+                                <div className="card-header-layout">
+                                    <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Performance Summary ({tcReport.employeePerformanceSummary?.length || 0} employees)</h4>
+                                </div>
+                                {tcReport.employeePerformanceSummary && tcReport.employeePerformanceSummary.length > 0 ? (
+                                    <>
+                                        <div className="report-table-scroll-wrapper">
+                                            <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
+                                                <thead>
+                                                    <tr>
+                                                        <th>Employee</th>
+                                                        <th style={{ textAlign: 'center' }}>Assigned</th>
+                                                        <th style={{ textAlign: 'center' }}>Completed</th>
+                                                        <th style={{ textAlign: 'center' }}>Rate</th>
+                                                        <th style={{ textAlign: 'center' }}>Avg Time (h)</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {pagedTcEmp.map(ep => (
+                                                        <tr key={ep.employeeName} style={{ borderBottom: '1px solid var(--border)' }}>
+                                                            <td style={{ padding: '8px 10px', fontWeight: 600 }}>{ep.employeeName}</td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalAssigned}</td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalCompleted}</td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                                                                <span className={`report-pill ${ep.completionRate >= 80 ? 'success' : ep.completionRate >= 50 ? 'warning' : 'danger'}`}>
+                                                                    {ep.completionRate}%
+                                                                </span>
+                                                            </td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-secondary)' }}>{(ep.averageCompletionTimeHours ?? 0).toFixed(1)}h</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
+                                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                                Showing {Math.min((tcEmpPage - 1) * REPORT_PAGE_SIZE + 1, tcReport.employeePerformanceSummary.length)}–{Math.min(tcEmpPage * REPORT_PAGE_SIZE, tcReport.employeePerformanceSummary.length)} of {tcReport.employeePerformanceSummary.length} records
+                                            </span>
+                                            <Pagination
+                                                currentPage={tcEmpPage}
+                                                totalPages={totalTcEmpPages}
+                                                onPageChange={setTcEmpPage}
+                                            />
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="empty-state" style={{ padding: '32px 0' }}>
+                                        <CheckCircle2 size={22} />
+                                        <p>No employee data for selected criteria.</p>
+                                    </div>
+                                )}
+                            </div>
+                        </>
+                    )}
+                    </div>
+                    {tcReport && (
+                            <div className="card report-full-width-span">
                                 <div className="card-header-layout">
                                     <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Granular Task Execution Logs ({tcReport.tasks?.length || 0} tasks)</h4>
                                 </div>
@@ -7491,42 +7587,29 @@ export const ReportsTab: React.FC<{
                                 )}
                             </div>
 
-                            <div className="card" style={{ marginTop: 16 }}>
-                                <DataTable title="Employee Performance Summary"
-                                    headers={['Employee', 'Assigned', 'Completed', 'Rate', 'Avg Time (h)']}
-                                    loading={false} emptyMessage="No employee data for selected criteria."
-                                    totalRecords={tcReport.employeePerformanceSummary?.length || 0}
-                                    currentPage={tcEmpPage}
-                                    totalPages={totalTcEmpPages}
-                                    onPageChange={setTcEmpPage}
-                                    pageSize={REPORT_PAGE_SIZE}>
-                                    {pagedTcEmp.map(ep => (
-                                        <tr key={ep.employeeName}>
-                                            <td style={{ fontWeight: 600 }}>{ep.employeeName}</td>
-                                            <td>{ep.totalAssigned}</td>
-                                            <td>{ep.totalCompleted}</td>
-                                            <td>{ep.completionRate}%</td>
-                                            <td>{(ep.averageCompletionTimeHours ?? 0).toFixed(1)}</td>
-                                        </tr>
-                                    ))}
-                                </DataTable>
-                            </div>
-                        </>
                     )}
-                </>
+                </div>
             )}
 
             {/* 3. Operational Summary Report */}
             {reportSubTab === 'operational-summary' && (
-                <>
+                <div className="report-two-col-grid">
+                    <div className="report-two-col-left">
                     <div className="card report-filter-card">
-                        <div style={{ marginBottom: 12 }}>
-                            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                                📈 Operational Summary &amp; SLA Compliance
-                            </h3>
-                            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
-                                Department workload balance, capacity utilization, and operational SLA breach indicators.
-                            </p>
+                        <div className="report-section-header">
+                            <div className="report-section-title-group">
+                                <div className="report-header-icon-box indigo">
+                                    <Activity size={18} />
+                                </div>
+                                <div>
+                                    <h3 className="report-section-title">
+                                        Operational Summary &amp; SLA Compliance
+                                    </h3>
+                                    <p className="report-section-subtitle">
+                                        Department workload balance, capacity utilization, and operational SLA breach indicators.
+                                    </p>
+                                </div>
+                            </div>
                         </div>
                         <div className="report-filter-bar">
                             <div className="report-filter-fields">
@@ -7587,20 +7670,25 @@ export const ReportsTab: React.FC<{
                         </div>
                     </div>
 
-                    {opError && <div className="report-error-msg">{opError}</div>}
-                    {opNoRecords && <div className="report-empty-state"><FileText size={22} /><p>No records found for selected criteria.</p></div>}
+                    {opError && (
+                        <div className="card" style={{ marginTop: 16 }}>
+                            <div className="report-error-msg">
+                                <AlertCircle size={18} />
+                                <span>{opError}</span>
+                            </div>
+                        </div>
+                    )}
+                    {opNoRecords && (
+                        <div className="card" style={{ marginTop: 16 }}>
+                            <div className="report-empty-state">
+                                <FileText size={26} />
+                                <p>No records found for selected criteria.</p>
+                            </div>
+                        </div>
+                    )}
 
                     {opReport && (
                         <>
-                            <div className="report-summary-grid">
-                                <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="TOTAL TASKS" value={String(opReport.totalTasks)} subtext="All tasks" />
-                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(opReport.completedTasks)} subtext="Tasks finished" />
-                                <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="PENDING" value={String(opReport.pendingTasks)} subtext="Not yet completed" />
-                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(opReport.overdueTasks)} subtext="Past deadline" />
-                                <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${opReport.taskCompletionRate.toFixed(1)}%`} subtext="Overall rate" />
-                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${(opReport.overallOnTimeRate ?? 0).toFixed(1)}%`} subtext="On-time delivery" />
-                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="SLA BREACH RATE" value={`${(opReport.overallSlaBreachRate ?? 0).toFixed(1)}%`} subtext="Missed SLA" />
-                            </div>
 
                             {/* Visual Charts for Operational Report */}
                             <div className="report-charts-grid">
@@ -7621,7 +7709,7 @@ export const ReportsTab: React.FC<{
                                                 <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                                                 <YAxis tick={{ fontSize: 11 }} />
                                                 <Tooltip />
-                                                <Legend />
+                                                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
                                                 <Bar dataKey="Total" fill="#0284c7" radius={[4, 4, 0, 0]} />
                                                 <Bar dataKey="Completed" fill="#05cd99" radius={[4, 4, 0, 0]} />
                                                 <Bar dataKey="SLA Breached" fill="#ee5d50" radius={[4, 4, 0, 0]} />
@@ -7657,6 +7745,21 @@ export const ReportsTab: React.FC<{
                             </div>
 
                             {/* Department SLA Breach & Workload Balance Table */}
+                        </>
+                    )}
+                    </div>
+                    <div className="report-two-col-right">
+                    {opReport && (
+                        <>
+                            <div className="report-summary-grid">
+                                <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="TOTAL TASKS" value={String(opReport.totalTasks)} subtext="All tasks" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(opReport.completedTasks)} subtext="Tasks finished" />
+                                <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="PENDING" value={String(opReport.pendingTasks)} subtext="Not yet completed" />
+                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(opReport.overdueTasks)} subtext="Past deadline" />
+                                <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${opReport.taskCompletionRate.toFixed(1)}%`} subtext="Overall rate" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${(opReport.overallOnTimeRate ?? 0).toFixed(1)}%`} subtext="On-time delivery" />
+                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="SLA BREACH RATE" value={`${(opReport.overallSlaBreachRate ?? 0).toFixed(1)}%`} subtext="Missed SLA" />
+                            </div>
                             {opReport.departmentSummaries && opReport.departmentSummaries.length > 0 && (
                                 <div className="card" style={{ marginTop: 16 }}>
                                     <div className="card-header-layout">
@@ -7780,20 +7883,29 @@ export const ReportsTab: React.FC<{
                             </div>
                         </>
                     )}
-                </>
+                    </div>
+                </div>
             )}
 
             {/* 4. Performance Report */}
             {reportSubTab === 'performance-report' && (
-                <>
+                <div className="report-two-col-grid">
+                    <div className="report-two-col-left">
                     <div className="card report-filter-card">
-                        <div style={{ marginBottom: 12 }}>
-                            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                                🎯 Performance &amp; Quality Indicators (5 Core KPIs)
-                            </h3>
-                            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
-                                Holistic assessment of Completion Rate, On-Time Delivery, SLA Breach Rate, Rework Rate, and Output Volume.
-                            </p>
+                        <div className="report-section-header">
+                            <div className="report-section-title-group">
+                                <div className="report-header-icon-box amber">
+                                    <TrendingUp size={18} />
+                                </div>
+                                <div>
+                                    <h3 className="report-section-title">
+                                        Performance &amp; Quality Indicators (5 Core KPIs)
+                                    </h3>
+                                    <p className="report-section-subtitle">
+                                        Holistic assessment of Completion Rate, On-Time Delivery, SLA Breach Rate, Rework Rate, and Output Volume.
+                                    </p>
+                                </div>
+                            </div>
                         </div>
                         <div className="report-filter-bar">
                             <div className="report-filter-fields">
@@ -8016,44 +8128,6 @@ export const ReportsTab: React.FC<{
                                 </div>
                             ) : (
                                 <>
-                                    {/* Overall Team 5 KPIs Row */}
-                                    <div className="stats-row stats-row-5" style={{ marginTop: 16 }}>
-                                        <StatusCard
-                                            icon={<BarChart3 size={18} />}
-                                            variant="teal"
-                                            label="1. COMPLETION RATE"
-                                            value={`${prData.overallCompletionRate ?? prData.overallOnTimeRate ?? 0}%`}
-                                            subtext="Completed vs assigned"
-                                        />
-                                        <StatusCard
-                                            icon={<CheckCircle2 size={18} />}
-                                            variant="success"
-                                            label="2. ON-TIME RATE"
-                                            value={`${prData.overallOnTimeRate ?? 0}%`}
-                                            subtext="Delivered by deadline"
-                                        />
-                                        <StatusCard
-                                            icon={<AlertCircle size={18} />}
-                                            variant="danger"
-                                            label="3. SLA BREACH RATE"
-                                            value={`${prData.overallSlaBreachRate ?? 0}%`}
-                                            subtext="Missed SLA window"
-                                        />
-                                        <StatusCard
-                                            icon={<RotateCcw size={18} />}
-                                            variant="warning"
-                                            label="4. REWORK RATE"
-                                            value={`${prData.overallReworkRate ?? 0}%`}
-                                            subtext="Push-back / revised"
-                                        />
-                                        <StatusCard
-                                            icon={<ClipboardList size={18} />}
-                                            variant="teal"
-                                            label="5. TOTAL COMPLETED"
-                                            value={prData.totalCompletedTasks}
-                                            subtext="Finished output"
-                                        />
-                                    </div>
 
                                     {/* Visual Charts for Performance Report */}
                                     <div className="report-charts-grid">
@@ -8103,7 +8177,7 @@ export const ReportsTab: React.FC<{
                                                         <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                                                         <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
                                                         <Tooltip formatter={(val: any) => [`${val}%`, 'Rate']} />
-                                                        <Legend />
+                                                        <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
                                                         <Bar dataKey="Completion %" fill="#05cd99" radius={[4, 4, 0, 0]} />
                                                         <Bar dataKey="On-Time %" fill="#4318ff" radius={[4, 4, 0, 0]} />
                                                     </BarChart>
@@ -8114,6 +8188,51 @@ export const ReportsTab: React.FC<{
                                 </>
                             )}
 
+                        </>
+                    )}
+                    </div>
+                    <div className="report-two-col-right">
+                    {prData && !prError && !prNoRecords && (
+                        <>
+                            {!selectedPrEmp && (
+                                    <div className="stats-row stats-row-5" style={{ marginTop: 16 }}>
+                                        <StatusCard
+                                            icon={<BarChart3 size={18} />}
+                                            variant="teal"
+                                            label="1. COMPLETION RATE"
+                                            value={`${prData.overallCompletionRate ?? prData.overallOnTimeRate ?? 0}%`}
+                                            subtext="Completed vs assigned"
+                                        />
+                                        <StatusCard
+                                            icon={<CheckCircle2 size={18} />}
+                                            variant="success"
+                                            label="2. ON-TIME RATE"
+                                            value={`${prData.overallOnTimeRate ?? 0}%`}
+                                            subtext="Delivered by deadline"
+                                        />
+                                        <StatusCard
+                                            icon={<AlertCircle size={18} />}
+                                            variant="danger"
+                                            label="3. SLA BREACH RATE"
+                                            value={`${prData.overallSlaBreachRate ?? 0}%`}
+                                            subtext="Missed SLA window"
+                                        />
+                                        <StatusCard
+                                            icon={<RotateCcw size={18} />}
+                                            variant="warning"
+                                            label="4. REWORK RATE"
+                                            value={`${prData.overallReworkRate ?? 0}%`}
+                                            subtext="Push-back / revised"
+                                        />
+                                        <StatusCard
+                                            icon={<ClipboardList size={18} />}
+                                            variant="teal"
+                                            label="5. TOTAL COMPLETED"
+                                            value={prData.totalCompletedTasks}
+                                            subtext="Finished output"
+                                        />
+                                    </div>
+                            )}
                             {/* All Employees Breakdown Table */}
                             <div className="card" style={{ marginTop: 16 }}>
                                 <div className="card-header-layout">
@@ -8225,23 +8344,29 @@ export const ReportsTab: React.FC<{
                             </div>
                         </>
                     )}
-                </>
+                    </div>
+                </div>
             )}
 
             {/* 5. DMS Delivery Analytics & SLA Batch Performance (Integration 3) */}
             {reportSubTab === 'dms-performance' && (
-                <>
+                <div className="report-two-col-grid">
+                    <div className="report-two-col-left">
                     <div className="card report-filter-card">
-                        <div style={{ marginBottom: 12 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                                <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <Truck size={20} style={{ color: '#4318ff' }} />
-                                    DMS Delivery Completion &amp; SLA Performance Analytics
-                                </h3>
+                        <div className="report-section-header">
+                            <div className="report-section-title-group">
+                                <div className="report-header-icon-box indigo">
+                                    <Truck size={18} />
+                                </div>
+                                <div>
+                                    <h3 className="report-section-title">
+                                        DMS Delivery Completion &amp; SLA Performance Analytics
+                                    </h3>
+                                    <p className="report-section-subtitle">
+                                        Consolidated SLA performance metrics, courier on-time delivery rates, and batch completion logs imported from the Delivery Management System.
+                                    </p>
+                                </div>
                             </div>
-                            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
-                                Consolidated SLA performance metrics, courier on-time delivery rates, and batch completion logs imported from the Delivery Management System.
-                            </p>
                         </div>
                         <div className="report-filter-bar">
                             <div className="report-filter-fields" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -8319,37 +8444,6 @@ export const ReportsTab: React.FC<{
                         </div>
                     </div>
 
-                    {/* Top KPI Stat Cards */}
-                    <div className="stats-row stats-row-4" style={{ marginTop: 16 }}>
-                        <StatusCard
-                            icon={<Truck size={18} />}
-                            variant="teal"
-                            label="TOTAL DELIVERIES"
-                            value={dmsPerfData?.totalDeliveries ?? 0}
-                            subtext="Batch-synced records"
-                        />
-                        <StatusCard
-                            icon={<CheckCircle2 size={18} />}
-                            variant="success"
-                            label="OVERALL ON-TIME RATE"
-                            value={`${dmsPerfData?.onTimePercentage ?? 0}%`}
-                            subtext="SLA compliance score"
-                        />
-                        <StatusCard
-                            icon={<CheckCircle2 size={18} />}
-                            variant="success"
-                            label="ON-TIME SHIPMENTS"
-                            value={dmsPerfData?.onTimeCount ?? 0}
-                            subtext="Delivered within SLA target"
-                        />
-                        <StatusCard
-                            icon={<AlertCircle size={18} />}
-                            variant="danger"
-                            label="SLA BREACHES (LATE)"
-                            value={dmsPerfData?.lateCount ?? 0}
-                            subtext="Exceeded SLA target"
-                        />
-                    </div>
 
                     {/* Charts Grid */}
                     {dmsPerfData?.records && dmsPerfData.records.length > 0 && (
@@ -8417,6 +8511,40 @@ export const ReportsTab: React.FC<{
                         </div>
                     )}
 
+                    </div>
+                    <div className="report-two-col-right">
+                    {dmsPerfData && (
+                    <div className="stats-row stats-row-4" style={{ marginTop: 16 }}>
+                        <StatusCard
+                            icon={<Truck size={18} />}
+                            variant="teal"
+                            label="TOTAL DELIVERIES"
+                            value={dmsPerfData?.totalDeliveries ?? 0}
+                            subtext="Batch-synced records"
+                        />
+                        <StatusCard
+                            icon={<CheckCircle2 size={18} />}
+                            variant="success"
+                            label="OVERALL ON-TIME RATE"
+                            value={`${dmsPerfData?.onTimePercentage ?? 0}%`}
+                            subtext="SLA compliance score"
+                        />
+                        <StatusCard
+                            icon={<CheckCircle2 size={18} />}
+                            variant="success"
+                            label="ON-TIME SHIPMENTS"
+                            value={dmsPerfData?.onTimeCount ?? 0}
+                            subtext="Delivered within SLA target"
+                        />
+                        <StatusCard
+                            icon={<AlertCircle size={18} />}
+                            variant="danger"
+                            label="SLA BREACHES (LATE)"
+                            value={dmsPerfData?.lateCount ?? 0}
+                            subtext="Exceeded SLA target"
+                        />
+                    </div>
+                    )}
                     {/* Table 1: Driver SLA Compliance Breakdown */}
                     {dmsDriverBreakdown.length > 0 && (
                         <div className="card" style={{ marginTop: 16 }}>
@@ -8525,8 +8653,9 @@ export const ReportsTab: React.FC<{
                         </div>
                     )}
 
+                    </div>
                     {/* Table 2: DMS Batch Completed Deliveries Log */}
-                    <div className="card" style={{ marginTop: 16 }}>
+                    <div className="card report-full-width-span">
                         <div className="card-header-layout">
                             <div>
                                 <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>DMS Batch Delivery Completion Records</h4>
@@ -8769,23 +8898,29 @@ export const ReportsTab: React.FC<{
                             </div>
                         )}
                     </div>
-                </>
+                </div>
             )}
 
             {/* 5. Financial Report (FOMS) */}
             {reportSubTab === 'foms-export' && (
-                <>
+                <div className="report-two-col-grid">
+                    <div className="report-two-col-left">
                     <div className="card report-filter-card">
-                        <div style={{ marginBottom: 12 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                                    💰 Financial Report &amp; FOMS Ledger
-                                </h3>
-                                <span className="report-pill blue">FOMS Financial Ledger</span>
+                        <div className="report-section-header">
+                            <div className="report-section-title-group">
+                                <div className="report-header-icon-box emerald">
+                                    <DollarSign size={18} />
+                                </div>
+                                <div>
+                                    <h3 className="report-section-title">
+                                        Financial Report &amp; FOMS Ledger
+                                    </h3>
+                                    <p className="report-section-subtitle">
+                                        Speedex Operations &amp; Field Operations Management System (FOMS) ledger. Track billed charges, collections, outstanding balances, and invoice settlements.
+                                    </p>
+                                </div>
                             </div>
-                            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
-                                Speedex Operations &amp; Field Operations Management System (FOMS) ledger. Track billed charges, collections, outstanding balances, and invoice settlements.
-                            </p>
+                            <span className="report-pill blue">FOMS Financial Ledger</span>
                         </div>
                         <div className="report-filter-bar" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div className="report-filter-fields" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
@@ -8824,7 +8959,7 @@ export const ReportsTab: React.FC<{
                             </div>
 
                             {/* Bottom row: Accounting Cycle on far left, Export & Generate on far right */}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginTop: 4 }}>
+                            <div className="report-foms-bottom-row">
                                 <div className="field fiscal-toggle-field" style={{ margin: 0 }}>
                                     <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0 0 4px 0' }}>
                                         Accounting Cycle
@@ -8911,43 +9046,6 @@ export const ReportsTab: React.FC<{
 
                     {financialReport && (
                         <>
-                            <div className="stats-row stats-row-5" style={{ marginTop: 16 }}>
-                                <StatusCard
-                                    icon={<DollarSign size={18} />}
-                                    variant="teal"
-                                    label="TOTAL BILLED"
-                                    value={`₱${(financialReport.totalBilled || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                                    subtext="Invoiced amount"
-                                />
-                                <StatusCard
-                                    icon={<CheckCircle2 size={18} />}
-                                    variant="success"
-                                    label="TOTAL COLLECTED"
-                                    value={`₱${(financialReport.totalCollected || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                                    subtext="Received payments"
-                                />
-                                <StatusCard
-                                    icon={<AlertCircle size={18} />}
-                                    variant="warning"
-                                    label="OUTSTANDING BALANCE"
-                                    value={`₱${(financialReport.totalOutstanding || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                                    subtext="Pending payment"
-                                />
-                                <StatusCard
-                                    icon={<BarChart3 size={18} />}
-                                    variant="success"
-                                    label="COLLECTION RATE"
-                                    value={`${financialReport.collectionRate.toFixed(1)}%`}
-                                    subtext="Payment recovery"
-                                />
-                                <StatusCard
-                                    icon={<FileText size={18} />}
-                                    variant="teal"
-                                    label="TOTAL INVOICES"
-                                    value={financialReport.totalInvoices}
-                                    subtext={`${financialReport.overdueInvoicesCount} overdue`}
-                                />
-                            </div>
 
                             {/* Visual Charts for Financial Report */}
                             <div className="report-charts-grid">
@@ -8994,9 +9092,9 @@ export const ReportsTab: React.FC<{
                                                         { name: 'Overdue', value: financialReport.overdueInvoicesCount || 0 },
                                                     ].filter(d => d.value > 0)}
                                                     cx="50%"
-                                                    cy="50%"
-                                                    innerRadius={50}
-                                                    outerRadius={75}
+                                                    cy="43%"
+                                                    innerRadius={40}
+                                                    outerRadius={60}
                                                     paddingAngle={3}
                                                     dataKey="value"
                                                 >
@@ -9005,13 +9103,56 @@ export const ReportsTab: React.FC<{
                                                     <Cell fill="#ee5d50" />
                                                 </Pie>
                                                 <Tooltip formatter={(val: any) => [`${val} invoices`, 'Count']} />
-                                                <Legend />
+                                                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
                                             </PieChart>
                                         </ResponsiveContainer>
                                     </div>
                                 </div>
                             </div>
 
+                        </>
+                    )}
+                    </div>
+                    <div className="report-two-col-right">
+                    {financialReport && (
+                        <>
+                            <div className="stats-row stats-row-5" style={{ marginTop: 16 }}>
+                                <StatusCard
+                                    icon={<DollarSign size={18} />}
+                                    variant="teal"
+                                    label="TOTAL BILLED"
+                                    value={`₱${(financialReport.totalBilled || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                    subtext="Invoiced amount"
+                                />
+                                <StatusCard
+                                    icon={<CheckCircle2 size={18} />}
+                                    variant="success"
+                                    label="TOTAL COLLECTED"
+                                    value={`₱${(financialReport.totalCollected || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                    subtext="Received payments"
+                                />
+                                <StatusCard
+                                    icon={<AlertCircle size={18} />}
+                                    variant="warning"
+                                    label="OUTSTANDING BALANCE"
+                                    value={`₱${(financialReport.totalOutstanding || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                    subtext="Pending payment"
+                                />
+                                <StatusCard
+                                    icon={<BarChart3 size={18} />}
+                                    variant="success"
+                                    label="COLLECTION RATE"
+                                    value={`${financialReport.collectionRate.toFixed(1)}%`}
+                                    subtext="Payment recovery"
+                                />
+                                <StatusCard
+                                    icon={<FileText size={18} />}
+                                    variant="teal"
+                                    label="TOTAL INVOICES"
+                                    value={financialReport.totalInvoices}
+                                    subtext={`${financialReport.overdueInvoicesCount} overdue`}
+                                />
+                            </div>
                             <div className="card" style={{ marginTop: 16 }}>
                                 <div className="card-header-layout">
                                     <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Speedex Financial Invoices &amp; FOMS Ledger</h4>
@@ -9102,7 +9243,8 @@ export const ReportsTab: React.FC<{
                             </div>
                         </>
                     )}
-                </>
+                    </div>
+                </div>
             )}
         </div>
     );
@@ -12140,7 +12282,7 @@ export default function OpsAdminDashboard() {
                 {activeTab === 'notification_settings' && <NotificationSettingsTab onTabChange={handleNavChange} />}
                 {activeTab === 'evaluation_templates' && (
                     <div className="dashboard-content" style={{ padding: '24px 32px' }}>
-                        <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
+                        <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <SubTabNav
                                 tabs={[
                                     { key: 'notification_settings', label: 'Notification Settings', icon: <Clock size={14} /> },
@@ -12156,7 +12298,7 @@ export default function OpsAdminDashboard() {
                 )}
                 {activeTab === 'kpi_configuration' && (
                     <div className="dashboard-content" style={{ padding: '24px 32px' }}>
-                        <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
+                        <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <SubTabNav
                                 tabs={[
                                     { key: 'notification_settings', label: 'Notification Settings', icon: <Clock size={14} /> },

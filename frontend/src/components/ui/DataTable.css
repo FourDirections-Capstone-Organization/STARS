@@ -1405,7 +1405,7 @@
     width: fit-content;
     max-width: 100%;
     flex-wrap: wrap;
-    margin-bottom: 20px;
+    margin-bottom: 0;
 }
 
 .rm2-subtab-btn {
