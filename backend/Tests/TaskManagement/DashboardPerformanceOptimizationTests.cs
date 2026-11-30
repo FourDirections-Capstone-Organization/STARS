@@ -5,9 +5,12 @@ using Backend.Models.DTOs;
 using Backend.Models.Enums;
 using Backend.Modules.TaskManagement;
 using Backend.Modules.Notifications;
+using Backend.Modules.FomsIntegration;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 using TaskStatus = Backend.Models.Enums.TaskStatus;
@@ -303,5 +306,51 @@ public class DashboardPerformanceOptimizationTests
         Assert.Contains("\"TotalSlaBreaches\":1", json);
         Assert.Contains("\"TotalWorkloadOverloads\":1", json);
         Assert.Contains("\"TotalCount\":1", json);
+    }
+
+    private sealed class CountingHttpMessageHandler : HttpMessageHandler
+    {
+        public int CallCount { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("[]", System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    [Fact]
+    public async Task FomsIntegrationService_GetDashboardFinancialSummaryAsync_SkipsRedundantHttpCallsWithinCooldown()
+    {
+        await using var db = CreateInMemoryDb();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var handler = new CountingHttpMessageHandler();
+        var httpClient = new HttpClient(handler);
+        var httpFactory = new Mock<IHttpClientFactory>();
+        httpFactory.Setup(f => f.CreateClient(FomsIntegrationService.HttpClientName)).Returns(httpClient);
+
+        var settings = Options.Create(new FomsIntegrationSettings
+        {
+            BaseUrl = "https://foms.example.com",
+            OutboundApiKey = "test-key"
+        });
+
+        var service = new FomsIntegrationService(
+            db,
+            httpFactory.Object,
+            settings,
+            Mock.Of<INotificationService>(),
+            Mock.Of<IAuditLogService>(),
+            NullLogger<FomsIntegrationService>.Instance,
+            cache);
+
+        var first = await service.GetDashboardFinancialSummaryAsync();
+        var second = await service.GetDashboardFinancialSummaryAsync();
+
+        Assert.True(first.IsSuccess);
+        Assert.True(second.IsSuccess);
+        Assert.Equal(1, handler.CallCount);
     }
 }

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Backend.Data;
 using Backend.Models;
@@ -26,6 +27,10 @@ public class DmsIntegrationService : IDmsIntegrationService
     private readonly INotificationService _notificationService;
     private readonly IAuditLogService _auditLogService;
     private readonly ILogger<DmsIntegrationService> _logger;
+    private readonly IMemoryCache? _cache;
+
+    private const string DmsPendingOrdersCacheKey = "dms_pending_orders_cache";
+    private static readonly TimeSpan DmsPendingOrdersTtl = TimeSpan.FromSeconds(60);
 
     public DmsIntegrationService(
         AppDbContext db,
@@ -33,7 +38,8 @@ public class DmsIntegrationService : IDmsIntegrationService
         IOptions<DmsIntegrationSettings> settings,
         INotificationService notificationService,
         IAuditLogService auditLogService,
-        ILogger<DmsIntegrationService> logger)
+        ILogger<DmsIntegrationService> logger,
+        IMemoryCache? cache = null)
     {
         _db = db;
         _http = http;
@@ -41,6 +47,7 @@ public class DmsIntegrationService : IDmsIntegrationService
         _notificationService = notificationService;
         _auditLogService = auditLogService;
         _logger = logger;
+        _cache = cache;
     }
 
     public bool IsConfigured => _settings.CanCallDms;
@@ -1155,6 +1162,7 @@ public class DmsIntegrationService : IDmsIntegrationService
     public async Task<ApiResponseDTO<List<DmsDeliveryItemDTO>>> GetAllDeliveriesAsync()
     {
         var details = await _db.TaskDeliveryDetails
+            .AsNoTracking()
             .Include(d => d.Task)
             .OrderByDescending(d => d.CreatedAt)
             .ThenByDescending(d => d.Task != null ? d.Task.CreatedAt : d.CreatedAt)
@@ -1268,11 +1276,37 @@ public class DmsIntegrationService : IDmsIntegrationService
         var existingTaskIds = new HashSet<Guid>(
             list.Where(x => x.TaskId != Guid.Empty).Select(x => x.TaskId));
 
+        // Pre-fetch candidate [Pre-Delivery] tasks once for both pending-order matching and unlinked task augmentation
+        var preDeliveryTasks = await _db.Tasks
+            .AsNoTracking()
+            .Where(t => t.Title.StartsWith("[Pre-Delivery]") || (t.Description != null && t.Description.Contains("Pre-delivery")))
+            .ToListAsync();
+
         // 1. Augment with active pre-delivery orders from DMS so all shipments appear in Delivery Summary
         try
         {
-            var pendingRes = await GetPendingOrdersAsync();
-            if (pendingRes.IsSuccess && pendingRes.Data != null && pendingRes.Data.Count > 0)
+            ApiResponseDTO<List<DmsPendingOrderDTO>>? pendingRes = null;
+            if (_cache != null && _cache.TryGetValue(DmsPendingOrdersCacheKey, out ApiResponseDTO<List<DmsPendingOrderDTO>>? cachedPending))
+            {
+                pendingRes = cachedPending;
+            }
+            else
+            {
+                var pendingTask = GetPendingOrdersAsync();
+                var completed = await System.Threading.Tasks.Task.WhenAny(pendingTask, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(4)));
+                if (completed == pendingTask)
+                {
+                    pendingRes = await pendingTask;
+                    if (pendingRes.IsSuccess)
+                        _cache?.Set(DmsPendingOrdersCacheKey, pendingRes, DmsPendingOrdersTtl);
+                }
+                else
+                {
+                    _logger.LogWarning("GetPendingOrdersAsync timed out after 4s in GetAllDeliveriesAsync; using local records.");
+                }
+            }
+
+            if (pendingRes != null && pendingRes.IsSuccess && pendingRes.Data != null && pendingRes.Data.Count > 0)
             {
                 var pendingOrders = pendingRes.Data;
                 var pendingWaybills = pendingOrders
@@ -1281,12 +1315,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                     .Distinct()
                     .ToList();
 
-                var candidateTasks = await _db.Tasks
-                    .AsNoTracking()
-                    .Where(t => t.Title.StartsWith("[Pre-Delivery]") || (t.Description != null && t.Description.Contains("Pre-delivery")))
-                    .ToListAsync();
-
-                var matchingTasks = candidateTasks
+                var matchingTasks = preDeliveryTasks
                     .Where(t => pendingWaybills.Any(w =>
                         (!string.IsNullOrEmpty(t.Title) && t.Title.Contains(w, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrEmpty(t.Description) && t.Description.Contains(w, StringComparison.OrdinalIgnoreCase))))
@@ -1385,11 +1414,10 @@ public class DmsIntegrationService : IDmsIntegrationService
         // 2. Augment with any existing operational pre-delivery tasks in STARS that lack TaskDeliveryDetail rows
         try
         {
-            var deliveryTasks = await _db.Tasks
-                .AsNoTracking()
+            var deliveryTasks = preDeliveryTasks
                 .Where(t => !existingTaskIds.Contains(t.Id) &&
                             (t.Title.StartsWith("[Pre-Delivery]") || (t.Description != null && t.Description.Contains("Pre-delivery operational validation"))))
-                .ToListAsync();
+                .ToList();
 
             foreach (var task in deliveryTasks)
             {
