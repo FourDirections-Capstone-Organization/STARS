@@ -18,6 +18,7 @@ import ClientDetailModal from './ClientDetailModal';
 import ManagerCoordinatorAssignmentDrawer from './ManagerCoordinatorAssignmentDrawer';
 import TaskCreateModal from './TaskCreateModal';
 import { FomsClientAccount, ClientManagementViewProps } from './types';
+import StatusCard from '../StatusCard/StatusCard';
 import './ClientManagement.css';
 
 export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
@@ -97,15 +98,17 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
         }
     };
 
+    const effectiveClients = clients;
+
     // KPI Metrics calculation
     const kpiMetrics = useMemo(() => {
-        const total = clients.length;
-        const active = clients.filter(c => String(c.status).toLowerCase() === 'active').length;
-        const inactive = clients.filter(c => String(c.status).toLowerCase() === 'inactive').length;
-        const unassigned = clients.filter(c => !c.assignedCoordinatorId || !c.assignedCoordinatorName || c.assignedCoordinatorName === 'Unassigned').length;
+        const total = effectiveClients.length;
+        const active = effectiveClients.filter(c => String(c.status).toLowerCase() === 'active').length;
+        const inactive = effectiveClients.filter(c => String(c.status).toLowerCase() === 'inactive').length;
+        const unassigned = effectiveClients.filter(c => !c.assignedCoordinatorId || !c.assignedCoordinatorName || c.assignedCoordinatorName === 'Unassigned').length;
 
         return { total, active, inactive, unassigned };
-    }, [clients]);
+    }, [effectiveClients]);
 
     return (
         <div className="client-mgmt-container" data-testid="client-management-view">
@@ -138,87 +141,60 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
             )}
 
             {/* Role-Based Scoping Banner */}
-            <div
-                className={`role-scoping-banner ${isCoordinator ? 'coordinator' : 'manager'}`}
-                data-testid="role-scoping-banner"
-            >
-                <div className="role-scoping-content">
-                    {isCoordinator ? (
-                        <>
-                            <UserCheck size={18} style={{ flexShrink: 0 }} />
-                            <div>
-                                <span className="role-scoping-badge">Coordinator Scope (FR-011 / FR-010)</span>
-                                <span style={{ marginLeft: 6 }}>
-                                    Viewing operational client accounts assigned to you. Task creation and operational monitoring are restricted to your managed portfolio.
-                                </span>
-                            </div>
-                        </>
-                    ) : (
-                        <>
-                            <Globe size={18} style={{ flexShrink: 0 }} />
-                            <div>
-                                <span className="role-scoping-badge">Manager Oversight (FR-012)</span>
-                                <span style={{ marginLeft: 6 }}>
-                                    Global enterprise visibility across all corporate client accounts. You can allocate or reassign managing Coordinators to unassigned records.
-                                </span>
-                            </div>
-                        </>
-                    )}
+            {isCoordinator && (
+                <div
+                    className="role-scoping-banner coordinator"
+                    data-testid="role-scoping-banner"
+                >
+                    <div className="role-scoping-content">
+                        <UserCheck size={18} style={{ flexShrink: 0 }} />
+                        <div>
+                            <span className="role-scoping-badge">Coordinator Scope (FR-011 / FR-010)</span>
+                            <span style={{ marginLeft: 6 }}>
+                                Viewing operational client accounts assigned to you. Task creation and operational monitoring are restricted to your managed portfolio.
+                            </span>
+                        </div>
+                    </div>
                 </div>
-            </div>
+            )}
 
             {/* KPI Summary Cards */}
-            <div className="client-kpi-grid">
-                <div className="client-kpi-card">
-                    <div className="client-kpi-info">
-                        <span className="client-kpi-label">Total Synced Clients</span>
-                        <span className="client-kpi-value" data-testid="kpi-total-clients">{kpiMetrics.total}</span>
-                        <span className="client-kpi-sub">Reference master records</span>
-                    </div>
-                    <div className="client-kpi-icon teal">
-                        <Building2 size={20} />
-                    </div>
-                </div>
-
-                <div className="client-kpi-card">
-                    <div className="client-kpi-info">
-                        <span className="client-kpi-label">Active Clients</span>
-                        <span className="client-kpi-value" style={{ color: '#16a34a' }} data-testid="kpi-active-clients">{kpiMetrics.active}</span>
-                        <span className="client-kpi-sub">Eligible for task creation</span>
-                    </div>
-                    <div className="client-kpi-icon green">
-                        <CheckCircle2 size={20} />
-                    </div>
-                </div>
-
-                <div className="client-kpi-card">
-                    <div className="client-kpi-info">
-                        <span className="client-kpi-label">Inactive Accounts</span>
-                        <span className="client-kpi-value" style={{ color: '#64748b' }} data-testid="kpi-inactive-clients">{kpiMetrics.inactive}</span>
-                        <span className="client-kpi-sub">Task creation blocked (Gate)</span>
-                    </div>
-                    <div className="client-kpi-icon gray">
-                        <AlertCircle size={20} />
-                    </div>
-                </div>
-
+            <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
+                <StatusCard
+                    icon={<Building2 size={20} strokeWidth={2.3} />}
+                    variant="teal"
+                    label="TOTAL SYNCED CLIENTS"
+                    value={kpiMetrics.total}
+                    subtext="Reference master records"
+                />
+                <StatusCard
+                    icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
+                    variant="success"
+                    label="ACTIVE CLIENTS"
+                    value={kpiMetrics.active}
+                    subtext="Eligible for task creation"
+                />
+                <StatusCard
+                    icon={<AlertCircle size={20} strokeWidth={2.3} />}
+                    variant="info"
+                    label="INACTIVE ACCOUNTS"
+                    value={kpiMetrics.inactive}
+                    subtext="Task creation blocked (Gate)"
+                />
                 {isManager && (
-                    <div className="client-kpi-card">
-                        <div className="client-kpi-info">
-                            <span className="client-kpi-label">Unassigned Accounts</span>
-                            <span className="client-kpi-value" style={{ color: '#d97706' }} data-testid="kpi-unassigned-clients">{kpiMetrics.unassigned}</span>
-                            <span className="client-kpi-sub">Require coordinator assignment</span>
-                        </div>
-                        <div className="client-kpi-icon amber">
-                            <UserPlus size={20} />
-                        </div>
-                    </div>
+                    <StatusCard
+                        icon={<UserPlus size={20} strokeWidth={2.3} />}
+                        variant="warning"
+                        label="UNASSIGNED ACCOUNTS"
+                        value={kpiMetrics.unassigned}
+                        subtext="Require coordinator assignment"
+                    />
                 )}
             </div>
 
             {/* Client Accounts Table */}
             <ClientAccountsList
-                clients={clients}
+                clients={effectiveClients}
                 loading={loading}
                 userRole={effectiveRole}
                 currentUserId={effectiveUserId}

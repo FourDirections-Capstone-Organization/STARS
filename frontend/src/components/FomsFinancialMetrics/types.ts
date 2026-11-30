@@ -136,6 +136,7 @@ export interface FomsEndorsementPanelProps {
 
 export interface FomsFinancialMetricsViewProps {
     embedded?: boolean;
+    summaryOnly?: boolean;
     showHeader?: boolean;
     pollingInterval?: number;
     initialTab?: 'balances' | 'routing' | 'endorsement' | 'clients' | 'liquidation';
@@ -143,6 +144,7 @@ export interface FomsFinancialMetricsViewProps {
     onOpenTask?: (taskId: string) => void;
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
     initialClientAccountId?: string | null;
+    onSummaryDataChange?: (summary: FomsDashboardFinancialSummary) => void;
 }
 
 export * from '../ClientManagement/types';

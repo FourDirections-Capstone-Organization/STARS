@@ -12,6 +12,7 @@ import {
 import api from '../../api';
 import { FomsOverdueAlertItem, CollectionAlertsViewProps } from './types';
 import CollectionFollowUpList from './CollectionFollowUpList';
+import StatusCard from '../StatusCard/StatusCard';
 import './FomsFinancialMetricsView.css';
 
 export const CollectionAlertsView: React.FC<CollectionAlertsViewProps> = ({
@@ -91,68 +92,35 @@ export const CollectionAlertsView: React.FC<CollectionAlertsViewProps> = ({
             )}
 
             {/* ── 4 KPI Stats Grid ── */}
-            <div className="foms-kpi-grid">
-                <div className="foms-kpi-card variant-tracked" data-testid="kpi-total-alerts">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Routed Collection Alerts</span>
-                        <div className="foms-kpi-icon">
-                            <Activity size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{totalAlertsCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <CheckCircle2 size={12} style={{ color: '#00A99D' }} />
-                            <span>Active [Collection Follow-up] tasks in STARS</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-overdue" data-testid="kpi-urgent-alerts">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Urgent Collection Tasks</span>
-                        <div className="foms-kpi-icon">
-                            <ShieldAlert size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: 'var(--urgent, #FF6D00)' }}>{urgentCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <AlertCircle size={12} style={{ color: 'var(--urgent, #FF6D00)' }} />
-                            <span>&gt;= 30 days overdue (Priority: Urgent)</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-pending" data-testid="kpi-duesoon-alerts">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Due Soon / In-Term</span>
-                        <div className="foms-kpi-icon">
-                            <Clock size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#D97706' }}>{dueSoonCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>Pre-billing proactive follow-up</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-outstanding" data-testid="kpi-total-amount">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Monitored Delinquency</span>
-                        <div className="foms-kpi-icon">
-                            <DollarSign size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{formatCurrency(totalAmountTracked)}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>Exposure assigned to STARS Coordinators</span>
-                        </div>
-                    </div>
-                </div>
+            <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
+                <StatusCard
+                    icon={<Activity size={20} strokeWidth={2.3} />}
+                    variant="teal"
+                    label="ROUTED COLLECTION ALERTS"
+                    value={totalAlertsCount}
+                    subtext="Active [Collection Follow-up] tasks in STARS"
+                />
+                <StatusCard
+                    icon={<ShieldAlert size={20} strokeWidth={2.3} />}
+                    variant="danger"
+                    label="URGENT COLLECTION TASKS"
+                    value={urgentCount}
+                    subtext=">= 30 days overdue (Priority: Urgent)"
+                />
+                <StatusCard
+                    icon={<Clock size={20} strokeWidth={2.3} />}
+                    variant="warning"
+                    label="DUE SOON / IN-TERM"
+                    value={dueSoonCount}
+                    subtext="Pre-billing proactive follow-up"
+                />
+                <StatusCard
+                    icon={<DollarSign size={20} strokeWidth={2.3} />}
+                    variant="info"
+                    label="MONITORED DELINQUENCY"
+                    value={formatCurrency(totalAmountTracked)}
+                    subtext="Exposure assigned to STARS Coordinators"
+                />
             </div>
 
             {/* ── Follow-Up List Component ── */}

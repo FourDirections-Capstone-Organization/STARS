@@ -7,7 +7,8 @@ import {
     AlertTriangle,
     Layers,
     FileSpreadsheet,
-    Zap
+    Zap,
+    ChevronRight
 } from 'lucide-react';
 import { LiquidationTaskItem, LiquidationCorrectionsViewProps } from './types';
 import LiquidationTasksList from './LiquidationTasksList';
@@ -15,6 +16,7 @@ import SubmitCorrectionModal from './SubmitCorrectionModal';
 import TaskDetailModal from '../TaskDetailModal/TaskDetailModal';
 import api from '../../api';
 import { useToast } from '../Toast/Toast';
+import StatusCard from '../StatusCard/StatusCard';
 import './LiquidationCorrections.css';
 
 export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProps> = ({
@@ -153,15 +155,17 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
         fetchTasks();
     }, [fetchTasks]);
 
+    const effectiveTasks = tasks;
+
     // KPI Metrics calculation
     const metrics = useMemo(() => {
-        const total = tasks.length;
+        const total = effectiveTasks.length;
         let forCorrection = 0;
         let rejected = 0;
         let syncSuccess = 0;
         let syncFailed = 0;
 
-        tasks.forEach(t => {
+        effectiveTasks.forEach(t => {
             const status = (t.liquidationStatus || '').toLowerCase();
             if (status.includes('reject')) rejected++;
             else forCorrection++;
@@ -172,7 +176,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
         });
 
         return { total, forCorrection, rejected, syncSuccess, syncFailed };
-    }, [tasks]);
+    }, [effectiveTasks]);
 
     // Task Selection Handler
     const handleOpenTask = (taskId: string) => {
@@ -218,73 +222,89 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                 </div>
             )}
 
+            {/* ── Top Hero Banner & 4-Stage Liquidation Correction Lifecycle ── */}
+            <div className="foms-graph-hero" style={{ marginBottom: 20 }}>
+                <div className="foms-graph-hero-top">
+                    <div className="foms-graph-hero-content">
+                        <h2 className="foms-graph-hero-title">
+                            Expense Liquidation Corrections &amp; Revalidation
+                        </h2>
+                        <p className="foms-graph-hero-desc">
+                            STARS receives rejected or incomplete expense liquidation requests from FOMS, assigns operational correction tasks
+                            to Coordinators, and transmits updated receipts back to FOMS for automated revalidation.
+                        </p>
+                    </div>
+                </div>
+
+                <div className="foms-graph-pipeline">
+                    <div className="foms-pipeline-step done">
+                        <div className="foms-pipeline-dot">1</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">FOMS Correction Alert</span>
+                            <span className="foms-step-sub">Inbound M2M Webhook</span>
+                        </div>
+                    </div>
+                    <ChevronRight size={16} className="foms-pipeline-arrow" />
+                    <div className="foms-pipeline-step done">
+                        <div className="foms-pipeline-dot">2</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">STARS Task Assigned</span>
+                            <span className="foms-step-sub">Coordinator Follow-up</span>
+                        </div>
+                    </div>
+                    <ChevronRight size={16} className="foms-pipeline-arrow" />
+                    <div className="foms-pipeline-step done">
+                        <div className="foms-pipeline-dot">3</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">Submit Corrected Proof</span>
+                            <span className="foms-step-sub">Upload Receipts &amp; Notes</span>
+                        </div>
+                    </div>
+                    <ChevronRight size={16} className="foms-pipeline-arrow" />
+                    <div className="foms-pipeline-step active">
+                        <div className="foms-pipeline-dot">4</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">FOMS Revalidation</span>
+                            <span className="foms-step-sub">Callback Acknowledged</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             {/* KPI Summary Cards Grid */}
-            <div className="liquidation-kpi-grid">
-                {/* Total Requests */}
-                <div className="liquidation-kpi-card variant-total" data-testid="kpi-total-requests">
-                    <div className="liquidation-kpi-top">
-                        <span className="liquidation-kpi-label">Total Corrections</span>
-                        <div className="liquidation-kpi-icon">
-                            <Layers size={18} />
-                        </div>
-                    </div>
-                    <div className="liquidation-kpi-val">{metrics.total}</div>
-                    <div className="liquidation-kpi-sub">M2M Tasks Ingested</div>
-                </div>
-
-                {/* For Correction */}
-                <div className="liquidation-kpi-card variant-for-correction" data-testid="kpi-for-correction">
-                    <div className="liquidation-kpi-top">
-                        <span className="liquidation-kpi-label">For Correction</span>
-                        <div className="liquidation-kpi-icon">
-                            <AlertTriangle size={18} />
-                        </div>
-                    </div>
-                    <div className="liquidation-kpi-val">{metrics.forCorrection}</div>
-                    <div className="liquidation-kpi-sub">Missing/Invalid Proofs</div>
-                </div>
-
-                {/* Rejected (Urgent) */}
-                <div className="liquidation-kpi-card variant-rejected" data-testid="kpi-rejected">
-                    <div className="liquidation-kpi-top">
-                        <span className="liquidation-kpi-label">Rejected / Overdue</span>
-                        <div className="liquidation-kpi-icon">
-                            <AlertCircle size={18} />
-                        </div>
-                    </div>
-                    <div className="liquidation-kpi-val">{metrics.rejected}</div>
-                    <div className="liquidation-kpi-sub">Urgent Priority Flag</div>
-                </div>
-
-                {/* Callback Success */}
-                <div className="liquidation-kpi-card variant-synced" data-testid="kpi-callback-success">
-                    <div className="liquidation-kpi-top">
-                        <span className="liquidation-kpi-label">FOMS Revalidation</span>
-                        <div className="liquidation-kpi-icon">
-                            <CheckCircle2 size={18} />
-                        </div>
-                    </div>
-                    <div className="liquidation-kpi-val">{metrics.syncSuccess}</div>
-                    <div className="liquidation-kpi-sub">Callback Acknowledged</div>
-                </div>
-
-                {/* Sync Failed */}
-                {metrics.syncFailed > 0 && (
-                    <div className="liquidation-kpi-card variant-failed" data-testid="kpi-sync-failed">
-                        <div className="liquidation-kpi-top">
-                            <span className="liquidation-kpi-label">Sync Failed</span>
-                            <div className="liquidation-kpi-icon">
-                                <Zap size={18} />
-                            </div>
-                        </div>
-                        <div className="liquidation-kpi-val" style={{ color: '#be123c' }}>{metrics.syncFailed}</div>
-                        <div className="liquidation-kpi-sub">Requires Manual Retry</div>
-                    </div>
-                )}
+            <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
+                <StatusCard
+                    icon={<Layers size={20} strokeWidth={2.3} />}
+                    variant="teal"
+                    label="TOTAL CORRECTIONS"
+                    value={metrics.total}
+                    subtext="M2M Tasks Ingested"
+                />
+                <StatusCard
+                    icon={<AlertTriangle size={20} strokeWidth={2.3} />}
+                    variant="warning"
+                    label="FOR CORRECTION"
+                    value={metrics.forCorrection}
+                    subtext="Missing/Invalid Proofs"
+                />
+                <StatusCard
+                    icon={<AlertCircle size={20} strokeWidth={2.3} />}
+                    variant="danger"
+                    label="REJECTED / OVERDUE"
+                    value={metrics.rejected}
+                    subtext="Urgent Priority Flag"
+                />
+                <StatusCard
+                    icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
+                    variant="success"
+                    label="FOMS REVALIDATION"
+                    value={metrics.syncSuccess}
+                    subtext="Callback Acknowledged"
+                />
             </div>
 
             {/* Error Banner */}
-            {error && (
+            {error && effectiveTasks.length === 0 && (
                 <div className="task-detail-modal-error" style={{ marginBottom: '1rem' }}>
                     <AlertCircle size={18} color="#dc2626" />
                     <span>{error}</span>
@@ -293,7 +313,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
 
             {/* Tasks List */}
             <LiquidationTasksList
-                tasks={tasks}
+                tasks={effectiveTasks}
                 loading={loading}
                 onRefresh={() => fetchTasks(true)}
                 onOpenTask={handleOpenTask}

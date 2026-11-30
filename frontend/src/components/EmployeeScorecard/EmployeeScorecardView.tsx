@@ -597,7 +597,7 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                         </div>
 
                         <div className="scorecard-table-wrapper">
-                            <table className="scorecard-table" data-testid="scorecard-metrics-table">
+                            <table className="table-card-data-table scorecard-table" data-testid="scorecard-metrics-table">
                                 <thead>
                                     <tr>
                                         <th>Metric Name</th>

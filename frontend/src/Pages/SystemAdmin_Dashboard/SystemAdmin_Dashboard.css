@@ -326,12 +326,21 @@
     align-items: center;
     justify-content: space-between;
     margin-bottom: 14px;
+    gap: 10px;
+}
+
+.card-header-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
 }
 
 .card-header-layout h3 {
+    margin: 0;
     font-size: 0.95rem;
     font-weight: 700;
-    color: var(--text-primary);
+    color: var(--tp, var(--text-primary));
 }
 
 .view-all-link {
@@ -376,8 +385,9 @@
 /* ─── GRID ────────────────────────────────────────────────────────────────── */
 .dashboard-grid {
     display: grid;
-    grid-template-columns: 2fr 1fr;
+    grid-template-columns: 1.4fr 1fr;
     gap: var(--gap);
+    align-items: stretch;
 }
 
 .dashboard-bottom-row {
@@ -385,6 +395,13 @@
     grid-template-columns: repeat(3, 1fr);
     gap: var(--gap);
     margin-top: var(--gap);
+    align-items: stretch;
+}
+
+.dashboard-content .table-pagination {
+    display: flex;
+    justify-content: flex-end;
+    width: 100%;
 }
 
 /* ─── DATA TABLE ──────────────────────────────────────────────────────────── */

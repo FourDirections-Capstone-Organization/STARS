@@ -659,7 +659,7 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     </div>
                 ) : (
                     <div style={{ overflowX: 'auto', marginTop: 12 }}>
-                        <table className="kpi-items-table" data-testid="kpi-items-table">
+                        <table className="table-card-data-table kpi-items-table" data-testid="kpi-items-table">
                             <thead>
                                 <tr>
                                     <th style={{ width: '26%' }}>Metric Name &amp; Code</th>

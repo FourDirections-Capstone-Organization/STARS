@@ -988,7 +988,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                     </div>
                 </div>
                 <div style={{ overflowX: 'auto', margin: '8px 0 4px' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <table className="table-card-data-table" style={{ width: '100%', fontSize: 13 }}>
                         <thead>
                             <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left' }}>
                                 <th style={{ padding: '8px 8px', fontWeight: 700, width: 110 }}>Similarity</th>

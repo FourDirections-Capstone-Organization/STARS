@@ -342,7 +342,7 @@ export const RatingGrid: React.FC<RatingGridProps> = ({
 
                             {/* Criteria Table */}
                             <div className="pe-criteria-table-container">
-                                <table className="pe-criteria-grid-table">
+                                <table className="table-card-data-table pe-criteria-grid-table">
                                     <thead>
                                         <tr>
                                             <th style={{ width: '28%' }}>Criterion</th>

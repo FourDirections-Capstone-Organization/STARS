@@ -1561,7 +1561,7 @@ export default function RoleManagementTab() {
                                                     type="checkbox"
                                                     checked={isChecked}
                                                     disabled={isTaken}
-                                                    onChange={() => {}}
+                                                    onChange={() => { }}
                                                     onClick={e => e.stopPropagation()}
                                                     onChangeCapture={() => {
                                                         if (!isTaken) toggleMember(emp.id);
@@ -2927,7 +2927,7 @@ export default function RoleManagementTab() {
                                 <div className="rm2-overview-empty"><Briefcase size={28} /><p>No data yet</p></div>
                             ) : (
                                 <div className="rm2-dist-table-wrap">
-                                    <table className="rm2-dist-table">
+                                    <table className="table-card-data-table rm2-dist-table">
                                         <thead>
                                             <tr>
                                                 <th>Department</th>

@@ -9716,7 +9716,7 @@ export const DuplicateWarningModal: React.FC<DuplicateWarningModalProps> = ({
             </div>
         )}
         <div style={{ overflowX: 'auto', margin: '8px 0 4px' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <table className="table-card-data-table" style={{ width: '100%', fontSize: 13 }}>
                 <thead>
                     <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left' }}>
                         <th style={{ padding: '8px 8px', fontWeight: 700, width: 130 }}>Similarity</th>
@@ -11474,8 +11474,8 @@ export default function OpsAdminDashboard() {
 
                 {activeTab === 'dashboard' && (
                     <>
-                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -10 }}>
-                            <AnnouncementBanner onNavigateToAnnouncements={() => handleNavChange('announcements')} />
+                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -12 }}>
+                            <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => handleNavChange('announcements')} />
                         </div>
                         <DashboardTab
                             dashboardData={dashboardData}

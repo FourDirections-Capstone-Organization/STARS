@@ -640,7 +640,7 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
             ) : (
                 /* ── List View ── */
                 <div className="tt-list-table-wrap">
-                    <table className="tt-list-table">
+                    <table className="table-card-data-table tt-list-table">
                         <thead>
                             <tr>
                                 <th>Template Name</th>
@@ -665,12 +665,12 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                                     </td>
                                     <td>
                                         {t.defaultDepartmentName ? (
-                                            <span 
-                                                className="tt-badge" 
-                                                style={{ 
-                                                    background: 'rgba(79, 70, 229, 0.1)', 
-                                                    color: '#4F46E5', 
-                                                    fontWeight: 600 
+                                            <span
+                                                className="tt-badge"
+                                                style={{
+                                                    background: 'rgba(79, 70, 229, 0.1)',
+                                                    color: '#4F46E5',
+                                                    fontWeight: 600
                                                 }}
                                             >
                                                 <Building2 size={11} /> {t.defaultDepartmentName}

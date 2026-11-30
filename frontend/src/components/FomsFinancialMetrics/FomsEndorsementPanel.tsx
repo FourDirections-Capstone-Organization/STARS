@@ -34,6 +34,7 @@ import { useToast } from '../Toast/Toast';
 import { FomsEndorsementItem, FomsEndorsementPanelProps, SubmitSignedEndorsementPayload } from './types';
 import FormModal from '../FormModal/FormModal';
 import { ActionsDropdown } from '../ui/DataTable';
+import StatusCard from '../StatusCard/StatusCard';
 import '../ui/DataTable.css';
 import '../PreDeliveryTab/PreDeliveryTab.css';
 import './FomsFinancialMetricsView.css';
@@ -622,67 +623,35 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
             </div>
 
             {/* ── 4 KPI Stats Row (Always visible above subtabs like in DMS PreDeliveryTab) ── */}
-            <div className="foms-kpi-grid">
-                <div className="foms-kpi-card variant-tracked">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">In Delivery Pipeline</span>
-                        <div className="foms-kpi-icon">
-                            <Truck size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{totalCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <CheckCircle2 size={12} style={{ color: '#00A99D' }} />
-                            <span>Total invoice delivery tasks</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-pending">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Pending Client Sign-off</span>
-                        <div className="foms-kpi-icon">
-                            <Clock size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#D97706' }}>{pendingCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>Awaiting physical wet signature</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-outstanding">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Endorsed &amp; Transmitted</span>
-                        <div className="foms-kpi-icon">
-                            <FileCheck size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#059669' }}>{endorsedCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>30-day payment term activated in FOMS</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-overdue">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Total Delivery Exposure</span>
-                        <div className="foms-kpi-icon">
-                            <DollarSign size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{formatCurrency(totalExposure)}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>Total finalized billing in endorsement</span>
-                        </div>
-                    </div>
-                </div>
+            <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
+                <StatusCard
+                    icon={<Truck size={20} strokeWidth={2.3} />}
+                    variant="teal"
+                    label="IN DELIVERY PIPELINE"
+                    value={totalCount}
+                    subtext="Total invoice delivery tasks"
+                />
+                <StatusCard
+                    icon={<Clock size={20} strokeWidth={2.3} />}
+                    variant="warning"
+                    label="PENDING CLIENT SIGN-OFF"
+                    value={pendingCount}
+                    subtext="Awaiting physical wet signature"
+                />
+                <StatusCard
+                    icon={<FileCheck size={20} strokeWidth={2.3} />}
+                    variant="success"
+                    label="ENDORSED & TRANSMITTED"
+                    value={endorsedCount}
+                    subtext="30-day payment term activated in FOMS"
+                />
+                <StatusCard
+                    icon={<DollarSign size={20} strokeWidth={2.3} />}
+                    variant="info"
+                    label="TOTAL DELIVERY EXPOSURE"
+                    value={formatCurrency(totalExposure)}
+                    subtext="Total finalized billing in endorsement"
+                />
             </div>
 
             {/* ── Sub-navigation Tabs (matching DMS PreDeliveryTab) ── */}

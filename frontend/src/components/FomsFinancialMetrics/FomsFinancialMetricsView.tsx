@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
     DollarSign,
     AlertCircle,
@@ -23,15 +23,17 @@ import {
     FileCheck,
     ChevronLeft,
     ChevronRight,
+    ChevronDown,
     UserCheck,
     AlertTriangle,
     Users,
     Receipt,
 } from 'lucide-react';
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend } from 'recharts';
 import api from '../../api';
 import ClientManagementView from '../ClientManagement/ClientManagementView';
 import LiquidationCorrectionsView from '../LiquidationCorrections/LiquidationCorrectionsView';
+import StatusCard from '../StatusCard/StatusCard';
 import {
 
     FomsDashboardFinancialSummary,
@@ -59,6 +61,7 @@ const EMPTY_FINANCIAL_SUMMARY: FomsDashboardFinancialSummary = {
 
 export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> = ({
     embedded = false,
+    summaryOnly = false,
     showHeader = true,
     pollingInterval = 30000,
     initialTab = 'balances',
@@ -66,8 +69,44 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     onOpenTask,
     onCreateTaskForEndorsement,
     initialClientAccountId,
+    onSummaryDataChange,
 }) => {
     const [activeHubTab, setActiveHubTab] = useState<'balances' | 'routing' | 'endorsement' | 'clients' | 'liquidation'>(initialTab || 'balances');
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const [visibleHubTabCount, setVisibleHubTabCount] = useState(5);
+    const hubNavRef = useRef<HTMLDivElement | null>(null);
+    const moreDropdownRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        const el = hubNavRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const updateCount = (width: number) => {
+            if (width <= 0) return;
+            if (width >= 980) setVisibleHubTabCount(5);
+            else if (width >= 780) setVisibleHubTabCount(4);
+            else if (width >= 580) setVisibleHubTabCount(3);
+            else setVisibleHubTabCount(2);
+        };
+        updateCount(el.clientWidth);
+        const observer = new ResizeObserver(entries => {
+            for (const entry of entries) {
+                updateCount(entry.contentRect.width);
+            }
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+        if (!moreMenuOpen) return;
+        const handleClickOutside = (e: MouseEvent) => {
+            if (moreDropdownRef.current && !moreDropdownRef.current.contains(e.target as Node)) {
+                setMoreMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [moreMenuOpen]);
 
     const [tableTab, setTableTab] = useState<'clients' | 'recent_invoices'>('clients');
     const [liveData, setLiveData] = useState<FomsDashboardFinancialSummary | null>(null);
@@ -130,6 +169,10 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     const activeSummary = useMemo(() => {
         return liveData || EMPTY_FINANCIAL_SUMMARY;
     }, [liveData]);
+
+    useEffect(() => {
+        onSummaryDataChange?.(activeSummary);
+    }, [activeSummary, onSummaryDataChange]);
 
     // Copy Account ID Helper
     const handleCopyAccountId = (id: string, e: React.MouseEvent) => {
@@ -325,6 +368,336 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     // Collection rate percentage
     const collectionRate = totalTracked > 0 ? Math.round(((activeSummary.paidInvoicesCount || 0) / totalTracked) * 100) : 0;
 
+    if (summaryOnly) {
+        const topClientsChartData = (activeSummary.topOutstandingClients || [])
+            .slice(0, 5)
+            .map(c => {
+                const totalK = Math.round((c.outstandingBalance || 0) / 1000);
+                const overdueK = Math.round((c.overdueBalance || 0) / 1000);
+                return {
+                    name: c.clientName.length > 18 ? `${c.clientName.slice(0, 16)}…` : c.clientName,
+                    balance: totalK,
+                    overdue: overdueK,
+                    inTerm: Math.max(0, totalK - overdueK),
+                };
+            });
+
+        const agingTotals = (activeSummary.topOutstandingClients || []).reduce<Record<string, number>>((acc, c) => {
+            const bracket = c.agingBracket || 'Current';
+            acc[bracket] = (acc[bracket] || 0) + Math.round((c.outstandingBalance || 0) / 1000);
+            return acc;
+        }, {});
+        const agingChartData = Object.entries(agingTotals).map(([bracket, amountK]) => ({ bracket, amountK }));
+        const AGING_COLORS = ['#00A99D', '#0284C7', '#D97706', '#DC2626', '#4F46E5'];
+
+        return (
+            <div className="foms-container foms-embedded" style={{ gap: 16 }}>
+                <div className="stats-row" style={{ padding: 0 }}>
+                    <StatusCard
+                        icon={<DollarSign size={20} strokeWidth={2.3} />}
+                        variant="teal"
+                        label="TOTAL OUTSTANDING"
+                        value={formatCurrency(activeSummary.totalOutstandingBalance)}
+                        subtext="Active billing across all clients"
+                    />
+                    <StatusCard
+                        icon={<AlertCircle size={20} strokeWidth={2.3} />}
+                        variant="danger"
+                        label="OVERDUE EXPOSURE"
+                        value={formatCurrency(activeSummary.totalOverdueBalance)}
+                        subtext="Requires collection follow-up"
+                    />
+                    <StatusCard
+                        icon={<FileText size={20} strokeWidth={2.3} />}
+                        variant="info"
+                        label="TRACKED INVOICES"
+                        value={activeSummary.totalInvoicesTracked}
+                        subtext="Synchronized from FOMS"
+                    />
+                    <StatusCard
+                        icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
+                        variant="success"
+                        label="SETTLED / PAID"
+                        value={activeSummary.paidInvoicesCount}
+                        subtext={`${collectionRate}% settlement rate`}
+                    />
+                </div>
+
+                <div className="dashboard-bottom-row" style={{ marginTop: 0 }}>
+                    {/* Chart 1: Invoice Status Breakdown */}
+                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                        <div className="card-header-layout">
+                            <div className="card-header-title">
+                                <FileText size={16} color="var(--teal, #00A99D)" />
+                                <h3>Invoice Status Breakdown</h3>
+                            </div>
+                            {onViewClientTasks && (
+                                <button type="button" className="view-all-link" onClick={() => onViewClientTasks('', '')}>
+                                    View All →
+                                </button>
+                            )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1, minHeight: 220 }}>
+                            <div style={{ width: 165, height: 165, position: 'relative', flexShrink: 0 }}>
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <PieChart>
+                                        <Pie
+                                            data={chartData}
+                                            cx="50%"
+                                            cy="50%"
+                                            innerRadius={48}
+                                            outerRadius={72}
+                                            paddingAngle={3}
+                                            dataKey="value"
+                                            stroke="none"
+                                        >
+                                            {chartData.map((entry, index) => (
+                                                <Cell key={`summary-cell-${index}`} fill={entry.color} />
+                                            ))}
+                                        </Pie>
+                                        <Tooltip
+                                            contentStyle={{
+                                                borderRadius: 10,
+                                                border: '1px solid var(--border)',
+                                                fontSize: 12,
+                                                boxShadow: 'var(--sh2)',
+                                            }}
+                                        />
+                                    </PieChart>
+                                </ResponsiveContainer>
+                                <div
+                                    style={{
+                                        position: 'absolute',
+                                        inset: 0,
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        pointerEvents: 'none',
+                                    }}
+                                >
+                                    <span style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--tp, #0F172A)' }}>
+                                        {activeSummary.totalInvoicesTracked}
+                                    </span>
+                                    <span style={{ fontSize: '0.65rem', color: 'var(--tt, #6B7280)', fontWeight: 600 }}>
+                                        INVOICES
+                                    </span>
+                                </div>
+                            </div>
+                            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                {chartData.map(item => {
+                                    const pct = Math.round((item.value / totalTracked) * 100);
+                                    return (
+                                        <div key={item.name} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                                                <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ts, #374151)' }}>
+                                                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: item.color }} />
+                                                    {item.name}
+                                                </span>
+                                                <span style={{ fontWeight: 700, color: 'var(--tp, #0F172A)' }}>
+                                                    {item.value} ({pct}%)
+                                                </span>
+                                            </div>
+                                            <div style={{ height: 5, background: '#f1f5f9', borderRadius: 3, overflow: 'hidden' }}>
+                                                <div style={{ width: `${pct}%`, height: '100%', background: item.color, borderRadius: 3 }} />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Chart 2: Top Outstanding Clients */}
+                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                        <div className="card-header-layout">
+                            <div className="card-header-title">
+                                <Building size={16} color="var(--info, #0284C7)" />
+                                <h3>Top Outstanding Clients (₱k)</h3>
+                            </div>
+                            {onViewClientTasks && (
+                                <button type="button" className="view-all-link" onClick={() => onViewClientTasks('', '')}>
+                                    View All →
+                                </button>
+                            )}
+                        </div>
+                        <ResponsiveContainer width="100%" height={230}>
+                            <BarChart data={topClientsChartData} layout="vertical" margin={{ top: 8, right: 20, left: 4, bottom: 4 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" horizontal={false} />
+                                <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
+                                <YAxis dataKey="name" type="category" width={115} tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
+                                <Tooltip
+                                    contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
+                                    formatter={(v: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, 'Outstanding']}
+                                />
+                                <Bar dataKey="balance" radius={[0, 6, 6, 0]} maxBarSize={22}>
+                                    {topClientsChartData.map((_, i) => (
+                                        <Cell key={i} fill={AGING_COLORS[i % AGING_COLORS.length]} />
+                                    ))}
+                                </Bar>
+                            </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+
+                    {/* Chart 3: Exposure by Aging Bracket */}
+                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                        <div className="card-header-layout">
+                            <div className="card-header-title">
+                                <TrendingUp size={16} color="var(--teal, #00A99D)" />
+                                <h3>Exposure by Aging Bracket (₱k)</h3>
+                            </div>
+                            {onViewClientTasks && (
+                                <button type="button" className="view-all-link" onClick={() => onViewClientTasks('', '')}>
+                                    View All →
+                                </button>
+                            )}
+                        </div>
+                        <ResponsiveContainer width="100%" height={230}>
+                            <BarChart data={agingChartData} margin={{ top: 14, right: 12, left: -12, bottom: 4 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
+                                <XAxis dataKey="bracket" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
+                                <YAxis tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
+                                <Tooltip
+                                    contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
+                                    formatter={(v: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, 'Balance']}
+                                />
+                                <Bar dataKey="amountK" radius={[6, 6, 0, 0]} maxBarSize={40}>
+                                    {agingChartData.map((_, i) => (
+                                        <Cell key={i} fill={AGING_COLORS[i % AGING_COLORS.length]} />
+                                    ))}
+                                </Bar>
+                            </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+                </div>
+
+                {/* Row 2: Receivables Risk & Settlement Health + Client In-Term vs Overdue Exposure */}
+                <div className="dashboard-grid" style={{ gridTemplateColumns: '1fr 1.25fr' }}>
+                    {/* Card 4: Receivables Risk & Settlement Health */}
+                    <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                        <div>
+                            <div className="card-header-layout">
+                                <div className="card-header-title">
+                                    <ShieldAlert size={16} color="var(--warn, #D97706)" />
+                                    <h3>Receivables Risk &amp; Settlement Health</h3>
+                                </div>
+                                {onViewClientTasks && (
+                                    <button type="button" className="view-all-link" onClick={() => onViewClientTasks('', '')}>
+                                        View All →
+                                    </button>
+                                )}
+                            </div>
+                            <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--tt, #6B7280)' }}>
+                                Proportional invoice settlement health, overdue exposure, and dispute risk indicators.
+                            </p>
+
+                            <div className="foms-exposure-bar-wrap" style={{ marginBottom: 12 }}>
+                                <div
+                                    className="foms-exposure-bar-segment foms-exposure-bar-paid"
+                                    style={{ width: `${paidPct}%` }}
+                                    title={`Settled / Paid: ${paidPct}%`}
+                                />
+                                <div
+                                    className="foms-exposure-bar-segment foms-exposure-bar-pending"
+                                    style={{ width: `${pendingPct}%` }}
+                                    title={`In-Term / Pending: ${pendingPct}%`}
+                                />
+                                <div
+                                    className="foms-exposure-bar-segment foms-exposure-bar-overdue"
+                                    style={{ width: `${overduePct}%` }}
+                                    title={`Overdue: ${overduePct}%`}
+                                />
+                            </div>
+
+                            <div className="foms-exposure-legend" style={{ marginBottom: 16 }}>
+                                <div className="foms-exposure-legend-item">
+                                    <span className="foms-legend-dot" style={{ background: '#059669' }} />
+                                    <span>Paid ({paidPct}%)</span>
+                                </div>
+                                <div className="foms-exposure-legend-item">
+                                    <span className="foms-legend-dot" style={{ background: '#D97706' }} />
+                                    <span>In-Term ({pendingPct}%)</span>
+                                </div>
+                                <div className="foms-exposure-legend-item">
+                                    <span className="foms-legend-dot" style={{ background: '#DC2626' }} />
+                                    <span>Overdue ({overduePct}%)</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="foms-exposure-stat-box" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))' }}>
+                            <div className="foms-stat-metric">
+                                <span className="foms-stat-label">Collection Rate</span>
+                                <span className="foms-stat-val" style={{ color: '#059669' }}>
+                                    {collectionRate}%
+                                </span>
+                            </div>
+                            <div className="foms-stat-metric">
+                                <span className="foms-stat-label">Overdue Ratio</span>
+                                <span className="foms-stat-val" style={{ color: overduePct > 15 ? '#DC2626' : '#D97706' }}>
+                                    {overduePct}%
+                                </span>
+                            </div>
+                            <div className="foms-stat-metric">
+                                <span className="foms-stat-label">Delinquent Clients</span>
+                                <span className="foms-stat-val" style={{ color: '#DC2626' }}>
+                                    {(activeSummary.topOutstandingClients || []).filter(c => (c.overdueInvoicesCount || 0) > 0).length}
+                                </span>
+                            </div>
+                            <div className="foms-stat-metric">
+                                <span className="foms-stat-label">Disputed</span>
+                                <span className="foms-stat-val" style={{ color: '#7c3aed' }}>
+                                    {disputedCount}
+                                </span>
+                            </div>
+                            <div className="foms-stat-metric">
+                                <span className="foms-stat-label">Due Soon</span>
+                                <span className="foms-stat-val" style={{ color: '#D97706' }}>
+                                    {dueSoonCount}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Card 5: Client In-Term vs Overdue Exposure */}
+                    <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                        <div className="card-header-layout">
+                            <div className="card-header-title">
+                                <Activity size={16} color="var(--teal, #00A99D)" />
+                                <h3>Client In-Term vs. Overdue Exposure (₱k)</h3>
+                            </div>
+                            {onViewClientTasks && (
+                                <button type="button" className="view-all-link" onClick={() => onViewClientTasks('', '')}>
+                                    View All →
+                                </button>
+                            )}
+                        </div>
+                        <ResponsiveContainer width="100%" height={240}>
+                            <BarChart data={topClientsChartData} margin={{ top: 12, right: 16, left: -8, bottom: 4 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
+                                <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
+                                <YAxis tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
+                                <Tooltip
+                                    contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
+                                    formatter={(v: unknown, name: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, String(name)]}
+                                />
+                                <Legend
+                                    verticalAlign="top"
+                                    align="right"
+                                    iconType="circle"
+                                    iconSize={8}
+                                    wrapperStyle={{ fontSize: 11, paddingBottom: 8 }}
+                                />
+                                <Bar dataKey="inTerm" name="In-Term" stackId="exposure" fill="#00A99D" radius={[0, 0, 0, 0]} maxBarSize={38} />
+                                <Bar dataKey="overdue" name="Overdue" stackId="exposure" fill="#DC2626" radius={[6, 6, 0, 0]} maxBarSize={38} />
+                            </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div className={`foms-container ${embedded ? 'foms-embedded' : ''}`}>
             {/* ── Live Integration Error Notice (if sync fails) ── */}
@@ -359,10 +732,11 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     <div className="foms-header-title-group">
                         <div className="foms-title-row">
                             <h2 className="foms-title">FOMS Financial &amp; Invoice Operations</h2>
-                            <span className="foms-badge-m2m">
-                                <Activity size={12} /> M2M Stream
-                            </span>
-                            {isCoordinator ? (
+                            <div className="foms-live-beacon">
+                                <span className="foms-beacon-dot" />
+                                <span>Live FOMS Feed</span>
+                            </div>
+                            {isCoordinator && (
                                 <span
                                     className="foms-badge-scope foms-badge-scope-coordinator"
                                     data-testid="foms-role-scope-badge"
@@ -370,28 +744,16 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                 >
                                     <UserCheck size={12} /> Assigned Clients Scope (Coordinator)
                                 </span>
-                            ) : (
-                                <span
-                                    className="foms-badge-scope foms-badge-scope-manager"
-                                    data-testid="foms-role-scope-badge"
-                                    title="Role Scoping (FR-012): Company-wide aggregate figures across all clients and invoices"
-                                >
-                                    <Building size={12} /> Company-Wide Financial Scope (Manager)
-                                </span>
                             )}
                         </div>
                         <p className="foms-subtitle">
                             {isCoordinator
                                 ? 'Real-time financial status, aging brackets, and payment settlement visibility scoped to your assigned clients (FR-011)'
-                                : 'Real-time client balance tracking & invoice settlement visibility from Finance Operations Management System (FR-012)'}
+                                : 'Real-time client balance tracking & invoice settlement visibility from Finance Operations Management System'}
                         </p>
                     </div>
 
                     <div className="foms-header-actions">
-                        <div className="foms-live-beacon">
-                            <span className="foms-beacon-dot" />
-                            <span>Live FOMS Feed</span>
-                        </div>
                         <span className="foms-sync-time">Synced {getRelativeSyncTime()}</span>
                         <button
                             type="button"
@@ -408,54 +770,82 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
             )}
 
             {/* ── Sub-Navigation Tab Bar: Balances vs Collection Graph Routing vs Invoice Endorsement ── */}
-            <div className="foms-hub-nav">
-                <button
-                    type="button"
-                    className={`foms-hub-tab ${activeHubTab === 'balances' ? 'active' : ''}`}
-                    onClick={() => setActiveHubTab('balances')}
-                >
-                    <Building size={14} />
-                    <span>Client Financial Balances</span>
-                </button>
-                <button
-                    type="button"
-                    className={`foms-hub-tab ${activeHubTab === 'routing' ? 'active' : ''}`}
-                    onClick={() => setActiveHubTab('routing')}
-                >
-                    <Zap size={14} className="foms-pulse-icon" />
-                    <span>Collection Alerts &amp; Graph Routing</span>
-                    <span className="foms-tab-badge">Automated</span>
-                </button>
-                <button
-                    type="button"
-                    className={`foms-hub-tab ${activeHubTab === 'endorsement' ? 'active' : ''}`}
-                    onClick={() => setActiveHubTab('endorsement')}
-                >
-                    <FileCheck size={14} />
-                    <span>Invoice Endorsement</span>
-                    <span className="foms-tab-badge badge-endorsement">30-Day Term</span>
-                </button>
-                <button
-                    type="button"
-                    className={`foms-hub-tab ${activeHubTab === 'clients' ? 'active' : ''}`}
-                    onClick={() => setActiveHubTab('clients')}
-                    data-testid="hub-tab-clients"
-                >
-                    <Users size={14} />
-                    <span>Client Accounts</span>
-                    <span className="foms-tab-badge">FOMS Sync</span>
-                </button>
-                <button
-                    type="button"
-                    className={`foms-hub-tab ${activeHubTab === 'liquidation' ? 'active' : ''}`}
-                    onClick={() => setActiveHubTab('liquidation')}
-                    data-testid="hub-tab-liquidation"
-                >
-                    <Receipt size={14} />
-                    <span>Liquidation Corrections</span>
-                    <span className="foms-tab-badge badge-endorsement">M2M SLA</span>
-                </button>
-            </div>
+            {(() => {
+                const hubTabs: Array<{
+                    key: 'balances' | 'routing' | 'endorsement' | 'clients' | 'liquidation';
+                    label: string;
+                    icon: React.ReactNode;
+                    badge?: string;
+                    badgeClass?: string;
+                    testId?: string;
+                }> = [
+                        { key: 'balances', label: 'Client Financial Balances', icon: <Building size={13} /> },
+                        { key: 'routing', label: 'Collection Alerts', icon: <Zap size={13} className="foms-pulse-icon" />, badge: 'Automated' },
+                        { key: 'endorsement', label: 'Invoice Endorsement', icon: <FileCheck size={13} /> },
+                        { key: 'clients', label: 'Client Accounts', icon: <Users size={13} />, testId: 'hub-tab-clients' },
+                        { key: 'liquidation', label: 'Liquidation Corrections', icon: <Receipt size={13} />, testId: 'hub-tab-liquidation' },
+                    ];
+                const primaryTabs = hubTabs.slice(0, visibleHubTabCount);
+                const overflowTabs = hubTabs.slice(visibleHubTabCount);
+                const activeOverflowTab = overflowTabs.find(t => t.key === activeHubTab);
+
+                return (
+                    <div className="foms-hub-nav" ref={hubNavRef}>
+                        {primaryTabs.map(tab => (
+                            <button
+                                key={tab.key}
+                                type="button"
+                                className={`foms-hub-tab ${activeHubTab === tab.key ? 'active' : ''}`}
+                                onClick={() => { setActiveHubTab(tab.key); setMoreMenuOpen(false); }}
+                                data-testid={tab.testId}
+                            >
+                                {tab.icon}
+                                <span>{tab.label}</span>
+                                {tab.badge && (
+                                    <span className={`foms-tab-badge ${tab.badgeClass || ''}`}>{tab.badge}</span>
+                                )}
+                            </button>
+                        ))}
+
+                        {overflowTabs.length > 0 && (
+                            <div className="foms-hub-more-wrap" ref={moreDropdownRef}>
+                                <button
+                                    type="button"
+                                    className={`foms-hub-tab foms-hub-more-btn ${activeOverflowTab ? 'active' : ''}`}
+                                    onClick={() => setMoreMenuOpen(prev => !prev)}
+                                    aria-expanded={moreMenuOpen}
+                                    aria-haspopup="menu"
+                                >
+                                    <span>{activeOverflowTab ? activeOverflowTab.label : `More (${overflowTabs.length})`}</span>
+                                    <ChevronDown size={13} style={{ transform: moreMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }} />
+                                </button>
+                                {moreMenuOpen && (
+                                    <div className="foms-hub-more-menu" role="menu">
+                                        {overflowTabs.map(tab => (
+                                            <button
+                                                key={tab.key}
+                                                type="button"
+                                                role="menuitem"
+                                                className={`foms-hub-more-item ${activeHubTab === tab.key ? 'active' : ''}`}
+                                                onClick={() => { setActiveHubTab(tab.key); setMoreMenuOpen(false); }}
+                                                data-testid={tab.testId}
+                                            >
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                                    {tab.icon}
+                                                    <span>{tab.label}</span>
+                                                </span>
+                                                {tab.badge && (
+                                                    <span className={`foms-tab-badge ${tab.badgeClass || ''}`}>{tab.badge}</span>
+                                                )}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                );
+            })()}
 
             {activeHubTab === 'liquidation' ? (
                 <LiquidationCorrectionsView
@@ -486,819 +876,735 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                 />
             ) : (
                 <>
-                    {/* ── 6 Status KPI Cards Grid ── */}
-                    <div className="foms-kpi-grid foms-balances-kpi-grid">
-                {/* 1. Total Outstanding Balance */}
-                <div className="foms-kpi-card variant-outstanding">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Total Outstanding</span>
-                        <div className="foms-kpi-icon">
-                            <DollarSign size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{formatCurrency(activeSummary.totalOutstandingBalance)}</div>
-                        <div className="foms-kpi-subtext">
-                            <TrendingUp size={12} style={{ color: 'var(--teal, #00A99D)' }} />
-                            <span>Active billing across all clients</span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 2. Total Overdue Balance Exposure */}
-                <div className="foms-kpi-card variant-overdue">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Overdue Exposure</span>
-                        <div className="foms-kpi-icon">
-                            <AlertCircle size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#DC2626' }}>
-                            {formatCurrency(activeSummary.totalOverdueBalance)}
-                        </div>
-                        <div className="foms-kpi-subtext">
-                            <ShieldAlert size={12} style={{ color: '#DC2626' }} />
-                            <span>Requires collection follow-up</span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 3. Total Invoices Tracked */}
-                <div className="foms-kpi-card variant-tracked">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Tracked Invoices</span>
-                        <div className="foms-kpi-icon">
-                            <FileText size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{activeSummary.totalInvoicesTracked}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>Synchronized from FOMS</span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 4. Overdue Invoices Count */}
-                <div className="foms-kpi-card variant-overdue">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Overdue Invoices</span>
-                        <div className="foms-kpi-icon">
-                            <Clock size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#DC2626' }}>
-                            {activeSummary.overdueInvoicesCount}
-                        </div>
-                        <div className="foms-kpi-subtext">
-                            <span style={{ color: '#DC2626', fontWeight: 600 }}>Past payment terms</span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 5. Paid Invoices Count */}
-                <div className="foms-kpi-card variant-paid">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Settled / Paid</span>
-                        <div className="foms-kpi-icon">
-                            <CheckCircle2 size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#059669' }}>
-                            {activeSummary.paidInvoicesCount}
-                        </div>
-                        <div className="foms-kpi-subtext">
-                            <span style={{ color: '#059669', fontWeight: 600 }}>{collectionRate}% settlement rate</span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 6. Pending Invoices Count */}
-                <div className="foms-kpi-card variant-pending">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">In-Term / Pending</span>
-                        <div className="foms-kpi-icon">
-                            <CreditCard size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#D97706' }}>
-                            {activeSummary.pendingInvoicesCount}
-                        </div>
-                        <div className="foms-kpi-subtext">
-                            <span>Awaiting client payment</span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 7. Disputed Invoices Count */}
-                <div className="foms-kpi-card variant-disputed" data-testid="kpi-disputed-invoices">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Disputed Invoices</span>
-                        <div className="foms-kpi-icon" style={{ background: 'rgba(139, 92, 246, 0.1)', color: '#7c3aed' }}>
-                            <AlertTriangle size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#7c3aed' }}>
-                            {disputedCount}
-                        </div>
-                        <div className="foms-kpi-subtext">
-                            <span style={{ color: '#7c3aed', fontWeight: 600 }}>Inquiry / dispute pending</span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 8. Due Soon Invoices Count */}
-                <div className="foms-kpi-card variant-due-soon" data-testid="kpi-due-soon-invoices">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Due Soon Invoices</span>
-                        <div className="foms-kpi-icon" style={{ background: 'rgba(217, 119, 6, 0.1)', color: '#d97706' }}>
-                            <Calendar size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#d97706' }}>
-                            {dueSoonCount}
-                        </div>
-                        <div className="foms-kpi-subtext">
-                            <span style={{ color: '#d97706', fontWeight: 600 }}>Within 7-day payment window</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* ── Analytics & Exposure Distribution Row ── */}
-            <div className="foms-analytics-grid">
-                {/* Visual Donut Chart: Invoice Settlement Statuses */}
-                <div className="foms-panel-card">
-                    <div className="foms-panel-header">
-                        <h3 className="foms-panel-title">
-                            <FileText size={16} style={{ color: 'var(--teal, #00A99D)' }} />
-                            <span>Invoice Status Breakdown</span>
-                        </h3>
-                        <span className="foms-panel-subtitle">{activeSummary.totalInvoicesTracked} total invoices</span>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', minHeight: 180 }}>
-                        <div style={{ width: 170, height: 170, position: 'relative', flexShrink: 0 }}>
-                            <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                    <Pie
-                                        data={chartData}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={50}
-                                        outerRadius={75}
-                                        paddingAngle={3}
-                                        dataKey="value"
-                                        stroke="none"
-                                    >
-                                        {chartData.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={entry.color} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip
-                                        contentStyle={{
-                                            borderRadius: 8,
-                                            border: '1px solid #E2E8F0',
-                                            boxShadow: '0 4px 16px rgba(0,0,0,0.1)',
-                                            fontSize: 12,
-                                        }}
-                                    />
-                                </PieChart>
-                            </ResponsiveContainer>
-                            <div
-                                style={{
-                                    position: 'absolute',
-                                    inset: 0,
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    pointerEvents: 'none',
-                                }}
-                            >
-                                <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--tp, #0F172A)' }}>
-                                    {activeSummary.totalInvoicesTracked}
-                                </span>
-                                <span style={{ fontSize: '0.68rem', color: 'var(--tt, #6B7280)', fontWeight: 600 }}>
-                                    INVOICES
-                                </span>
-                            </div>
-                        </div>
-
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                            {chartData.map(item => {
-                                const pct = Math.round((item.value / totalTracked) * 100);
-                                return (
-                                    <div key={item.name} style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
-                                            <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--ts, #374151)' }}>
-                                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: item.color }} />
-                                                {item.name}
-                                            </span>
-                                            <span style={{ fontWeight: 700, color: 'var(--tp, #0F172A)' }}>
-                                                {item.value} ({pct}%)
-                                            </span>
-                                        </div>
-                                        <div style={{ height: 5, background: '#f1f5f9', borderRadius: 3, overflow: 'hidden' }}>
-                                            <div style={{ width: `${pct}%`, height: '100%', background: item.color, borderRadius: 3 }} />
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Receivables & Overdue Risk Exposure */}
-                <div className="foms-panel-card">
-                    <div className="foms-panel-header">
-                        <h3 className="foms-panel-title">
-                            <ShieldAlert size={16} style={{ color: '#DC2626' }} />
-                            <span>Receivables Risk & Settlement Health</span>
-                        </h3>
-                        <span className="foms-panel-subtitle">Health Index</span>
-                    </div>
-
-                    <div className="foms-exposure-container">
-                        <div className="foms-exposure-bar-wrap">
-                            <div
-                                className="foms-exposure-bar-segment foms-exposure-bar-paid"
-                                style={{ width: `${paidPct}%` }}
-                                title={`Settled: ${paidPct}%`}
-                            />
-                            <div
-                                className="foms-exposure-bar-segment foms-exposure-bar-pending"
-                                style={{ width: `${pendingPct}%` }}
-                                title={`Pending: ${pendingPct}%`}
-                            />
-                            <div
-                                className="foms-exposure-bar-segment foms-exposure-bar-overdue"
-                                style={{ width: `${overduePct}%` }}
-                                title={`Overdue: ${overduePct}%`}
-                            />
-                        </div>
-
-                        <div className="foms-exposure-legend">
-                            <div className="foms-exposure-legend-item">
-                                <span className="foms-legend-dot" style={{ background: '#059669' }} />
-                                <span>Paid ({paidPct}%)</span>
-                            </div>
-                            <div className="foms-exposure-legend-item">
-                                <span className="foms-legend-dot" style={{ background: '#D97706' }} />
-                                <span>In-Term ({pendingPct}%)</span>
-                            </div>
-                            <div className="foms-exposure-legend-item">
-                                <span className="foms-legend-dot" style={{ background: '#DC2626' }} />
-                                <span>Overdue ({overduePct}%)</span>
-                            </div>
-                        </div>
-
-                        <div className="foms-exposure-stat-box">
-                            <div className="foms-stat-metric">
-                                <span className="foms-stat-label">Collection Rate</span>
-                                <span className="foms-stat-val" style={{ color: '#059669' }}>
-                                    {collectionRate}%
-                                </span>
-                            </div>
-                            <div className="foms-stat-metric">
-                                <span className="foms-stat-label">Overdue Ratio</span>
-                                <span className="foms-stat-val" style={{ color: overduePct > 15 ? '#DC2626' : '#D97706' }}>
-                                    {overduePct}%
-                                </span>
-                            </div>
-                            <div className="foms-stat-metric">
-                                <span className="foms-stat-label">Delinquent Clients</span>
-                                <span className="foms-stat-val" style={{ color: '#DC2626' }}>
-                                    {(activeSummary.topOutstandingClients || []).filter(c => (c.overdueInvoicesCount || 0) > 0).length}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* ── Client Financial Statuses Monitoring Table ── */}
-            <div className="table-card foms-table-card">
-                <div className="table-card-header">
-                    <div>
-                        <h3 className="table-card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <Building size={18} style={{ color: 'var(--teal, #00A99D)' }} />
-                            <span>Client Financial Statuses &amp; Aging Monitor</span>
-                        </h3>
-                        <p style={{ fontSize: '0.78rem', color: 'var(--tt, #6B7280)', margin: '0.25rem 0 0' }}>
-                            {isCoordinator
-                                ? 'Scoped account balances, payment status tags, and overdue alerts for your managed clients (FR-011)'
-                                : 'Company-wide client balances, payment status tags, and aging brackets routed from FOMS (FR-012)'}
-                        </p>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                        {activeSummary.recentInvoices && activeSummary.recentInvoices.length > 0 && (
-                            <div className="foms-table-tab-toggle" role="tablist">
-                                <button
-                                    type="button"
-                                    className={`foms-table-tab-btn ${tableTab === 'clients' ? 'active' : ''}`}
-                                    onClick={() => {
-                                        setTableTab('clients');
-                                        setCurrentPage(1);
-                                    }}
-                                    data-testid="foms-tab-clients"
-                                >
-                                    <Building size={13} />
-                                    <span>Top Clients ({(activeSummary.topOutstandingClients || []).length})</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    className={`foms-table-tab-btn ${tableTab === 'recent_invoices' ? 'active' : ''}`}
-                                    onClick={() => {
-                                        setTableTab('recent_invoices');
-                                        setCurrentPage(1);
-                                    }}
-                                    data-testid="foms-tab-recent-invoices"
-                                >
-                                    <FileText size={13} />
-                                    <span>Recent Invoices ({activeSummary.recentInvoices.length})</span>
-                                </button>
-                            </div>
-                        )}
-                        <span className="table-card-results-info">
-                            {tableTab === 'recent_invoices'
-                                ? `${filteredRecentInvoices.length} invoices`
-                                : `${filteredClients.length} of ${(activeSummary.topOutstandingClients || []).length} accounts`}
-                        </span>
-                    </div>
-                </div>
-
-                {/* Toolbar using standard filter bar */}
-                <div className="table-card-filter-bar" style={{ padding: '0 20px 14px' }}>
-                    <div className="table-card-search-input-wrap">
-                        <Search size={14} className="table-card-search-icon" />
-                        <input
-                            type="text"
-                            className="table-card-search-input"
-                            placeholder="Search client name or account ID..."
-                            value={searchQuery}
-                            onChange={e => {
-                                setSearchQuery(e.target.value);
-                                setCurrentPage(1);
-                            }}
+                    {/* ── Status KPI Cards Grid ── */}
+                    <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
+                        <StatusCard
+                            icon={<DollarSign size={20} strokeWidth={2.3} />}
+                            variant="teal"
+                            label="TOTAL OUTSTANDING"
+                            value={formatCurrency(activeSummary.totalOutstandingBalance)}
+                            subtext="Active billing across all clients"
+                        />
+                        <StatusCard
+                            icon={<AlertCircle size={20} strokeWidth={2.3} />}
+                            variant="danger"
+                            label="OVERDUE EXPOSURE"
+                            value={formatCurrency(activeSummary.totalOverdueBalance)}
+                            subtext="Requires collection follow-up"
+                        />
+                        <StatusCard
+                            icon={<FileText size={20} strokeWidth={2.3} />}
+                            variant="info"
+                            label="TRACKED INVOICES"
+                            value={activeSummary.totalInvoicesTracked}
+                            subtext="Synchronized from FOMS"
+                        />
+                        <StatusCard
+                            icon={<Clock size={20} strokeWidth={2.3} />}
+                            variant="danger"
+                            label="OVERDUE INVOICES"
+                            value={activeSummary.overdueInvoicesCount}
+                            subtext="Past payment terms"
+                        />
+                        <StatusCard
+                            icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
+                            variant="success"
+                            label="SETTLED / PAID"
+                            value={activeSummary.paidInvoicesCount}
+                            subtext={`${collectionRate}% settlement rate`}
+                        />
+                        <StatusCard
+                            icon={<CreditCard size={20} strokeWidth={2.3} />}
+                            variant="warning"
+                            label="IN-TERM / PENDING"
+                            value={activeSummary.pendingInvoicesCount}
+                            subtext="Awaiting client payment"
+                        />
+                        <StatusCard
+                            icon={<AlertTriangle size={20} strokeWidth={2.3} />}
+                            variant="new"
+                            label="DISPUTED INVOICES"
+                            value={disputedCount}
+                            subtext="Inquiry / dispute pending"
+                        />
+                        <StatusCard
+                            icon={<Calendar size={20} strokeWidth={2.3} />}
+                            variant="warning"
+                            label="DUE SOON INVOICES"
+                            value={dueSoonCount}
+                            subtext="Within 7-day payment window"
                         />
                     </div>
 
-                    <div className="foms-filter-chips">
-                        <button
-                            type="button"
-                            className={`foms-filter-chip ${statusFilter === 'all' ? 'active' : ''}`}
-                            onClick={() => {
-                                setStatusFilter('all');
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <span>All</span>
-                            <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).length}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className={`foms-filter-chip chip-overdue ${statusFilter === 'overdue' ? 'active' : ''}`}
-                            onClick={() => {
-                                setStatusFilter('overdue');
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <span>Overdue Only</span>
-                            <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).filter(c => (c.overdueInvoicesCount || 0) > 0).length}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className={`foms-filter-chip ${statusFilter === 'with_balance' ? 'active' : ''}`}
-                            onClick={() => {
-                                setStatusFilter('with_balance');
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <span>With Balance</span>
-                            <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).filter(c => (c.outstandingBalance || 0) > 0).length}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className={`foms-filter-chip chip-success ${statusFilter === 'paid' ? 'active' : ''}`}
-                            onClick={() => {
-                                setStatusFilter('paid');
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <span>Paid / Settled</span>
-                            <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).filter(c => (c.latestStatus || '').toLowerCase() === 'paid').length}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className={`foms-filter-chip ${statusFilter === 'disputed' ? 'active' : ''}`}
-                            onClick={() => {
-                                setStatusFilter('disputed');
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <span>Disputed</span>
-                            <span className="foms-filter-chip-count">{disputedCount}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className={`foms-filter-chip ${statusFilter === 'due_soon' ? 'active' : ''}`}
-                            onClick={() => {
-                                setStatusFilter('due_soon');
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <span>Due Soon</span>
-                            <span className="foms-filter-chip-count">{dueSoonCount}</span>
-                        </button>
-                    </div>
+                    {/* ── Analytics & Exposure Distribution Row ── */}
+                    <div className="foms-analytics-grid">
+                        {/* Visual Donut Chart: Invoice Settlement Statuses */}
+                        <div className="foms-panel-card">
+                            <div className="foms-panel-header">
+                                <h3 className="foms-panel-title">
+                                    <FileText size={16} style={{ color: 'var(--teal, #00A99D)' }} />
+                                    <span>Invoice Status Breakdown</span>
+                                </h3>
+                                <span className="foms-panel-subtitle">{activeSummary.totalInvoicesTracked} total invoices</span>
+                            </div>
 
-                    <select
-                        className="dt-filter-select"
-                        value={sortBy}
-                        onChange={e => {
-                            setSortBy(e.target.value as any);
-                            setCurrentPage(1);
-                        }}
-                        style={{ marginLeft: 'auto' }}
-                    >
-                        <option value="balance_desc">Highest Outstanding Balance</option>
-                        <option value="balance_asc">Lowest Outstanding Balance</option>
-                        <option value="overdue_desc">Most Overdue Invoices</option>
-                        <option value="name_asc">Client Name (A-Z)</option>
-                        <option value="date_asc">Nearest Due Date</option>
-                    </select>
-                </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', minHeight: 180 }}>
+                                <div style={{ width: 170, height: 170, position: 'relative', flexShrink: 0 }}>
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <PieChart>
+                                            <Pie
+                                                data={chartData}
+                                                cx="50%"
+                                                cy="50%"
+                                                innerRadius={50}
+                                                outerRadius={75}
+                                                paddingAngle={3}
+                                                dataKey="value"
+                                                stroke="none"
+                                            >
+                                                {chartData.map((entry, index) => (
+                                                    <Cell key={`cell-${index}`} fill={entry.color} />
+                                                ))}
+                                            </Pie>
+                                            <Tooltip
+                                                contentStyle={{
+                                                    borderRadius: 8,
+                                                    border: '1px solid #E2E8F0',
+                                                    boxShadow: '0 4px 16px rgba(0,0,0,0.1)',
+                                                    fontSize: 12,
+                                                }}
+                                            />
+                                        </PieChart>
+                                    </ResponsiveContainer>
+                                    <div
+                                        style={{
+                                            position: 'absolute',
+                                            inset: 0,
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            pointerEvents: 'none',
+                                        }}
+                                    >
+                                        <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--tp, #0F172A)' }}>
+                                            {activeSummary.totalInvoicesTracked}
+                                        </span>
+                                        <span style={{ fontSize: '0.68rem', color: 'var(--tt, #6B7280)', fontWeight: 600 }}>
+                                            INVOICES
+                                        </span>
+                                    </div>
+                                </div>
 
-                {/* Table */}
-                <div className="table-card-wrap">
-                    {tableTab === 'recent_invoices' ? (
-                        <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 800 }}>
-                            <thead>
-                                <tr>
-                                    <th>Invoice #</th>
-                                    <th>Client Enterprise</th>
-                                    <th>Invoice Status</th>
-                                    <th>Payment Status</th>
-                                    <th>Aging / Due Bucket</th>
-                                    <th>Outstanding Balance</th>
-                                    <th style={{ textAlign: 'right' }}>Due Date</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {filteredRecentInvoices.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={7} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
-                                            No recent invoice records match the selected filter criteria.
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    filteredRecentInvoices.map(inv => {
-                                        const isPaid = (inv.paymentStatus || '').toLowerCase() === 'paid' || inv.outstandingBalance <= 0;
-                                        const isOverdue = (inv.dueStatus || '').toLowerCase() === 'overdue';
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                                    {chartData.map(item => {
+                                        const pct = Math.round((item.value / totalTracked) * 100);
                                         return (
-                                            <tr key={inv.invoiceNumber} data-testid="foms-recent-invoice-row">
-                                                <td>
-                                                    <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>{inv.invoiceNumber}</span>
-                                                </td>
-                                                <td>
-                                                    <div className="foms-client-name-group">
-                                                        <span className="foms-client-title">{inv.clientName}</span>
-                                                        {inv.clientAccountId && (
-                                                            <span className="foms-account-id-row"><span>{inv.clientAccountId}</span></span>
-                                                        )}
-                                                    </div>
-                                                </td>
-                                                <td>
-                                                    <span className={`foms-status-pill status-${(inv.invoiceStatus || '').toLowerCase()}`}>
-                                                        {inv.invoiceStatus || 'Sent'}
+                                            <div key={item.name} style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
+                                                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--ts, #374151)' }}>
+                                                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: item.color }} />
+                                                        {item.name}
                                                     </span>
-                                                </td>
-                                                <td>
-                                                    <span className={`foms-status-pill ${isPaid ? 'status-paid' : 'status-unpaid'}`}>
-                                                        {isPaid ? <CheckCircle2 size={11} /> : <AlertCircle size={11} />}
-                                                        <span>{isPaid ? 'Paid' : 'Unpaid'}</span>
+                                                    <span style={{ fontWeight: 700, color: 'var(--tp, #0F172A)' }}>
+                                                        {item.value} ({pct}%)
                                                     </span>
-                                                </td>
-                                                <td>
-                                                    <span className={`foms-overdue-chip ${isOverdue ? '' : 'foms-aging-normal'}`}>
-                                                        {inv.agingBucket || (isOverdue ? 'Overdue' : 'Current')}
-                                                    </span>
-                                                </td>
-                                                <td>
-                                                    <span className="foms-balance-amount" style={inv.outstandingBalance > 0 ? { color: '#0F172A' } : { color: '#6B7280' }}>
-                                                        {formatCurrency(inv.outstandingBalance)}
-                                                    </span>
-                                                </td>
-                                                <td style={{ textAlign: 'right' }}>
-                                                    <span style={{ fontSize: '0.8rem', color: isOverdue ? '#DC2626' : 'var(--tp)' }}>
-                                                        {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('en-US') : '—'}
-                                                    </span>
-                                                </td>
-                                            </tr>
+                                                </div>
+                                                <div style={{ height: 5, background: '#f1f5f9', borderRadius: 3, overflow: 'hidden' }}>
+                                                    <div style={{ width: `${pct}%`, height: '100%', background: item.color, borderRadius: 3 }} />
+                                                </div>
+                                            </div>
                                         );
-                                    })
-                                )}
-                            </tbody>
-                        </table>
-                    ) : (
-                        <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 800 }}>
-                            <thead>
-                                <tr>
-                                    <th>Client / Account</th>
-                                    <th>Latest Payment Status</th>
-                                    <th>Outstanding Balance</th>
-                                    <th>Overdue Invoices</th>
-                                    <th>Next Payment Due</th>
-                                    <th style={{ textAlign: 'right' }}>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {paginatedClients.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={6} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
-                                            {activeSummary.topOutstandingClients.length === 0 ? (
-                                                <>
-                                                    <Building size={32} style={{ margin: '0 auto 0.75rem', display: 'block', opacity: 0.35 }} />
-                                                    <div style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--tp, #0F172A)' }}>No Client Financial Records Available</div>
-                                                    <div style={{ fontSize: '0.82rem', marginTop: '0.25rem' }}>Real-time client balances and invoice payment statuses will appear here once synchronized from FOMS.</div>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <AlertCircle size={24} style={{ margin: '0 auto 0.5rem', display: 'block', opacity: 0.5 }} />
-                                                    No client accounts match the selected search or filter criteria.
-                                                </>
-                                            )}
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    paginatedClients.map(client => {
-                                        const statusLower = (client.latestStatus || '').toLowerCase();
-                                        const dueMeta = formatDueDateRelative(client.nextDueDate);
-                                        const hasOverdue = (client.overdueInvoicesCount || 0) > 0;
-                                        const isPaid = statusLower === 'paid' || client.outstandingBalance <= 0;
+                                    })}
+                                </div>
+                            </div>
+                        </div>
 
-                                        return (
-                                            <tr key={client.clientAccountId}>
-                                                {/* Client Name & Account ID */}
-                                                <td>
-                                                    <div className="foms-client-name-group">
-                                                        <span className="foms-client-title">{client.clientName}</span>
-                                                        <span className="foms-account-id-row">
-                                                            <span>{client.clientAccountId}</span>
-                                                            <button
-                                                                type="button"
-                                                                className="foms-copy-btn"
-                                                                onClick={e => handleCopyAccountId(client.clientAccountId, e)}
-                                                                title="Copy Account ID"
-                                                            >
-                                                                {copiedId === client.clientAccountId ? (
-                                                                    <Check size={11} style={{ color: '#059669' }} />
-                                                                ) : (
-                                                                    <Copy size={11} />
-                                                                )}
-                                                            </button>
-                                                        </span>
-                                                    </div>
-                                                </td>
+                        {/* Receivables & Overdue Risk Exposure */}
+                        <div className="foms-panel-card">
+                            <div className="foms-panel-header">
+                                <h3 className="foms-panel-title">
+                                    <ShieldAlert size={16} style={{ color: '#DC2626' }} />
+                                    <span>Receivables Risk & Settlement Health</span>
+                                </h3>
+                                <span className="foms-panel-subtitle">Health Index</span>
+                            </div>
 
-                                                {/* Latest Status Pill - Strict Binary Payment Status (FR-039) */}
-                                                <td>
-                                                    {isPaid ? (
-                                                        <span className="foms-status-pill status-paid" data-testid="foms-payment-status-paid">
-                                                            <CheckCircle2 size={11} />
-                                                            <span>Paid</span>
-                                                        </span>
-                                                    ) : (
-                                                        <span
-                                                            className={`foms-status-pill ${hasOverdue ? 'status-overdue' : 'status-unpaid'}`}
-                                                            data-testid="foms-payment-status-unpaid"
-                                                        >
-                                                            {hasOverdue ? <AlertCircle size={11} /> : <Clock size={11} />}
-                                                            <span>{hasOverdue ? 'Overdue' : (client.latestStatus || 'Unpaid')}</span>
-                                                        </span>
-                                                    )}
-                                                </td>
+                            <div className="foms-exposure-container">
+                                <div className="foms-exposure-bar-wrap">
+                                    <div
+                                        className="foms-exposure-bar-segment foms-exposure-bar-paid"
+                                        style={{ width: `${paidPct}%` }}
+                                        title={`Settled: ${paidPct}%`}
+                                    />
+                                    <div
+                                        className="foms-exposure-bar-segment foms-exposure-bar-pending"
+                                        style={{ width: `${pendingPct}%` }}
+                                        title={`Pending: ${pendingPct}%`}
+                                    />
+                                    <div
+                                        className="foms-exposure-bar-segment foms-exposure-bar-overdue"
+                                        style={{ width: `${overduePct}%` }}
+                                        title={`Overdue: ${overduePct}%`}
+                                    />
+                                </div>
 
-                                                {/* Outstanding Balance */}
-                                                <td>
-                                                    <span className="foms-balance-amount" style={client.outstandingBalance > 0 ? { color: '#0F172A' } : { color: '#6B7280' }}>
-                                                        {formatCurrency(client.outstandingBalance)}
-                                                    </span>
-                                                </td>
+                                <div className="foms-exposure-legend">
+                                    <div className="foms-exposure-legend-item">
+                                        <span className="foms-legend-dot" style={{ background: '#059669' }} />
+                                        <span>Paid ({paidPct}%)</span>
+                                    </div>
+                                    <div className="foms-exposure-legend-item">
+                                        <span className="foms-legend-dot" style={{ background: '#D97706' }} />
+                                        <span>In-Term ({pendingPct}%)</span>
+                                    </div>
+                                    <div className="foms-exposure-legend-item">
+                                        <span className="foms-legend-dot" style={{ background: '#DC2626' }} />
+                                        <span>Overdue ({overduePct}%)</span>
+                                    </div>
+                                </div>
 
-                                                {/* Overdue Count */}
-                                                <td>
-                                                    {hasOverdue ? (
-                                                        <span className="foms-overdue-chip">
-                                                            <AlertCircle size={13} />
-                                                            <span>{client.overdueInvoicesCount} overdue</span>
-                                                        </span>
-                                                    ) : (
-                                                        <span style={{ color: '#059669', fontSize: '0.78rem', fontWeight: 500 }}>
-                                                            0 overdue
-                                                        </span>
-                                                    )}
-                                                </td>
-
-                                                {/* Next Due Date */}
-                                                <td>
-                                                    <div className="foms-due-date-cell">
-                                                        <span className="foms-due-date-text">
-                                                            {client.nextDueDate
-                                                                ? new Date(client.nextDueDate).toLocaleDateString('en-US', {
-                                                                    month: 'short',
-                                                                    day: 'numeric',
-                                                                    year: 'numeric',
-                                                                })
-                                                                : 'No pending dues'}
-                                                        </span>
-                                                        <span
-                                                            className={`foms-due-relative ${
-                                                                dueMeta.isOverdue
-                                                                    ? 'is-overdue'
-                                                                    : dueMeta.isUpcoming
-                                                                    ? 'is-upcoming'
-                                                                    : ''
-                                                            }`}
-                                                        >
-                                                            {dueMeta.text}
-                                                        </span>
-                                                    </div>
-                                                </td>
-
-                                                {/* Quick Action Button */}
-                                                <td style={{ textAlign: 'right' }}>
-                                                    <button
-                                                        type="button"
-                                                        className="foms-btn-action"
-                                                        onClick={() => setSelectedClient(client)}
-                                                    >
-                                                        <Eye size={12} />
-                                                        <span>Details</span>
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })
-                                )}
-                            </tbody>
-                        </table>
-                    )}
-                </div>
-
-                {/* Pagination Bar */}
-                {filteredClients.length > 0 && (
-                    <div className="table-card-pagination-bar">
-                        <span className="table-card-pagination-info">
-                            Showing {Math.min((currentPage - 1) * pageSize + 1, filteredClients.length)} to {Math.min(currentPage * pageSize, filteredClients.length)} of {filteredClients.length} accounts
-                        </span>
-                        <div className="table-card-pagination-controls">
-                            <div className="dt-page-btns" role="group" aria-label="Page navigation">
-                                <button
-                                    type="button"
-                                    className="dt-page-btn dt-page-btn--icon"
-                                    disabled={currentPage === 1}
-                                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                                    aria-label="Previous page"
-                                    title="Previous page"
-                                >
-                                    <ChevronLeft size={14} />
-                                </button>
-                                <span className="dt-page-btns-inner">
-                                    {Array.from({ length: totalPages }, (_, i) => i + 1).map(pageNum => (
-                                        <button
-                                            key={pageNum}
-                                            type="button"
-                                            className={`dt-page-btn ${currentPage === pageNum ? 'dt-page-btn--active' : ''}`}
-                                            onClick={() => setCurrentPage(pageNum)}
-                                            aria-label={`Page ${pageNum}`}
-                                            aria-current={currentPage === pageNum ? 'page' : undefined}
-                                        >
-                                            {pageNum}
-                                        </button>
-                                    ))}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="dt-page-btn dt-page-btn--icon"
-                                    disabled={currentPage === totalPages}
-                                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                                    aria-label="Next page"
-                                    title="Next page"
-                                >
-                                    <ChevronRight size={14} />
-                                </button>
+                                <div className="foms-exposure-stat-box">
+                                    <div className="foms-stat-metric">
+                                        <span className="foms-stat-label">Collection Rate</span>
+                                        <span className="foms-stat-val" style={{ color: '#059669' }}>
+                                            {collectionRate}%
+                                        </span>
+                                    </div>
+                                    <div className="foms-stat-metric">
+                                        <span className="foms-stat-label">Overdue Ratio</span>
+                                        <span className="foms-stat-val" style={{ color: overduePct > 15 ? '#DC2626' : '#D97706' }}>
+                                            {overduePct}%
+                                        </span>
+                                    </div>
+                                    <div className="foms-stat-metric">
+                                        <span className="foms-stat-label">Delinquent Clients</span>
+                                        <span className="foms-stat-val" style={{ color: '#DC2626' }}>
+                                            {(activeSummary.topOutstandingClients || []).filter(c => (c.overdueInvoicesCount || 0) > 0).length}
+                                        </span>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
-                )}
-            </div>
 
-            {/* ── Client Detail Modal / Drawer ── */}
-            {selectedClient && (
-                <FormModal
-                    isOpen={!!selectedClient}
-                    onClose={() => setSelectedClient(null)}
-                    title={selectedClient.clientName}
-                    subtitle={`Account #${selectedClient.clientAccountId} • Real-time Financial Exposure`}
-                    size="md"
-                    footer={
-                        <>
-                            <button
-                                type="button"
-                                className="fm-btn fm-btn-cancel"
-                                onClick={() => setSelectedClient(null)}
-                            >
-                                Close
-                            </button>
-                            {onViewClientTasks && (
+                    {/* ── Client Financial Statuses Monitoring Table ── */}
+                    <div className="table-card foms-table-card">
+                        <div className="table-card-header">
+                            <div>
+                                <h3 className="table-card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <Building size={18} style={{ color: 'var(--teal, #00A99D)' }} />
+                                    <span>Client Financial Statuses &amp; Aging Monitor</span>
+                                </h3>
+                                <p style={{ fontSize: '0.78rem', color: 'var(--tt, #6B7280)', margin: '0.25rem 0 0' }}>
+                                    {isCoordinator
+                                        ? 'Scoped account balances, payment status tags, and overdue alerts for your managed clients (FR-011)'
+                                        : 'Company-wide client balances, payment status tags, and aging brackets routed from FOMS'}
+                                </p>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                                {activeSummary.recentInvoices && activeSummary.recentInvoices.length > 0 && (
+                                    <div className="foms-table-tab-toggle" role="tablist">
+                                        <button
+                                            type="button"
+                                            className={`foms-table-tab-btn ${tableTab === 'clients' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setTableTab('clients');
+                                                setCurrentPage(1);
+                                            }}
+                                            data-testid="foms-tab-clients"
+                                        >
+                                            <Building size={13} />
+                                            <span>Top Clients ({(activeSummary.topOutstandingClients || []).length})</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className={`foms-table-tab-btn ${tableTab === 'recent_invoices' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setTableTab('recent_invoices');
+                                                setCurrentPage(1);
+                                            }}
+                                            data-testid="foms-tab-recent-invoices"
+                                        >
+                                            <FileText size={13} />
+                                            <span>Recent Invoices ({activeSummary.recentInvoices.length})</span>
+                                        </button>
+                                    </div>
+                                )}
+                                <span className="table-card-results-info">
+                                    {tableTab === 'recent_invoices'
+                                        ? `${filteredRecentInvoices.length} invoices`
+                                        : `${filteredClients.length} of ${(activeSummary.topOutstandingClients || []).length} accounts`}
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* Toolbar: Search + Sort row, followed by responsive filter chips */}
+                        <div className="foms-table-controls">
+                            <div className="foms-table-search-sort-row">
+                                <div className="table-card-search-input-wrap" style={{ flex: '1 1 240px', maxWidth: 380, minWidth: 0 }}>
+                                    <Search size={14} className="table-card-search-icon" />
+                                    <input
+                                        type="text"
+                                        className="table-card-search-input"
+                                        placeholder="Search client name or account ID..."
+                                        value={searchQuery}
+                                        onChange={e => {
+                                            setSearchQuery(e.target.value);
+                                            setCurrentPage(1);
+                                        }}
+                                    />
+                                </div>
+
+                                <select
+                                    className="dt-filter-select"
+                                    value={sortBy}
+                                    onChange={e => {
+                                        setSortBy(e.target.value as any);
+                                        setCurrentPage(1);
+                                    }}
+                                    style={{ flexShrink: 0 }}
+                                >
+                                    <option value="balance_desc">Highest Outstanding Balance</option>
+                                    <option value="balance_asc">Lowest Outstanding Balance</option>
+                                    <option value="overdue_desc">Most Overdue Invoices</option>
+                                    <option value="name_asc">Client Name (A-Z)</option>
+                                    <option value="date_asc">Nearest Due Date</option>
+                                </select>
+                            </div>
+
+                            <div className="foms-filter-chips">
                                 <button
                                     type="button"
-                                    className="fm-btn fm-btn-primary"
+                                    className={`foms-filter-chip ${statusFilter === 'all' ? 'active' : ''}`}
                                     onClick={() => {
-                                        onViewClientTasks(selectedClient.clientName, selectedClient.clientAccountId);
-                                        setSelectedClient(null);
+                                        setStatusFilter('all');
+                                        setCurrentPage(1);
                                     }}
                                 >
-                                    <ExternalLink size={13} />
-                                    <span>Find Related Tasks</span>
+                                    <span>All</span>
+                                    <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).length}</span>
                                 </button>
+                                <button
+                                    type="button"
+                                    className={`foms-filter-chip chip-overdue ${statusFilter === 'overdue' ? 'active' : ''}`}
+                                    onClick={() => {
+                                        setStatusFilter('overdue');
+                                        setCurrentPage(1);
+                                    }}
+                                >
+                                    <span>Overdue Only</span>
+                                    <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).filter(c => (c.overdueInvoicesCount || 0) > 0).length}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`foms-filter-chip ${statusFilter === 'with_balance' ? 'active' : ''}`}
+                                    onClick={() => {
+                                        setStatusFilter('with_balance');
+                                        setCurrentPage(1);
+                                    }}
+                                >
+                                    <span>With Balance</span>
+                                    <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).filter(c => (c.outstandingBalance || 0) > 0).length}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`foms-filter-chip chip-success ${statusFilter === 'paid' ? 'active' : ''}`}
+                                    onClick={() => {
+                                        setStatusFilter('paid');
+                                        setCurrentPage(1);
+                                    }}
+                                >
+                                    <span>Paid / Settled</span>
+                                    <span className="foms-filter-chip-count">{(activeSummary.topOutstandingClients || []).filter(c => (c.latestStatus || '').toLowerCase() === 'paid').length}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`foms-filter-chip ${statusFilter === 'disputed' ? 'active' : ''}`}
+                                    onClick={() => {
+                                        setStatusFilter('disputed');
+                                        setCurrentPage(1);
+                                    }}
+                                >
+                                    <span>Disputed</span>
+                                    <span className="foms-filter-chip-count">{disputedCount}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`foms-filter-chip ${statusFilter === 'due_soon' ? 'active' : ''}`}
+                                    onClick={() => {
+                                        setStatusFilter('due_soon');
+                                        setCurrentPage(1);
+                                    }}
+                                >
+                                    <span>Due Soon</span>
+                                    <span className="foms-filter-chip-count">{dueSoonCount}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Table */}
+                        <div className="table-card-wrap">
+                            {tableTab === 'recent_invoices' ? (
+                                <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 800 }}>
+                                    <thead>
+                                        <tr>
+                                            <th>Invoice #</th>
+                                            <th>Client Enterprise</th>
+                                            <th>Invoice Status</th>
+                                            <th>Payment Status</th>
+                                            <th>Aging / Due Bucket</th>
+                                            <th>Outstanding Balance</th>
+                                            <th style={{ textAlign: 'right' }}>Due Date</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {filteredRecentInvoices.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={7} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
+                                                    No recent invoice records match the selected filter criteria.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            filteredRecentInvoices.map(inv => {
+                                                const isPaid = (inv.paymentStatus || '').toLowerCase() === 'paid' || inv.outstandingBalance <= 0;
+                                                const isOverdue = (inv.dueStatus || '').toLowerCase() === 'overdue';
+                                                return (
+                                                    <tr key={inv.invoiceNumber} data-testid="foms-recent-invoice-row">
+                                                        <td>
+                                                            <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>{inv.invoiceNumber}</span>
+                                                        </td>
+                                                        <td>
+                                                            <div className="foms-client-name-group">
+                                                                <span className="foms-client-title">{inv.clientName}</span>
+                                                                {inv.clientAccountId && (
+                                                                    <span className="foms-account-id-row"><span>{inv.clientAccountId}</span></span>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            <span className={`foms-status-pill status-${(inv.invoiceStatus || '').toLowerCase()}`}>
+                                                                {inv.invoiceStatus || 'Sent'}
+                                                            </span>
+                                                        </td>
+                                                        <td>
+                                                            <span className={`foms-status-pill ${isPaid ? 'status-paid' : 'status-unpaid'}`}>
+                                                                {isPaid ? <CheckCircle2 size={11} /> : <AlertCircle size={11} />}
+                                                                <span>{isPaid ? 'Paid' : 'Unpaid'}</span>
+                                                            </span>
+                                                        </td>
+                                                        <td>
+                                                            <span className={`foms-overdue-chip ${isOverdue ? '' : 'foms-aging-normal'}`}>
+                                                                {inv.agingBucket || (isOverdue ? 'Overdue' : 'Current')}
+                                                            </span>
+                                                        </td>
+                                                        <td>
+                                                            <span className="foms-balance-amount" style={inv.outstandingBalance > 0 ? { color: '#0F172A' } : { color: '#6B7280' }}>
+                                                                {formatCurrency(inv.outstandingBalance)}
+                                                            </span>
+                                                        </td>
+                                                        <td style={{ textAlign: 'right' }}>
+                                                            <span style={{ fontSize: '0.8rem', color: isOverdue ? '#DC2626' : 'var(--tp)' }}>
+                                                                {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('en-US') : '—'}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        )}
+                                    </tbody>
+                                </table>
+                            ) : (
+                                <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 800 }}>
+                                    <thead>
+                                        <tr>
+                                            <th>Client / Account</th>
+                                            <th>Latest Payment Status</th>
+                                            <th>Outstanding Balance</th>
+                                            <th>Overdue Invoices</th>
+                                            <th>Next Payment Due</th>
+                                            <th style={{ textAlign: 'right' }}>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {paginatedClients.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={6} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
+                                                    {activeSummary.topOutstandingClients.length === 0 ? (
+                                                        <>
+                                                            <Building size={32} style={{ margin: '0 auto 0.75rem', display: 'block', opacity: 0.35 }} />
+                                                            <div style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--tp, #0F172A)' }}>No Client Financial Records Available</div>
+                                                            <div style={{ fontSize: '0.82rem', marginTop: '0.25rem' }}>Real-time client balances and invoice payment statuses will appear here once synchronized from FOMS.</div>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <AlertCircle size={24} style={{ margin: '0 auto 0.5rem', display: 'block', opacity: 0.5 }} />
+                                                            No client accounts match the selected search or filter criteria.
+                                                        </>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            paginatedClients.map(client => {
+                                                const statusLower = (client.latestStatus || '').toLowerCase();
+                                                const dueMeta = formatDueDateRelative(client.nextDueDate);
+                                                const hasOverdue = (client.overdueInvoicesCount || 0) > 0;
+                                                const isPaid = statusLower === 'paid' || client.outstandingBalance <= 0;
+
+                                                return (
+                                                    <tr key={client.clientAccountId}>
+                                                        {/* Client Name & Account ID */}
+                                                        <td>
+                                                            <div className="foms-client-name-group">
+                                                                <span className="foms-client-title">{client.clientName}</span>
+                                                                <span className="foms-account-id-row">
+                                                                    <span>{client.clientAccountId}</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="foms-copy-btn"
+                                                                        onClick={e => handleCopyAccountId(client.clientAccountId, e)}
+                                                                        title="Copy Account ID"
+                                                                    >
+                                                                        {copiedId === client.clientAccountId ? (
+                                                                            <Check size={11} style={{ color: '#059669' }} />
+                                                                        ) : (
+                                                                            <Copy size={11} />
+                                                                        )}
+                                                                    </button>
+                                                                </span>
+                                                            </div>
+                                                        </td>
+
+                                                        {/* Latest Status Pill - Strict Binary Payment Status (FR-039) */}
+                                                        <td>
+                                                            {isPaid ? (
+                                                                <span className="foms-status-pill status-paid" data-testid="foms-payment-status-paid">
+                                                                    <CheckCircle2 size={11} />
+                                                                    <span>Paid</span>
+                                                                </span>
+                                                            ) : (
+                                                                <span
+                                                                    className={`foms-status-pill ${hasOverdue ? 'status-overdue' : 'status-unpaid'}`}
+                                                                    data-testid="foms-payment-status-unpaid"
+                                                                >
+                                                                    {hasOverdue ? <AlertCircle size={11} /> : <Clock size={11} />}
+                                                                    <span>{hasOverdue ? 'Overdue' : (client.latestStatus || 'Unpaid')}</span>
+                                                                </span>
+                                                            )}
+                                                        </td>
+
+                                                        {/* Outstanding Balance */}
+                                                        <td>
+                                                            <span className="foms-balance-amount" style={client.outstandingBalance > 0 ? { color: '#0F172A' } : { color: '#6B7280' }}>
+                                                                {formatCurrency(client.outstandingBalance)}
+                                                            </span>
+                                                        </td>
+
+                                                        {/* Overdue Count */}
+                                                        <td>
+                                                            {hasOverdue ? (
+                                                                <span className="foms-overdue-chip">
+                                                                    <AlertCircle size={13} />
+                                                                    <span>{client.overdueInvoicesCount} overdue</span>
+                                                                </span>
+                                                            ) : (
+                                                                <span style={{ color: '#059669', fontSize: '0.78rem', fontWeight: 500 }}>
+                                                                    0 overdue
+                                                                </span>
+                                                            )}
+                                                        </td>
+
+                                                        {/* Next Due Date */}
+                                                        <td>
+                                                            <div className="foms-due-date-cell">
+                                                                <span className="foms-due-date-text">
+                                                                    {client.nextDueDate
+                                                                        ? new Date(client.nextDueDate).toLocaleDateString('en-US', {
+                                                                            month: 'short',
+                                                                            day: 'numeric',
+                                                                            year: 'numeric',
+                                                                        })
+                                                                        : 'No pending dues'}
+                                                                </span>
+                                                                <span
+                                                                    className={`foms-due-relative ${dueMeta.isOverdue
+                                                                        ? 'is-overdue'
+                                                                        : dueMeta.isUpcoming
+                                                                            ? 'is-upcoming'
+                                                                            : ''
+                                                                        }`}
+                                                                >
+                                                                    {dueMeta.text}
+                                                                </span>
+                                                            </div>
+                                                        </td>
+
+                                                        {/* Quick Action Button */}
+                                                        <td style={{ textAlign: 'right' }}>
+                                                            <button
+                                                                type="button"
+                                                                className="foms-btn-action"
+                                                                onClick={() => setSelectedClient(client)}
+                                                            >
+                                                                <Eye size={12} />
+                                                                <span>Details</span>
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        )}
+                                    </tbody>
+                                </table>
                             )}
-                        </>
-                    }
-                >
-                    <div className="view-modal-meta foms-view-modal-meta">
-                        <div className="view-modal-meta-item">
-                            <span className="view-modal-label">Outstanding Balance</span>
-                            <span className="view-modal-meta-value" style={{ color: 'var(--teal, #00A99D)', fontSize: '1.05rem' }}>
-                                {formatCurrency(selectedClient.outstandingBalance)}
-                            </span>
                         </div>
-                        <div className="view-modal-meta-item">
-                            <span className="view-modal-label">Overdue Invoices</span>
-                            <span
-                                className="view-modal-meta-value"
-                                style={{
-                                    color: selectedClient.overdueInvoicesCount > 0 ? 'var(--status-failed, #DC2626)' : 'var(--status-active, #059669)',
-                                    fontSize: '1.05rem',
-                                }}
-                            >
-                                {selectedClient.overdueInvoicesCount}
-                            </span>
-                        </div>
-                        <div className="view-modal-meta-item">
-                            <span className="view-modal-label">Payment Status</span>
-                            <span className="view-modal-meta-value">
-                                {selectedClient.latestStatus}
-                            </span>
-                        </div>
-                        <div className="view-modal-meta-item">
-                            <span className="view-modal-label">Next Payment Due</span>
-                            <span className="view-modal-meta-value">
-                                {selectedClient.nextDueDate
-                                    ? new Date(selectedClient.nextDueDate).toLocaleDateString('en-US', {
-                                        month: 'short',
-                                        day: 'numeric',
-                                        year: 'numeric',
-                                    })
-                                    : 'None / Settled'}
-                            </span>
-                        </div>
+
+                        {/* Pagination Bar */}
+                        {filteredClients.length > 0 && (
+                            <div className="table-card-pagination-bar">
+                                <span className="table-card-pagination-info">
+                                    Showing {Math.min((currentPage - 1) * pageSize + 1, filteredClients.length)} to {Math.min(currentPage * pageSize, filteredClients.length)} of {filteredClients.length} accounts
+                                </span>
+                                <div className="table-card-pagination-controls">
+                                    <div className="dt-page-btns" role="group" aria-label="Page navigation">
+                                        <button
+                                            type="button"
+                                            className="dt-page-btn dt-page-btn--icon"
+                                            disabled={currentPage === 1}
+                                            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                                            aria-label="Previous page"
+                                            title="Previous page"
+                                        >
+                                            <ChevronLeft size={14} />
+                                        </button>
+                                        <span className="dt-page-btns-inner">
+                                            {Array.from({ length: totalPages }, (_, i) => i + 1).map(pageNum => (
+                                                <button
+                                                    key={pageNum}
+                                                    type="button"
+                                                    className={`dt-page-btn ${currentPage === pageNum ? 'dt-page-btn--active' : ''}`}
+                                                    onClick={() => setCurrentPage(pageNum)}
+                                                    aria-label={`Page ${pageNum}`}
+                                                    aria-current={currentPage === pageNum ? 'page' : undefined}
+                                                >
+                                                    {pageNum}
+                                                </button>
+                                            ))}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="dt-page-btn dt-page-btn--icon"
+                                            disabled={currentPage === totalPages}
+                                            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                                            aria-label="Next page"
+                                            title="Next page"
+                                        >
+                                            <ChevronRight size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
                     </div>
 
-                    {/* Operational Recommendation Box */}
-                    {selectedClient.overdueInvoicesCount > 0 ? (
-                        <div className="foms-modal-advice-box risk-high" style={{ marginTop: 14 }}>
-                            <ShieldAlert size={20} style={{ flexShrink: 0, marginTop: 2 }} />
-                            <div>
-                                <div style={{ fontWeight: 700, marginBottom: 2 }}>High Exposure Alert</div>
-                                <div>
-                                    This client has {selectedClient.overdueInvoicesCount} overdue invoice(s) totaling{' '}
-                                    <strong>{formatCurrency(selectedClient.outstandingBalance)}</strong>. A Collection Follow-up task in STARS may be required or already routed to an Operations Coordinator.
+                    {/* ── Client Detail Modal / Drawer ── */}
+                    {selectedClient && (
+                        <FormModal
+                            isOpen={!!selectedClient}
+                            onClose={() => setSelectedClient(null)}
+                            title={selectedClient.clientName}
+                            subtitle={`Account #${selectedClient.clientAccountId} • Real-time Financial Exposure`}
+                            size="md"
+                            footer={
+                                <>
+                                    <button
+                                        type="button"
+                                        className="fm-btn fm-btn-cancel"
+                                        onClick={() => setSelectedClient(null)}
+                                    >
+                                        Close
+                                    </button>
+                                    {onViewClientTasks && (
+                                        <button
+                                            type="button"
+                                            className="fm-btn fm-btn-primary"
+                                            onClick={() => {
+                                                onViewClientTasks(selectedClient.clientName, selectedClient.clientAccountId);
+                                                setSelectedClient(null);
+                                            }}
+                                        >
+                                            <ExternalLink size={13} />
+                                            <span>Find Related Tasks</span>
+                                        </button>
+                                    )}
+                                </>
+                            }
+                        >
+                            <div className="view-modal-meta foms-view-modal-meta">
+                                <div className="view-modal-meta-item">
+                                    <span className="view-modal-label">Outstanding Balance</span>
+                                    <span className="view-modal-meta-value" style={{ color: 'var(--teal, #00A99D)', fontSize: '1.05rem' }}>
+                                        {formatCurrency(selectedClient.outstandingBalance)}
+                                    </span>
+                                </div>
+                                <div className="view-modal-meta-item">
+                                    <span className="view-modal-label">Overdue Invoices</span>
+                                    <span
+                                        className="view-modal-meta-value"
+                                        style={{
+                                            color: selectedClient.overdueInvoicesCount > 0 ? 'var(--status-failed, #DC2626)' : 'var(--status-active, #059669)',
+                                            fontSize: '1.05rem',
+                                        }}
+                                    >
+                                        {selectedClient.overdueInvoicesCount}
+                                    </span>
+                                </div>
+                                <div className="view-modal-meta-item">
+                                    <span className="view-modal-label">Payment Status</span>
+                                    <span className="view-modal-meta-value">
+                                        {selectedClient.latestStatus}
+                                    </span>
+                                </div>
+                                <div className="view-modal-meta-item">
+                                    <span className="view-modal-label">Next Payment Due</span>
+                                    <span className="view-modal-meta-value">
+                                        {selectedClient.nextDueDate
+                                            ? new Date(selectedClient.nextDueDate).toLocaleDateString('en-US', {
+                                                month: 'short',
+                                                day: 'numeric',
+                                                year: 'numeric',
+                                            })
+                                            : 'None / Settled'}
+                                    </span>
                                 </div>
                             </div>
-                        </div>
-                    ) : (
-                        <div className="foms-modal-advice-box risk-ok" style={{ marginTop: 14 }}>
-                            <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: 2 }} />
-                            <div>
-                                <div style={{ fontWeight: 700, marginBottom: 2 }}>Good Financial Standing</div>
-                                <div>
-                                    Account has 0 overdue invoices. Outstanding amounts are within standard settlement credit terms.
+
+                            {/* Operational Recommendation Box */}
+                            {selectedClient.overdueInvoicesCount > 0 ? (
+                                <div className="foms-modal-advice-box risk-high" style={{ marginTop: 14 }}>
+                                    <ShieldAlert size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+                                    <div>
+                                        <div style={{ fontWeight: 700, marginBottom: 2 }}>High Exposure Alert</div>
+                                        <div>
+                                            This client has {selectedClient.overdueInvoicesCount} overdue invoice(s) totaling{' '}
+                                            <strong>{formatCurrency(selectedClient.outstandingBalance)}</strong>. A Collection Follow-up task in STARS may be required or already routed to an Operations Coordinator.
+                                        </div>
+                                    </div>
                                 </div>
-                            </div>
-                        </div>
+                            ) : (
+                                <div className="foms-modal-advice-box risk-ok" style={{ marginTop: 14 }}>
+                                    <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+                                    <div>
+                                        <div style={{ fontWeight: 700, marginBottom: 2 }}>Good Financial Standing</div>
+                                        <div>
+                                            Account has 0 overdue invoices. Outstanding amounts are within standard settlement credit terms.
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </FormModal>
                     )}
-                </FormModal>
-            )}
                 </>
             )}
         </div>

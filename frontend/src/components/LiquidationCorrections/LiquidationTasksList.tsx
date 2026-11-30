@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 import { LiquidationTaskItem, LiquidationTasksListProps } from './types';
 import SubmitCorrectionModal from './SubmitCorrectionModal';
+import { ActionsDropdown, DropdownAction } from '../ui/DataTable';
+import '../ui/DataTable.css';
+import '../ui/DataTable.css';
 import api from '../../api';
 import { useToast } from '../Toast/Toast';
 import './LiquidationCorrections.css';
@@ -171,56 +174,22 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
     };
 
     return (
-        <div className="liquidation-tasks-list-container" data-testid="liquidation-tasks-list">
-            {/* Filter and Search Bar */}
-            <div className="liquidation-filter-bar">
-                <div className="liquidation-search-input-wrap">
-                    <Search size={15} className="liquidation-search-icon" />
-                    <input
-                        type="text"
-                        className="liquidation-search-input"
-                        placeholder="Search Request ID, Courier, Delivery Ref, Task..."
-                        value={searchQuery}
-                        onChange={e => setSearchQuery(e.target.value)}
-                        data-testid="liquidation-search-input"
-                    />
+        <div className="table-card foms-table-card" data-testid="liquidation-tasks-list">
+            <div className="table-card-header">
+                <div>
+                    <h3 className="table-card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <FileText size={18} style={{ color: 'var(--teal, #00A99D)' }} />
+                        <span>Liquidation Correction Tasks</span>
+                    </h3>
+                    <p style={{ fontSize: '0.78rem', color: 'var(--tt, #6B7280)', margin: '0.25rem 0 0' }}>
+                        Expense liquidation remediation requests routed from FOMS
+                    </p>
                 </div>
 
-                <div className="liquidation-filters-right">
-                    <select
-                        className="liquidation-select"
-                        value={statusFilter}
-                        onChange={e => setStatusFilter(e.target.value)}
-                        data-testid="liquidation-status-filter"
-                    >
-                        <option value="all">All Liquidation Statuses</option>
-                        <option value="for_correction">For Correction</option>
-                        <option value="rejected">Rejected</option>
-                    </select>
-
-                    <select
-                        className="liquidation-select"
-                        value={syncFilter}
-                        onChange={e => setSyncFilter(e.target.value)}
-                        data-testid="sync-status-filter"
-                    >
-                        <option value="all">All FOMS Sync States</option>
-                        <option value="success">Callback Success</option>
-                        <option value="failed">Sync Failed</option>
-                        <option value="pending">Pending</option>
-                    </select>
-
-                    <select
-                        className="liquidation-select"
-                        value={priorityFilter}
-                        onChange={e => setPriorityFilter(e.target.value)}
-                        data-testid="priority-filter"
-                    >
-                        <option value="all">All Priorities</option>
-                        <option value="urgent">Urgent Only</option>
-                        <option value="high">High Only</option>
-                    </select>
-
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <span className="table-card-results-info">
+                        {filteredTasks.length} of {tasks.length} tasks
+                    </span>
                     {onRefresh && (
                         <button
                             type="button"
@@ -233,6 +202,47 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                             <span>Refresh</span>
                         </button>
                     )}
+                </div>
+            </div>
+
+            {/* Filter and Search Bar */}
+            <div className="foms-table-controls">
+                <div className="foms-table-search-sort-row">
+                    <div className="table-card-search-input-wrap" style={{ flex: '1 1 240px', maxWidth: 380, minWidth: 0 }}>
+                        <Search size={14} className="table-card-search-icon" />
+                        <input
+                            type="text"
+                            className="table-card-search-input"
+                            placeholder="Search Request ID, Courier, Delivery Ref, Task..."
+                            value={searchQuery}
+                            onChange={e => setSearchQuery(e.target.value)}
+                            data-testid="liquidation-search-input"
+                        />
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <select
+                            className="dt-filter-select"
+                            value={statusFilter}
+                            onChange={e => setStatusFilter(e.target.value)}
+                            data-testid="liquidation-status-filter"
+                        >
+                            <option value="all">All Liquidation Statuses</option>
+                            <option value="for_correction">For Correction</option>
+                            <option value="rejected">Rejected</option>
+                        </select>
+
+                        <select
+                            className="dt-filter-select"
+                            value={priorityFilter}
+                            onChange={e => setPriorityFilter(e.target.value)}
+                            data-testid="priority-filter"
+                        >
+                            <option value="all">All Priorities</option>
+                            <option value="urgent">Urgent Only</option>
+                            <option value="high">High Only</option>
+                        </select>
+                    </div>
                 </div>
             </div>
 
@@ -253,17 +263,15 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                     </div>
                 </div>
             ) : (
-                <div className="liquidation-table-wrap">
-                    <table className="liquidation-table">
+                <div className="table-card-scroll">
+                    <table className="table-card-data-table" style={{ minWidth: 720 }}>
                         <thead>
                             <tr>
                                 <th>Request &amp; Priority</th>
                                 <th>Liquidation Status</th>
                                 <th>Requester &amp; Delivery</th>
-                                <th>Correction Reason</th>
                                 <th>Amount &amp; Due Date</th>
-                                <th>FOMS Sync</th>
-                                <th>Actions</th>
+                                <th style={{ width: 76, textAlign: 'center' }}>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -346,31 +354,6 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                             </div>
                                         </td>
 
-                                        {/* Correction Reason Callout */}
-                                        <td style={{ maxWidth: 280 }}>
-                                            <div className="liq-reason-callout" data-testid="table-correction-reason-callout">
-                                                <div className="liq-reason-header">
-                                                    <AlertTriangle size={11} />
-                                                    <span>Reason for Correction</span>
-                                                </div>
-                                                <div className="liq-reason-body">
-                                                    {item.correctionReason}
-                                                </div>
-                                            </div>
-                                            {item.correctedReceiptsUrl && (
-                                                <a
-                                                    href={item.correctedReceiptsUrl}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    style={{ fontSize: '0.74rem', color: '#2563eb', display: 'inline-flex', alignItems: 'center', gap: 3, marginTop: 4 }}
-                                                >
-                                                    <Paperclip size={11} />
-                                                    <span>Attached Proof</span>
-                                                    <ExternalLink size={10} />
-                                                </a>
-                                            )}
-                                        </td>
-
                                         {/* Amount & Due Date */}
                                         <td>
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
@@ -381,7 +364,7 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                                 ) : (
                                                     <span style={{ color: '#94a3b8' }}>-</span>
                                                 )}
-                                                <span style={{ fontSize: '0.75rem', color: isItemOverdue ? '#dc2626' : '#64748b' }}>
+                                                <span style={{ fontSize: '0.72rem', color: isItemOverdue ? '#dc2626' : '#64748b' }}>
                                                     <Calendar size={11} style={{ display: 'inline', marginRight: 3, verticalAlign: 'middle' }} />
                                                     {item.dueDate ? new Date(item.dueDate).toLocaleDateString() : 'No Due Date'}
                                                     {isItemOverdue && ' (Overdue)'}
@@ -389,97 +372,46 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                             </div>
                                         </td>
 
-                                        {/* Sync Status Pill */}
-                                        <td>
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                                {isSyncSuccess ? (
-                                                    <span className="liq-sync-pill liq-sync-success" data-testid="sync-success-pill">
-                                                        <CheckCircle2 size={12} />
-                                                        <span>CallbackSuccess</span>
-                                                    </span>
-                                                ) : isSyncFailed ? (
-                                                    <span className="liq-sync-pill liq-sync-failed" data-testid="sync-failed-pill">
-                                                        <AlertTriangle size={12} />
-                                                        <span>Failed</span>
-                                                    </span>
-                                                ) : (
-                                                    <span className="liq-sync-pill liq-sync-pending" data-testid="sync-pending-pill">
-                                                        <Clock size={12} />
-                                                        <span>Pending</span>
-                                                    </span>
-                                                )}
-
-                                                {/* Retry Sync Button if Sync Failed */}
-                                                {isSyncFailed && (
-                                                    <button
-                                                        type="button"
-                                                        className="liq-btn liq-btn-danger-outline"
-                                                        onClick={() => handleRetry(item)}
-                                                        disabled={retryingTaskId === taskId}
-                                                        data-testid="retry-sync-btn"
-                                                    >
-                                                        <RefreshCw size={11} className={retryingTaskId === taskId ? 'spin' : ''} />
-                                                        <span>{retryingTaskId === taskId ? 'Retrying...' : 'Retry Sync'}</span>
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </td>
-
                                         {/* FSM Action Buttons */}
-                                        <td>
-                                            <div className="liq-actions-cell">
-                                                {/* If InProgress: Show Attach Corrected Receipts */}
-                                                {isInProgress && (
-                                                    <button
-                                                        type="button"
-                                                        className="liq-btn liq-btn-primary"
-                                                        onClick={() => handleOpenAttachModal(item)}
-                                                        data-testid="attach-receipts-btn"
-                                                    >
-                                                        <Paperclip size={12} />
-                                                        <span>Attach Corrected Receipts</span>
-                                                    </button>
-                                                )}
+                                        <td style={{ width: 76, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                            {(() => {
+                                                const rowActions: DropdownAction[] = [];
+                                                if (isInProgress) {
+                                                    rowActions.push({
+                                                        label: 'Attach Corrected Receipts',
+                                                        icon: <Paperclip size={13} />,
+                                                        onClick: () => handleOpenAttachModal(item),
+                                                    });
+                                                }
+                                                if (isPendingReview && canAuthorize) {
+                                                    rowActions.push({
+                                                        label: authorizingTaskId === taskId ? 'Authorizing...' : 'Authorize & Return to FOMS',
+                                                        icon: <Send size={13} />,
+                                                        variant: 'success',
+                                                        onClick: () => handleAuthorize(item),
+                                                    });
+                                                }
+                                                if (isSyncFailed) {
+                                                    rowActions.push({
+                                                        label: retryingTaskId === taskId ? 'Retrying Sync...' : 'Retry FOMS Sync',
+                                                        icon: <RefreshCw size={13} />,
+                                                        onClick: () => handleRetry(item),
+                                                    });
+                                                }
+                                                if (onOpenTask) {
+                                                    rowActions.push({
+                                                        label: 'View Details',
+                                                        icon: <ExternalLink size={13} />,
+                                                        onClick: () => onOpenTask(taskId),
+                                                    });
+                                                }
 
-                                                {/* If PendingReview: Show Authorize Completion & Return to FOMS */}
-                                                {isPendingReview && canAuthorize && (
-                                                    <button
-                                                        type="button"
-                                                        className="liq-btn liq-btn-success"
-                                                        onClick={() => handleAuthorize(item)}
-                                                        disabled={authorizingTaskId === taskId}
-                                                        data-testid="authorize-completion-btn"
-                                                    >
-                                                        {authorizingTaskId === taskId ? (
-                                                            <Loader2 size={12} className="spin" />
-                                                        ) : (
-                                                            <Send size={12} />
-                                                        )}
-                                                        <span>Authorize Completion &amp; Return to FOMS</span>
-                                                    </button>
-                                                )}
-
-                                                {/* If Completed */}
-                                                {isCompleted && (
-                                                    <span className="liq-badge liq-badge-normal">
-                                                        <CheckCircle2 size={11} color="#16a34a" />
-                                                        <span>Completed</span>
-                                                    </span>
-                                                )}
-
-                                                {/* View Task in Modal / Details */}
-                                                {onOpenTask && (
-                                                    <button
-                                                        type="button"
-                                                        className="liq-btn liq-btn-outline"
-                                                        onClick={() => onOpenTask(taskId)}
-                                                        data-testid="view-task-btn"
-                                                    >
-                                                        <ExternalLink size={12} />
-                                                        <span>View Details</span>
-                                                    </button>
-                                                )}
-                                            </div>
+                                                return rowActions.length > 0 ? (
+                                                    <div style={{ display: 'inline-flex', justifyContent: 'center' }}>
+                                                        <ActionsDropdown actions={rowActions} />
+                                                    </div>
+                                                ) : null;
+                                            })()}
                                         </td>
                                     </tr>
                                 );

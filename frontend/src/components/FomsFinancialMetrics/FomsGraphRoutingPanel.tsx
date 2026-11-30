@@ -35,6 +35,7 @@ import { FomsOverdueAlertItem, CoordinatorWorkloadItem } from './types';
 import FormModal from '../FormModal/FormModal';
 import { useToast } from '../Toast/Toast';
 import { ActionsDropdown } from '../ui/DataTable';
+import StatusCard from '../StatusCard/StatusCard';
 import '../ui/DataTable.css';
 import './FomsFinancialMetricsView.css';
 
@@ -400,68 +401,35 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
             </div>
 
             {/* ── 4 KPI Stats Row ── */}
-            <div className="foms-kpi-grid">
-                <div className="foms-kpi-card variant-tracked">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Intercepted Alerts</span>
-                        <div className="foms-kpi-icon">
-                            <Activity size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{totalAlertsCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <CheckCircle2 size={12} style={{ color: '#00A99D' }} />
-                            <span>100% captured &amp; converted to tasks</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-overdue">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Urgent Collection Tasks</span>
-                        <div className="foms-kpi-icon">
-                            <ShieldAlert size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: 'var(--urgent, #FF6D00)' }}>{urgentCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <AlertCircle size={12} style={{ color: 'var(--urgent, #FF6D00)' }} />
-                            <span>&gt;= 30 days overdue (Priority: Urgent)</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-pending">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Due Soon / In-Term</span>
-                        <div className="foms-kpi-icon">
-                            <Clock size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value" style={{ color: '#D97706' }}>{dueSoonCount}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>Pre-billing &amp; proactive follow-up</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="foms-kpi-card variant-outstanding">
-                    <div className="foms-kpi-top">
-                        <span className="foms-kpi-label">Monitored Receivables</span>
-                        <div className="foms-kpi-icon">
-                            <DollarSign size={18} strokeWidth={2.4} />
-                        </div>
-                    </div>
-                    <div>
-                        <div className="foms-kpi-value">{formatCurrency(totalAmountTracked)}</div>
-                        <div className="foms-kpi-subtext">
-                            <span>Active exposure routed to Coordinators</span>
-                        </div>
-                    </div>
-                </div>
+            <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
+                <StatusCard
+                    icon={<Activity size={20} strokeWidth={2.3} />}
+                    variant="teal"
+                    label="INTERCEPTED ALERTS"
+                    value={totalAlertsCount}
+                    subtext="100% captured & converted to tasks"
+                />
+                <StatusCard
+                    icon={<ShieldAlert size={20} strokeWidth={2.3} />}
+                    variant="danger"
+                    label="URGENT COLLECTION TASKS"
+                    value={urgentCount}
+                    subtext=">= 30 days overdue (Priority: Urgent)"
+                />
+                <StatusCard
+                    icon={<Clock size={20} strokeWidth={2.3} />}
+                    variant="warning"
+                    label="DUE SOON / IN-TERM"
+                    value={dueSoonCount}
+                    subtext="Pre-billing & proactive follow-up"
+                />
+                <StatusCard
+                    icon={<DollarSign size={20} strokeWidth={2.3} />}
+                    variant="info"
+                    label="MONITORED RECEIVABLES"
+                    value={formatCurrency(totalAmountTracked)}
+                    subtext="Active exposure routed to Coordinators"
+                />
             </div>
 
             {/* ── Real-Time Coordinator Workload Graph Bar ── */}

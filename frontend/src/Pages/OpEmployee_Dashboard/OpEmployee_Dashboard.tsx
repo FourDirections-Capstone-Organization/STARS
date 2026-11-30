@@ -2793,8 +2793,8 @@ export default function EmployeeDashboard() {
 
                 {activeTab === 'dashboard' && (
                     <>
-                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -10 }}>
-                            <AnnouncementBanner onNavigateToAnnouncements={() => setActiveTab('announcements')} />
+                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -12 }}>
+                            <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => setActiveTab('announcements')} />
                         </div>
                         <DashboardTab
                             tasks={tasks} user={user}

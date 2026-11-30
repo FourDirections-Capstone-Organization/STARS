@@ -733,7 +733,7 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
 
                                     {/* Criteria Table */}
                                     <div style={{ overflowX: 'auto' }}>
-                                        <table className="pe-criteria-table">
+                                        <table className="table-card-data-table pe-criteria-table">
                                             <thead>
                                                 <tr>
                                                     <th style={{ width: 35 }}>#</th>
@@ -854,7 +854,7 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                 </div>
 
                 <div style={{ overflowX: 'auto' }}>
-                    <table className="pe-bands-table">
+                    <table className="table-card-data-table pe-bands-table">
                         <thead>
                             <tr>
                                 <th style={{ width: 35 }}>#</th>

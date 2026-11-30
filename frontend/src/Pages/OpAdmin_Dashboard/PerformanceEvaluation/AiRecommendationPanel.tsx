@@ -674,7 +674,7 @@ export const AiRecommendationPanel: React.FC<AiRecommendationPanelProps> = ({
 
                         {!isEditing ? (
                             <div className="pe-criteria-table-container">
-                                <table className="pe-ai-action-table" data-testid="ai-action-items-table">
+                                <table className="table-card-data-table pe-ai-action-table" data-testid="ai-action-items-table">
                                     <thead>
                                         <tr>
                                             <th style={{ width: '45%' }}>Action Description</th>

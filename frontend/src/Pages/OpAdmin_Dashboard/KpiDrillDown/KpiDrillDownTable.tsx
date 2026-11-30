@@ -84,7 +84,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                     <div className="kpi-empty-message">No departments match your filter.</div>
                 ) : (
                     <div className="kpi-table-responsive">
-                        <table className="kpi-table">
+                        <table className="table-card-data-table kpi-table">
                             <thead>
                                 <tr>
                                     <th>Department Name</th>
@@ -213,7 +213,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                         <div className="kpi-empty-message">No teams found in this department.</div>
                     ) : (
                         <div className="kpi-table-responsive">
-                            <table className="kpi-table">
+                            <table className="table-card-data-table kpi-table">
                                 <thead>
                                     <tr>
                                         <th>Team Name</th>
@@ -291,7 +291,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                     <div className="kpi-empty-message">No employees match this filter.</div>
                 ) : (
                     <div className="kpi-table-responsive">
-                        <table className="kpi-table">
+                        <table className="table-card-data-table kpi-table">
                             <thead>
                                 <tr>
                                     <th>Employee</th>
@@ -405,7 +405,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                     <div className="kpi-empty-message">No members found matching your filter.</div>
                 ) : (
                     <div className="kpi-table-responsive">
-                        <table className="kpi-table">
+                        <table className="table-card-data-table kpi-table">
                             <thead>
                                 <tr>
                                     <th>Member Name</th>
@@ -547,7 +547,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
 
             {/* Metrics Breakdown Table */}
             <div className="kpi-table-responsive">
-                <table className="kpi-table">
+                <table className="table-card-data-table kpi-table">
                     <thead>
                         <tr>
                             <th>Metric Name</th>

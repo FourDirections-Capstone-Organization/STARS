@@ -44,8 +44,14 @@ import {
     Megaphone,
     Lightbulb,
     Info,
+    PieChart as PieChartIcon,
+    TrendingUp,
+    Zap,
+    FileSpreadsheet,
 } from 'lucide-react';
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
+import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from 'recharts';
 import './SystemAdmin_Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../../components/Toast/Toast';
@@ -91,6 +97,7 @@ import BiomarkerDashboard from '../EmergingTechAI/BiomarkerDashboard';
 import AIAssignmentView from '../EmergingTechAI/AIAssignmentView';
 import { AI_ANALYTICS_ENABLED } from '../../config/features';
 import { FomsFinancialMetricsView, FomsEndorsementItem } from '../../components/FomsFinancialMetrics';
+import type { FomsDashboardFinancialSummary } from '../../components/FomsFinancialMetrics/types';
 import { formatDateOnly, parseLocalDate } from '../../utils/dateUtils';
 import { formatDriverDisplay } from '../../utils/driverUtils';
 import { recordCreatedDmsOrder, syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
@@ -2182,15 +2189,20 @@ interface DashboardTabProps {
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
     onOpenTask?: (taskId: string) => void;
     onNavigateToTeams?: () => void;
+    onViewActivityLogs?: () => void;
 }
 
-function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSelectEmployee, onEditEmployee, onViewAll, onAddEmployee, rolesCount, activityLogPage, activityLogTotalPages, onActivityLogPageChange, onNavigateToFinance, onCreateTaskForEndorsement, onOpenTask, onNavigateToTeams }: DashboardTabProps) {
+function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSelectEmployee, onEditEmployee, onViewAll, onAddEmployee, rolesCount, activityLogPage, activityLogTotalPages, onActivityLogPageChange, onNavigateToFinance, onCreateTaskForEndorsement, onOpenTask, onNavigateToTeams, onViewActivityLogs }: DashboardTabProps) {
+    const [recentEmpPage, setRecentEmpPage] = useState(1);
     const [searchQuery, setSearchQuery] = useState('');
     const [dashboardMetricsMode, setDashboardMetricsMode] = useState<'workload' | 'foms'>('workload');
     const [dashboardViewMode, setDashboardViewMode] = useState<'overview' | 'tables'>('overview');
     const [tableRosterPage, setTableRosterPage] = useState(1);
     const [tableRoleFilter, setTableRoleFilter] = useState('');
     const [tableStatusFilter, setTableStatusFilter] = useState('');
+    const [exportingPdf, setExportingPdf] = useState(false);
+    const [fomsSummary, setFomsSummary] = useState<FomsDashboardFinancialSummary | null>(null);
+    const dashboardExportRef = useRef<HTMLDivElement | null>(null);
 
     const activeCount = (employees || []).filter(e => e.accountStatus === 'Active').length;
     const deactivatedCount = (employees || []).filter(e => e.accountStatus === 'Deactivated').length;
@@ -2277,10 +2289,114 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
         return filteredRoster.slice(start, start + ROSTER_PAGE_SIZE);
     }, [filteredRoster, tableRosterPage]);
 
+    const handleExportDashboardPdf = async () => {
+        if (!dashboardExportRef.current || exportingPdf) return;
+        setExportingPdf(true);
+        try {
+            const el = dashboardExportRef.current;
+            const canvas = await html2canvas(el, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: '#f8fafc',
+                width: el.scrollWidth,
+                windowWidth: Math.max(el.scrollWidth, document.documentElement.clientWidth),
+                onclone: (clonedDoc) => {
+                    clonedDoc.querySelectorAll('.kpi-card, .kpi-val, .card').forEach(node => {
+                        (node as HTMLElement).style.overflow = 'visible';
+                    });
+                    clonedDoc.querySelectorAll('.kpi-val').forEach(node => {
+                        const h = node as HTMLElement;
+                        h.style.lineHeight = '1.35';
+                        h.style.paddingBottom = '4px';
+                    });
+                },
+            });
+            const imgData = canvas.toDataURL('image/png');
+            const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+            const pageW = pdf.internal.pageSize.getWidth();
+            const pageH = pdf.internal.pageSize.getHeight();
+            const margin = 24;
+            const titleLabel = dashboardMetricsMode === 'foms'
+                ? 'Speedex STARS — FOMS Client Financial Status & Invoices Summary'
+                : 'Speedex STARS — Operations & Workload Summary';
+
+            pdf.setFontSize(13);
+            pdf.setTextColor(15, 23, 42);
+            pdf.text(titleLabel, margin, 28);
+            pdf.setFontSize(9);
+            pdf.setTextColor(100, 116, 139);
+            pdf.text(`Generated: ${new Date().toLocaleString()}`, margin, 42);
+
+            const maxW = pageW - margin * 2;
+            const maxH = pageH - 58 - margin;
+            const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
+            const drawW = canvas.width * ratio;
+            const drawH = canvas.height * ratio;
+            pdf.addImage(imgData, 'PNG', margin, 54, drawW, drawH);
+
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const suffix = dashboardMetricsMode === 'foms' ? 'Financial-Summary' : 'Workload-Summary';
+            pdf.save(`STARS-Dashboard-${suffix}-${dateStr}.pdf`);
+        } finally {
+            setExportingPdf(false);
+        }
+    };
+
+    const handleExportDashboardExcel = () => {
+        const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const rows: string[] = [];
+        const dateStr = new Date().toISOString().slice(0, 10);
+
+        if (dashboardMetricsMode === 'foms' && fomsSummary) {
+            rows.push(['Speedex STARS — FOMS Client Financial Status & Invoices Summary', `Generated: ${new Date().toLocaleString()}`].map(esc).join(','));
+            rows.push('');
+            rows.push(['Metric', 'Value'].map(esc).join(','));
+            rows.push(['Total Outstanding', fomsSummary.totalOutstandingBalance].map(esc).join(','));
+            rows.push(['Overdue Exposure', fomsSummary.totalOverdueBalance].map(esc).join(','));
+            rows.push(['Tracked Invoices', fomsSummary.totalInvoicesTracked].map(esc).join(','));
+            rows.push(['Settled / Paid Invoices', fomsSummary.paidInvoicesCount].map(esc).join(','));
+            rows.push(['Overdue Invoices', fomsSummary.overdueInvoicesCount].map(esc).join(','));
+            rows.push(['Pending Invoices', fomsSummary.pendingInvoicesCount].map(esc).join(','));
+            rows.push('');
+            rows.push(['Top Outstanding Clients', 'Outstanding Balance', 'Overdue Balance', 'Status', 'Aging Bracket'].map(esc).join(','));
+            (fomsSummary.topOutstandingClients || []).forEach(c => {
+                rows.push([c.clientName, c.outstandingBalance, c.overdueBalance, c.latestStatus, c.agingBracket].map(esc).join(','));
+            });
+        } else {
+            rows.push(['Speedex STARS — Operations & Workload Summary', `Generated: ${new Date().toLocaleString()}`].map(esc).join(','));
+            rows.push('');
+            rows.push(['Metric', 'Value'].map(esc).join(','));
+            rows.push(['Total Employees', employees.length].map(esc).join(','));
+            rows.push(['Active Accounts', activeCount].map(esc).join(','));
+            rows.push(['Deactivated Accounts', deactivatedCount].map(esc).join(','));
+            rows.push(['Roles', rolesCount ?? SYSTEM_ROLES.length].map(esc).join(','));
+            rows.push('');
+            rows.push(['Role Distribution', 'Staff Count'].map(esc).join(','));
+            roleDistribution.forEach(r => rows.push([r.name, r.value].map(esc).join(',')));
+            rows.push('');
+            rows.push(['Account Status', 'Count'].map(esc).join(','));
+            statusDistribution.forEach(s => rows.push([s.name, s.value].map(esc).join(',')));
+            rows.push('');
+            rows.push(['Avg Workload by Role', 'Avg Tasks / Emp'].map(esc).join(','));
+            avgWorkloadByRole.forEach(w => rows.push([w.role, w.avg].map(esc).join(',')));
+        }
+
+        const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const suffix = dashboardMetricsMode === 'foms' ? 'Financial-Summary' : 'Workload-Summary';
+        link.href = url;
+        link.download = `STARS-Dashboard-${suffix}-${dateStr}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    };
+
     return (
-        <div className="dashboard-content">
+        <div className="dashboard-content" style={{ gap: 14 }}>
             {/* ── Sub-Nav: Operations & Workload Overview vs FOMS Financial Metrics View ── */}
-            <div style={{ marginBottom: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                 <SubTabNav
                     className="dashboard-metrics-subtab-nav"
                     tabs={[
@@ -2290,66 +2406,50 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                     activeTab={dashboardMetricsMode}
                     onTabChange={key => setDashboardMetricsMode(key as 'workload' | 'foms')}
                 />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <ActionButton
+                        icon={exportingPdf ? <Loader2 size={15} className="spin" /> : <FileText size={15} />}
+                        variant="secondary"
+                        onClick={handleExportDashboardPdf}
+                        disabled={exportingPdf}
+                    >
+                        {exportingPdf ? 'Exporting...' : 'Export PDF'}
+                    </ActionButton>
+                    <ActionButton
+                        icon={<FileSpreadsheet size={15} />}
+                        variant="secondary"
+                        onClick={handleExportDashboardExcel}
+                    >
+                        Export Excel
+                    </ActionButton>
+                </div>
             </div>
 
+            <div ref={dashboardExportRef} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {dashboardMetricsMode === 'foms' ? (
                 <FomsFinancialMetricsView
                     embedded={true}
+                    summaryOnly={true}
+                    onSummaryDataChange={setFomsSummary}
                     onCreateTaskForEndorsement={onCreateTaskForEndorsement}
                     onViewClientTasks={onNavigateToFinance}
                     onOpenTask={onOpenTask}
                 />
             ) : (
                 <>
-                    {/* Live FOMS Financial Integration Ribbon */}
-                    <div
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            padding: '9px 16px',
-                            marginBottom: 16,
-                            background: 'linear-gradient(135deg, rgba(27, 37, 75, 0.03) 0%, rgba(0, 169, 157, 0.07) 100%)',
-                            border: '1px solid rgba(0, 169, 157, 0.22)',
-                            borderRadius: 10,
-                            fontSize: 12,
-                            flexWrap: 'wrap',
-                            gap: 8,
-                        }}
-                    >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, color: 'var(--teal, #00A99D)' }}>
-                                <Activity size={14} /> FOMS Real-Time Stream
-                            </span>
-                            <span style={{ color: 'var(--text-muted)' }}>•</span>
-                            <span style={{ color: 'var(--text-secondary)' }}>
-                                Live invoice payment status updates & client balance monitoring connected
-                            </span>
-                        </div>
-                        {onNavigateToFinance && (
-                            <button
-                                type="button"
-                                onClick={() => setDashboardMetricsMode('foms')}
-                                style={{
-                                    background: 'transparent',
-                                    border: 'none',
-                                    color: 'var(--teal, #00A99D)',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    fontSize: 12,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 4,
-                                    padding: 0,
-                                }}
-                            >
-                                <span>Monitor Client Financial Statuses</span>
-                                <ChevronRight size={13} />
-                            </button>
-                        )}
-                    </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
+            <div className="stats-row" style={{ padding: 0 }}>
+                {([
+                    { icon: <Users size={20} strokeWidth={2.3} />, variant: 'teal', label: 'TOTAL EMPLOYEES', value: employees.length, subtext: 'All registered staff' },
+                    { icon: <CheckCircle2 size={20} strokeWidth={2.3} />, variant: 'success', label: 'ACTIVE', value: activeCount, subtext: 'Currently active accounts' },
+                    { icon: <AlertCircle size={20} strokeWidth={2.3} />, variant: 'danger', label: 'DEACTIVATED', value: deactivatedCount, subtext: 'Accounts needing review' },
+                    { icon: <Shield size={20} strokeWidth={2.3} />, variant: 'warning', label: 'ROLES', value: rolesCount ?? SYSTEM_ROLES.length, subtext: 'Available role types' },
+                ] as const).map(({ icon, variant, label, value, subtext }) => (
+                    <StatusCard key={label} icon={icon} variant={variant} label={label} value={value} subtext={subtext} />
+                ))}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                 {/* View Options Toggle: Overview & Visuals vs Data Tables View */}
                 <div className="view-toggle-group">
                     <button
@@ -2390,17 +2490,6 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                 </div>
             </div>
 
-            <div className="stats-row">
-                {([
-                    { icon: <Users size={20} strokeWidth={2.3} />, variant: 'teal', label: 'TOTAL EMPLOYEES', value: employees.length, subtext: 'All registered staff' },
-                    { icon: <CheckCircle2 size={20} strokeWidth={2.3} />, variant: 'success', label: 'ACTIVE', value: activeCount, subtext: 'Currently active accounts' },
-                    { icon: <AlertCircle size={20} strokeWidth={2.3} />, variant: 'danger', label: 'DEACTIVATED', value: deactivatedCount, subtext: 'Accounts needing review' },
-                    { icon: <Shield size={20} strokeWidth={2.3} />, variant: 'warning', label: 'ROLES', value: rolesCount ?? SYSTEM_ROLES.length, subtext: 'Available role types' },
-                ] as const).map(({ icon, variant, label, value, subtext }) => (
-                    <StatusCard key={label} icon={icon} variant={variant} label={label} value={value} subtext={subtext} />
-                ))}
-            </div>
-
             {dashboardViewMode === 'tables' ? (
                 <div className="dashboard-tables-container">
                     {/* Table 1: Role & Workload Distribution Matrix */}
@@ -2415,7 +2504,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                             </span>
                         </div>
                         <div className="dashboard-table-scroll">
-                            <table className="dashboard-custom-table">
+                            <table className="table-card-data-table dashboard-custom-table">
                                 <thead>
                                     <tr>
                                         <th>Role Name</th>
@@ -2496,7 +2585,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                             </div>
                         </div>
                         <div className="dashboard-table-scroll">
-                            <table className="dashboard-custom-table">
+                            <table className="table-card-data-table dashboard-custom-table">
                                 <thead>
                                     <tr>
                                         <th>Employee Name</th>
@@ -2593,7 +2682,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                             </span>
                         </div>
                         <div className="dashboard-table-scroll">
-                            <table className="dashboard-custom-table">
+                            <table className="table-card-data-table dashboard-custom-table">
                                 <thead>
                                     <tr>
                                         <th style={{ width: 160 }}>Timestamp</th>
@@ -2652,23 +2741,28 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                 <>
                     {/* ── Charts Row ── */}
                     <div className="dashboard-bottom-row">
-                        <div className="card">
+                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
                             <div className="card-header-layout">
-                                <span className="text-link">Role Distribution</span>
+                                <div className="card-header-title">
+                                    <BarChart3 size={16} color="var(--teal, #00A99D)" />
+                                    <h3>Role Distribution</h3>
+                                </div>
+                                <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
                             </div>
                             {loading || employees.length === 0 ? (
                                 <EmptyState message="No data" />
                             ) : (
-                                <ResponsiveContainer width="100%" height={260}>
-                                    <BarChart data={roleDistribution} margin={{ top: 16, right: 16, left: 0, bottom: 8 }}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} />
-                                        <YAxis tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                <ResponsiveContainer width="100%" height={240}>
+                                    <BarChart data={roleDistribution} margin={{ top: 22, right: 12, left: -12, bottom: 4 }}>
+                                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
+                                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
+                                        <YAxis tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} allowDecimals={false} />
                                         <Tooltip
-                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
+                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
                                             labelStyle={{ fontWeight: 700, marginBottom: 4 }}
                                         />
-                                        <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={48}>
+                                        <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={44}>
+                                            <LabelList dataKey="value" position="top" style={{ fontSize: 11, fontWeight: 700, fill: 'var(--tp, #0F172A)' }} />
                                             {roleDistribution.map((_, i) => (
                                                 <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />
                                             ))}
@@ -2677,61 +2771,88 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                 </ResponsiveContainer>
                             )}
                         </div>
-                        <div className="card">
+
+                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
                             <div className="card-header-layout">
-                                <span className="text-link">Account Status</span>
+                                <div className="card-header-title">
+                                    <PieChartIcon size={16} color="var(--info, #0284C7)" />
+                                    <h3>Account Status</h3>
+                                </div>
                             </div>
                             {loading || employees.length === 0 ? (
                                 <EmptyState message="No data" />
                             ) : (
-                                <ResponsiveContainer width="100%" height={260}>
-                                    <PieChart margin={{ top: 20, right: 30, bottom: 20, left: 30 }}>
-                                        <Pie
-                                            data={statusDistribution}
-                                            cx="50%"
-                                            cy="50%"
-                                            innerRadius={55}
-                                            outerRadius={85}
-                                            paddingAngle={3}
-                                            dataKey="value"
-                                            label={({ percent }) => `${((percent ?? 0) * 100).toFixed(0)}%`}
-                                            labelLine={false}
-                                        >
-                                            {statusDistribution.map((entry) => (
-                                                <Cell key={entry.name} fill={PIE_COLORS[entry.name] || '#94A3B8'} />
-                                            ))}
-                                        </Pie>
-                                        <Tooltip
-                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
-                                        />
-                                        <Legend
-                                            verticalAlign="bottom"
-                                            iconType="circle"
-                                            iconSize={10}
-                                            formatter={(value: string) => <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{value}</span>}
-                                        />
-                                    </PieChart>
-                                </ResponsiveContainer>
+                                <div style={{ position: 'relative', width: '100%', height: 240 }}>
+                                    <div
+                                        style={{
+                                            position: 'absolute',
+                                            top: '44%',
+                                            left: '50%',
+                                            transform: 'translate(-50%, -50%)',
+                                            textAlign: 'center',
+                                            pointerEvents: 'none',
+                                        }}
+                                    >
+                                        <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--tp, #0F172A)', lineHeight: 1.1 }}>
+                                            {employees.length > 0 ? `${Math.round((activeCount / employees.length) * 100)}%` : '0%'}
+                                        </div>
+                                        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                            Active
+                                        </div>
+                                    </div>
+                                    <ResponsiveContainer width="100%" height={240}>
+                                        <PieChart margin={{ top: 10, right: 20, bottom: 10, left: 20 }}>
+                                            <Pie
+                                                data={statusDistribution}
+                                                cx="50%"
+                                                cy="44%"
+                                                innerRadius={54}
+                                                outerRadius={80}
+                                                paddingAngle={3}
+                                                dataKey="value"
+                                            >
+                                                {statusDistribution.map((entry) => (
+                                                    <Cell key={entry.name} fill={PIE_COLORS[entry.name] || '#94A3B8'} />
+                                                ))}
+                                            </Pie>
+                                            <Tooltip
+                                                contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
+                                            />
+                                            <Legend
+                                                verticalAlign="bottom"
+                                                iconType="circle"
+                                                iconSize={9}
+                                                formatter={(value: string) => <span style={{ fontSize: 12, color: 'var(--ts, #374151)', fontWeight: 500 }}>{value}</span>}
+                                            />
+                                        </PieChart>
+                                    </ResponsiveContainer>
+                                </div>
                             )}
                         </div>
-                        <div className="card">
+
+                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
                             <div className="card-header-layout">
-                                <span className="text-link"><ClipboardList size={14} /> Avg Workload by Role</span>
+                                <div className="card-header-title">
+                                    <TrendingUp size={16} color="var(--info, #0284C7)" />
+                                    <h3>Avg Workload by Role</h3>
+                                </div>
+                                <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
                             </div>
                             {loading || avgWorkloadByRole.length === 0 ? (
                                 <EmptyState message="No data" />
                             ) : (
-                                <ResponsiveContainer width="100%" height={260}>
-                                    <BarChart data={avgWorkloadByRole} margin={{ top: 16, right: 16, left: 0, bottom: 8 }} layout="vertical">
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
-                                        <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} allowDecimals={false} />
-                                        <YAxis dataKey="role" type="category" tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} width={90} />
+                                <ResponsiveContainer width="100%" height={240}>
+                                    <BarChart data={avgWorkloadByRole} margin={{ top: 12, right: 32, left: 0, bottom: 4 }} layout="vertical">
+                                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" horizontal={false} />
+                                        <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                        <YAxis dataKey="role" type="category" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} width={88} />
                                         <Tooltip
-                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
+                                            contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 13, boxShadow: 'var(--sh2)' }}
                                             labelStyle={{ fontWeight: 700, marginBottom: 4 }}
                                             formatter={(value: unknown) => [`${Number(value ?? 0)} tasks/emp`, 'Avg Workload'] as [string, string]}
                                         />
-                                        <Bar dataKey="avg" radius={[0, 6, 6, 0]} maxBarSize={28}>
+                                        <Bar dataKey="avg" radius={[0, 6, 6, 0]} maxBarSize={24}>
+                                            <LabelList dataKey="avg" position="right" style={{ fontSize: 11, fontWeight: 700, fill: 'var(--tp, #0F172A)' }} />
                                             {avgWorkloadByRole.map((_, i) => (
                                                 <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />
                                             ))}
@@ -2744,53 +2865,125 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
 
                     {/* Main Content Grid */}
                     <div className="dashboard-grid">
-                        <div className="card">
-                            <div className="card-header-layout"><span className="text-link">Recent Employees</span><button className="view-all-link" onClick={onViewAll}>View more →</button></div>
+                        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                            <div className="card-header-layout">
+                                <div className="card-header-title">
+                                    <Users size={16} color="var(--info, #0284C7)" />
+                                    <h3>Recent Employees</h3>
+                                </div>
+                                <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
+                            </div>
                             {loading ? (
                                 <EmptyState icon={<Loader2 size={22} className="spin" />} message="Loading..." />
                             ) : recentEmployees.length === 0 ? (
                                 <EmptyState message="No data available" />
                             ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    {(recentEmployees || []).filter(emp => {
-                                        if (!searchQuery) return true;
-                                        const q = searchQuery.toLowerCase();
-                                        return getEmployeeDisplayName(emp).toLowerCase().includes(q)
-                                            || (emp.employeeNumber && emp.employeeNumber.toLowerCase().includes(q))
-                                            || (emp.role != null && String(emp.role).toLowerCase().includes(q));
-                                    }).slice(0, 7).map(emp => {
-                                        const name = getEmployeeDisplayName(emp);
-                                        return (
-                                            <div key={emp.employeeNumber} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 20px', borderBottom: '1px solid var(--border)', cursor: 'pointer', transition: 'background 0.12s' }} onClick={() => onSelectEmployee(emp)} onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-main)'} onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                                                <div style={{ position: 'relative', flexShrink: 0 }}>
-                                                    <div className="emp-avatar">{name.charAt(0).toUpperCase()}</div>
-                                                    <span style={{ position: 'absolute', bottom: 1, right: 1, width: 9, height: 9, borderRadius: '50%', background: emp.presenceStatus === 'Online' ? 'var(--status-active)' : 'var(--text-secondary)', border: '2px solid var(--bg-card)', display: 'block' }} title={emp.presenceStatus ?? 'Offline'} />
-                                                </div>
-                                                <div style={{ flex: 1, minWidth: 0 }}>
-                                                    <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>{name}</div>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{emp.employeeNumber}</span>
-                                                        <RoleBadge role={toDisplayRole(emp.role)} size="sm" />
-                                                        <StatusBadge status={emp.accountStatus || 'Active'} size="sm" />
-                                                    </div>
-                                                </div>
-                                                <div className="cell-actions" onClick={e => e.stopPropagation()}>
-                                                    <ActionsDropdown
-                                                        actions={[
-                                                            { label: 'View Details', icon: <Eye size={13} />, onClick: () => onSelectEmployee(emp) },
-                                                            ...(onEditEmployee ? [{ label: 'Edit Profile', icon: <Pencil size={13} />, onClick: () => onEditEmployee(emp) }] : [])
-                                                        ]}
-                                                    />
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
+                                <div className="dashboard-table-scroll" style={{ margin: '0 -22px', width: 'calc(100% + 44px)' }}>
+                                    <table className="table-card-data-table dashboard-custom-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Employee Name</th>
+                                                <th>Employee ID</th>
+                                                <th>Role</th>
+                                                <th>Status</th>
+                                                <th>Hire Date</th>
+                                                <th style={{ width: 44 }} />
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {(() => {
+                                                const filteredRecent = (recentEmployees || []).filter(emp => {
+                                                    if (!searchQuery) return true;
+                                                    const q = searchQuery.toLowerCase();
+                                                    return getEmployeeDisplayName(emp).toLowerCase().includes(q)
+                                                        || (emp.employeeNumber && emp.employeeNumber.toLowerCase().includes(q))
+                                                        || (emp.role != null && String(emp.role).toLowerCase().includes(q));
+                                                });
+                                                const RECENT_EMP_PAGE_SIZE = 6;
+                                                const recentStart = (recentEmpPage - 1) * RECENT_EMP_PAGE_SIZE;
+                                                return filteredRecent.slice(recentStart, recentStart + RECENT_EMP_PAGE_SIZE);
+                                            })().map(emp => {
+                                                const name = getEmployeeDisplayName(emp);
+                                                return (
+                                                    <tr
+                                                        key={emp.employeeNumber}
+                                                        onClick={() => onSelectEmployee(emp)}
+                                                        style={{ cursor: 'pointer' }}
+                                                    >
+                                                        <td>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                                                <div style={{ position: 'relative', flexShrink: 0 }}>
+                                                                    <div className="emp-avatar" style={{ width: 32, height: 32, fontSize: 12 }}>
+                                                                        {name.charAt(0).toUpperCase()}
+                                                                    </div>
+                                                                    <span
+                                                                        style={{
+                                                                            position: 'absolute',
+                                                                            bottom: 0,
+                                                                            right: 0,
+                                                                            width: 8,
+                                                                            height: 8,
+                                                                            borderRadius: '50%',
+                                                                            background: emp.presenceStatus === 'Online' ? 'var(--status-active)' : 'var(--tm, #9CA3AF)',
+                                                                            border: '2px solid var(--bg-card)',
+                                                                            display: 'block',
+                                                                        }}
+                                                                        title={emp.presenceStatus ?? 'Offline'}
+                                                                    />
+                                                                </div>
+                                                                <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--tp, #0F172A)' }}>
+                                                                    {name}
+                                                                </span>
+                                                            </div>
+                                                        </td>
+                                                        <td style={{ fontSize: 12.5, color: 'var(--ts, #374151)', fontFamily: 'var(--fm, monospace)' }}>
+                                                            {emp.employeeNumber}
+                                                        </td>
+                                                        <td>
+                                                            <RoleBadge role={toDisplayRole(emp.role)} size="sm" />
+                                                        </td>
+                                                        <td>
+                                                            <StatusBadge status={emp.accountStatus || 'Active'} size="sm" />
+                                                        </td>
+                                                        <td style={{ fontSize: 12, color: 'var(--tt, #6B7280)', whiteSpace: 'nowrap' }}>
+                                                            {emp.hireDate ? new Date(emp.hireDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
+                                                        </td>
+                                                        <td className="cell-actions" onClick={e => e.stopPropagation()}>
+                                                            <ActionsDropdown
+                                                                actions={[
+                                                                    { label: 'View Details', icon: <Eye size={13} />, onClick: () => onSelectEmployee(emp) },
+                                                                    ...(onEditEmployee ? [{ label: 'Edit Profile', icon: <Pencil size={13} />, onClick: () => onEditEmployee(emp) }] : [])
+                                                                ]}
+                                                            />
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                            {!loading && recentEmployees.length > 6 && (
+                                <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
+                                    <Pagination
+                                        currentPage={recentEmpPage}
+                                        totalPages={Math.max(1, Math.ceil(recentEmployees.length / 6))}
+                                        onPageChange={setRecentEmpPage}
+                                    />
                                 </div>
                             )}
                         </div>
-                        <div className="card activity-card">
-                            <div className="card-header-layout"><span className="text-link">Recent Activity</span></div>
-                            <div className="activity-feed-list">
+                        <div className="card activity-card" style={{ display: 'flex', flexDirection: 'column' }}>
+                            <div className="card-header-layout">
+                                <div className="card-header-title">
+                                    <Zap size={16} color="var(--info, #0284C7)" />
+                                    <h3>Recent Activity</h3>
+                                </div>
+                                {onViewActivityLogs && (
+                                    <button type="button" className="view-all-link" onClick={onViewActivityLogs}>View All →</button>
+                                )}
+                            </div>
+                            <div className="activity-feed-list" style={{ flex: 1 }}>
                                 {loading
                                     ? <EmptyState icon={<Loader2 size={22} className="spin" />} message="Loading..." />
                                     : activityLogs.length === 0
@@ -2800,19 +2993,19 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                             const q = searchQuery.toLowerCase();
                                             return log.description.toLowerCase().includes(q)
                                                 || log.activityType.toLowerCase().includes(q);
-                                        }).slice(0, 8).map((log, index) => {
-                                            let dotColor = 'var(--primary)';
+                                        }).slice(0, 6).map((log, index, arr) => {
+                                            let dotColor = 'var(--teal, #00A99D)';
                                             let ringColor = 'rgba(0, 169, 157, 0.15)';
                                             if (log.activityType === 'Login') { dotColor = 'var(--status-active)'; ringColor = 'rgba(5, 150, 105, 0.15)'; }
                                             else if (log.activityType === 'Logout') { dotColor = 'var(--status-pending)'; ringColor = 'rgba(217, 119, 6, 0.15)'; }
-                                            else if (log.activityType === 'Profile Update') { dotColor = 'var(--status-transit)'; ringColor = 'rgba(2, 132, 199, 0.15)'; }
+                                            else if (log.activityType === 'Profile Update') { dotColor = 'var(--info, #0284C7)'; ringColor = 'rgba(2, 132, 199, 0.15)'; }
                                             return (
-                                                <div key={log.activityLogId} className="activity-feed-item" style={{ display: 'flex', gap: 16, marginBottom: 20, position: 'relative' }}>
-                                                    {index < Math.min(activityLogs.length, 8) - 1 && <div style={{ position: 'absolute', left: 4, top: 16, bottom: -24, width: 2, background: 'var(--border)', zIndex: 0 }} />}
+                                                <div key={log.activityLogId} className="activity-feed-item" style={{ display: 'flex', gap: 14, marginBottom: index < arr.length - 1 ? 16 : 0, position: 'relative' }}>
+                                                    {index < arr.length - 1 && <div style={{ position: 'absolute', left: 4, top: 15, bottom: -20, width: 2, background: 'var(--border)', zIndex: 0 }} />}
                                                     <div style={{ width: 10, height: 10, borderRadius: '50%', background: dotColor, boxShadow: `0 0 0 4px ${ringColor}`, zIndex: 1, flexShrink: 0, marginTop: 4 }} />
-                                                    <div className="activity-feed-content" style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
-                                                        <span className="activity-feed-text" style={{ fontWeight: 500, color: 'var(--text-primary)', fontSize: 13, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{log.description}</span>
-                                                        <span className="activity-feed-time" style={{ color: 'var(--text-secondary)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                                    <div className="activity-feed-content" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
+                                                        <span className="activity-feed-text" style={{ fontWeight: 500, color: 'var(--tp, #0F172A)', fontSize: 13, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{log.description}</span>
+                                                        <span className="activity-feed-time" style={{ color: 'var(--tt, #6B7280)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                                             <Clock size={10} />
                                                             {log.createdAt ? new Date(log.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
                                                         </span>
@@ -2822,7 +3015,9 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                         })}
                             </div>
                             {activityLogs.length > 0 && activityLogTotalPages && activityLogTotalPages > 1 && (
-                                <Pagination currentPage={activityLogPage ?? 1} totalPages={activityLogTotalPages} onPageChange={p => onActivityLogPageChange?.(p)} />
+                                <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
+                                    <Pagination currentPage={activityLogPage ?? 1} totalPages={activityLogTotalPages} onPageChange={p => onActivityLogPageChange?.(p)} />
+                                </div>
                             )}
                         </div>
                     </div>
@@ -2830,6 +3025,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
             )}
                 </>
             )}
+            </div>
         </div>
     );
 }
@@ -5289,8 +5485,8 @@ export default function Dashboard() {
 
                 {activeTab === 'dashboard' && (
                     <>
-                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -10 }}>
-                            <AnnouncementBanner onNavigateToAnnouncements={() => handleNavChange('announcements')} />
+                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -12 }}>
+                            <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => handleNavChange('announcements')} />
                         </div>
                         <DashboardTab
                             employees={employees}
@@ -5303,6 +5499,7 @@ export default function Dashboard() {
                             onAddEmployee={() => setShowAddModal(true)}
                             onNavigateToFinance={() => handleNavChange('finance')}
                             onNavigateToTeams={() => handleNavChange('team')}
+                            onViewActivityLogs={() => handleNavChange('activity_logs')}
                             rolesCount={rolesList.length}
                             activityLogPage={activityLogPage}
                             activityLogTotalPages={activityLogTotalPages}

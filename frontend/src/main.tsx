@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import './global.css'
+import './components/ui/DataTable.css'
 import '@tabler/icons-webfont/dist/tabler-icons.min.css'
 import axios from 'axios'
 

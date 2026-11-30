@@ -2496,7 +2496,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     </div>
                 ) : (
                     <>
-                        <table className="dms-table">
+                        <table className="table-card-data-table dms-table">
                         <thead>
                             <tr>
                                 <th>Waybill No</th>

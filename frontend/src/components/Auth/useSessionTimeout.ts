@@ -1,22 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { performLogout, getCentralLoginUrl } from './authRedirect';
-
-function handleHeartbeat401(err: unknown): void {
-    const status = (err as any)?.response?.status;
-    if (status !== 401) return;
-
-    const code = (err as any)?.response?.data?.code ?? '';
-    const reason =
-        code === 'SESSION_SUPERSEDED'
-            ? 'session_superseded'
-            : code === 'SESSION_TERMINATED'
-              ? 'session_terminated'
-              : 'session_expired';
-
-    localStorage.clear();
-    window.location.href = `${getCentralLoginUrl()}?action=logout&reason=${reason}&system=stars`;
-}
+import { performLogout } from './authRedirect';
 
 // 15-minute inactivity timeout based on real user UI interaction
 const INACTIVITY_TIMEOUT = 15 * 60 * 1000;
@@ -60,19 +44,16 @@ export function useSessionTimeout() {
             if (d?.refreshToken) localStorage.setItem('refreshToken', d.refreshToken);
         } catch (err) {
             console.warn('[SessionTimeout] Heartbeat token refresh failed:', (err as any)?.message ?? err);
-            handleHeartbeat401(err);
         }
     }, []);
 
     // Best-effort keep-alive ping: updates the backend's LastActivityAt so the
-    // session timeout check is satisfied by real user activity. Uses a
-    // zero-payload authenticated endpoint (no token rotation, no body).
+    // session timeout check is satisfied by real user activity. Uses an
+    // authenticated read endpoint (no token rotation, no side effects).
     const pingBackend = useCallback(() => {
-        axios.get('/api/Auth/ping', {
+        axios.get('/api/Auth/me', {
             headers: { 'X-Heartbeat': 'true' } as any,
-        }).catch((err) => {
-            handleHeartbeat401(err);
-        });
+        }).catch(() => {/* best-effort — token refresh covers expiry */});
     }, []);
 
     const resetTimer = useCallback(() => {

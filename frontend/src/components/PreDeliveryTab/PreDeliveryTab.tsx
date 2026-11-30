@@ -645,7 +645,7 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                             </div>
                         ) : (
                             <>
-                                <table className="pre-delivery-table">
+                                <table className="table-card-data-table pre-delivery-table">
                                     <thead>
                                         <tr>
                                             <th>Waybill No</th>
@@ -755,7 +755,7 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                             </div>
                         ) : (
                             <>
-                                <table className="pre-delivery-table">
+                                <table className="table-card-data-table pre-delivery-table">
                                     <thead>
                                         <tr>
                                             <th>Task Number</th>
@@ -853,7 +853,7 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                             </div>
                         ) : (
                             <>
-                                <table className="pre-delivery-table">
+                                <table className="table-card-data-table pre-delivery-table">
                                     <thead>
                                         <tr>
                                             <th>Task Number</th>
