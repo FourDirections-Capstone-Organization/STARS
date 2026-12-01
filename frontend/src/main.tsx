@@ -55,9 +55,13 @@ axios.interceptors.response.use(
                 appNavigate(`/account_locked?employeeNumber=${encodeURIComponent(empNum)}`);
                 return Promise.reject(error);
             }
-            if (code === 'SESSION_SUPERSEDED' || code === 'SESSION_TERMINATED') {
+            if (code === 'SESSION_SUPERSEDED') {
+                notifySessionSuperseded(msg);
+                return Promise.reject(error);
+            }
+            if (code === 'SESSION_TERMINATED') {
                 localStorage.clear();
-                window.location.href = `${getCentralLoginUrl()}?action=logout&reason=${code === 'SESSION_SUPERSEDED' ? 'session_superseded' : 'session_terminated'}&system=stars`;
+                window.location.href = `${getCentralLoginUrl()}?action=logout&reason=session_terminated&system=stars`;
                 return Promise.reject(error);
             }
             if (code === 'SESSION_TIMEOUT' || msg.toLowerCase().includes('session expired')) {
@@ -131,6 +135,7 @@ import SetPasswordPage from './Pages/set_password_page/set_password_page'
 import { ToastProvider } from './components/Toast/Toast'
 import AuthSyncWatcher from './components/Auth/AuthSyncWatcher'
 import SessionTimeoutWatcher from './components/Auth/SessionTimeoutWatcher'
+import { notifySessionSuperseded } from './components/Auth/sessionSuperseded'
 import { appNavigate } from './components/Auth/useAppNavigate'
 import OnboardingPage from './Pages/onboarding_page/onboarding_page'
 import TermsAndConditions, { CURRENT_TERMS_VERSION } from './Pages/terms_and_conditions/TermsAndConditions'

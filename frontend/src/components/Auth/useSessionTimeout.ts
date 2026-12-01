@@ -1,18 +1,23 @@
 import { useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { performLogout, getCentralLoginUrl } from './authRedirect';
+import { notifySessionSuperseded } from './sessionSuperseded';
 
 function handleHeartbeat401(err: unknown): void {
     const status = (err as any)?.response?.status;
     if (status !== 401) return;
 
     const code = (err as any)?.response?.data?.code ?? '';
+    const message = (err as any)?.response?.data?.message ?? '';
+    if (code === 'SESSION_SUPERSEDED') {
+        notifySessionSuperseded(message);
+        return;
+    }
+
     const reason =
-        code === 'SESSION_SUPERSEDED'
-            ? 'session_superseded'
-            : code === 'SESSION_TERMINATED'
-              ? 'session_terminated'
-              : 'session_expired';
+        code === 'SESSION_TERMINATED'
+            ? 'session_terminated'
+            : 'session_expired';
 
     localStorage.clear();
     window.location.href = `${getCentralLoginUrl()}?action=logout&reason=${reason}&system=stars`;
