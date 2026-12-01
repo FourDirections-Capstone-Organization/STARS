@@ -186,13 +186,13 @@ Scanning `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`, `frontend
 ---
 
 ### Phase 3: Defect 1 Fix — Delivery Analytics Driver Name Persistence & Zero-Miss Resolution (`step-3-delivery-analytics-driver-names`)
-- [ ] **Step 3.1:** Create branch `step-3-delivery-analytics-driver-names` from `feature/dms-analytics-and-pod-optimization`.
-- [ ] **Step 3.2:** Update `ProcessPerformanceBatchAsync` in `DmsIntegrationService.cs`:
+- [x] **Step 3.1:** Create branch `step-3-delivery-analytics-driver-names` from `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 3.2:** Update `ProcessPerformanceBatchAsync` in `DmsIntegrationService.cs`:
   - Persist `DriverName` directly on `DmsDeliveryPerformance` (insert & update when non-placeholder).
   - Normalize `DriverId` (treat `"Field Courier"` / blank as `null`).
   - Backfill `TaskDeliveryDetails.CourierEmployeeId` and `CourierFullName` whenever existing values are empty or placeholders.
   - Invalidate the short-lived `GetPerformanceSummaryAsync` cache key.
-- [ ] **Step 3.3:** Refactor `GetPerformanceSummaryAsync` in `DmsIntegrationService.cs`:
+- [x] **Step 3.3:** Refactor `GetPerformanceSummaryAsync` in `DmsIntegrationService.cs`:
   - Fetch `DmsDeliveryPerformances` and bounded `deliveredDetails` (`OrderByDescending` + `Take(500)`).
   - Fetch `extraDetails` for `missingWaybills` **BEFORE** querying `Users`, so every `CourierEmployeeId` from `DmsDeliveryPerformances`, `deliveredDetails`, AND `extraDetails` is included in a **single case-insensitive batch `Users` query** (`u.EmployeeNumber.ToLower()`).
   - Resolve `DriverName` in strict priority order:
@@ -202,21 +202,21 @@ Scanning `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`, `frontend
     4. `DriverId` if present; otherwise `"Unassigned"` (never `"Field Courier"`).
   - Support case-insensitive `?driverId=` filtering matching both `DmsDeliveryPerformance.DriverId` and linked `TaskDeliveryDetail.CourierEmployeeId`.
   - Add 15-second `IMemoryCache` caching for unfiltered summaries (invalidated on writes).
-- [ ] **Step 3.4:** Run `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 3.4:** Run `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
 
 ---
 
 ### Phase 4: Backend Query & Payload Performance Optimization (`step-4-dms-query-projections`)
-- [ ] **Step 4.1:** Create branch `step-4-dms-query-projections` from `feature/dms-analytics-and-pod-optimization`.
-- [ ] **Step 4.2:** Optimize `GetAllDeliveriesAsync` in `DmsIntegrationService.cs`:
+- [x] **Step 4.1:** Create branch `step-4-dms-query-projections` from `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 4.2:** Optimize `GetAllDeliveriesAsync` in `DmsIntegrationService.cs`:
   - Replace `.Include(d => d.Task)` with an explicit scalar `.Select(...)` projection.
   - Replace full `Users` entity load with a 5-column `.Select(u => new { u.EmployeeNumber, u.FirstName, u.LastName, u.IsActive, u.IsDeactivated })` using case-insensitive lookup.
   - Replace full `TaskAttachments` entity load with a lightweight `.Select(a => new { a.TaskId, a.FileName, a.CreatedAt, a.UploadedById })` — **excluding `FilePath` completely** so multi-MB base64 PODs are never fetched on list polls.
   - Populate `PodFileName` and `PodUploadedBy` on `DmsDeliveryItemDTO`.
   - Project `[Pre-Delivery]` tasks to only required scalar fields.
-- [ ] **Step 4.3:** Optimize `GetDeliveryDetailAsync` & `GetTaskPodAsync`:
+- [x] **Step 4.3:** Optimize `GetDeliveryDetailAsync` & `GetTaskPodAsync`:
   - Use scalar projection for `Users` lookup (`EmployeeNumber` case-insensitive) and avoid loading `TaskAttachments.FilePath` when only metadata is needed (load `FilePath` only in `DownloadTaskPodAsync`).
-- [ ] **Step 4.4:** Run `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 4.4:** Run `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
 
 ---
 
