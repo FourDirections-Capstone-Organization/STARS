@@ -115,6 +115,12 @@ builder.Services.AddDbContextPool<AppDbContext>(options =>
 
 // Configure settings
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("SmtpSettings"));
+var rawSmtp = builder.Configuration.GetSection("SmtpSettings").Get<SmtpSettings>() ?? new SmtpSettings();
+var effectiveSmtp = EmailService.ResolveEffectiveSettings(rawSmtp, builder.Configuration);
+var smtpConfigured = !EmailService.IsPlaceholderOrEmpty(effectiveSmtp.Host)
+    && !EmailService.IsPlaceholderOrEmpty(effectiveSmtp.Username)
+    && !EmailService.IsPlaceholderOrEmpty(effectiveSmtp.Password);
+Console.WriteLine($"[STARTUP] SMTP Configured: {smtpConfigured} -> Host: '{effectiveSmtp.Host}', Port: {effectiveSmtp.Port}, FromEmail: '{effectiveSmtp.FromEmail}'");
 builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("JwtSettings"));
 builder.Services.Configure<SessionSettings>(builder.Configuration.GetSection("SessionSettings"));
 builder.Services.Configure<FileStorageSettings>(builder.Configuration.GetSection("FileStorageSettings"));
