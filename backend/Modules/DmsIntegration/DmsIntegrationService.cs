@@ -60,6 +60,146 @@ public class DmsIntegrationService : IDmsIntegrationService
         return CryptographicOperations.FixedTimeEquals(a, b);
     }
 
+    private static string GetPodMissCacheKey(Guid taskId) => $"dms_pod_miss:{taskId}";
+
+    private static bool IsPlaceholderDriverValue(string? value, string? employeeId = null)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var trimmed = value.Trim();
+        if (string.Equals(trimmed, "Unassigned", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Field Courier", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Auto / Pool", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Auto-assigned by DMS pool", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Pending Assignment", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(employeeId) &&
+            string.Equals(trimmed, employeeId.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^(EMP|DRV|COUR)-\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
+    private async Task<TaskAttachment?> UpsertPodAttachmentAsync(
+        Guid taskId,
+        string? podCandidate,
+        string? waybillNo,
+        Guid? preferredUploaderId,
+        Guid? taskCreatorId)
+    {
+        if (string.IsNullOrWhiteSpace(podCandidate)) return null;
+        var trimmed = podCandidate.Trim();
+
+        var uploaderId = Guid.Empty;
+        if (preferredUploaderId.HasValue && preferredUploaderId.Value != Guid.Empty)
+            uploaderId = preferredUploaderId.Value;
+        else if (taskCreatorId.HasValue && taskCreatorId.Value != Guid.Empty)
+            uploaderId = taskCreatorId.Value;
+        else
+        {
+            uploaderId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.IsActive && !u.IsDeactivated)
+                .Select(u => u.Id)
+                .FirstOrDefaultAsync();
+            if (uploaderId == Guid.Empty)
+            {
+                uploaderId = await _db.Users
+                    .AsNoTracking()
+                    .Select(u => u.Id)
+                    .FirstOrDefaultAsync();
+            }
+        }
+
+        // fileName computed after ext is resolved
+
+        var contentType = "image/jpeg";
+        var ext = ".jpg";
+        long fileSize = trimmed.Length;
+
+        if (trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            var semiIdx = trimmed.IndexOf(';');
+            if (semiIdx > 5)
+            {
+                contentType = trimmed.Substring(5, semiIdx - 5).Trim();
+                ext = contentType.ToLowerInvariant() switch
+                {
+                    "image/png" => ".png",
+                    "application/pdf" => ".pdf",
+                    "image/webp" => ".webp",
+                    _ => ".jpg"
+                };
+            }
+
+            var commaIdx = trimmed.IndexOf(',');
+            if (commaIdx >= 0 && commaIdx + 1 < trimmed.Length)
+            {
+                var b64Len = trimmed.Length - commaIdx - 1;
+                fileSize = Math.Max(1, (long)(b64Len * 3 / 4));
+            }
+        }
+        else if (trimmed.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            contentType = "application/pdf";
+            ext = ".pdf";
+        }
+        else if (trimmed.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        {
+            contentType = "image/png";
+            ext = ".png";
+        }
+
+        var defaultName = !string.IsNullOrWhiteSpace(waybillNo)
+            ? $"POD-{waybillNo}{ext}"
+            : $"POD-{taskId.ToString()[..8]}{ext}";
+        var fileName = trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            ? defaultName
+            : ExtractFileName(trimmed, defaultName);
+
+        var existing = await _db.TaskAttachments
+            .Where(a => a.TaskId == taskId && (a.FileName.StartsWith("POD-") || a.FileName.Contains("pod")))
+            .OrderByDescending(a => a.CreatedAt)
+            .FirstOrDefaultAsync();
+
+        if (existing != null)
+        {
+            if (!string.Equals(existing.FilePath, trimmed, StringComparison.Ordinal))
+            {
+                existing.FilePath = trimmed;
+                existing.FileName = fileName;
+                existing.FileType = ext;
+                existing.FileSize = fileSize;
+                existing.Description = "Proof of Delivery (POD) from DMS";
+                existing.UploadedById = uploaderId;
+                existing.CreatedAt = DateTime.UtcNow;
+            }
+
+            _cache?.Remove(GetPodMissCacheKey(taskId));
+            return existing;
+        }
+
+        var attachment = new TaskAttachment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            FileName = fileName,
+            FilePath = trimmed,
+            FileType = ext,
+            FileSize = fileSize,
+            Description = "Proof of Delivery (POD) from DMS",
+            UploadedById = uploaderId,
+            CreatedAt = DateTime.UtcNow
+        };
+        _db.TaskAttachments.Add(attachment);
+        _cache?.Remove(GetPodMissCacheKey(taskId));
+        return attachment;
+    }
+
     public async Task<ApiResponseDTO<TaskDeliveryDetailResponseDTO>> UpsertDeliveryDetailAsync(
         Guid taskId, UpsertTaskDeliveryDetailDTO dto, Guid userId)
     {
@@ -492,8 +632,10 @@ public class DmsIntegrationService : IDmsIntegrationService
         if (detail == null)
             return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure("No delivery details found for this task");
 
-        // If already delivered, ensure STARS task status is aligned and return success
+        // If already delivered, ensure STARS task status is aligned and backfill missing courier/POD if needed
         var currentStatus = (detail.DmsRawStatus ?? detail.DmsStatus ?? "").Trim().ToLowerInvariant();
+        TaskAttachment? localPod = null;
+        User? existingDriverUser = null;
         if (currentStatus == "delivered" || currentStatus == "completed")
         {
             if (task.Status != Backend.Models.Enums.TaskStatus.Completed)
@@ -513,8 +655,26 @@ public class DmsIntegrationService : IDmsIntegrationService
                 detail.UpdatedAt = DateTime.UtcNow;
                 await _db.SaveChangesAsync();
             }
-            return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(
-                MapToDTO(detail), "Delivery order is already marked as delivered");
+
+            localPod = await _db.TaskAttachments
+                .Where(a => a.TaskId == taskId && (a.FileName.StartsWith("POD-") || a.FileName.Contains("pod")))
+                .OrderByDescending(a => a.CreatedAt)
+                .FirstOrDefaultAsync();
+
+            if (!string.IsNullOrWhiteSpace(detail.CourierEmployeeId))
+            {
+                var empLower = detail.CourierEmployeeId.Trim().ToLowerInvariant();
+                existingDriverUser = await _db.Users
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower);
+            }
+
+            var hasCourierName = !IsPlaceholderDriverValue(detail.CourierFullName, detail.CourierEmployeeId) || existingDriverUser != null;
+            if ((hasCourierName && localPod != null) || !IsConfigured)
+            {
+                return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(
+                    MapToDTO(detail, existingDriverUser, localPod), "Delivery order is already marked as delivered");
+            }
         }
 
         if (!IsConfigured)
@@ -543,7 +703,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 if (currentStatus == "delivered" || currentStatus == "completed")
                 {
                     return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(
-                        MapToDTO(detail), "Delivery order is already delivered");
+                        MapToDTO(detail, existingDriverUser, localPod), "Delivery order is already delivered");
                 }
 
                 detail.SyncStatus = "Failed";
@@ -812,20 +972,23 @@ public class DmsIntegrationService : IDmsIntegrationService
         if (dto.ItemCount.HasValue && dto.ItemCount > 0)
             detail.ItemCount = dto.ItemCount.Value;
 
-        if (!string.IsNullOrWhiteSpace(incomingDriver))
+        if (!IsPlaceholderDriverValue(incomingDriver))
             detail.CourierEmployeeId = incomingDriver;
 
-        if (!string.IsNullOrWhiteSpace(incomingDriverName))
+        if (!IsPlaceholderDriverValue(incomingDriverName, detail.CourierEmployeeId))
             detail.CourierFullName = incomingDriverName;
 
-        if (string.IsNullOrWhiteSpace(detail.CourierFullName) && !string.IsNullOrWhiteSpace(detail.CourierEmployeeId))
+        Guid? preferredUploaderId = null;
+        if (IsPlaceholderDriverValue(detail.CourierFullName, detail.CourierEmployeeId) && !string.IsNullOrWhiteSpace(detail.CourierEmployeeId))
         {
+            var empLower = detail.CourierEmployeeId.Trim().ToLowerInvariant();
             var driverUser = await _db.Users
                 .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.EmployeeNumber == detail.CourierEmployeeId);
+                .FirstOrDefaultAsync(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower);
             if (driverUser != null)
             {
                 detail.CourierFullName = $"{driverUser.FirstName} {driverUser.LastName}".Trim();
+                preferredUploaderId = driverUser.Id;
             }
         }
 
@@ -838,25 +1001,12 @@ public class DmsIntegrationService : IDmsIntegrationService
 
         if (!string.IsNullOrWhiteSpace(podCandidate))
         {
-            var existingPod = await _db.TaskAttachments
-                .FirstOrDefaultAsync(a => a.TaskId == detail.TaskId && a.Description != null && a.Description.Contains("Proof of Delivery"));
-            if (existingPod == null)
-            {
-                var fn = ExtractFileName(podCandidate, $"POD_{dto.WaybillNo ?? detail.TaskId.ToString()[..8]}.jpg");
-                var ext = Path.GetExtension(fn);
-                _db.TaskAttachments.Add(new TaskAttachment
-                {
-                    Id = Guid.NewGuid(),
-                    TaskId = detail.TaskId,
-                    FileName = fn,
-                    FilePath = podCandidate,
-                    FileSize = 0,
-                    FileType = string.IsNullOrWhiteSpace(ext) ? ".jpg" : ext,
-                    Description = "Proof of Delivery (POD) from DMS",
-                    UploadedById = detail.Task?.CreatedById ?? Guid.Empty,
-                    CreatedAt = DateTime.UtcNow
-                });
-            }
+            await UpsertPodAttachmentAsync(
+                detail.TaskId,
+                podCandidate,
+                dto.WaybillNo,
+                preferredUploaderId,
+                detail.Task?.CreatedById);
         }
 
         // Auto-synchronize STARS Task status with DMS status
@@ -887,9 +1037,12 @@ public class DmsIntegrationService : IDmsIntegrationService
                     var completedAt = detail.DmsLastSyncedAt ?? DateTime.UtcNow;
                     var slaTarget = task.RevisedDeadline ?? task.Deadline;
                     var isOnTime = completedAt <= slaTarget;
-                    var driverId = !string.IsNullOrWhiteSpace(detail.CourierEmployeeId)
-                        ? detail.CourierEmployeeId
-                        : (!string.IsNullOrWhiteSpace(dto.DriverId) ? dto.DriverId : "Field Courier");
+                    var driverId = !IsPlaceholderDriverValue(detail.CourierEmployeeId)
+                        ? detail.CourierEmployeeId!.Trim()
+                        : (!IsPlaceholderDriverValue(dto.DriverId) ? dto.DriverId!.Trim() : null);
+                    var driverName = !IsPlaceholderDriverValue(detail.CourierFullName, driverId)
+                        ? detail.CourierFullName!.Trim()
+                        : null;
 
                     if (existingPerf == null)
                     {
@@ -898,6 +1051,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                             WaybillNo = detail.DmsWaybillNo,
                             StarsTaskId = detail.TaskId,
                             DriverId = driverId,
+                            DriverName = driverName,
                             CompletedAt = completedAt.Kind == DateTimeKind.Utc ? completedAt : completedAt.ToUniversalTime(),
                             SlaTargetAt = slaTarget.Kind == DateTimeKind.Utc ? slaTarget : slaTarget.ToUniversalTime(),
                             IsOnTime = isOnTime,
@@ -906,7 +1060,10 @@ public class DmsIntegrationService : IDmsIntegrationService
                     }
                     else
                     {
-                        existingPerf.DriverId = driverId;
+                        if (!IsPlaceholderDriverValue(driverId))
+                            existingPerf.DriverId = driverId;
+                        if (!IsPlaceholderDriverValue(driverName, driverId))
+                            existingPerf.DriverName = driverName;
                         existingPerf.CompletedAt = completedAt.Kind == DateTimeKind.Utc ? completedAt : completedAt.ToUniversalTime();
                         existingPerf.SlaTargetAt = slaTarget.Kind == DateTimeKind.Utc ? slaTarget : slaTarget.ToUniversalTime();
                         existingPerf.IsOnTime = isOnTime;
@@ -1927,29 +2084,33 @@ public class DmsIntegrationService : IDmsIntegrationService
             }, "No Proof of Delivery found for this task");
         }
 
-        User? uploader = null;
-        if (attachment.UploadedById != Guid.Empty)
+        string? uploadedByName = null;
+        if (!IsPlaceholderDriverValue(detail?.CourierFullName, detail?.CourierEmployeeId))
         {
-            uploader = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == attachment.UploadedById);
-        }
-
-        string uploadedByName;
-        if (uploader != null)
-        {
-            uploadedByName = $"{uploader.FirstName} {uploader.LastName}".Trim();
+            uploadedByName = detail!.CourierFullName!.Trim();
         }
         else if (!string.IsNullOrWhiteSpace(detail?.CourierEmployeeId))
         {
-            var courier = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.EmployeeNumber == detail.CourierEmployeeId);
-            uploadedByName = courier != null
-                ? $"{courier.FirstName} {courier.LastName}".Trim()
-                : (!string.IsNullOrWhiteSpace(detail?.CourierFullName) ? detail.CourierFullName.Trim() : "Field Courier");
+            var empLower = detail.CourierEmployeeId.Trim().ToLowerInvariant();
+            var courier = await _db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower);
+            if (courier != null)
+            {
+                uploadedByName = $"{courier.FirstName} {courier.LastName}".Trim();
+            }
         }
-        else if (!string.IsNullOrWhiteSpace(detail?.CourierFullName))
+
+        if (string.IsNullOrWhiteSpace(uploadedByName) && attachment.UploadedById != Guid.Empty)
         {
-            uploadedByName = detail.CourierFullName.Trim();
+            var uploader = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == attachment.UploadedById);
+            if (uploader != null)
+            {
+                uploadedByName = $"{uploader.FirstName} {uploader.LastName}".Trim();
+            }
         }
-        else
+
+        if (string.IsNullOrWhiteSpace(uploadedByName))
         {
             uploadedByName = "Field Courier";
         }
@@ -2080,7 +2241,7 @@ public class DmsIntegrationService : IDmsIntegrationService
     {
         var attachment = await _db.TaskAttachments
             .Include(a => a.UploadedBy)
-            .Where(a => a.TaskId == taskId && a.Description != null && a.Description.Contains("Proof of Delivery"))
+            .Where(a => a.TaskId == taskId && (a.FileName.StartsWith("POD-") || a.FileName.Contains("pod") || (a.Description != null && a.Description.Contains("Proof of Delivery"))))
             .OrderByDescending(a => a.CreatedAt)
             .FirstOrDefaultAsync();
 
@@ -2088,13 +2249,27 @@ public class DmsIntegrationService : IDmsIntegrationService
 
         if (!IsConfigured) return null;
 
+        if (_cache != null && _cache.TryGetValue(GetPodMissCacheKey(taskId), out bool _))
+            return null;
+
+        var detail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == taskId);
         if (string.IsNullOrWhiteSpace(waybillNo))
-        {
-            var detail = await _db.TaskDeliveryDetails.AsNoTracking().FirstOrDefaultAsync(d => d.TaskId == taskId);
             waybillNo = detail?.DmsWaybillNo;
-        }
 
         if (string.IsNullOrWhiteSpace(waybillNo)) return null;
+
+        // Gate outbound DMS calls to POD-eligible statuses
+        if (detail != null)
+        {
+            var normStatus = (detail.DmsRawStatus ?? detail.DmsStatus ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(normStatus) &&
+                normStatus != "delivered" &&
+                normStatus != "completed" &&
+                normStatus != "out for delivery")
+            {
+                return null;
+            }
+        }
 
         try
         {
@@ -2105,49 +2280,74 @@ public class DmsIntegrationService : IDmsIntegrationService
             request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
 
             var response = await client.SendAsync(request);
-            if (!response.IsSuccessStatusCode) return null;
+            if (!response.IsSuccessStatusCode)
+            {
+                _cache?.Set(GetPodMissCacheKey(taskId), true, TimeSpan.FromSeconds(30));
+                return null;
+            }
 
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
             var root = doc.RootElement;
 
             string? podImage = null;
-            if (root.TryGetProperty("podImage", out var podProp) && podProp.ValueKind == JsonValueKind.String)
-                podImage = podProp.GetString();
-            else if (root.TryGetProperty("podUrl", out var podUrlProp) && podUrlProp.ValueKind == JsonValueKind.String)
-                podImage = podUrlProp.GetString();
-            else if (root.TryGetProperty("potImage", out var potProp) && potProp.ValueKind == JsonValueKind.String)
-                podImage = potProp.GetString();
-
-            if (string.IsNullOrWhiteSpace(podImage)) return null;
-
-            var task = await _db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == taskId);
-            var detail = await _db.TaskDeliveryDetails.AsNoTracking().FirstOrDefaultAsync(d => d.TaskId == taskId);
-            Guid uploaderId = task?.CreatedById ?? Guid.Empty;
-
-            if (detail != null && !string.IsNullOrWhiteSpace(detail.CourierEmployeeId))
+            foreach (var propName in new[] { "podImage", "podUrl", "potImage", "podImageUrl", "proofOfDelivery", "proofOfDeliveryUrl" })
             {
-                var driver = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.EmployeeNumber == detail.CourierEmployeeId);
-                if (driver != null) uploaderId = driver.Id;
+                if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
+                {
+                    var val = prop.GetString();
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        podImage = val;
+                        break;
+                    }
+                }
             }
 
-            var fileName = ExtractFileName(podImage, $"POD_{waybillNo}.jpg");
-            var ext = Path.GetExtension(fileName);
-            if (string.IsNullOrWhiteSpace(ext)) ext = ".jpg";
-
-            var newAttachment = new TaskAttachment
+            // Backfill missing courier info if DMS returned it
+            if (detail != null)
             {
-                Id = Guid.NewGuid(),
-                TaskId = taskId,
-                FileName = fileName,
-                FilePath = podImage,
-                FileSize = 0,
-                FileType = ext,
-                Description = "Proof of Delivery (POD) from DMS",
-                UploadedById = uploaderId,
-                CreatedAt = DateTime.UtcNow
-            };
+                string? dmsDriverId = null;
+                foreach (var propName in new[] { "driverId", "courierEmployeeId", "driverEmployeeId" })
+                {
+                    if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
+                    {
+                        var val = prop.GetString();
+                        if (!IsPlaceholderDriverValue(val)) { dmsDriverId = val!.Trim(); break; }
+                    }
+                }
 
-            _db.TaskAttachments.Add(newAttachment);
+                string? dmsDriverName = null;
+                foreach (var propName in new[] { "driverName", "courierFullName", "courierName", "driverFullName" })
+                {
+                    if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
+                    {
+                        var val = prop.GetString();
+                        if (!IsPlaceholderDriverValue(val, dmsDriverId ?? detail.CourierEmployeeId)) { dmsDriverName = val!.Trim(); break; }
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(dmsDriverId) && IsPlaceholderDriverValue(detail.CourierEmployeeId))
+                    detail.CourierEmployeeId = dmsDriverId;
+                if (!string.IsNullOrWhiteSpace(dmsDriverName) && IsPlaceholderDriverValue(detail.CourierFullName, detail.CourierEmployeeId))
+                    detail.CourierFullName = dmsDriverName;
+            }
+
+            if (string.IsNullOrWhiteSpace(podImage))
+            {
+                _cache?.Set(GetPodMissCacheKey(taskId), true, TimeSpan.FromSeconds(30));
+                return null;
+            }
+
+            var task = await _db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == taskId);
+            Guid? preferredUploaderId = null;
+            if (detail != null && !string.IsNullOrWhiteSpace(detail.CourierEmployeeId))
+            {
+                var empLower = detail.CourierEmployeeId.Trim().ToLowerInvariant();
+                var driver = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower);
+                if (driver != null) preferredUploaderId = driver.Id;
+            }
+
+            var newAttachment = await UpsertPodAttachmentAsync(taskId, podImage, waybillNo, preferredUploaderId, task?.CreatedById);
             await _db.SaveChangesAsync();
 
             return newAttachment;
