@@ -14,7 +14,6 @@ public class TaskAttachment
     public string FileName { get; set; } = string.Empty;
 
     [Required]
-    [MaxLength(500)]
     public string FilePath { get; set; } = string.Empty;
 
     public long FileSize { get; set; }
