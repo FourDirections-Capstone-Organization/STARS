@@ -122,6 +122,7 @@ export interface TaskViewTask {
     priority: Priority;
     dueAt: string | null;
     taskStatus: TaskStatus;
+    cancellationReason?: string;
     taskRemarks?: string;
     assignedEmployee: string;
     createdByEmployee: string;
@@ -1703,6 +1704,11 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [reviewHistory, setReviewHistory] = useState<ReviewHistoryEntry[]>([]);
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [localStatus, setLocalStatus] = useState<TaskStatus>(task.taskStatus);
+    const [localCancellationReason, setLocalCancellationReason] = useState<string | undefined>(task.cancellationReason);
+    useEffect(() => {
+        setLocalStatus(task.taskStatus);
+        setLocalCancellationReason(task.cancellationReason);
+    }, [task.taskId, task.taskStatus, task.cancellationReason]);
     // Controls: active panel tab (comments | recommendations)
     const [activeTab, setActiveTab] = useState<'details' | 'comments' | 'recommendations'>('details');
     const [isChatPanelOpen, setIsChatPanelOpen] = useState(false);
@@ -2084,6 +2090,20 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         </span>
                                     </div>
                                 </div>
+
+                                {effectiveStatus === 'Cancelled' && (localCancellationReason || task.cancellationReason) && (
+                                    <div
+                                        className="tv-dms-error-box tv-dms-cancelled-box"
+                                        style={{ margin: '10px 0 4px' }}
+                                        data-testid="tv-task-cancellation-reason"
+                                    >
+                                        <XCircle size={14} className="tv-dms-error-icon" />
+                                        <div style={{ flex: 1 }}>
+                                            <div className="tv-dms-error-title">Cancellation Reason</div>
+                                            <div className="tv-dms-error-msg">{localCancellationReason || task.cancellationReason}</div>
+                                        </div>
+                                    </div>
+                                )}
 
                                 {/* Assigned to + Visibility + Remarks */}
                                 <div className="tv-info-grid">
@@ -4232,14 +4252,16 @@ const TaskView: React.FC<TaskViewProps> = ({
                             <button className="tv-btn tv-btn-outline" onClick={() => { setShowCancel(false); setCancelReason(''); }} disabled={cancelling}>Keep Task</button>
                             <button className="tv-btn tv-btn-danger"
                                 onClick={async () => {
-                                    if (!cancelReason.trim()) return;
+                                    const trimmedReason = cancelReason.trim();
+                                    if (!trimmedReason) return;
                                     setCancelling(true);
                                     try {
-                                        await api.patch(`/api/Task/${task.taskId}/cancel`, { cancellationReason: cancelReason.trim(), isConfirmed: true });
+                                        await api.patch(`/api/Task/${task.taskId}/cancel`, { cancellationReason: trimmedReason, isConfirmed: true });
                                         setLocalStatus('Cancelled');
+                                        setLocalCancellationReason(trimmedReason);
                                         setShowCancel(false);
                                         setCancelReason('');
-                                        onUpdate?.({ ...task, taskStatus: 'Cancelled' });
+                                        onUpdate?.({ ...task, taskStatus: 'Cancelled', cancellationReason: trimmedReason });
                                     } catch (err: any) {
                                         const msg = err?.response?.data?.message || err?.response?.data?.Message || 'Failed to cancel task.';
                                         alert(msg);

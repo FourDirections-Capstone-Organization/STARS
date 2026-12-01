@@ -2445,7 +2445,24 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                     </td>
 
                                     <td>
-                                        {getStatusPill(item.dmsStatus, item.syncStatus)}
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                            {getStatusPill(item.dmsStatus, item.syncStatus)}
+                                            {item.dmsStatus?.toLowerCase().includes('cancel') && item.dmsFailureReason && (
+                                                <span
+                                                    title={item.dmsFailureReason}
+                                                    style={{
+                                                        fontSize: 11,
+                                                        color: '#991b1b',
+                                                        maxWidth: 200,
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    Reason: {item.dmsFailureReason}
+                                                </span>
+                                            )}
+                                        </div>
                                     </td>
 
                                     <td>

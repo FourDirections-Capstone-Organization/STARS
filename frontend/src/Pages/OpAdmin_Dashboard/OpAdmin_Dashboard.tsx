@@ -11463,6 +11463,7 @@ export default function OpsAdminDashboard() {
             priority: normalizeCoordinatorPriority(dto.priorityLevel ?? dto.priority),
             dueAt: dto.deadline ?? null,
             taskStatus,
+            cancellationReason: dto.cancellationReason ?? dto.CancellationReason ?? undefined,
             taskRemarks: dto.progressNotes ?? '',
             assignedEmployee: dto.assignees?.length > 0 ? (dto.assignees[0].fullName ?? '') : '',
             createdByEmployee: dto.createdByName ?? '',
