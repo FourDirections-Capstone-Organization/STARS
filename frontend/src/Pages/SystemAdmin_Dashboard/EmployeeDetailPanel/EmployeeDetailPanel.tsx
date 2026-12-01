@@ -18,6 +18,7 @@ import {
     Eye,
     EyeOff,
     Lock,
+    KeyRound,
     Mail,
     Download,
     FileText,
@@ -67,8 +68,6 @@ const CONFIRM_CLOSED: ConfirmModalState = {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface RecentEmployee {
-    id?: string;
-    isEmailVerified?: boolean;
     employeeNumber: string;
     employeeName: string;
     firstName?: string;
@@ -413,12 +412,9 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
     const doSave = async () => {
         setSubmitting(true);
         try {
-            let userId = profile.id;
-            if (!userId) {
-                const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
-                const lookupData = lookupRes.data;
-                userId = lookupData?.data?.id ?? lookupData?.id;
-            }
+            const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+            const lookupData = lookupRes.data;
+            const userId = lookupData?.data?.id ?? lookupData?.id;
             if (!userId) throw new Error('Employee not found.');
 
             const statusChanged = form.accountStatus !== profile.accountStatus;
@@ -452,6 +448,14 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
 
             if (statusChanged && form.accountStatus !== 'Active') {
                 await api.patch(`/api/User/${userId}/deactivate`);
+            }
+
+            if (isStars) {
+                const newRoleVal = toBackendRole(form.role);
+                const oldRoleVal = typeof profile.role === 'number' ? profile.role : parseInt(profile.role, 10);
+                if (newRoleVal !== oldRoleVal) {
+                    await api.patch(`/api/Role/user/${userId}/role`, { newRole: newRoleVal, reason: 'Role updated via admin panel' });
+                }
             }
 
             const deptObj = departments.find(d => (d.departmentId ?? d.id) === form.departmentId);
@@ -868,6 +872,17 @@ export default function EmployeeDetailPanel({
     const [sendingVerification, setSendingVerification] = useState(false);
     const cooldownKey = `stars_verification_cooldown_${profile.employeeNumber}`;
 
+    const [credCooldown, setCredCooldown] = useState<number>(0);
+    const [sendingCredentials, setSendingCredentials] = useState(false);
+    const credCooldownKey = `stars_credentials_cooldown_${profile.employeeNumber}`;
+
+    // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
+    const [showTempEmailModal, setShowTempEmailModal] = useState(false);
+    const [tempNewEmail, setTempNewEmail] = useState('');
+    const [tempEmailError, setTempEmailError] = useState('');
+    const [savingTempEmail, setSavingTempEmail] = useState(false);
+    // [/TEMPORARY]
+
     useEffect(() => {
         const savedUntil = Number(sessionStorage.getItem(cooldownKey) || 0);
         const remaining = Math.max(0, Math.ceil((savedUntil - Date.now()) / 1000));
@@ -930,6 +945,112 @@ export default function EmployeeDetailPanel({
             setSendingVerification(false);
         }
     };
+
+    useEffect(() => {
+        const savedUntil = Number(sessionStorage.getItem(credCooldownKey) || 0);
+        const remaining = Math.max(0, Math.ceil((savedUntil - Date.now()) / 1000));
+        setCredCooldown(remaining > 0 ? remaining : 0);
+    }, [profile.employeeNumber, credCooldownKey]);
+
+    useEffect(() => {
+        if (credCooldown <= 0) return;
+        const timer = setInterval(() => {
+            setCredCooldown(prev => {
+                const next = prev - 1;
+                if (next <= 0) {
+                    sessionStorage.removeItem(credCooldownKey);
+                    return 0;
+                }
+                return next;
+            });
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [credCooldown, credCooldownKey]);
+
+    const resolveUserId = async (): Promise<string> => {
+        if (profile.id) return profile.id;
+        const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+        const lookupData = lookupRes.data;
+        const userId = lookupData?.data?.id ?? lookupData?.id;
+        if (!userId) throw new Error('Employee not found.');
+        return userId;
+    };
+
+    const handleResendCredentials = () => {
+        if (credCooldown > 0 || sendingCredentials) return;
+        setConfirmModal({
+            isOpen: true,
+            variant: 'info',
+            title: 'Resend Temporary Login Credentials',
+            description: `Generate a new temporary password and email it to ${profile.email || profile.employeeName}? Any active sessions for this user will be revoked.`,
+            confirmLabel: 'Send Credentials',
+            cancelLabel: 'Cancel',
+            onConfirm: async () => {
+                setConfirmModal(CONFIRM_CLOSED);
+                setSendingCredentials(true);
+                try {
+                    const userId = await resolveUserId();
+                    const res = await api.post(`/api/User/${userId}/resend-credentials`);
+                    const data = res.data;
+                    if (!data.isSuccess) {
+                        throw new Error(data.message || 'Failed to resend login credentials.');
+                    }
+                    success(data.message || `Temporary login credentials sent to ${profile.email || profile.employeeName}.`);
+                    setCredCooldown(60);
+                    sessionStorage.setItem(credCooldownKey, String(Date.now() + 60000));
+                } catch (err: any) {
+                    const msg = err?.response?.data?.message || err.message || 'Failed to resend login credentials.';
+                    error(msg);
+                    const match = msg.match(/(\d+)\s*second/i);
+                    if (match) {
+                        const sec = parseInt(match[1], 10);
+                        if (sec > 0) {
+                            setCredCooldown(sec);
+                            sessionStorage.setItem(credCooldownKey, String(Date.now() + sec * 1000));
+                        }
+                    }
+                } finally {
+                    setSendingCredentials(false);
+                }
+            },
+        });
+    };
+
+    // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
+    const handleOpenTempEmailModal = () => {
+        setTempNewEmail('');
+        setTempEmailError('');
+        setShowTempEmailModal(true);
+    };
+
+    const handleTempChangeEmail = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const trimmed = cleanEmail(tempNewEmail);
+        if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+            setTempEmailError('Please enter a valid email address (e.g. test-001@example.com).');
+            return;
+        }
+        setSavingTempEmail(true);
+        setTempEmailError('');
+        try {
+            const userId = await resolveUserId();
+            const res = await api.patch(`/api/User/${userId}/temp-change-email`, { newEmail: trimmed });
+            const data = res.data;
+            if (!data.isSuccess) {
+                throw new Error(data.message || 'Failed to update email.');
+            }
+            const updated = { ...profile, email: trimmed };
+            setProfile(updated);
+            onEmployeeUpdated(updated);
+            setShowTempEmailModal(false);
+            success(data.message || `Email updated to ${trimmed} (verification preserved).`);
+        } catch (err: any) {
+            setTempEmailError(err?.response?.data?.message || err.message || 'Failed to update email.');
+        } finally {
+            setSavingTempEmail(false);
+        }
+    };
+    // [/TEMPORARY]
 
     // Sync active section if initialSection prop changes
     useEffect(() => {
@@ -1297,7 +1418,24 @@ export default function EmployeeDetailPanel({
                                 </div>
                                 <div className="ed-kv-grid">
                                     <div className="ed-kv-row"><span className="ed-kv-label">First Name</span><span className="ed-kv-val">{profile.firstName || '—'}</span></div>
-                                    <div className="ed-kv-row"><span className="ed-kv-label">Email Address</span><span className="ed-kv-val">{profile.email || '—'}</span></div>
+                                    <div className="ed-kv-row">
+                                        <span className="ed-kv-label">Email Address</span>
+                                        <span className="ed-kv-val" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                            <span>{profile.email || '—'}</span>
+                                            {/* [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION] */}
+                                            {profile.isEmailVerified === true && profile.accountStatus !== 'Archived' && (
+                                                <button
+                                                    type="button"
+                                                    className="ed-inline-edit-btn"
+                                                    style={{ color: '#B45309', borderColor: '#F59E0B', background: 'rgba(245, 158, 11, 0.1)' }}
+                                                    onClick={handleOpenTempEmailModal}
+                                                >
+                                                    Change Email (Temp)
+                                                </button>
+                                            )}
+                                            {/* [/TEMPORARY] */}
+                                        </span>
+                                    </div>
                                     <div className="ed-kv-row"><span className="ed-kv-label">Last Name</span><span className="ed-kv-val">{profile.lastName || '—'}</span></div>
                                     <div className="ed-kv-row"><span className="ed-kv-label">Contact Number</span><span className="ed-kv-val">{profile.contactNumber || '—'}</span></div>
                                     <div className="ed-kv-row"><span className="ed-kv-label">Middle Name</span><span className="ed-kv-val">{profile.middleName || '—'}</span></div>
@@ -1539,6 +1677,21 @@ export default function EmployeeDetailPanel({
                                 </button>
                                 <button
                                     type="button"
+                                    className="ed-quick-action-btn"
+                                    onClick={handleResendCredentials}
+                                    disabled={credCooldown > 0 || sendingCredentials}
+                                    title={credCooldown > 0 ? `Please wait ${credCooldown}s before resending login credentials` : 'Regenerate and email temporary login credentials'}
+                                >
+                                    {sendingCredentials ? (
+                                        <><Loader2 size={14} className="spin" /> Sending...</>
+                                    ) : credCooldown > 0 ? (
+                                        <><Clock size={14} /> Credentials in {credCooldown}s</>
+                                    ) : (
+                                        <><KeyRound size={14} style={{ color: 'var(--teal-dark, #007A72)' }} /> Resend Credentials</>
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
                                     className="ed-quick-action-btn ed-quick-action-btn--warn"
                                     onClick={handleToggleStatus}
                                 >
@@ -1692,6 +1845,41 @@ export default function EmployeeDetailPanel({
                 onConfirm={confirmModal.onConfirm}
                 onCancel={() => setConfirmModal(CONFIRM_CLOSED)}
             />
+
+            {/* [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION] */}
+            {showTempEmailModal && (
+                <FormModal
+                    isOpen={showTempEmailModal}
+                    title="Change Email (Temporary Testing)"
+                    onClose={() => !savingTempEmail && setShowTempEmailModal(false)}
+                    onSubmit={handleTempChangeEmail}
+                    submitLabel={savingTempEmail ? 'Updating...' : 'Update Email'}
+                    isSubmitting={savingTempEmail}
+                >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div style={{ padding: '8px 12px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: 8, fontSize: 12, color: '#92400E' }}>
+                            <strong>Temporary Testing Feature:</strong> Swaps this verified account&apos;s email (fake emails like <code>test-archived-001@example.com</code> are accepted) while keeping its status <strong>Verified</strong>.
+                        </div>
+                        <div className="ed-field">
+                            <label className="ed-label">Current Verified Email</label>
+                            <input className="ed-input" type="text" value={profile.email || ''} disabled />
+                        </div>
+                        <div className="ed-field">
+                            <label className="ed-label">New Email</label>
+                            <input
+                                className="ed-input"
+                                type="email"
+                                placeholder="e.g. test-archived-001@example.com"
+                                value={tempNewEmail}
+                                onChange={e => { setTempNewEmail(e.target.value); setTempEmailError(''); }}
+                                autoFocus
+                            />
+                            {tempEmailError && <span style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>{tempEmailError}</span>}
+                        </div>
+                    </div>
+                </FormModal>
+            )}
+            {/* [/TEMPORARY] */}
         </div>
     );
 }

@@ -20,7 +20,12 @@ and wrapped in `#region TEMPORARY_TESTING_EMAIL_CHANGE` (backend C#) where appli
 
 ## 2. Frontend Temporary Artifacts
 
-*(To be populated in Step 7)*
+| Artifact | Location | Symbol / Marker | Action Required Before Production |
+| :--- | :--- | :--- | :--- |
+| **State & Handlers** | `frontend/src/Pages/SystemAdmin_Dashboard/EmployeeDetailPanel/EmployeeDetailPanel.tsx` | `showTempEmailModal`, `tempNewEmail`, `tempEmailError`, `savingTempEmail`, `handleOpenTempEmailModal`, `handleTempChangeEmail` (`// [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]` .. `// [/TEMPORARY]`) | Remove state and handler blocks |
+| **UI Button** | `frontend/src/Pages/SystemAdmin_Dashboard/EmployeeDetailPanel/EmployeeDetailPanel.tsx` | `Change Email (Temp)` button in Personal Information Email row (`{/* [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION] */}` .. `{/* [/TEMPORARY] */}`) | Remove button block |
+| **UI Modal** | `frontend/src/Pages/SystemAdmin_Dashboard/EmployeeDetailPanel/EmployeeDetailPanel.tsx` | `FormModal` for `"Change Email (Temporary Testing)"` (`{/* [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION] */}` .. `{/* [/TEMPORARY] */}`) | Remove modal block |
+| **Unit Tests** | `frontend/src/test/EmployeeEmailAndCredentials.test.tsx` | `Change Email (Temp)` test cases | Remove the two `Change Email (Temp)` tests (keep the permanent `Resend Credentials` test) |
 
 ---
 
