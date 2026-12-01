@@ -3268,3 +3268,1331 @@
 .pe-text-outlier {
     color: #f87171 !important;
 }
+
+/* ============================================================================
+   Performance Review Tab UI Enhancements (Compact Reports-Style Layout)
+   ============================================================================ */
+
+.pe-reviews-tab-container {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+}
+
+.pe-header-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.pe-compact-view .pe-header-title h2 {
+    font-size: 1.05rem;
+    gap: 8px;
+}
+
+.pe-compact-view .pe-header-title p {
+    font-size: 0.78rem;
+}
+
+.pe-local-mock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    background: rgba(67, 24, 255, 0.08);
+    color: #4318ff;
+    border: 1px solid rgba(67, 24, 255, 0.2);
+}
+
+/* Hero Overview Card (Title/Actions on left, Filters Panel on right) */
+.pe-hero-overview-card {
+    background: var(--card-bg, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 12px;
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: minmax(250px, 0.95fr) minmax(460px, 1.55fr);
+    align-items: center;
+    gap: 18px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.pe-hero-left {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.pe-hero-left .pe-header-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.pe-hero-filters-panel {
+    background: var(--bg-subtle, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.pe-hero-filters-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.pe-hero-filters-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--text-primary, #1e293b);
+}
+
+.pe-hero-reset-btn {
+    padding: 2px 8px !important;
+    font-size: 0.7rem !important;
+    height: 24px !important;
+}
+
+.pe-hero-filters-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    align-items: end;
+}
+
+.pe-subtab-nav .rm2-subtab-btn {
+    padding: 6px 14px !important;
+    font-size: 0.78rem !important;
+}
+
+.pe-filter-span-2 {
+    grid-column: span 2;
+}
+
+@media (max-width: 1180px) {
+    .pe-hero-overview-card {
+        grid-template-columns: 1fr;
+        gap: 12px;
+    }
+}
+
+@media (max-width: 768px) {
+    .pe-hero-filters-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .pe-filter-span-2 {
+        grid-column: span 2;
+    }
+}
+
+.pe-sidebar-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.pe-compact-view .pe-filter-label {
+    font-size: 0.68rem;
+    letter-spacing: 0.4px;
+}
+
+.pe-compact-view .pe-search-input {
+    min-width: 0;
+}
+
+.pe-compact-view .pe-search-input input {
+    padding: 6px 10px 6px 30px;
+    font-size: 0.78rem;
+    height: 34px;
+    box-sizing: border-box;
+}
+
+.pe-compact-view .pe-search-icon {
+    left: 9px;
+}
+
+.pe-compact-view .pe-filter-select,
+.pe-compact-view .pe-filter-date-input {
+    height: 34px;
+    font-size: 0.78rem;
+    padding: 0 8px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.pe-sidebar-date-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+}
+
+.pe-sidebar-reset-btn {
+    margin-top: 4px;
+    width: 100%;
+    justify-content: center;
+}
+
+/* Right Main Column */
+.pe-main-column {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.pe-list-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.pe-bucket-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pe-bucket-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--card-bg, #ffffff);
+    color: var(--text-secondary, #475569);
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.pe-bucket-pill:hover {
+    border-color: var(--teal, #00A99D);
+    color: var(--teal, #00A99D);
+}
+
+.pe-bucket-pill.is-active {
+    background: var(--teal, #00A99D);
+    border-color: var(--teal, #00A99D);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 169, 157, 0.25);
+}
+
+.pe-sort-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.76rem;
+    color: var(--text-secondary, #64748b);
+}
+
+.pe-sort-control label {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.pe-sort-select {
+    width: auto !important;
+    min-width: 132px;
+}
+
+/* Horizontal Compact Review Row Cards */
+.pe-reviews-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pe-review-row-card {
+    background: var(--card-bg, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-left: 3px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: minmax(220px, 1.25fr) minmax(240px, 1.35fr) auto;
+    align-items: center;
+    gap: 16px;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.pe-review-row-card:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    border-color: rgba(0, 169, 157, 0.45);
+}
+
+.pe-review-row-card.pe-card-stage-draft {
+    border-left-color: #94a3b8;
+}
+
+.pe-review-row-card.pe-card-stage-selfassessment {
+    border-left-color: #9333ea;
+}
+
+.pe-review-row-card.pe-card-stage-managerreview {
+    border-left-color: #f59e0b;
+}
+
+.pe-review-row-card.pe-card-stage-hrreview {
+    border-left-color: #0284c7;
+}
+
+.pe-review-row-card.pe-card-stage-acknowledgment {
+    border-left-color: #0d9488;
+}
+
+.pe-review-row-card.pe-card-stage-finalized {
+    border-left-color: #16a34a;
+}
+
+.pe-row-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
+}
+
+.pe-row-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background: rgba(0, 169, 157, 0.1);
+    color: #00a99d;
+}
+
+.pe-row-icon-draft {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.pe-row-icon-selfassessment {
+    background: #f3e8ff;
+    color: #7e22ce;
+}
+
+.pe-row-icon-managerreview {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.pe-row-icon-hrreview {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+
+.pe-row-icon-acknowledgment {
+    background: #ccfbf1;
+    color: #0f766e;
+}
+
+.pe-row-icon-finalized {
+    background: #dcfce7;
+    color: #15803d;
+}
+
+.pe-row-title-block {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.pe-compact-view .pe-review-card-title {
+    font-size: 0.88rem;
+    line-height: 1.25;
+}
+
+.pe-compact-view .pe-review-card-template-sub {
+    font-size: 0.72rem;
+}
+
+.pe-compact-view .pe-review-card-desc {
+    font-size: 0.73rem;
+    line-height: 1.35;
+    margin-top: 2px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.pe-row-middle {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.pe-row-meta-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}
+
+.pe-compact-view .pe-badges-row {
+    margin: 0;
+    gap: 5px;
+}
+
+.pe-compact-view .pe-badge {
+    font-size: 0.68rem;
+    padding: 2px 7px;
+}
+
+.pe-compact-view .pe-period-meta-span {
+    font-size: 0.72rem;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.pe-row-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.pe-compact-view .pe-workflow-badge {
+    font-size: 0.7rem;
+    padding: 3px 9px;
+}
+
+.pe-compact-view .pe-pagination-bar {
+    padding: 8px 14px;
+    font-size: 0.78rem;
+}
+
+@media (max-width: 1100px) {
+    .pe-review-row-card {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+
+    .pe-row-right {
+        flex-direction: row;
+        justify-content: space-between;
+        align-items: center;
+        width: 100%;
+    }
+}
+
+/* Mini 6-Stage Workflow Progress inside Review Card */
+.pe-card-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: var(--bg-subtle, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+}
+
+.pe-card-progress-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.71rem;
+}
+
+.pe-card-progress-stage {
+    font-weight: 600;
+    color: var(--text-primary, #334155);
+}
+
+.pe-card-progress-pct {
+    font-weight: 700;
+    color: var(--teal, #00A99D);
+    font-variant-numeric: tabular-nums;
+}
+
+.pe-card-progress-track {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
+}
+
+.pe-card-progress-segment {
+    height: 5px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    transition: background-color 0.2s ease;
+}
+
+.pe-card-progress-segment.is-done {
+    background: var(--teal, #00A99D);
+}
+
+.pe-card-progress-segment.is-current {
+    background: #f59e0b;
+}
+
+.pe-card-stage-finalized .pe-card-progress-segment.is-current {
+    background: #16a34a;
+}
+
+/* ============================================================================
+   Review Detail Two-Column Workspace (Select Employee + Overview | Main)
+   ============================================================================ */
+
+.pe-detail-workspace {
+    display: grid;
+    grid-template-columns: 268px minmax(0, 1fr);
+    gap: 12px;
+    align-items: stretch;
+}
+
+@media (max-width: 1024px) {
+    .pe-detail-workspace {
+        grid-template-columns: 1fr;
+    }
+}
+
+.pe-detail-emp-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.pe-emp-sidebar-card,
+.pe-overview-sidebar-card {
+    background: var(--card-bg, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 12px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    height: 100%;
+    box-sizing: border-box;
+}
+
+.pe-emp-sidebar-header {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary, #1e293b);
+}
+
+.pe-emp-search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.pe-emp-search-icon {
+    position: absolute;
+    left: 9px;
+    color: var(--text-secondary, #94a3b8);
+    pointer-events: none;
+}
+
+.pe-emp-search-box input {
+    width: 100%;
+    height: 32px;
+    padding: 4px 10px 4px 28px;
+    font-size: 0.76rem;
+    border: 1px solid var(--border, #cbd5e1);
+    border-radius: 8px;
+    background: var(--input-bg, #ffffff);
+    color: var(--text-primary, #1e293b);
+    outline: none;
+    box-sizing: border-box;
+}
+
+.pe-emp-search-box input:focus {
+    border-color: var(--teal, #00A99D);
+}
+
+.pe-emp-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 280px;
+    overflow-y: auto;
+}
+
+.pe-emp-list-empty {
+    font-size: 0.74rem;
+    color: var(--text-secondary, #94a3b8);
+    text-align: center;
+    padding: 10px 6px;
+}
+
+.pe-emp-list-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--card-bg, #ffffff);
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.pe-emp-list-item:hover {
+    border-color: rgba(0, 169, 157, 0.45);
+    background: rgba(0, 169, 157, 0.03);
+}
+
+.pe-emp-list-item.is-selected {
+    border-color: var(--teal, #00A99D);
+    background: rgba(0, 169, 157, 0.08);
+    box-shadow: 0 0 0 1px rgba(0, 169, 157, 0.18);
+}
+
+.pe-emp-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: rgba(0, 169, 157, 0.14);
+    color: var(--teal, #00A99D);
+    font-size: 0.72rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.pe-emp-list-item.is-selected .pe-emp-avatar {
+    background: var(--teal, #00A99D);
+    color: #ffffff;
+}
+
+.pe-emp-avatar-lg {
+    width: 34px;
+    height: 34px;
+    font-size: 0.78rem;
+}
+
+.pe-emp-avatar-xl {
+    width: 44px;
+    height: 44px;
+    font-size: 0.95rem;
+    background: var(--teal, #00A99D);
+    color: #ffffff;
+}
+
+.pe-emp-item-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.pe-emp-item-name {
+    font-size: 0.77rem;
+    font-weight: 700;
+    color: var(--text-primary, #1e293b);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pe-emp-item-role {
+    font-size: 0.68rem;
+    color: var(--text-secondary, #64748b);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pe-emp-item-score {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--teal, #00A99D);
+    background: rgba(0, 169, 157, 0.1);
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pe-emp-item-arrow {
+    color: var(--text-secondary, #94a3b8);
+    flex-shrink: 0;
+}
+
+/* Review Overview Sidebar Card */
+.pe-overview-emp-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--bg-subtle, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+}
+
+.pe-overview-emp-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pe-overview-emp-name-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.pe-overview-emp-name-line strong {
+    font-size: 0.78rem;
+    color: var(--text-primary, #1e293b);
+}
+
+.pe-overview-emp-meta > span {
+    font-size: 0.69rem;
+    color: var(--text-secondary, #64748b);
+}
+
+.pe-emp-num-pill {
+    font-size: 0.65rem;
+    font-weight: 700;
+    color: #475569;
+    background: #e2e8f0;
+    padding: 1px 5px;
+    border-radius: 4px;
+}
+
+.pe-overview-meta-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pe-overview-meta-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.72rem;
+}
+
+.pe-overview-meta-row span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-secondary, #64748b);
+    white-space: nowrap;
+}
+
+.pe-overview-meta-row strong {
+    color: var(--text-primary, #1e293b);
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pe-overview-score-card {
+    background: linear-gradient(135deg, rgba(0, 169, 157, 0.08) 0%, rgba(5, 205, 153, 0.08) 100%);
+    border: 1px solid rgba(0, 169, 157, 0.25);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pe-overview-score-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.pe-overview-score-bar-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(0, 169, 157, 0.16);
+    overflow: hidden;
+}
+
+.pe-overview-score-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--teal, #00A99D);
+    transition: width 0.25s ease;
+}
+
+/* Right Main Column */
+.pe-detail-main-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.pe-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1;
+}
+
+.pe-banner-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.pe-detail-compact {
+    gap: 12px !important;
+}
+
+.pe-detail-compact .pe-detail-nav-bar {
+    gap: 8px;
+}
+
+.pe-detail-compact .pe-back-button {
+    font-size: 0.78rem;
+    padding: 3px 6px;
+}
+
+.pe-detail-compact .pe-detail-action-buttons {
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.pe-detail-compact .pe-detail-header-card {
+    padding: 14px 18px;
+    gap: 14px;
+    align-items: center;
+}
+
+.pe-detail-compact .pe-detail-header-main {
+    gap: 5px;
+}
+
+.pe-detail-compact .pe-title-status-line {
+    gap: 8px;
+}
+
+.pe-detail-compact .pe-detail-review-title {
+    font-size: 1.05rem;
+    line-height: 1.25;
+}
+
+.pe-detail-compact .pe-detail-review-desc {
+    font-size: 0.76rem;
+    line-height: 1.35;
+}
+
+.pe-detail-compact .pe-workflow-badge {
+    font-size: 0.7rem;
+    padding: 2px 9px;
+}
+
+.pe-detail-compact .pe-detail-meta-chips {
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.pe-detail-compact .pe-meta-chip {
+    font-size: 0.72rem;
+    padding: 3px 8px;
+    gap: 5px;
+}
+
+.pe-detail-compact .pe-overall-score-box {
+    padding: 10px 16px;
+    min-width: 155px;
+    gap: 2px;
+}
+
+.pe-detail-compact .pe-overall-score-label {
+    font-size: 0.66rem;
+}
+
+.pe-detail-compact .pe-overall-score-value {
+    font-size: 1.6rem;
+}
+
+.pe-detail-compact .pe-overall-score-max {
+    font-size: 0.8rem;
+}
+
+.pe-detail-compact .pe-overall-rating-tag {
+    font-size: 0.7rem;
+    padding: 2px 9px;
+    margin-top: 2px;
+}
+
+/* Compact Horizontal Workflow Progression */
+.pe-detail-compact .pe-workflow-stepper-card {
+    padding: 10px 16px;
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-stepper-title-row {
+    font-size: 0.76rem;
+}
+
+.pe-detail-compact .pe-step-circle {
+    width: 24px;
+    height: 24px;
+    font-size: 0.72rem;
+}
+
+.pe-detail-compact .pe-step-label {
+    font-size: 0.74rem;
+}
+
+.pe-detail-compact .pe-step-desc {
+    font-size: 0.67rem;
+}
+
+.pe-detail-compact .pe-step-connector {
+    top: 12px;
+}
+
+/* Top Two-Column Overview: Header/Score (Left) + Workflow Progression (Right) */
+.pe-detail-top-two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 10px;
+    align-items: stretch;
+}
+
+@media (max-width: 1080px) {
+    .pe-detail-top-two-col {
+        grid-template-columns: 1fr;
+    }
+}
+
+.pe-detail-compact .pe-detail-header-card {
+    padding: 12px 16px;
+    gap: 12px;
+    align-items: center;
+    min-width: 0;
+}
+
+.pe-detail-compact .pe-detail-header-main {
+    min-width: 0;
+    gap: 5px;
+}
+
+.pe-detail-compact .pe-workflow-stepper-card {
+    padding: 10px 14px;
+    gap: 8px;
+    min-width: 0;
+    justify-content: space-between;
+}
+
+.pe-stepper-compact-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 10px;
+}
+
+@media (max-width: 640px) {
+    .pe-stepper-compact-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.pe-step-grid-node {
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    text-align: left !important;
+    gap: 7px;
+    min-width: 0 !important;
+    flex: none !important;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--bg-subtle, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+}
+
+.pe-step-grid-node.pe-step-active {
+    background: rgba(0, 169, 157, 0.06);
+    border-color: rgba(0, 169, 157, 0.35);
+}
+
+.pe-step-grid-node.pe-step-completed {
+    background: rgba(5, 205, 153, 0.05);
+    border-color: rgba(5, 205, 153, 0.25);
+}
+
+.pe-step-grid-node .pe-step-label-wrap {
+    align-items: flex-start !important;
+    text-align: left !important;
+    min-width: 0;
+}
+
+.pe-detail-compact .pe-detail-body-section {
+    width: 100%;
+    min-width: 0;
+    font-size: 0.78rem;
+}
+
+.pe-detail-compact .pe-rating-grid-container,
+.pe-detail-compact .pe-ai-panel-container,
+.pe-detail-compact .pe-plan-panel-container,
+.pe-detail-compact .pe-charts-view-container {
+    width: 100%;
+    min-width: 0;
+}
+
+.pe-detail-compact .pe-section-card,
+.pe-detail-compact .pe-employee-summary-header,
+.pe-detail-compact .pe-employee-selector-card,
+.pe-detail-compact .pe-ai-content-card,
+.pe-detail-compact .pe-plan-progress-card,
+.pe-detail-compact .pe-plan-item-card,
+.pe-detail-compact .pe-chart-card {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+/* ============================================================================
+   Compact Table & Rating Grid Spacing (Reports Tab Reference)
+   ============================================================================ */
+
+.pe-detail-compact {
+    gap: 10px !important;
+}
+
+.pe-detail-compact .pe-detail-header-card {
+    padding: 10px 14px;
+    gap: 12px;
+}
+
+.pe-detail-compact .pe-workflow-stepper-card {
+    padding: 8px 14px;
+    gap: 8px;
+}
+
+.pe-detail-compact .pe-detail-body-two-col {
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-summary-sidebar-card {
+    padding: 12px;
+    gap: 9px;
+}
+
+.pe-detail-compact .pe-rating-grid-container {
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-employee-selector-card {
+    padding: 8px 12px;
+    gap: 8px;
+}
+
+.pe-detail-compact .pe-employee-selector-label {
+    font-size: 0.76rem;
+}
+
+.pe-detail-compact .pe-employee-summary-header {
+    padding: 10px 14px;
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-employee-name-row h3 {
+    font-size: 0.9rem;
+}
+
+.pe-detail-compact .pe-section-card-header {
+    padding: 9px 12px;
+}
+
+.pe-detail-compact .pe-section-name {
+    font-size: 0.85rem;
+}
+
+.pe-detail-compact .pe-section-meta-row {
+    font-size: 0.72rem;
+    gap: 5px;
+}
+
+.pe-detail-compact .pe-kpi-summary-box {
+    padding: 9px 12px;
+}
+
+.pe-detail-compact .pe-criteria-grid-table,
+.pe-detail-compact .pe-criteria-table {
+    font-size: 0.76rem;
+}
+
+.pe-detail-compact .pe-criteria-grid-table th,
+.pe-detail-compact .pe-criteria-table th {
+    padding: 7px 10px;
+    font-size: 0.69rem;
+    text-transform: uppercase;
+    letter-spacing: 0.35px;
+}
+
+.pe-detail-compact .pe-criteria-grid-table td,
+.pe-detail-compact .pe-criteria-table td {
+    padding: 7px 10px;
+    font-size: 0.76rem;
+}
+
+.pe-detail-compact .pe-criterion-title-cell {
+    gap: 2px;
+}
+
+.pe-detail-compact .pe-criterion-code-tag,
+.pe-detail-compact .pe-criterion-kpi-auto-tag {
+    font-size: 0.66rem;
+}
+
+.pe-detail-compact .pe-criterion-weight-tag {
+    font-size: 0.72rem;
+    padding: 2px 5px;
+}
+
+.pe-detail-compact .pe-score-select {
+    padding: 4px 6px;
+    font-size: 0.75rem;
+    height: 30px;
+}
+
+.pe-detail-compact .pe-score-readonly-pill {
+    padding: 3px 8px;
+    font-size: 0.75rem;
+}
+
+.pe-detail-compact .pe-gap-value {
+    font-size: 0.78rem;
+}
+
+.pe-detail-compact textarea {
+    font-size: 0.74rem;
+    padding: 5px 8px;
+    min-height: 32px;
+}
+
+.pe-detail-compact .pe-save-ratings-bar {
+    padding: 8px 12px;
+}
+
+/* ============================================================================
+   Compact Subtabs: AI Recommendations, Development Plan & Charts (Reports Ref)
+   ============================================================================ */
+
+/* AI Recommendations Subtab */
+.pe-detail-compact .pe-ai-panel-container {
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-ai-toolbar {
+    padding: 10px 14px;
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-ai-heading {
+    font-size: 0.9rem;
+}
+
+.pe-detail-compact .pe-ai-subheading {
+    font-size: 0.73rem;
+}
+
+.pe-detail-compact .pe-ai-content-card {
+    padding: 12px 14px;
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-ai-section-box,
+.pe-detail-compact .pe-ai-col-card {
+    padding: 10px 12px;
+    gap: 6px;
+}
+
+.pe-detail-compact .pe-ai-two-col-grid {
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-ai-section-title,
+.pe-detail-compact .pe-ai-col-title {
+    font-size: 0.8rem;
+}
+
+.pe-detail-compact .pe-ai-summary-text,
+.pe-detail-compact .pe-ai-list-item {
+    font-size: 0.76rem;
+    line-height: 1.4;
+}
+
+.pe-detail-compact .pe-ai-action-table {
+    font-size: 0.76rem;
+}
+
+.pe-detail-compact .pe-ai-action-table th {
+    padding: 7px 10px;
+    font-size: 0.69rem;
+    text-transform: uppercase;
+    letter-spacing: 0.35px;
+}
+
+.pe-detail-compact .pe-ai-action-table td {
+    padding: 7px 10px;
+    font-size: 0.76rem;
+}
+
+.pe-detail-compact .pe-ai-empty-state,
+.pe-detail-compact .pe-ai-employee-empty-card {
+    padding: 18px 16px;
+    gap: 6px;
+}
+
+.pe-detail-compact .pe-ai-empty-state h4,
+.pe-detail-compact .pe-ai-employee-empty-card h3 {
+    font-size: 0.9rem;
+}
+
+.pe-detail-compact .pe-ai-empty-state p,
+.pe-detail-compact .pe-ai-employee-empty-card p {
+    font-size: 0.75rem;
+}
+
+/* Development Plan Subtab */
+.pe-detail-compact .pe-plan-panel-container {
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-plan-toolbar {
+    padding: 10px 14px;
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-plan-heading {
+    font-size: 0.9rem;
+}
+
+.pe-detail-compact .pe-plan-subheading {
+    font-size: 0.73rem;
+}
+
+.pe-detail-compact .pe-plan-progress-card,
+.pe-detail-compact .pe-plan-builder-card,
+.pe-detail-compact .pe-plan-empty-card {
+    padding: 10px 14px;
+    gap: 8px;
+}
+
+.pe-detail-compact .pe-plan-checklist {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+@media (max-width: 900px) {
+    .pe-detail-compact .pe-plan-checklist {
+        grid-template-columns: 1fr;
+    }
+}
+
+.pe-detail-compact .pe-plan-item-card {
+    padding: 10px 12px;
+    gap: 6px;
+}
+
+.pe-detail-compact .pe-plan-item-description {
+    font-size: 0.78rem;
+}
+
+.pe-detail-compact .pe-plan-item-meta-line,
+.pe-detail-compact .pe-plan-meta-piece,
+.pe-detail-compact .pe-plan-note-box {
+    font-size: 0.72rem;
+}
+
+.pe-detail-compact .pe-plan-empty-card h4 {
+    font-size: 0.9rem;
+}
+
+.pe-detail-compact .pe-plan-empty-card p {
+    font-size: 0.75rem;
+}
+
+/* Charts & Analytics Subtab */
+.pe-detail-compact .pe-charts-view-container {
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-charts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-charts-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+}
+
+.pe-detail-compact .pe-employee-selector-card,
+.pe-detail-compact .pe-employee-summary-header {
+    display: none;
+}
+
+@media (max-width: 900px) {
+    .pe-detail-compact .pe-charts-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.pe-detail-compact .pe-export-bar {
+    padding: 10px 14px;
+    gap: 10px;
+}
+
+.pe-detail-compact .pe-chart-card {
+    padding: 12px 14px;
+    gap: 8px;
+}
+
+.pe-detail-compact .pe-chart-title {
+    font-size: 0.85rem;
+}
+
+.pe-detail-compact .pe-chart-subtitle {
+    font-size: 0.72rem;
+}

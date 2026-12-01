@@ -3,6 +3,7 @@ export interface SubTab {
     label: string;
     icon?: React.ReactNode;
     badge?: number;
+    testId?: string;
 }
 
 interface SubTabNavProps {
@@ -20,6 +21,7 @@ export default function SubTabNav({ tabs, activeTab, onTabChange, className = ''
                     key={tab.key}
                     className={`rm2-subtab-btn${activeTab === tab.key ? ' rm2-subtab-btn--active' : ''}`}
                     onClick={() => onTabChange(tab.key)}
+                    data-testid={tab.testId}
                 >
                     {tab.icon}
                     <span>{tab.label}</span>

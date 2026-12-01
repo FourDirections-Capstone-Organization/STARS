@@ -11,19 +11,23 @@ import {
     CheckCircle2,
     Clock,
     AlertCircle,
-    ChevronLeft,
-    ChevronRight,
     Loader2,
     RotateCcw,
-    Award,
     Eye,
     X,
     FolderKanban,
     Sliders,
-    Users
+    Users,
+    ArrowRight,
+    Sparkles,
+    ArrowUpDown,
+    ClipboardCheck,
+    Hourglass
 } from 'lucide-react';
 import api from '../../../api';
 import { useToast } from '../../../components/Toast/Toast';
+import SubTabNav from '../../../components/ui/SubTabNav';
+import Pagination from '../../../components/ui/Pagination';
 import {
     PerformanceReviewSummaryDTO,
     EvaluationTemplate,
@@ -54,6 +58,18 @@ const EMPTY_DEPARTMENTS: DepartmentOption[] = [];
 const EMPTY_TEAMS: TeamOption[] = [];
 const EMPTY_EMPLOYEES: EmployeeOption[] = [];
 
+const REVIEW_WORKFLOW_STEPS: Array<{ status: ReviewWorkflowStatus; shortLabel: string; label: string }> = [
+    { status: 'Draft', shortLabel: 'Draft', label: 'Draft' },
+    { status: 'SelfAssessment', shortLabel: 'Self', label: 'Self-Assessment' },
+    { status: 'ManagerReview', shortLabel: 'Manager', label: 'Manager Review' },
+    { status: 'HrReview', shortLabel: 'HR', label: 'HR Review' },
+    { status: 'Acknowledgment', shortLabel: 'Ack', label: 'Acknowledgment' },
+    { status: 'Finalized', shortLabel: 'Final', label: 'Finalized' },
+];
+
+const getStatusLabel = (status: ReviewWorkflowStatus): string =>
+    REVIEW_WORKFLOW_STEPS.find(s => s.status === status)?.label || status;
+
 export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
     departments = EMPTY_DEPARTMENTS,
     teams: initialTeams = EMPTY_TEAMS,
@@ -78,6 +94,7 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
     const [employeesList, setEmployeesList] = useState<EmployeeOption[]>(initialEmployees);
     const [loading, setLoading] = useState<boolean>(true);
     const [apiError, setApiError] = useState<string>('');
+    const [isUsingLocalMock, setIsUsingLocalMock] = useState<boolean>(false);
 
     // Detail view mode
     const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
@@ -89,10 +106,12 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
     const [filterTemplateId, setFilterTemplateId] = useState<string>('ALL');
     const [startDate, setStartDate] = useState<string>('');
     const [endDate, setEndDate] = useState<string>('');
+    const [quickBucket, setQuickBucket] = useState<'ALL' | 'PENDING' | 'IN_PROGRESS' | 'FINALIZED'>('ALL');
+    const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'stage'>('newest');
 
-    // Pagination
+    // Pagination (Speedex OneUI table pattern)
     const [currentPage, setCurrentPage] = useState<number>(1);
-    const [pageSize, setPageSize] = useState<number>(6);
+    const pageSize = 6;
 
     // Create Modal state
     const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
@@ -235,6 +254,10 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
     const loadData = useCallback(async () => {
         setLoading(true);
         setApiError('');
+        const isLocalMockEnabled =
+            import.meta.env.DEV &&
+            import.meta.env.VITE_LOCAL_MOCK_PERFORMANCE_REVIEWS === 'true';
+
         try {
             const [reviewsRes, templatesRes] = await Promise.allSettled([
                 fetchReviews({
@@ -246,19 +269,64 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
                 fetchTemplates({ activeOnly: true })
             ]);
 
+            let loadedReviews: PerformanceReviewSummaryDTO[] = [];
+            let reviewsFailed = false;
+
             if (reviewsRes.status === 'fulfilled') {
-                setReviews(reviewsRes.value);
+                loadedReviews = reviewsRes.value;
             } else {
-                const err = reviewsRes.reason;
+                reviewsFailed = true;
+            }
+
+            let loadedTemplates: EvaluationTemplate[] = [];
+            let templatesFailed = false;
+
+            if (templatesRes.status === 'fulfilled') {
+                loadedTemplates = templatesRes.value;
+            } else {
+                templatesFailed = true;
+            }
+
+            if (isLocalMockEnabled && (reviewsFailed || loadedReviews.length === 0)) {
+                try {
+                    const mockModulePath = './performanceReviewLocalMockData.ts';
+                    const mod = await import(/* @vite-ignore */ mockModulePath);
+                    const allMockReviews: PerformanceReviewSummaryDTO[] = mod.MOCK_PERFORMANCE_REVIEWS || [];
+                    const filteredMock = allMockReviews.filter(r => {
+                        if (filterStatus !== 'ALL' && r.status !== filterStatus) return false;
+                        if (filterScope !== 'ALL' && r.scope !== filterScope) return false;
+                        if (startDate && r.periodEnd < startDate) return false;
+                        if (endDate && r.periodStart > endDate) return false;
+                        return true;
+                    });
+                    setReviews(filteredMock);
+                    if (templatesFailed || loadedTemplates.length === 0) {
+                        setTemplates(mod.MOCK_EVALUATION_TEMPLATES || []);
+                    } else {
+                        setTemplates(loadedTemplates);
+                    }
+                    setIsUsingLocalMock(true);
+                    return;
+                } catch {
+                    // Fall through to standard error handling if local mock file is absent
+                }
+            }
+
+            setIsUsingLocalMock(false);
+
+            if (!reviewsFailed) {
+                setReviews(loadedReviews);
+            } else {
+                const err = (reviewsRes as PromiseRejectedResult).reason;
                 const msg = err?.response?.data?.message || err?.message || 'Failed to load performance reviews.';
                 setApiError(msg);
                 error(msg);
             }
 
-            if (templatesRes.status === 'fulfilled') {
-                setTemplates(templatesRes.value);
+            if (!templatesFailed) {
+                setTemplates(loadedTemplates);
             } else {
-                const err = templatesRes.reason;
+                const err = (templatesRes as PromiseRejectedResult).reason;
                 const msg = err?.response?.data?.message || err?.message || 'Failed to load evaluation templates.';
                 error(msg);
             }
@@ -271,9 +339,38 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
         loadData();
     }, [loadData]);
 
-    // Client-side filtering for template and search query
+    // Summary counts for global status cards & quick-filter pills
+    const summaryStats = useMemo(() => {
+        const total = reviews.length;
+        const managerAction = reviews.filter(r => r.status === 'ManagerReview').length;
+        const pendingBucket = reviews.filter(
+            r => r.status === 'Draft' || r.status === 'SelfAssessment'
+        ).length;
+        const inProgressBucket = reviews.filter(
+            r => r.status === 'ManagerReview' || r.status === 'HrReview' || r.status === 'Acknowledgment'
+        ).length;
+        const awaitingSignOff = reviews.filter(r => r.status === 'Acknowledgment').length;
+        const finalized = reviews.filter(r => r.isFinalized || r.status === 'Finalized').length;
+        return { total, managerAction, pendingBucket, inProgressBucket, awaitingSignOff, finalized };
+    }, [reviews]);
+
+    // Client-side filtering for template, quick bucket, search query, and sorting
     const filteredReviews = useMemo(() => {
-        return reviews.filter(rev => {
+        const filtered = reviews.filter(rev => {
+            if (quickBucket === 'PENDING' && rev.status !== 'Draft' && rev.status !== 'SelfAssessment') {
+                return false;
+            }
+            if (
+                quickBucket === 'IN_PROGRESS' &&
+                rev.status !== 'ManagerReview' &&
+                rev.status !== 'HrReview' &&
+                rev.status !== 'Acknowledgment'
+            ) {
+                return false;
+            }
+            if (quickBucket === 'FINALIZED' && !rev.isFinalized && rev.status !== 'Finalized') {
+                return false;
+            }
             if (filterTemplateId !== 'ALL' && rev.templateId !== filterTemplateId) {
                 return false;
             }
@@ -290,7 +387,23 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
             }
             return true;
         });
-    }, [reviews, filterTemplateId, searchQuery]);
+
+        const sorted = [...filtered];
+        sorted.sort((a, b) => {
+            if (sortBy === 'title') {
+                return (a.title || '').localeCompare(b.title || '');
+            }
+            if (sortBy === 'stage') {
+                const idxA = REVIEW_WORKFLOW_STEPS.findIndex(s => s.status === a.status);
+                const idxB = REVIEW_WORKFLOW_STEPS.findIndex(s => s.status === b.status);
+                return idxB - idxA;
+            }
+            const dateA = new Date(a.createdAt || a.periodStart || 0).getTime();
+            const dateB = new Date(b.createdAt || b.periodStart || 0).getTime();
+            return sortBy === 'oldest' ? dateA - dateB : dateB - dateA;
+        });
+        return sorted;
+    }, [reviews, quickBucket, filterTemplateId, searchQuery, sortBy]);
 
     // Pagination calculations
     const totalRecords = filteredReviews.length;
@@ -312,6 +425,7 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
         setFilterTemplateId('ALL');
         setStartDate('');
         setEndDate('');
+        setQuickBucket('ALL');
     };
 
     // Create Modal handlers
@@ -445,316 +559,357 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
         );
     }
 
+    const hasActiveFilters = Boolean(
+        searchQuery ||
+        filterStatus !== 'ALL' ||
+        filterScope !== 'ALL' ||
+        filterTemplateId !== 'ALL' ||
+        startDate ||
+        endDate ||
+        quickBucket !== 'ALL'
+    );
+
     return (
-        <div className="pe-reviews-tab-container">
-            {/* Header Card */}
-            <div className="pe-header-card">
-                <div className="pe-header-title">
-                    <h2>
-                        <FolderKanban size={22} color="var(--teal, #00A99D)" />
-                        Performance Reviews & Evaluations
-                    </h2>
-                    <p>
-                        Track, rate, and advance employee evaluation cycles through structured workflow stages.
-                    </p>
-                </div>
-
-                <div className="pe-header-actions">
-                    <button
-                        type="button"
-                        className="pe-btn pe-btn-secondary"
-                        onClick={loadData}
-                        disabled={loading}
-                        title="Refresh Reviews"
-                    >
-                        <RotateCcw size={15} />
-                        Refresh
-                    </button>
-                    <button
-                        type="button"
-                        className="pe-btn pe-btn-secondary"
-                        onClick={() => onNavigateToTab?.('evaluation_templates')}
-                        title="Manage Evaluation Templates"
-                        data-testid="pe-manage-templates-btn"
-                    >
-                        <Sliders size={15} />
-                        Manage Templates
-                    </button>
-                    <button
-                        type="button"
-                        className="pe-btn pe-btn-primary"
-                        onClick={openCreateModal}
-                    >
-                        <Plus size={16} />
-                        New Review Cycle
-                    </button>
-                </div>
-            </div>
-
-            {/* Filter Bar with Date-Range Picker, Scope, Template, and Status */}
-            <div className="pe-review-filter-bar">
-                {/* Search */}
-                <div className="pe-search-input">
-                    <Search size={16} className="pe-search-icon" />
-                    <input
-                        type="text"
-                        placeholder="Search review by title, template, or department..."
-                        value={searchQuery}
-                        onChange={e => setSearchQuery(e.target.value)}
-                    />
-                </div>
-
-                {/* Status Selector */}
-                <div className="pe-filter-item">
-                    <label htmlFor="pe-filter-status" className="pe-filter-label">Status</label>
-                    <select
-                        id="pe-filter-status"
-                        className="pe-filter-select"
-                        value={filterStatus}
-                        onChange={e => setFilterStatus(e.target.value as any)}
-                    >
-                        <option value="ALL">All Statuses</option>
-                        <option value="Draft">Draft</option>
-                        <option value="SelfAssessment">Self-Assessment</option>
-                        <option value="ManagerReview">Manager Review</option>
-                        <option value="HrReview">HR Review</option>
-                        <option value="Acknowledgment">Acknowledgment</option>
-                        <option value="Finalized">Finalized</option>
-                    </select>
-                </div>
-
-                {/* Scope Selector */}
-                <div className="pe-filter-item">
-                    <label htmlFor="pe-filter-scope" className="pe-filter-label">Scope</label>
-                    <select
-                        id="pe-filter-scope"
-                        className="pe-filter-select"
-                        value={filterScope}
-                        onChange={e => setFilterScope(e.target.value as any)}
-                    >
-                        <option value="ALL">All Scopes</option>
-                        <option value="Department">Department</option>
-                        <option value="Team">Team</option>
-                        <option value="Individual">Individual</option>
-                    </select>
-                </div>
-
-                {/* Template Selector */}
-                <div className="pe-filter-item">
-                    <label htmlFor="pe-filter-template" className="pe-filter-label">Template</label>
-                    <select
-                        id="pe-filter-template"
-                        className="pe-filter-select"
-                        value={filterTemplateId}
-                        onChange={e => setFilterTemplateId(e.target.value)}
-                    >
-                        <option value="ALL">All Templates</option>
-                        {templates.map(tmpl => (
-                            <option key={tmpl.id} value={tmpl.id}>
-                                {tmpl.title}
-                            </option>
-                        ))}
-                    </select>
-                </div>
-
-                {/* Date-Range Picker: Start Date */}
-                <div className="pe-filter-item">
-                    <label htmlFor="pe-filter-start-date" className="pe-filter-label">From</label>
-                    <input
-                        id="pe-filter-start-date"
-                        type="date"
-                        className="pe-filter-date-input"
-                        value={startDate}
-                        onChange={e => setStartDate(e.target.value)}
-                        title="Evaluation Start Date"
-                    />
-                </div>
-
-                {/* Date-Range Picker: End Date */}
-                <div className="pe-filter-item">
-                    <label htmlFor="pe-filter-end-date" className="pe-filter-label">To</label>
-                    <input
-                        id="pe-filter-end-date"
-                        type="date"
-                        className="pe-filter-date-input"
-                        value={endDate}
-                        onChange={e => setEndDate(e.target.value)}
-                        title="Evaluation End Date"
-                    />
-                </div>
-
-                {/* Clear Filters */}
-                {(searchQuery || filterStatus !== 'ALL' || filterScope !== 'ALL' || filterTemplateId !== 'ALL' || startDate || endDate) && (
-                    <button
-                        type="button"
-                        className="pe-btn pe-btn-secondary pe-btn-sm"
-                        onClick={handleClearFilters}
-                        title="Reset all filters"
-                    >
-                        <X size={14} /> Clear
-                    </button>
-                )}
-            </div>
-
-            {/* Content / List Area */}
-            {loading ? (
-                <div className="pe-loading-state">
-                    <Loader2 className="pe-spinner" size={32} />
-                    <p>Loading performance reviews...</p>
-                </div>
-            ) : apiError ? (
-                <div className="pe-error-card">
-                    <AlertCircle size={28} color="#ee5d50" />
-                    <h4>Failed to Retrieve Reviews</h4>
-                    <p>{apiError}</p>
-                    <button type="button" className="pe-btn pe-btn-secondary" onClick={loadData}>
-                        Retry
-                    </button>
-                </div>
-            ) : paginatedReviews.length === 0 ? (
-                <div className="pe-empty-state">
-                    <FolderKanban size={40} color="#94a3b8" />
-                    <h4>No Performance Reviews Found</h4>
-                    <p>
-                        {reviews.length === 0
-                            ? 'No evaluation cycles have been initiated yet. Click "New Review Cycle" to create your first performance review.'
-                            : 'No review cycles match the current filter criteria. Try adjusting or clearing your filters.'}
-                    </p>
-                    {reviews.length === 0 && (
-                        <button type="button" className="pe-btn pe-btn-primary" onClick={openCreateModal}>
-                            <Plus size={16} /> Create Review Cycle
-                        </button>
-                    )}
-                </div>
-            ) : (
-                <div className="pe-reviews-grid">
-                    {paginatedReviews.map(rev => (
-                        <div
-                            key={rev.id}
-                            className="pe-review-card"
-                            onClick={() => setSelectedReviewId(rev.id)}
-                            role="button"
-                            tabIndex={0}
-                            onKeyDown={e => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                    setSelectedReviewId(rev.id);
-                                }
-                            }}
-                            data-testid={`review-card-${rev.id}`}
-                        >
-                            <div className="pe-review-card-top">
-                                <div className="pe-review-card-title-col">
-                                    <h4 className="pe-review-card-title">{rev.title}</h4>
-                                    <span className="pe-review-card-template-sub">
-                                        <Layers size={13} /> {rev.templateTitle}
-                                    </span>
-                                </div>
-                                <span className={`pe-workflow-badge pe-stage-${rev.status.toLowerCase()}`}>
-                                    {rev.status}
+        <div className="pe-reviews-tab-container pe-compact-view">
+            {/* Compact Hero Card: Title + Actions on left, Filters on right */}
+            <div className="pe-hero-overview-card">
+                <div className="pe-hero-left">
+                    <div className="pe-header-title">
+                        <div className="pe-header-title-row">
+                            <h2>
+                                <FolderKanban size={18} color="var(--teal, #00A99D)" />
+                                Performance Reviews & Evaluations
+                            </h2>
+                            {isUsingLocalMock && (
+                                <span className="pe-local-mock-pill" title="Using local-device-only preview data">
+                                    <Sparkles size={11} /> Local Preview Data
                                 </span>
-                            </div>
-
-                            {rev.description && (
-                                <p className="pe-review-card-desc">{rev.description}</p>
                             )}
+                        </div>
+                        <p>
+                            Track, rate, and advance employee evaluation cycles through structured workflow stages.
+                        </p>
+                    </div>
 
-                            {/* Badges Row */}
-                            <div className="pe-badges-row">
-                                <span className="pe-badge pe-badge-role">
-                                    <Shield size={12} /> {rev.scope}
-                                </span>
-                                {rev.departmentName && (
-                                    <span className="pe-badge pe-badge-kpi">
-                                        <Building size={12} /> {rev.departmentName}
-                                    </span>
-                                )}
-                                {rev.teamName && (
-                                    <span className="pe-badge pe-badge-team">
-                                        <Users size={12} /> {rev.teamName}
-                                    </span>
-                                )}
-                                {rev.employeeName && (
-                                    <span className="pe-badge pe-badge-ai">
-                                        <User size={12} /> {rev.employeeName}
-                                    </span>
-                                )}
-                                {rev.isFinalized && (
-                                    <span className="pe-badge pe-badge-finalized">
-                                        <CheckCircle2 size={12} /> Finalized
-                                    </span>
-                                )}
-                            </div>
+                    <div className="pe-header-actions">
+                        <button
+                            type="button"
+                            className="pe-btn pe-btn-secondary pe-btn-sm"
+                            onClick={loadData}
+                            disabled={loading}
+                            title="Refresh Reviews"
+                        >
+                            <RotateCcw size={13} />
+                            Refresh
+                        </button>
+                        <button
+                            type="button"
+                            className="pe-btn pe-btn-secondary pe-btn-sm"
+                            onClick={() => onNavigateToTab?.('evaluation_templates')}
+                            title="Manage Evaluation Templates"
+                            data-testid="pe-manage-templates-btn"
+                        >
+                            <Sliders size={13} />
+                            Manage Templates
+                        </button>
+                        <button
+                            type="button"
+                            className="pe-btn pe-btn-primary pe-btn-sm"
+                            onClick={openCreateModal}
+                        >
+                            <Plus size={14} />
+                            New Review Cycle
+                        </button>
+                    </div>
+                </div>
 
-                            {/* Card Footer / Period Meta */}
-                            <div className="pe-card-meta">
-                                <div className="pe-period-meta-span">
-                                    <Calendar size={13} />
-                                    <span>{rev.periodStart?.slice(0, 10)} to {rev.periodEnd?.slice(0, 10)}</span>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="pe-btn pe-btn-sm pe-btn-primary"
-                                    onClick={e => {
-                                        e.stopPropagation();
-                                        setSelectedReviewId(rev.id);
-                                    }}
-                                >
-                                    <Eye size={13} />
-                                    View / Rate
-                                </button>
+                {/* Filters Panel (in place of status cards) */}
+                <div className="pe-hero-filters-panel" aria-label="Review Filters">
+                    <div className="pe-hero-filters-header">
+                        <span className="pe-hero-filters-title">
+                            <Filter size={13} /> Filters
+                        </span>
+                        {hasActiveFilters && (
+                            <button
+                                type="button"
+                                className="pe-btn pe-btn-secondary pe-btn-sm pe-hero-reset-btn"
+                                onClick={handleClearFilters}
+                                title="Reset all filters"
+                            >
+                                <RotateCcw size={12} /> Reset Filters
+                            </button>
+                        )}
+                    </div>
+
+                    <div className="pe-hero-filters-grid">
+                        <div className="pe-sidebar-field pe-filter-span-2">
+                            <label htmlFor="pe-filter-search" className="pe-filter-label">Search</label>
+                            <div className="pe-search-input">
+                                <Search size={14} className="pe-search-icon" />
+                                <input
+                                    id="pe-filter-search"
+                                    type="text"
+                                    placeholder="Search review by title, template..."
+                                    value={searchQuery}
+                                    onChange={e => setSearchQuery(e.target.value)}
+                                />
                             </div>
                         </div>
-                    ))}
-                </div>
-            )}
 
-            {/* Pagination Controls */}
+                        <div className="pe-sidebar-field">
+                            <label htmlFor="pe-filter-scope" className="pe-filter-label">Scope</label>
+                            <select
+                                id="pe-filter-scope"
+                                className="pe-filter-select"
+                                value={filterScope}
+                                onChange={e => setFilterScope(e.target.value as any)}
+                            >
+                                <option value="ALL">All Scopes</option>
+                                <option value="Department">Department</option>
+                                <option value="Team">Team</option>
+                                <option value="Individual">Individual</option>
+                            </select>
+                        </div>
+
+                        <div className="pe-sidebar-field">
+                            <label htmlFor="pe-filter-template" className="pe-filter-label">Template</label>
+                            <select
+                                id="pe-filter-template"
+                                className="pe-filter-select"
+                                value={filterTemplateId}
+                                onChange={e => setFilterTemplateId(e.target.value)}
+                            >
+                                <option value="ALL">All Templates</option>
+                                {templates.map(tmpl => (
+                                    <option key={tmpl.id} value={tmpl.id}>
+                                        {tmpl.title}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="pe-sidebar-field">
+                            <label htmlFor="pe-filter-start-date" className="pe-filter-label">From</label>
+                            <input
+                                id="pe-filter-start-date"
+                                type="date"
+                                className="pe-filter-date-input"
+                                value={startDate}
+                                onChange={e => setStartDate(e.target.value)}
+                                title="Evaluation Start Date"
+                            />
+                        </div>
+
+                        <div className="pe-sidebar-field">
+                            <label htmlFor="pe-filter-end-date" className="pe-filter-label">To</label>
+                            <input
+                                id="pe-filter-end-date"
+                                type="date"
+                                className="pe-filter-date-input"
+                                value={endDate}
+                                onChange={e => setEndDate(e.target.value)}
+                                title="Evaluation End Date"
+                            />
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Full-Width Main Column: Quick Pill Tabs + Horizontal Review Rows */}
+            <div className="pe-main-column">
+                    <div className="pe-list-toolbar">
+                        <SubTabNav
+                            className="tasks-subtab-nav pe-subtab-nav"
+                            tabs={[
+                                { key: 'ALL', label: 'All Reviews', icon: <ClipboardCheck size={13} />, badge: summaryStats.total },
+                                { key: 'PENDING', label: 'Pending', icon: <Hourglass size={13} />, badge: summaryStats.pendingBucket },
+                                { key: 'IN_PROGRESS', label: 'In Progress', icon: <Clock size={13} />, badge: summaryStats.inProgressBucket },
+                                { key: 'FINALIZED', label: 'Finalized', icon: <CheckCircle2 size={13} />, badge: summaryStats.finalized },
+                            ]}
+                            activeTab={quickBucket}
+                            onTabChange={key => setQuickBucket(key as 'ALL' | 'PENDING' | 'IN_PROGRESS' | 'FINALIZED')}
+                        />
+
+                        <div className="pe-sort-control">
+                            <ArrowUpDown size={13} />
+                            <label htmlFor="pe-sort-select">Sort by:</label>
+                            <select
+                                id="pe-sort-select"
+                                className="pe-filter-select pe-sort-select"
+                                value={sortBy}
+                                onChange={e => setSortBy(e.target.value as any)}
+                            >
+                                <option value="newest">Newest First</option>
+                                <option value="oldest">Oldest First</option>
+                                <option value="title">Title (A–Z)</option>
+                                <option value="stage">Stage Progress</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    {/* Content / List Area */}
+                    {loading ? (
+                        <div className="pe-loading-state">
+                            <Loader2 className="pe-spinner" size={28} />
+                            <p>Loading performance reviews...</p>
+                        </div>
+                    ) : apiError ? (
+                        <div className="pe-error-card">
+                            <AlertCircle size={24} color="#ee5d50" />
+                            <h4>Failed to Retrieve Reviews</h4>
+                            <p>{apiError}</p>
+                            <button type="button" className="pe-btn pe-btn-secondary pe-btn-sm" onClick={loadData}>
+                                Retry
+                            </button>
+                        </div>
+                    ) : paginatedReviews.length === 0 ? (
+                        <div className="pe-empty-state">
+                            <FolderKanban size={34} color="#94a3b8" />
+                            <h4>No Performance Reviews Found</h4>
+                            <p>
+                                {reviews.length === 0
+                                    ? 'No evaluation cycles have been initiated yet. Click "New Review Cycle" to create your first performance review.'
+                                    : 'No review cycles match the current filter criteria. Try adjusting or clearing your filters.'}
+                            </p>
+                            {reviews.length === 0 && (
+                                <button type="button" className="pe-btn pe-btn-primary pe-btn-sm" onClick={openCreateModal}>
+                                    <Plus size={14} /> Create Review Cycle
+                                </button>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="pe-reviews-list">
+                            {paginatedReviews.map(rev => {
+                                const stageIndex = Math.max(0, REVIEW_WORKFLOW_STEPS.findIndex(s => s.status === rev.status));
+                                const progressPct = Math.round(((stageIndex + 1) / REVIEW_WORKFLOW_STEPS.length) * 100);
+                                return (
+                                    <div
+                                        key={rev.id}
+                                        className={`pe-review-row-card pe-card-stage-${rev.status.toLowerCase()}`}
+                                        onClick={() => setSelectedReviewId(rev.id)}
+                                        role="button"
+                                        tabIndex={0}
+                                        onKeyDown={e => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                                setSelectedReviewId(rev.id);
+                                            }
+                                        }}
+                                        data-testid={`review-card-${rev.id}`}
+                                    >
+                                        {/* Left Zone: Icon + Title + Template + Description */}
+                                        <div className="pe-row-left">
+                                            <div className={`pe-row-icon pe-row-icon-${rev.status.toLowerCase()}`}>
+                                                <Calendar size={17} />
+                                            </div>
+                                            <div className="pe-row-title-block">
+                                                <h4 className="pe-review-card-title">{rev.title}</h4>
+                                                <span className="pe-review-card-template-sub">
+                                                    <Layers size={12} /> {rev.templateTitle}
+                                                </span>
+                                                {rev.description && (
+                                                    <p className="pe-review-card-desc">{rev.description}</p>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Middle Zone: Stage Progress + Badges + Dates */}
+                                        <div className="pe-row-middle">
+                                            <div className="pe-card-progress">
+                                                <div className="pe-card-progress-header">
+                                                    <span className="pe-card-progress-stage">
+                                                        Stage {stageIndex + 1} of {REVIEW_WORKFLOW_STEPS.length} — {getStatusLabel(rev.status)}
+                                                    </span>
+                                                    <span className="pe-card-progress-pct">{progressPct}%</span>
+                                                </div>
+                                                <div className="pe-card-progress-track" aria-hidden="true">
+                                                    {REVIEW_WORKFLOW_STEPS.map((step, idx) => (
+                                                        <div
+                                                            key={step.status}
+                                                            className={`pe-card-progress-segment ${
+                                                                idx < stageIndex
+                                                                    ? 'is-done'
+                                                                    : idx === stageIndex
+                                                                        ? 'is-current'
+                                                                        : 'is-upcoming'
+                                                            }`}
+                                                            title={step.label}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div className="pe-row-meta-line">
+                                                <div className="pe-badges-row">
+                                                    <span className="pe-badge pe-badge-role">
+                                                        <Shield size={11} /> {rev.scope}
+                                                    </span>
+                                                    {rev.departmentName && (
+                                                        <span className="pe-badge pe-badge-kpi">
+                                                            <Building size={11} /> {rev.departmentName}
+                                                        </span>
+                                                    )}
+                                                    {rev.teamName && (
+                                                        <span className="pe-badge pe-badge-team">
+                                                            <Users size={11} /> {rev.teamName}
+                                                        </span>
+                                                    )}
+                                                    {rev.employeeName && (
+                                                        <span className="pe-badge pe-badge-ai">
+                                                            <User size={11} /> {rev.employeeName}
+                                                        </span>
+                                                    )}
+                                                    {rev.isFinalized && (
+                                                        <span className="pe-badge pe-badge-finalized">
+                                                            <CheckCircle2 size={11} /> Finalized
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="pe-period-meta-span">
+                                                    <Calendar size={12} />
+                                                    <span>{rev.periodStart?.slice(0, 10)} to {rev.periodEnd?.slice(0, 10)}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Right Zone: Status Badge + Action CTA */}
+                                        <div className="pe-row-right">
+                                            <span className={`pe-workflow-badge pe-stage-${rev.status.toLowerCase()}`}>
+                                                {rev.status}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="pe-btn pe-btn-sm pe-btn-primary"
+                                                onClick={e => {
+                                                    e.stopPropagation();
+                                                    setSelectedReviewId(rev.id);
+                                                }}
+                                            >
+                                                <Eye size={13} />
+                                                {rev.isFinalized ? 'View Results' : 'View / Rate'}
+                                                <ArrowRight size={13} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+
+            {/* Pagination Controls (Table Pagination Layout) */}
             {filteredReviews.length > 0 && (
-                <div className="pe-pagination-bar">
-                    <div className="pe-pagination-info">
-                        Showing <strong>{Math.min(filteredReviews.length, (currentPage - 1) * pageSize + 1)}</strong> to{' '}
-                        <strong>{Math.min(filteredReviews.length, currentPage * pageSize)}</strong> of{' '}
-                        <strong>{filteredReviews.length}</strong> reviews
-                    </div>
-
-                    <div className="pe-pagination-controls">
-                        <select
-                            className="pe-filter-select pe-page-size-select"
-                            value={pageSize}
-                            onChange={e => setPageSize(Number(e.target.value))}
-                            aria-label="Reviews per page"
-                        >
-                            <option value="6">6 per page</option>
-                            <option value="12">12 per page</option>
-                            <option value="24">24 per page</option>
-                        </select>
-
-                        <button
-                            type="button"
-                            className="pe-pagination-btn"
-                            disabled={currentPage <= 1}
-                            onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                            aria-label="Previous Page"
-                        >
-                            <ChevronLeft size={16} />
-                        </button>
-
-                        <span className="pe-page-number-display">
-                            Page <strong>{currentPage}</strong> of <strong>{totalPages}</strong>
-                        </span>
-
-                        <button
-                            type="button"
-                            className="pe-pagination-btn"
-                            disabled={currentPage >= totalPages}
-                            onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                            aria-label="Next Page"
-                        >
-                            <ChevronRight size={16} />
-                        </button>
-                    </div>
+                <div className="table-card-pagination-bar">
+                    <span className="table-card-pagination-info">
+                        Showing {Math.min((currentPage - 1) * pageSize + 1, filteredReviews.length)}–
+                        {Math.min(currentPage * pageSize, filteredReviews.length)} of {filteredReviews.length} reviews
+                    </span>
+                    <Pagination
+                        currentPage={currentPage}
+                        totalPages={totalPages}
+                        onPageChange={setCurrentPage}
+                    />
                 </div>
             )}
+            </div>
 
             {/* Create Review Modal */}
             {isCreateModalOpen && (
