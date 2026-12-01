@@ -333,9 +333,20 @@ public class DmsIntegrationService : IDmsIntegrationService
         User? driverUser = null;
         if (!string.IsNullOrWhiteSpace(detail.CourierEmployeeId))
         {
+            var empLower = detail.CourierEmployeeId.Trim().ToLowerInvariant();
             driverUser = await _db.Users
                 .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.EmployeeNumber == detail.CourierEmployeeId);
+                .Where(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower)
+                .Select(u => new User
+                {
+                    Id = u.Id,
+                    EmployeeNumber = u.EmployeeNumber,
+                    FirstName = u.FirstName,
+                    LastName = u.LastName,
+                    IsActive = u.IsActive,
+                    IsDeactivated = u.IsDeactivated
+                })
+                .FirstOrDefaultAsync();
         }
 
         var podAttachment = await GetOrFetchPodAttachmentAsync(taskId, detail.DmsWaybillNo);
@@ -1478,33 +1489,78 @@ public class DmsIntegrationService : IDmsIntegrationService
     {
         var details = await _db.TaskDeliveryDetails
             .AsNoTracking()
-            .Include(d => d.Task)
             .OrderByDescending(d => d.CreatedAt)
             .ThenByDescending(d => d.Task != null ? d.Task.CreatedAt : d.CreatedAt)
             .ThenByDescending(d => d.DmsOrderId ?? 0)
+            .Select(d => new
+            {
+                d.TaskId,
+                TaskTitle = d.Task != null ? d.Task.Title : null,
+                TaskNumber = d.Task != null ? d.Task.TaskNumber : null,
+                TaskDeadline = d.Task != null ? d.Task.Deadline : (DateTime?)null,
+                TaskRevisedDeadline = d.Task != null ? d.Task.RevisedDeadline : (DateTime?)null,
+                d.RecipientName,
+                d.RecipientContact,
+                d.DeliveryAddress,
+                d.Area,
+                d.PackageDescription,
+                d.SenderAddress,
+                d.SpecialInstructions,
+                d.CourierEmployeeId,
+                d.CourierFullName,
+                d.DmsWaybillNo,
+                d.DmsOrderId,
+                d.DmsStatus,
+                d.DmsRawStatus,
+                d.DmsLastSyncedAt,
+                d.DmsFailureReason,
+                d.DmsLatitude,
+                d.DmsLongitude,
+                d.SyncStatus,
+                d.CreatedAt,
+                d.UpdatedAt,
+                d.TaskType,
+                d.PackageType,
+                d.Weight,
+                d.ItemCount
+            })
             .ToListAsync();
 
-        var courierIds = details
+        var courierIdsLower = details
             .Select(d => d.CourierEmployeeId)
             .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!.Trim().ToLowerInvariant())
             .Distinct()
             .ToList();
 
         var taskIds = details.Select(d => d.TaskId).ToList();
 
-        var driverUsers = await _db.Users
-            .AsNoTracking()
-            .Where(u => courierIds.Contains(u.EmployeeNumber))
-            .ToListAsync();
+        var driverUsers = courierIdsLower.Count > 0
+            ? await _db.Users
+                .AsNoTracking()
+                .Where(u => u.EmployeeNumber != null && courierIdsLower.Contains(u.EmployeeNumber.ToLower()))
+                .Select(u => new User
+                {
+                    EmployeeNumber = u.EmployeeNumber,
+                    FirstName = u.FirstName,
+                    LastName = u.LastName,
+                    IsActive = u.IsActive,
+                    IsDeactivated = u.IsDeactivated
+                })
+                .ToListAsync()
+            : new List<User>();
         var driverDict = driverUsers
             .Where(u => !string.IsNullOrWhiteSpace(u.EmployeeNumber))
-            .GroupBy(u => u.EmployeeNumber, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(u => u.EmployeeNumber!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        var podAttachments = await _db.TaskAttachments
-            .AsNoTracking()
-            .Where(a => taskIds.Contains(a.TaskId) && a.Description != null && a.Description.Contains("Proof of Delivery"))
-            .ToListAsync();
+        var podAttachments = taskIds.Count > 0
+            ? await _db.TaskAttachments
+                .AsNoTracking()
+                .Where(a => taskIds.Contains(a.TaskId) && a.Description != null && a.Description.Contains("Proof of Delivery"))
+                .Select(a => new { a.TaskId, a.FileName, a.CreatedAt, a.UploadedById })
+                .ToListAsync()
+            : new();
         var podDict = podAttachments
             .GroupBy(a => a.TaskId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(a => a.CreatedAt).First());
@@ -1514,14 +1570,14 @@ public class DmsIntegrationService : IDmsIntegrationService
             string? courierFullName = null;
             bool? courierIsActive = null;
 
-            if (!string.IsNullOrWhiteSpace(d.CourierEmployeeId) && driverDict.TryGetValue(d.CourierEmployeeId, out var u))
+            if (!string.IsNullOrWhiteSpace(d.CourierEmployeeId) && driverDict.TryGetValue(d.CourierEmployeeId.Trim(), out var u))
             {
                 courierFullName = $"{u.FirstName} {u.LastName}".Trim();
                 courierIsActive = u.IsActive && !u.IsDeactivated;
             }
-            else if (!string.IsNullOrWhiteSpace(d.CourierFullName))
+            else if (!IsPlaceholderDriverValue(d.CourierFullName, d.CourierEmployeeId))
             {
-                courierFullName = d.CourierFullName.Trim();
+                courierFullName = d.CourierFullName!.Trim();
                 courierIsActive = null;
             }
             else if (string.IsNullOrWhiteSpace(d.CourierEmployeeId))
@@ -1537,20 +1593,26 @@ public class DmsIntegrationService : IDmsIntegrationService
 
             string? podUrl = null;
             DateTime? podUploadedAt = null;
+            string? podFileName = null;
+            string? podUploadedBy = null;
             if (podDict.TryGetValue(d.TaskId, out var pod))
             {
                 podUrl = $"/api/dms-integration/tasks/{d.TaskId}/pod/download?inline=true";
                 podUploadedAt = pod.CreatedAt;
+                podFileName = pod.FileName;
+                podUploadedBy = !IsPlaceholderDriverValue(courierFullName, d.CourierEmployeeId)
+                    ? courierFullName
+                    : null;
             }
 
-            var taskDeadline = d.Task?.RevisedDeadline ?? d.Task?.Deadline;
+            var taskDeadline = d.TaskRevisedDeadline ?? d.TaskDeadline;
 
             return new DmsDeliveryItemDTO
             {
                 TaskId = d.TaskId,
-                TaskTitle = d.Task?.Title ?? "Delivery Task",
-                TaskNumber = d.Task?.TaskNumber,
-                TaskReferenceNumber = d.Task?.TaskNumber,
+                TaskTitle = d.TaskTitle ?? "Delivery Task",
+                TaskNumber = d.TaskNumber,
+                TaskReferenceNumber = d.TaskNumber,
                 RecipientName = d.RecipientName,
                 RecipientContact = d.RecipientContact,
                 DeliveryAddress = d.DeliveryAddress,
@@ -1563,6 +1625,8 @@ public class DmsIntegrationService : IDmsIntegrationService
                 CourierIsActive = courierIsActive,
                 PodUrl = podUrl,
                 PodUploadedAt = podUploadedAt,
+                PodFileName = podFileName,
+                PodUploadedBy = podUploadedBy,
                 DmsWaybillNo = d.DmsWaybillNo,
                 DmsOrderId = d.DmsOrderId,
                 DmsStatus = d.DmsStatus ?? "Pending",
@@ -1595,6 +1659,17 @@ public class DmsIntegrationService : IDmsIntegrationService
         var preDeliveryTasks = await _db.Tasks
             .AsNoTracking()
             .Where(t => t.Title.StartsWith("[Pre-Delivery]") || (t.Description != null && t.Description.Contains("Pre-delivery")))
+            .Select(t => new
+            {
+                t.Id,
+                t.Title,
+                t.Description,
+                t.TaskNumber,
+                t.Status,
+                t.CreatedAt,
+                t.Deadline,
+                t.RevisedDeadline
+            })
             .ToListAsync();
 
         // 1. Augment with active pre-delivery orders from DMS so all shipments appear in Delivery Summary
@@ -2163,7 +2238,9 @@ public class DmsIntegrationService : IDmsIntegrationService
             var empLower = detail.CourierEmployeeId.Trim().ToLowerInvariant();
             var courier = await _db.Users
                 .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower);
+                .Where(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower)
+                .Select(u => new { u.FirstName, u.LastName })
+                .FirstOrDefaultAsync();
             if (courier != null)
             {
                 uploadedByName = $"{courier.FirstName} {courier.LastName}".Trim();
@@ -2172,7 +2249,11 @@ public class DmsIntegrationService : IDmsIntegrationService
 
         if (string.IsNullOrWhiteSpace(uploadedByName) && attachment.UploadedById != Guid.Empty)
         {
-            var uploader = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == attachment.UploadedById);
+            var uploader = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == attachment.UploadedById)
+                .Select(u => new { u.FirstName, u.LastName })
+                .FirstOrDefaultAsync();
             if (uploader != null)
             {
                 uploadedByName = $"{uploader.FirstName} {uploader.LastName}".Trim();
