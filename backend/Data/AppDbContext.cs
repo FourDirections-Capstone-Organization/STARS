@@ -191,9 +191,10 @@ public class AppDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.FileName).IsRequired().HasMaxLength(255);
-            entity.Property(e => e.FilePath).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.FilePath).IsRequired();
             entity.Property(e => e.FileType).HasMaxLength(20);
             entity.Property(e => e.Description).HasMaxLength(250);
+            entity.HasIndex(e => new { e.TaskId, e.CreatedAt });
 
             entity.HasOne(a => a.Task)
                 .WithMany(t => t.Attachments)
@@ -349,6 +350,7 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => e.TaskId).IsUnique();
             entity.HasIndex(e => e.DmsWaybillNo);
             entity.HasIndex(e => e.DmsOrderId);
+            entity.HasIndex(e => e.CourierEmployeeId);
 
             entity.HasOne(d => d.Task)
                 .WithMany()
@@ -362,6 +364,7 @@ public class AppDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.WaybillNo).IsUnique();
             entity.HasIndex(e => e.DriverId);
+            entity.HasIndex(e => e.StarsTaskId);
             entity.HasIndex(e => e.CompletedAt);
         });
 

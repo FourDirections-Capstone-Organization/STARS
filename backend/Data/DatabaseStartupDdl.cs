@@ -35,7 +35,17 @@ public static class DatabaseStartupDdl
             IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='TaskDeliveryDetails' AND column_name='ItemCount') THEN
                 ALTER TABLE ""TaskDeliveryDetails"" ADD COLUMN ""ItemCount"" integer;
             END IF;
+            IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='DmsDeliveryPerformances' AND column_name='DriverName') THEN
+                ALTER TABLE ""DmsDeliveryPerformances"" ADD COLUMN ""DriverName"" character varying(200);
+            END IF;
+            IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='TaskAttachments' AND column_name='FilePath' AND data_type <> 'text') THEN
+                ALTER TABLE ""TaskAttachments"" ALTER COLUMN ""FilePath"" TYPE text;
+            END IF;
         END $$;
+
+        CREATE INDEX IF NOT EXISTS ""IX_DmsDeliveryPerformances_StarsTaskId"" ON ""DmsDeliveryPerformances"" (""StarsTaskId"");
+        CREATE INDEX IF NOT EXISTS ""IX_TaskDeliveryDetails_CourierEmployeeId"" ON ""TaskDeliveryDetails"" (""CourierEmployeeId"");
+        CREATE INDEX IF NOT EXISTS ""IX_TaskAttachments_TaskId_CreatedAt"" ON ""TaskAttachments"" (""TaskId"", ""CreatedAt"");
 
         CREATE TABLE IF NOT EXISTS ""FomsClientFinancialStatuses"" (
             ""Id"" uuid NOT NULL PRIMARY KEY,
