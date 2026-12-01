@@ -13,6 +13,8 @@ public interface IUserService
     Task<ApiResponseDTO<bool>> DeactivateAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ActivateAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ResendLoginCredentialsAsync(Guid userId, Guid? requestUserId = null);
+    // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
+    Task<ApiResponseDTO<UserResponseDTO>> TempChangeVerifiedAccountEmailAsync(Guid id, string newEmail, Guid? requestUserId = null);
     Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync();
     System.Threading.Tasks.Task SeedDefaultManagerAsync();
     System.Threading.Tasks.Task SeedTestAccountsAsync();

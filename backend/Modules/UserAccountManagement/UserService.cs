@@ -878,6 +878,57 @@ public class UserService : IUserService
         return ApiResponseDTO<bool>.Success(true, message);
     }
 
+    #region TEMPORARY_TESTING_EMAIL_CHANGE
+    // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
+    public async Task<ApiResponseDTO<UserResponseDTO>> TempChangeVerifiedAccountEmailAsync(Guid id, string newEmail, Guid? requestUserId = null)
+    {
+        if (string.IsNullOrWhiteSpace(newEmail))
+            return ApiResponseDTO<UserResponseDTO>.Failure("New email address is required.");
+
+        var user = await _db.Users
+            .Include(u => u.Department)
+            .Include(u => u.JobPosition)
+            .FirstOrDefaultAsync(u => u.Id == id);
+
+        if (user is null || user.IsDeactivated)
+            return ApiResponseDTO<UserResponseDTO>.Failure("User not found or deactivated.");
+
+        if (!user.IsEmailVerified)
+            return ApiResponseDTO<UserResponseDTO>.Failure("Only verified accounts can use temporary email change.");
+
+        var correctedEmail = EmailHelper.AutoCorrectEmail(newEmail.Trim());
+
+        var emailInUse = await _db.Users.AnyAsync(u =>
+            u.Id != id &&
+            u.Email != null &&
+            u.Email.ToLower() == correctedEmail.ToLower());
+
+        if (emailInUse)
+            return ApiResponseDTO<UserResponseDTO>.Failure("Email address is already in use by another account.");
+
+        var oldEmail = user.Email;
+        user.Email = correctedEmail;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync();
+
+        await _auditLogService.LogAsync(
+            requestUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            null,
+            $"[TEMPORARY TESTING] Verified account email changed from '{oldEmail}' to '{correctedEmail}' while preserving IsEmailVerified=true for {user.EmployeeNumber}",
+            "UserManagement");
+
+        _logger.LogInformation("[TEMPORARY TESTING] Verified account {UserId} ({EmployeeNumber}) email changed to {NewEmail} (IsEmailVerified preserved)", user.Id, user.EmployeeNumber, correctedEmail);
+
+        return ApiResponseDTO<UserResponseDTO>.Success(
+            MapToResponseDTO(user),
+            "Verified account email updated (temporary testing mode). Verification status preserved.");
+    }
+    #endregion
+
     public async Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync()
     {
         // Get all employee numbers and find the next available
