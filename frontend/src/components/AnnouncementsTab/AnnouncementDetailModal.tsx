@@ -41,6 +41,8 @@ export interface AnnouncementItem {
     createdByName: string;
     createdByRole: string;
     createdAt: string;
+    isArchived?: boolean;
+    archivedAt?: string;
     isAcknowledged: boolean;
     acknowledgmentCount: number;
     acknowledgments?: AcknowledgmentUserDTO[];

@@ -909,15 +909,12 @@ export default function EmployeeDetailPanel({
     }, [resendCooldown, cooldownKey]);
 
     const handleSendVerification = async () => {
-        if (resendCooldown > 0 || sendingVerification) return;
+        if (profile.isEmailVerified || resendCooldown > 0 || sendingVerification) return;
         setSendingVerification(true);
         try {
             const emailToSend = cleanEmail(profile.email || '');
-            const res = await api.post('/api/email-verification/resend', {
-                employeeNumber: profile.employeeNumber,
-                email: emailToSend || undefined,
-                identifier: profile.employeeNumber,
-            });
+            const userId = await resolveUserId();
+            const res = await api.post(`/api/email-verification/admin-resend/${userId}`);
             const data = res.data;
             if (!data.isSuccess) {
                 throw new Error(data.message || 'Failed to send verification email.');
@@ -927,11 +924,16 @@ export default function EmployeeDetailPanel({
                 setProfile(updated);
                 onEmployeeUpdated(updated);
             }
-            success(`Verification email sent to ${emailToSend || profile.employeeName}.`);
+            success(data.message || `Verification email sent to ${emailToSend || profile.employeeName}.`);
             setResendCooldown(60);
             sessionStorage.setItem(cooldownKey, String(Date.now() + 60000));
         } catch (err: any) {
             const msg = err?.response?.data?.message || err.message || 'Failed to send verification email.';
+            if (/already verified/i.test(msg)) {
+                const updated = { ...profile, isEmailVerified: true };
+                setProfile(updated);
+                onEmployeeUpdated(updated);
+            }
             error(msg);
             const match = msg.match(/(\d+)\s*second/i);
             if (match) {
@@ -1660,21 +1662,23 @@ export default function EmployeeDetailPanel({
                                 <h4><Shield size={15} style={{ color: 'var(--teal-dark, #007A72)' }} /> Quick Actions</h4>
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                <button
-                                    type="button"
-                                    className="ed-quick-action-btn"
-                                    onClick={handleSendVerification}
-                                    disabled={resendCooldown > 0 || sendingVerification}
-                                    title={resendCooldown > 0 ? `Please wait ${resendCooldown}s before sending another verification email` : 'Send verification email'}
-                                >
-                                    {sendingVerification ? (
-                                        <><Loader2 size={14} className="spin" /> Sending...</>
-                                    ) : resendCooldown > 0 ? (
-                                        <><Clock size={14} /> Resend in {resendCooldown}s</>
-                                    ) : (
-                                        <><Mail size={14} style={{ color: 'var(--info, #0284C7)' }} /> Send Verification</>
-                                    )}
-                                </button>
+                                {!profile.isEmailVerified && (
+                                    <button
+                                        type="button"
+                                        className="ed-quick-action-btn"
+                                        onClick={handleSendVerification}
+                                        disabled={resendCooldown > 0 || sendingVerification}
+                                        title={resendCooldown > 0 ? `Please wait ${resendCooldown}s before sending another verification email` : 'Send verification email'}
+                                    >
+                                        {sendingVerification ? (
+                                            <><Loader2 size={14} className="spin" /> Sending...</>
+                                        ) : resendCooldown > 0 ? (
+                                            <><Clock size={14} /> Resend in {resendCooldown}s</>
+                                        ) : (
+                                            <><Mail size={14} style={{ color: 'var(--info, #0284C7)' }} /> Send Verification</>
+                                        )}
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     className="ed-quick-action-btn"

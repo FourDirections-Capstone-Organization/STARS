@@ -47,6 +47,12 @@ const markAnnouncementViewed = (id: string) => {
     } catch {}
 };
 
+const isAnnouncementExpired = (expiryDate?: string): boolean => {
+    if (!expiryDate) return false;
+    const t = new Date(expiryDate).getTime();
+    return !Number.isNaN(t) && t < Date.now();
+};
+
 export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNavigateToAnnouncements, variant = 'default' }) => {
     const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
     const [dismissedIds, setDismissedIds] = useState<string[]>([]);
@@ -61,7 +67,7 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNaviga
                 const viewedIds = getViewedAnnouncementIds();
                 const archivedIds = getArchivedAnnouncementIds(getUserId());
                 const unviewed = (res.data.data as AnnouncementItem[]).filter(
-                    a => !viewedIds.includes(a.id) && !archivedIds.includes(a.id)
+                    a => !a.isArchived && !isAnnouncementExpired(a.expiryDate) && !viewedIds.includes(a.id) && !archivedIds.includes(a.id)
                 );
                 setAnnouncements(unviewed);
             }

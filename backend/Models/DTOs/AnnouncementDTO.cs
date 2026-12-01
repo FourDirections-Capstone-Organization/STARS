@@ -46,6 +46,8 @@ public class AnnouncementResponseDTO
     public string CreatedByName { get; set; } = string.Empty;
     public string CreatedByRole { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
+    public bool IsArchived { get; set; }
+    public DateTime? ArchivedAt { get; set; }
     public bool IsAcknowledged { get; set; }
     public int AcknowledgmentCount { get; set; }
     public List<AcknowledgmentUserDTO> Acknowledgments { get; set; } = new();

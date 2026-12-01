@@ -162,4 +162,34 @@ describe('Coordinator Board Drag-and-Drop (FE-1)', () => {
         fireEvent.drop(doneCol, { dataTransfer: createDataTransfer('t-rev') });
         expect(onMarkDone).toHaveBeenCalledWith(['t-rev']);
     });
+
+    it('displays Done and Completed tasks in the Done / Completed column in Board view', () => {
+        const activeTask = { ...makeTask('t-act', 'Active Board Task', 'In progress'), name: 'Active Board Task' };
+        const doneTask = { ...makeTask('t-done-1', 'Done Board Task', 'Done'), name: 'Done Board Task' };
+        const completedTask = { ...makeTask('t-comp-1', 'Completed Board Task', 'Completed'), name: 'Completed Board Task' };
+        renderBoard([activeTask, doneTask, completedTask]);
+
+        const doneCol = getColumnContainer('Done / Completed');
+        expect(doneCol).toHaveTextContent('Done Board Task');
+        expect(doneCol).toHaveTextContent('Completed Board Task');
+    });
+
+    it('blocks dragging directly from In progress or To do to Done / Completed and shows a warning', () => {
+        const inProgressTask = { ...makeTask('t-prog-block', 'In Progress Task', 'In progress'), name: 'In Progress Task' };
+        const todoTask = { ...makeTask('t-todo-block', 'To Do Task', 'To do'), name: 'To Do Task' };
+        renderBoard([inProgressTask, todoTask]);
+
+        const doneCol = getColumnContainer('Done / Completed');
+
+        fireEvent.drop(doneCol, { dataTransfer: createDataTransfer('t-prog-block') });
+        expect(onMarkDone).not.toHaveBeenCalled();
+        expect(onStatusChange).not.toHaveBeenCalled();
+        expect(onEdit).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent(/must go through In Review/i);
+
+        fireEvent.drop(doneCol, { dataTransfer: createDataTransfer('t-todo-block') });
+        expect(onMarkDone).not.toHaveBeenCalled();
+        expect(onStatusChange).not.toHaveBeenCalled();
+        expect(onEdit).not.toHaveBeenCalled();
+    });
 });

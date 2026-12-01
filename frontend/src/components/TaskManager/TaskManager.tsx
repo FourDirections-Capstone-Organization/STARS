@@ -83,6 +83,7 @@ interface TMProps {
      *  parent can refetch server-paginated tasks with the right status filter). */
     activeTab?: TabType;
     onTabChange?: (tab: TabType) => void;
+    onViewModeChange?: (mode: 'table' | 'board' | 'calendar') => void;
     showSummaryCards?: boolean;
 }
 
@@ -161,10 +162,34 @@ interface TMKanbanBoardProps {
     onStatusChange?: (id: string, newStatus: string) => void;
 }
 
+type BoardColKey = 'todo' | 'in-progress' | 'review' | 'done';
+
+const getTaskColKey = (status: TMTask['status']): BoardColKey | null => {
+    if (status === 'Backlog' || status === 'To do') return 'todo';
+    if (status === 'In progress') return 'in-progress';
+    if (status === 'In review') return 'review';
+    if (status === 'Done' || status === 'Completed') return 'done';
+    return null;
+};
+
+const canDropOnBoardCol = (fromCol: BoardColKey | null, toCol: BoardColKey): boolean => {
+    if (fromCol === toCol || fromCol === 'done') return false;
+    // Tasks cannot jump directly to Done / Completed; they must pass through In Review first.
+    if (toCol === 'done' && fromCol !== 'review') return false;
+    return true;
+};
+
 export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onEdit, onMarkDone, onArchive, onPushBackRequest, onStatusChange }) => {
     const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
     const [dragOverCol, setDragOverCol] = useState<string | null>(null);
+    const [dragWarning, setDragWarning] = useState<string | null>(null);
     const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
+
+    React.useEffect(() => {
+        if (!dragWarning) return;
+        const timer = setTimeout(() => setDragWarning(null), 4000);
+        return () => clearTimeout(timer);
+    }, [dragWarning]);
 
     const todoTasks = useMemo(() => tasks.filter(t => t.status === 'Backlog' || t.status === 'To do'), [tasks]);
     const inProgressTasks = useMemo(() => tasks.filter(t => t.status === 'In progress'), [tasks]);
@@ -173,6 +198,7 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
 
     const handleDragStart = (e: React.DragEvent, taskId: string) => {
         setDraggingTaskId(taskId);
+        setDragWarning(null);
         e.dataTransfer.setData('text/plain', taskId);
         e.dataTransfer.effectAllowed = 'move';
     };
@@ -182,8 +208,14 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
         setDragOverCol(null);
     };
 
-    const handleDragOver = (e: React.DragEvent, colKey: string) => {
+    const handleDragOver = (e: React.DragEvent, colKey: BoardColKey) => {
         e.preventDefault();
+        const draggedTask = draggingTaskId ? tasks.find(t => t.id === draggingTaskId) : undefined;
+        if (draggedTask && !canDropOnBoardCol(getTaskColKey(draggedTask.status), colKey)) {
+            e.dataTransfer.dropEffect = 'none';
+            if (dragOverCol === colKey) setDragOverCol(null);
+            return;
+        }
         e.dataTransfer.dropEffect = 'move';
         if (dragOverCol !== colKey) {
             setDragOverCol(colKey);
@@ -196,7 +228,7 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
         }
     };
 
-    const handleDrop = (e: React.DragEvent, colKey: 'todo' | 'in-progress' | 'review' | 'done') => {
+    const handleDrop = (e: React.DragEvent, colKey: BoardColKey) => {
         e.preventDefault();
         setDragOverCol(null);
         const taskId = e.dataTransfer.getData('text/plain') || draggingTaskId;
@@ -207,18 +239,15 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
 
         const task = tasks.find(t => t.id === taskId);
         if (task) {
-            const currentColKey: 'todo' | 'in-progress' | 'review' | 'done' | null =
-                task.status === 'Backlog' || task.status === 'To do'
-                    ? 'todo'
-                    : task.status === 'In progress'
-                        ? 'in-progress'
-                        : task.status === 'In review'
-                            ? 'review'
-                            : task.status === 'Done' || task.status === 'Completed'
-                                ? 'done'
-                                : null;
+            const currentColKey = getTaskColKey(task.status);
 
             if (currentColKey === colKey || currentColKey === 'done') {
+                setDraggingTaskId(null);
+                return;
+            }
+
+            if (colKey === 'done' && currentColKey !== 'review') {
+                setDragWarning('Tasks must go through In Review before being marked Done / Completed.');
                 setDraggingTaskId(null);
                 return;
             }
@@ -237,11 +266,7 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
                 onEdit(taskId);
             }
         } else {
-            if (colKey === 'done') {
-                onMarkDone([taskId]);
-            } else {
-                onEdit(taskId);
-            }
+            onEdit(taskId);
         }
         setDraggingTaskId(null);
     };
@@ -278,6 +303,13 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
     ];
 
     return (
+        <>
+        {dragWarning && (
+            <div className="tm-board-drag-warning" role="alert">
+                <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                <span>{dragWarning}</span>
+            </div>
+        )}
         <div className="tm-board-container">
             {columns.map(col => {
                 const isOver = dragOverCol === col.key;
@@ -485,6 +517,7 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
                 );
             })}
         </div>
+        </>
     );
 };
 
@@ -658,8 +691,13 @@ export default function TaskManager({
     showSummaryCards = true,
     activeTab: controlledTab,
     onTabChange: controlledTabChange,
+    onViewModeChange,
 }: TMProps) {
     const [viewMode, setViewMode] = useState<'table' | 'board' | 'calendar'>('table');
+    const handleViewModeChange = (mode: 'table' | 'board' | 'calendar') => {
+        setViewMode(mode);
+        onViewModeChange?.(mode);
+    };
     const [internalTab, setInternalTab] = useState<TabType>('active');
     const tab = controlledTab !== undefined ? controlledTab : internalTab;
     const [pushBackTask, setPushBackTask] = useState<TMTask | null>(null);
@@ -730,8 +768,17 @@ export default function TaskManager({
         return tasks.filter(t => t.isArchived || t.isDeleted || t.status === 'Cancelled' || (t.status as string) === 'Canceled');
     }, [tasks, tab]);
 
-    const filtered = useMemo(() => {
-        let list = [...tabTasks];
+    const boardTabTasks = useMemo(
+        () => tasks.filter(t =>
+            t.status !== 'Cancelled' && (t.status as string) !== 'Canceled' &&
+            t.status !== 'On hold' && (t.status as string) !== 'OnHold' &&
+            !t.isArchived && !t.isDeleted
+        ),
+        [tasks]
+    );
+
+    const applyTaskFilters = React.useCallback((source: TMTask[]) => {
+        let list = [...source];
         const q = search.toLowerCase().trim();
         if (q) list = list.filter(t => t.name.toLowerCase().includes(q) || (t.assignee?.name || '').toLowerCase().includes(q) || (t.project || '').toLowerCase().includes(q));
         if (filterPrio) list = list.filter(t => t.priority === filterPrio);
@@ -792,7 +839,10 @@ export default function TaskManager({
             );
         }
         return list;
-    }, [tabTasks, search, filterPrio, filterStatus, filterDueDate, filterClassification, filterAssignee]);
+    }, [search, filterPrio, filterStatus, filterDueDate, filterClassification, filterAssignee]);
+
+    const filtered = useMemo(() => applyTaskFilters(tabTasks), [tabTasks, applyTaskFilters]);
+    const boardFiltered = useMemo(() => applyTaskFilters(boardTabTasks), [boardTabTasks, applyTaskFilters]);
 
     const totalPages = serverPagination?.totalPages ?? Math.ceil(filtered.length / 8);
     const paginated = serverPagination ? filtered : filtered.slice((page - 1) * 8, page * 8);
@@ -807,7 +857,7 @@ export default function TaskManager({
         setPage(1);
         setInternalFilterStatus('');
         if (next !== 'active') {
-            setViewMode('table');
+            handleViewModeChange('table');
         }
         if (onFilterStatusChange) onFilterStatusChange('');
         if (controlledTabChange) controlledTabChange(next);
@@ -869,7 +919,7 @@ export default function TaskManager({
                                     <button
                                         type="button"
                                         className={`tm-view-toggle-btn ${viewMode === 'table' ? 'active' : ''}`}
-                                        onClick={() => setViewMode('table')}
+                                        onClick={() => handleViewModeChange('table')}
                                         title="Table View"
                                     >
                                         <LayoutList size={13} /> Table
@@ -877,7 +927,7 @@ export default function TaskManager({
                                     <button
                                         type="button"
                                         className={`tm-view-toggle-btn ${viewMode === 'board' ? 'active' : ''}`}
-                                        onClick={() => setViewMode('board')}
+                                        onClick={() => handleViewModeChange('board')}
                                         title="Board View"
                                     >
                                         <Kanban size={13} /> Board
@@ -885,7 +935,7 @@ export default function TaskManager({
                                     <button
                                         type="button"
                                         className={`tm-view-toggle-btn ${viewMode === 'calendar' ? 'active' : ''}`}
-                                        onClick={() => setViewMode('calendar')}
+                                        onClick={() => handleViewModeChange('calendar')}
                                         title="Calendar View"
                                     >
                                         <Calendar size={13} /> Calendar
@@ -950,7 +1000,7 @@ export default function TaskManager({
                     <div className="tm-board-wrap">
                         {viewMode === 'board' ? (
                             <TMKanbanBoard
-                                tasks={filtered}
+                                tasks={boardFiltered}
                                 onView={onView}
                                 onEdit={onEdit}
                                 onMarkDone={onMarkDone}
@@ -962,7 +1012,7 @@ export default function TaskManager({
                             <TaskCalendarView
                                 tasks={filtered}
                                 onView={onView}
-                                onViewAllTable={() => setViewMode('table')}
+                                onViewAllTable={() => handleViewModeChange('table')}
                             />
                         )}
                     </div>
@@ -986,7 +1036,7 @@ export default function TaskManager({
                                     <button
                                         type="button"
                                         className={`tm-view-toggle-btn ${viewMode === 'table' ? 'active' : ''}`}
-                                        onClick={() => setViewMode('table')}
+                                        onClick={() => handleViewModeChange('table')}
                                         title="Table View"
                                     >
                                         <LayoutList size={13} /> Table
@@ -994,7 +1044,7 @@ export default function TaskManager({
                                     <button
                                         type="button"
                                         className={`tm-view-toggle-btn ${viewMode === 'board' ? 'active' : ''}`}
-                                        onClick={() => setViewMode('board')}
+                                        onClick={() => handleViewModeChange('board')}
                                         title="Board View"
                                     >
                                         <Kanban size={13} /> Board
@@ -1002,7 +1052,7 @@ export default function TaskManager({
                                     <button
                                         type="button"
                                         className={`tm-view-toggle-btn ${viewMode === 'calendar' ? 'active' : ''}`}
-                                        onClick={() => setViewMode('calendar')}
+                                        onClick={() => handleViewModeChange('calendar')}
                                         title="Calendar View"
                                     >
                                         <Calendar size={13} /> Calendar

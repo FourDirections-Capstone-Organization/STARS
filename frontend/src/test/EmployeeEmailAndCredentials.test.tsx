@@ -113,4 +113,46 @@ describe('EmployeeDetailPanel — Resend Credentials & Temporary Email Change', 
             );
         });
     });
+
+    it('hides Send Verification button for already-verified accounts', () => {
+        renderPanel({ isEmailVerified: true });
+        expect(screen.queryByRole('button', { name: /Send Verification/i })).not.toBeInTheDocument();
+    });
+
+    it('shows Send Verification for unverified accounts and calls POST /api/email-verification/admin-resend/{id}', async () => {
+        mockedApi.post.mockResolvedValueOnce({
+            data: { isSuccess: true, message: 'Verification email sent to jane.doe@example.com.' },
+        });
+
+        renderPanel({ isEmailVerified: false });
+
+        const sendBtn = screen.getByRole('button', { name: /Send Verification/i });
+        fireEvent.click(sendBtn);
+
+        await waitFor(() => {
+            expect(mockedApi.post).toHaveBeenCalledWith(
+                '/api/email-verification/admin-resend/11111111-1111-1111-1111-111111111111'
+            );
+        });
+
+        await waitFor(() => {
+            expect(screen.getByText(/Resend in \d+s/i)).toBeInTheDocument();
+        });
+    });
+
+    it('shows error toast and does not start cooldown when admin-resend fails (e.g. SMTP not configured)', async () => {
+        mockedApi.post.mockRejectedValueOnce({
+            response: { data: { isSuccess: false, message: 'SMTP is not configured, so the verification email could not be delivered.' } },
+        });
+
+        renderPanel({ isEmailVerified: false });
+
+        const sendBtn = screen.getByRole('button', { name: /Send Verification/i });
+        fireEvent.click(sendBtn);
+
+        await waitFor(() => {
+            expect(screen.getByText(/SMTP is not configured/i)).toBeInTheDocument();
+        });
+        expect(screen.queryByText(/Resend in \d+s/i)).not.toBeInTheDocument();
+    });
 });

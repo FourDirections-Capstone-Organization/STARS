@@ -35,6 +35,20 @@
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
+.tm-board-drag-warning {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-radius: 8px;
+    color: #92400e;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
 .tm-board-container {
     display: grid;
     grid-template-columns: repeat(4, minmax(220px, 1fr));

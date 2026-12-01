@@ -41,6 +41,12 @@ public static class DatabaseStartupDdl
             IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='TaskAttachments' AND column_name='FilePath' AND data_type <> 'text') THEN
                 ALTER TABLE ""TaskAttachments"" ALTER COLUMN ""FilePath"" TYPE text;
             END IF;
+            IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='Announcements' AND column_name='IsArchived') THEN
+                ALTER TABLE ""Announcements"" ADD COLUMN ""IsArchived"" boolean NOT NULL DEFAULT false;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='Announcements' AND column_name='ArchivedAt') THEN
+                ALTER TABLE ""Announcements"" ADD COLUMN ""ArchivedAt"" timestamp with time zone;
+            END IF;
         END $$;
 
         CREATE INDEX IF NOT EXISTS ""IX_DmsDeliveryPerformances_StarsTaskId"" ON ""DmsDeliveryPerformances"" (""StarsTaskId"");

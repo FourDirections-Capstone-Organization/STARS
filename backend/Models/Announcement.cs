@@ -44,6 +44,10 @@ public class Announcement
 
     public bool IsPublished { get; set; } = true;
 
+    public bool IsArchived { get; set; } = false;
+
+    public DateTime? ArchivedAt { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

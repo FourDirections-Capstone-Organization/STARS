@@ -163,47 +163,9 @@ public class EmailVerificationService : IEmailVerificationService
             if (string.IsNullOrWhiteSpace(user.Email))
                 return ApiResponseDTO<bool>.Success(true, genericMessage);
 
-            // Check 60-second cooldown rate-limiting
-            var now = DateTime.UtcNow;
-            var userKey = user.Id.ToString();
-            var emailKey = (user.Email ?? string.Empty).Trim().ToLowerInvariant();
-
-            if (TryGetCooldownRemaining(userKey, emailKey, now, out var remainingSeconds))
-            {
-                return ApiResponseDTO<bool>.Failure($"Please wait {remainingSeconds} second(s) before sending another verification email.");
-            }
-
-            var token = GenerateToken();
-            user.EmailVerificationToken = TokenHasher.HashToken(token);
-            user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
-            user.UpdatedAt = DateTime.UtcNow;
-
-            await _db.SaveChangesAsync();
-
-            var fullName = $"{user.FirstName} {user.LastName}".Trim();
-            if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
-
-            if (_emailBackgroundQueue is not null)
-                await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateVerification(user.Email, fullName, token, verificationUrl));
-            else
-                await _emailService.SendEmailVerificationAsync(user.Email, fullName, token, verificationUrl);
-
-            if (_emailService.IsConfigured)
-                RecordCooldown(userKey, emailKey, now);
-
-            try
-            {
-                await _auditLogService.LogAsync(
-                    user.Id, AuditActionType.Update, "User", user.Id, null,
-                    $"Verification email RESENT to {fullName} ({user.Email})",
-                    "Authentication");
-            }
-            catch (Exception auditEx)
-            {
-                _logger.LogWarning(auditEx, "Failed to record audit log for verification email resend.");
-            }
-
-            _logger.LogInformation("Verification email resent to user {UserId} ({Email})", user.Id, user.Email);
+            var dispatchResult = await IssueVerificationTokenAndDispatchAsync(user, verificationUrl, user.Id);
+            if (!dispatchResult.IsSuccess)
+                return dispatchResult;
 
             return ApiResponseDTO<bool>.Success(true, genericMessage);
         }
@@ -212,6 +174,86 @@ public class EmailVerificationService : IEmailVerificationService
             _logger.LogError(ex, "Unexpected error in ResendVerificationAsync");
             return ApiResponseDTO<bool>.Failure($"Failed to process verification request: {ex.Message}");
         }
+    }
+
+    public async Task<ApiResponseDTO<bool>> AdminResendVerificationAsync(
+        Guid userId, string verificationUrl, Guid? requestUserId = null)
+    {
+        try
+        {
+            var user = await _db.Users.FindAsync(userId);
+            if (user is null)
+                return ApiResponseDTO<bool>.Failure("Employee not found.");
+
+            if (user.IsEmailVerified)
+                return ApiResponseDTO<bool>.Failure("This account's email is already verified.");
+
+            if (user.IsDeactivated)
+                return ApiResponseDTO<bool>.Failure("Cannot send verification email to a deactivated account.");
+
+            if (string.IsNullOrWhiteSpace(user.Email))
+                return ApiResponseDTO<bool>.Failure("Employee does not have an email address.");
+
+            if (!_emailService.IsConfigured)
+                return ApiResponseDTO<bool>.Failure("SMTP is not configured, so the verification email could not be delivered.");
+
+            var dispatchResult = await IssueVerificationTokenAndDispatchAsync(user, verificationUrl, requestUserId ?? user.Id);
+            if (!dispatchResult.IsSuccess)
+                return dispatchResult;
+
+            return ApiResponseDTO<bool>.Success(true, $"Verification email sent to {user.Email}.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unexpected error in AdminResendVerificationAsync for user {UserId}", userId);
+            return ApiResponseDTO<bool>.Failure($"Failed to send verification email: {ex.Message}");
+        }
+    }
+
+    private async Task<ApiResponseDTO<bool>> IssueVerificationTokenAndDispatchAsync(
+        User user, string verificationUrl, Guid auditActorId)
+    {
+        var now = DateTime.UtcNow;
+        var userKey = user.Id.ToString();
+        var emailKey = (user.Email ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (TryGetCooldownRemaining(userKey, emailKey, now, out var remainingSeconds))
+        {
+            return ApiResponseDTO<bool>.Failure($"Please wait {remainingSeconds} second(s) before sending another verification email.");
+        }
+
+        var token = GenerateToken();
+        user.EmailVerificationToken = TokenHasher.HashToken(token);
+        user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync();
+
+        var fullName = $"{user.FirstName} {user.LastName}".Trim();
+        if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
+
+        if (_emailBackgroundQueue is not null)
+            await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateVerification(user.Email, fullName, token, verificationUrl));
+        else
+            await _emailService.SendEmailVerificationAsync(user.Email, fullName, token, verificationUrl);
+
+        if (_emailService.IsConfigured)
+            RecordCooldown(userKey, emailKey, now);
+
+        try
+        {
+            await _auditLogService.LogAsync(
+                auditActorId, AuditActionType.Update, "User", user.Id, null,
+                $"Verification email RESENT to {fullName} ({user.Email})",
+                "Authentication");
+        }
+        catch (Exception auditEx)
+        {
+            _logger.LogWarning(auditEx, "Failed to record audit log for verification email resend.");
+        }
+
+        _logger.LogInformation("Verification email resent to user {UserId} ({Email})", user.Id, user.Email);
+        return ApiResponseDTO<bool>.Success(true);
     }
 
     public async Task<ApiResponseDTO<EmailVerificationStatusDTO>> GetVerificationStatusAsync(Guid userId)

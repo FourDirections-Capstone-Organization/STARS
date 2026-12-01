@@ -62,6 +62,12 @@ const isExpiringSoon = (d?: string) => {
     return diff > 0 && diff < 3 * 24 * 60 * 60 * 1000;
 };
 
+export const isAnnouncementExpired = (expiryDate?: string): boolean => {
+    if (!expiryDate) return false;
+    const t = new Date(expiryDate).getTime();
+    return !Number.isNaN(t) && t < Date.now();
+};
+
 const getExpiryStatus = (expiryDate?: string) => {
     if (!expiryDate) return null;
     const diff = new Date(expiryDate).getTime() - Date.now();
@@ -192,6 +198,7 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
     const [searchTerm, setSearchTerm] = useState<string>('');
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
+    const [archivingToAll, setArchivingToAll] = useState<Record<string, boolean>>({});
 
     const fetchAnnouncements = async () => {
         setLoading(true);
@@ -199,11 +206,29 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
         try {
             const res = await api.get('/api/Announcement/active');
             const json = res.data;
-            if (json?.isSuccess && json?.data) {
-                setAnnouncements(json.data);
-            } else {
-                setAnnouncements([]);
+            const activeList: AnnouncementItem[] = (json?.isSuccess && Array.isArray(json?.data)) ? json.data : [];
+
+            if (canCreate) {
+                try {
+                    const allRes = await api.get('/api/Announcement/all');
+                    const allList: AnnouncementItem[] = (allRes?.data?.isSuccess && Array.isArray(allRes?.data?.data)) ? allRes.data.data : [];
+                    if (allList.length > 0) {
+                        const byId = new Map<string, AnnouncementItem>();
+                        activeList.forEach(item => byId.set(item.id, item));
+                        allList.forEach(item => {
+                            if (!byId.has(item.id)) {
+                                byId.set(item.id, item);
+                            }
+                        });
+                        setAnnouncements(Array.from(byId.values()));
+                        return;
+                    }
+                } catch {
+                    // Fallback to activeList if /all is unavailable or mocked out
+                }
             }
+
+            setAnnouncements(activeList);
         } catch {
             setAnnouncements([]);
         } finally {
@@ -311,13 +336,34 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
         setArchivedIds(updated);
     };
 
-    // Separate active announcements from archived announcements
+    const handleArchiveToAll = async (id: string) => {
+        if (archivingToAll[id]) return;
+        setArchivingToAll(prev => ({ ...prev, [id]: true }));
+        try {
+            const res = await api.post(`/api/Announcement/${id}/archive-all`);
+            if (res?.data?.isSuccess) {
+                setAnnouncements(prev => prev.map(item => (
+                    item.id === id ? { ...item, isArchived: true, archivedAt: new Date().toISOString() } : item
+                )));
+                window.dispatchEvent(new CustomEvent('stars:announcement-archived', { detail: { id } }));
+            }
+        } catch {
+            // Non-blocking
+        } finally {
+            setArchivingToAll(prev => ({ ...prev, [id]: false }));
+        }
+    };
+
+    const isGloballyArchivedOrExpired = (a: AnnouncementItem) =>
+        Boolean(a.isArchived) || isAnnouncementExpired(a.expiryDate);
+
+    // Separate active announcements from archived/expired announcements
     const activeAnnouncements = useMemo(() => {
-        return announcements.filter(a => !archivedIds.includes(a.id));
+        return announcements.filter(a => !isGloballyArchivedOrExpired(a) && !archivedIds.includes(a.id));
     }, [announcements, archivedIds]);
 
     const archivedAnnouncements = useMemo(() => {
-        return announcements.filter(a => archivedIds.includes(a.id));
+        return announcements.filter(a => isGloballyArchivedOrExpired(a) || archivedIds.includes(a.id));
     }, [announcements, archivedIds]);
 
     // Summary statistics for KPIs (based on active bulletins)
@@ -702,28 +748,51 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
                                             </button>
                                         </div>
 
-                                        {(hasNoExpiry || isArchived) && (
+                                        {(hasNoExpiry || isArchived || (!isArchived && canCreate)) && (
                                             <div className="ann-right-actions">
                                                 {isArchived ? (
-                                                    <button
-                                                        type="button"
-                                                        className="ann-btn-restore"
-                                                        onClick={() => handleUnarchiveAnnouncement(a.id)}
-                                                        title="Restore announcement to active view"
-                                                    >
-                                                        <RotateCcw size={13} />
-                                                        <span>Restore Notice</span>
-                                                    </button>
+                                                    isGloballyArchivedOrExpired(a) ? (
+                                                        <span className="ann-archived-status-badge">
+                                                            <Archive size={12} />
+                                                            <span>{isAnnouncementExpired(a.expiryDate) ? 'Expired' : 'Archived to all'}</span>
+                                                        </span>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            className="ann-btn-restore"
+                                                            onClick={() => handleUnarchiveAnnouncement(a.id)}
+                                                            title="Restore announcement to active view"
+                                                        >
+                                                            <RotateCcw size={13} />
+                                                            <span>Restore Notice</span>
+                                                        </button>
+                                                    )
                                                 ) : (
-                                                    <button
-                                                        type="button"
-                                                        className="ann-btn-archive"
-                                                        onClick={() => handleArchiveAnnouncement(a.id)}
-                                                        title="Archive announcement (has no expiration date)"
-                                                    >
-                                                        <Archive size={13} />
-                                                        <span>Archive</span>
-                                                    </button>
+                                                    <>
+                                                        {canCreate && (
+                                                            <button
+                                                                type="button"
+                                                                className="ann-btn-archive-all"
+                                                                onClick={() => handleArchiveToAll(a.id)}
+                                                                disabled={Boolean(archivingToAll[a.id])}
+                                                                title="Archive this announcement for all targeted accounts"
+                                                            >
+                                                                {archivingToAll[a.id] ? <Loader2 size={13} className="spin" /> : <Archive size={13} />}
+                                                                <span>Archive to all</span>
+                                                            </button>
+                                                        )}
+                                                        {hasNoExpiry && (
+                                                            <button
+                                                                type="button"
+                                                                className="ann-btn-archive"
+                                                                onClick={() => handleArchiveAnnouncement(a.id)}
+                                                                title="Archive announcement (has no expiration date)"
+                                                            >
+                                                                <Archive size={13} />
+                                                                <span>Archive</span>
+                                                            </button>
+                                                        )}
+                                                    </>
                                                 )}
                                             </div>
                                         )}

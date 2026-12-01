@@ -203,4 +203,63 @@ public class UserRegistrationEmailTests
         Assert.False(cooldownResult.IsSuccess);
         Assert.Contains("wait", cooldownResult.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task AdminResendVerificationAsync_RejectsVerifiedOrUnconfiguredSmtp_AndEnqueuesForUnverified()
+    {
+        using var db = CreateInMemoryDb();
+        var auditMock = new Mock<IAuditLogService>();
+
+        var verifiedUser = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-9005",
+            Email = "verified@example.com",
+            FirstName = "Verified",
+            LastName = "User",
+            Role = UserRole.Coordinator,
+            IsEmailVerified = true,
+            IsDeactivated = false
+        };
+        var unverifiedUser = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-9006",
+            Email = "unverified@example.com",
+            FirstName = "Unverified",
+            LastName = "User",
+            Role = UserRole.Coordinator,
+            IsEmailVerified = false,
+            IsDeactivated = false
+        };
+        db.Users.AddRange(verifiedUser, unverifiedUser);
+        await db.SaveChangesAsync();
+
+        var unconfiguredEmail = new Mock<IEmailService>();
+        unconfiguredEmail.SetupGet(e => e.IsConfigured).Returns(false);
+        var queue = new EmailBackgroundQueue();
+        var evUnconfigured = new EmailVerificationService(
+            db, unconfiguredEmail.Object, auditMock.Object, NullLogger<EmailVerificationService>.Instance, queue);
+
+        var verifiedResult = await evUnconfigured.AdminResendVerificationAsync(verifiedUser.Id, "https://stars-two-chi.vercel.app/verify-email");
+        Assert.False(verifiedResult.IsSuccess);
+        Assert.Contains("already verified", verifiedResult.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(queue.TryDequeue(out _));
+
+        var noSmtpResult = await evUnconfigured.AdminResendVerificationAsync(unverifiedUser.Id, "https://stars-two-chi.vercel.app/verify-email");
+        Assert.False(noSmtpResult.IsSuccess);
+        Assert.Contains("SMTP is not configured", noSmtpResult.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(queue.TryDequeue(out _));
+
+        var configuredEmail = new Mock<IEmailService>();
+        configuredEmail.SetupGet(e => e.IsConfigured).Returns(true);
+        var evConfigured = new EmailVerificationService(
+            db, configuredEmail.Object, auditMock.Object, NullLogger<EmailVerificationService>.Instance, queue);
+
+        var okResult = await evConfigured.AdminResendVerificationAsync(unverifiedUser.Id, "https://stars-two-chi.vercel.app/verify-email", Guid.NewGuid());
+        Assert.True(okResult.IsSuccess);
+        Assert.True(queue.TryDequeue(out var queued));
+        Assert.Equal(EmailJobKind.EmailVerification, queued!.Kind);
+        Assert.Equal("unverified@example.com", queued.ToEmail);
+    }
 }

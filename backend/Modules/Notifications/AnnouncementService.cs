@@ -200,7 +200,7 @@ public class AnnouncementService : IAnnouncementService
 
         var query = _db.Announcements
             .Include(a => a.CreatedBy)
-            .Where(a => a.IsPublished && a.EffectiveDate <= now)
+            .Where(a => a.IsPublished && !a.IsArchived && a.EffectiveDate <= now)
             .Where(a => !a.ExpiryDate.HasValue || a.ExpiryDate.Value >= now);
 
         if (!string.IsNullOrEmpty(userRole) && userRole != "Manager" && userRole != "Coordinator")
@@ -316,6 +316,38 @@ public class AnnouncementService : IAnnouncementService
         return ApiResponseDTO<bool>.Success(true, "Announcement acknowledged successfully");
     }
 
+    public async Task<ApiResponseDTO<bool>> ArchiveToAllAsync(Guid announcementId, Guid actorId)
+    {
+        var announcement = await _db.Announcements.FindAsync(announcementId);
+        if (announcement is null)
+            return ApiResponseDTO<bool>.Failure("Announcement not found");
+
+        var actor = await _db.Users.FindAsync(actorId);
+        if (actor is null || (actor.Role != UserRole.Coordinator && actor.Role != UserRole.Manager))
+            return ApiResponseDTO<bool>.Failure("Only Coordinators and Managers can archive announcements for all accounts");
+
+        if (!announcement.IsArchived)
+        {
+            announcement.IsArchived = true;
+            announcement.ArchivedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            var actorName = $"{actor.FirstName} {actor.LastName}".Trim();
+            try
+            {
+                await _auditLogService.LogAsync(actorId, AuditActionType.Update, "Announcement", announcementId, null,
+                    $"Announcement '{announcement.Title}' (ID: {announcementId}) archived to all targeted accounts by {actorName} ({actor.Role})",
+                    "Announcements");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to write audit log for ArchiveToAll on announcement {AnnouncementId}", announcementId);
+            }
+        }
+
+        return ApiResponseDTO<bool>.Success(true, "Announcement archived for all targeted accounts");
+    }
+
     public async Task<ApiResponseDTO<CommentDTO>> AddCommentAsync(Guid announcementId, Guid userId, string content)
     {
         if (string.IsNullOrWhiteSpace(content))
@@ -416,6 +448,8 @@ public class AnnouncementService : IAnnouncementService
             CreatedByName = creatorName,
             CreatedByRole = creatorRole,
             CreatedAt = a.CreatedAt,
+            IsArchived = a.IsArchived,
+            ArchivedAt = a.ArchivedAt,
             IsAcknowledged = isAcknowledged,
             AcknowledgmentCount = ackCount,
             Acknowledgments = acks,

@@ -42,7 +42,7 @@ describe('Announcement Expiration & Archiving / Deletion (Frontend-Only Fix)', (
             title: 'Office Holiday Schedule',
             content: 'Offices will be closed on Thanksgiving Day.',
             effectiveDate: '2026-11-15T08:00:00Z',
-            expiryDate: '2026-11-30T23:59:00Z', // HAS expiration date
+            expiryDate: '2027-11-30T23:59:00Z', // HAS future expiration date
             priority: 'Normal',
             isPublic: false,
             targetRoles: 'All Users',
@@ -322,6 +322,80 @@ describe('Announcement Expiration & Archiving / Deletion (Frontend-Only Fix)', (
 
             expect(screen.queryByRole('button', { name: /archive notice/i })).not.toBeInTheDocument();
             expect(screen.getByText(/Expires:/i)).toBeInTheDocument();
+        });
+    });
+
+    describe('Archive to all & Expired Announcement Visibility', () => {
+        it('renders "Archive to all" only when canCreate is true and calls POST /api/Announcement/{id}/archive-all', async () => {
+            (api.post as any).mockResolvedValueOnce({
+                data: { isSuccess: true, message: 'Announcement archived for all targeted accounts' },
+            });
+
+            render(<AnnouncementsTab canCreate={true} />);
+
+            await waitFor(() => {
+                expect(screen.getByText('Office Holiday Schedule')).toBeInTheDocument();
+            });
+
+            const archiveToAllBtns = screen.getAllByRole('button', { name: /archive to all/i });
+            expect(archiveToAllBtns).toHaveLength(2);
+
+            fireEvent.click(archiveToAllBtns[0]);
+
+            await waitFor(() => {
+                expect(api.post).toHaveBeenCalledWith('/api/Announcement/ann-1-no-expiry/archive-all');
+            });
+
+            await waitFor(() => {
+                expect(screen.queryByText('Critical Safety Protocol Notice')).not.toBeInTheDocument();
+            });
+        });
+
+        it('does NOT render "Archive to all" when canCreate is false', async () => {
+            render(<AnnouncementsTab canCreate={false} />);
+
+            await waitFor(() => {
+                expect(screen.getByText('Critical Safety Protocol Notice')).toBeInTheDocument();
+            });
+
+            expect(screen.queryByRole('button', { name: /archive to all/i })).not.toBeInTheDocument();
+        });
+
+        it('excludes expired announcements from All Notices and shows them only in Archived', async () => {
+            const expiredNotice: AnnouncementItem = {
+                ...mockAnnouncements[1],
+                id: 'ann-3-expired',
+                title: 'Expired Past Notice',
+                expiryDate: '2025-01-01T00:00:00Z',
+            };
+
+            (api.get as any).mockImplementation((url: string) => {
+                if (url === '/api/Announcement/all') {
+                    return Promise.resolve({
+                        data: { isSuccess: true, data: [...mockAnnouncements, expiredNotice] },
+                    });
+                }
+                return Promise.resolve({
+                    data: { isSuccess: true, data: [...mockAnnouncements, expiredNotice] },
+                });
+            });
+
+            render(<AnnouncementsTab canCreate={true} />);
+
+            await waitFor(() => {
+                expect(screen.getByText('Critical Safety Protocol Notice')).toBeInTheDocument();
+            });
+
+            // Expired notice must NOT appear in All Notices
+            expect(screen.queryByText('Expired Past Notice')).not.toBeInTheDocument();
+
+            // Switch to Archived subtab -> Expired notice MUST appear there
+            const archivedTab = screen.getByRole('button', { name: /archived/i });
+            fireEvent.click(archivedTab);
+
+            await waitFor(() => {
+                expect(screen.getByText('Expired Past Notice')).toBeInTheDocument();
+            });
         });
     });
 });

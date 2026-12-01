@@ -94,6 +94,36 @@ public class EmailVerificationController : ControllerBase
         }
     }
 
+    [HttpPost("admin-resend/{userId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    public async Task<IActionResult> AdminResendVerification(Guid userId)
+    {
+        try
+        {
+            var baseUrl = GetClientBaseUrl();
+            var verificationUrl = $"{baseUrl}/verify-email";
+
+            Guid? requestUserId = null;
+            var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                ?? User.FindFirst("sub")?.Value;
+            if (Guid.TryParse(userIdClaim, out var parsedActorId))
+            {
+                requestUserId = parsedActorId;
+            }
+
+            var result = await _verificationService.AdminResendVerificationAsync(userId, verificationUrl, requestUserId);
+            if (!result.IsSuccess)
+                return BadRequest(result);
+
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error in AdminResendVerification for user {UserId}", userId);
+            return StatusCode(500, ApiResponseDTO<bool>.Failure("Failed to send verification email. Please try again later."));
+        }
+    }
+
     [HttpGet("status/{userId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.CanManageUsers)]
     public async Task<IActionResult> GetVerificationStatus(Guid userId)

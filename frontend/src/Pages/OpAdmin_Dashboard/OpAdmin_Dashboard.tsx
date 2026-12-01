@@ -10720,6 +10720,7 @@ export default function OpsAdminDashboard() {
     const [taskTotalRecords, setTaskTotalRecords] = useState(0);
     const [taskPageSize, setTaskPageSize] = useState(8);
     const [taskTab, setTaskTab] = useState<'active' | 'on_hold' | 'completed' | 'bin'>('active');
+    const [taskViewMode, setTaskViewMode] = useState<'table' | 'board' | 'calendar'>('table');
     const [taskFilterPrio, setTaskFilterPrio] = useState('');
     const [taskFilterStatus, setTaskFilterStatus] = useState('');
     const [taskFilterClassification, setTaskFilterClassification] = useState('');
@@ -10756,6 +10757,8 @@ export default function OpsAdminDashboard() {
     taskPageSizeRef.current = taskPageSize;
     const taskTabRef = useRef(taskTab);
     taskTabRef.current = taskTab;
+    const taskViewModeRef = useRef(taskViewMode);
+    taskViewModeRef.current = taskViewMode;
     const taskFilterPrioRef = useRef(taskFilterPrio);
     taskFilterPrioRef.current = taskFilterPrio;
     const taskFilterStatusRef = useRef(taskFilterStatus);
@@ -10955,9 +10958,11 @@ export default function OpsAdminDashboard() {
         }
         try {
             const tabStatus = taskTabRef.current === 'on_hold' ? '4' : taskTabRef.current === 'completed' ? '3' : taskTabRef.current === 'bin' ? '5' : '';
-            // The Active tab filters out Done, Cancelled, and On Hold tasks client-side (TaskManager tabTasks),
-            // so exclude Completed (status 3), On Hold (status 4), and Cancelled (status 5) server-side BEFORE pagination.
-            const excludeStatusParam = taskTabRef.current === 'active' ? `&excludeStatuses=3,4,5` : ``;
+            // The Active tab filters out Done, Cancelled, and On Hold tasks client-side in Table/Calendar view,
+            // while Board view displays the Done / Completed column alongside active columns.
+            const excludeStatusParam = taskTabRef.current === 'active'
+                ? (taskViewModeRef.current === 'board' ? `&excludeStatuses=4,5` : `&excludeStatuses=3,4,5`)
+                : ``;
             const prioParam = taskFilterPrioRef.current ? `&priority=${encodeURIComponent(taskFilterPrioRef.current)}` : ``;
             let filterStatusParam = '';
             let statusParam = tabStatus ? `&status=${tabStatus}` : '';
@@ -11617,7 +11622,9 @@ export default function OpsAdminDashboard() {
         try {
             await api.patch(`/api/Task/${taskId}/status`, { newStatus: STATUS_TO_BACKEND[newStatus] || newStatus });
             if (newStatus === 'Completed') {
-                setTaskTab('completed');
+                if (taskViewModeRef.current !== 'board') {
+                    setTaskTab('completed');
+                }
                 syncDmsTaskCompleted(taskId).catch(() => {});
                 window.dispatchEvent(new CustomEvent('stars:dms-task-updated', { detail: { taskId } }));
             }
@@ -11838,8 +11845,8 @@ export default function OpsAdminDashboard() {
         return () => clearInterval(interval);
     }, [activeTab]);
 
-    // Re-fetch tasks when page, page size, tab, or a dropdown filter changes
-    useEffect(() => { fetchTasks(); }, [taskPage, taskPageSize, taskTab, taskFilterPrio, taskFilterStatus, taskFilterClassification, taskFilterAssignee]);
+    // Re-fetch tasks when page, page size, tab, view mode, or a dropdown filter changes
+    useEffect(() => { fetchTasks(); }, [taskPage, taskPageSize, taskTab, taskViewMode, taskFilterPrio, taskFilterStatus, taskFilterClassification, taskFilterAssignee]);
 
     // -- Auto-refresh dashboard data every 30 seconds (silent, no loading state) --
     useEffect(() => {
@@ -11997,6 +12004,7 @@ export default function OpsAdminDashboard() {
                                         showSummaryCards={false}
                                         activeTab={taskTab}
                                         onTabChange={tab => { setTaskTab(tab); setTaskFilterStatus(''); setTaskPage(1); }}
+                                        onViewModeChange={setTaskViewMode}
                                         filterPrio={taskFilterPrio}
                                         onFilterPrioChange={val => { setTaskFilterPrio(val); setTaskPage(1); }}
                                         filterStatus={taskFilterStatus}
