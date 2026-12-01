@@ -16,6 +16,9 @@ public class DmsDeliveryPerformance
     [MaxLength(50)]
     public string? DriverId { get; set; }
 
+    [MaxLength(200)]
+    public string? DriverName { get; set; }
+
     public DateTime CompletedAt { get; set; }
 
     public DateTime SlaTargetAt { get; set; }

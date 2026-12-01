@@ -474,6 +474,10 @@ namespace Backend.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("DriverName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<bool>("IsOnTime")
                         .HasColumnType("boolean");
 
@@ -496,6 +500,8 @@ namespace Backend.Migrations
                     b.HasIndex("CompletedAt");
 
                     b.HasIndex("DriverId");
+
+                    b.HasIndex("StarsTaskId");
 
                     b.HasIndex("WaybillNo")
                         .IsUnique();
@@ -625,6 +631,76 @@ namespace Backend.Migrations
                     b.HasIndex("TargetRole");
 
                     b.ToTable("EvaluationTemplates");
+                });
+
+            modelBuilder.Entity("Backend.Models.FomsClientAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountHandlerEmployeeNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<Guid?>("AccountHandlerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<Guid?>("AssignedCoordinatorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ClientAccountId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ClientName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ContactNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ContactPerson")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime>("LastSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountHandlerUserId");
+
+                    b.HasIndex("AssignedCoordinatorId");
+
+                    b.HasIndex("ClientAccountId")
+                        .IsUnique();
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("FomsClientAccounts");
                 });
 
             modelBuilder.Entity("Backend.Models.FomsClientFinancialStatus", b =>
@@ -1178,9 +1254,15 @@ namespace Backend.Migrations
 
                     b.HasIndex("AssignedDepartmentId");
 
-                    b.HasIndex("CreatedById");
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("TaskNumber");
 
                     b.HasIndex("TeamId");
+
+                    b.HasIndex("CreatedById", "Status");
+
+                    b.HasIndex("Status", "AssignedDepartmentId", "Deadline");
 
                     b.ToTable("Tasks");
                 });
@@ -1233,8 +1315,7 @@ namespace Backend.Migrations
 
                     b.Property<string>("FilePath")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
+                        .HasColumnType("text");
 
                     b.Property<long>("FileSize")
                         .HasColumnType("bigint");
@@ -1252,9 +1333,9 @@ namespace Backend.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TaskId");
-
                     b.HasIndex("UploadedById");
+
+                    b.HasIndex("TaskId", "CreatedAt");
 
                     b.ToTable("TaskAttachments");
                 });
@@ -1450,6 +1531,10 @@ namespace Backend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CourierEmployeeId");
+
+                    b.HasIndex("DmsOrderId");
+
                     b.HasIndex("DmsWaybillNo");
 
                     b.HasIndex("TaskId")
@@ -1615,6 +1700,95 @@ namespace Backend.Migrations
                     b.ToTable("TaskFomsInvoiceDetails");
                 });
 
+            modelBuilder.Entity("Backend.Models.TaskFomsLiquidationDetail", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("Amount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("CorrectedReceiptsUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("CorrectionReason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("CorrectionStatus")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeliveryReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime?>("DueDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FomsSyncStatus")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("LastSyncError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("LiquidationId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("LiquidationStatus")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Requester")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("RequesterEmployeeId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ResolutionRemarks")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LiquidationStatus");
+
+                    b.HasIndex("RequestId");
+
+                    b.HasIndex("TaskId")
+                        .IsUnique();
+
+                    b.ToTable("TaskFomsLiquidationDetails");
+                });
+
             modelBuilder.Entity("Backend.Models.TaskTemplate", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1762,6 +1936,9 @@ namespace Backend.Migrations
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ActiveSessionId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("AllowedSystems")
@@ -2091,6 +2268,23 @@ namespace Backend.Migrations
                     b.Navigation("Department");
                 });
 
+            modelBuilder.Entity("Backend.Models.FomsClientAccount", b =>
+                {
+                    b.HasOne("Backend.Models.User", "AccountHandlerUser")
+                        .WithMany()
+                        .HasForeignKey("AccountHandlerUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Backend.Models.User", "AssignedCoordinator")
+                        .WithMany()
+                        .HasForeignKey("AssignedCoordinatorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AccountHandlerUser");
+
+                    b.Navigation("AssignedCoordinator");
+                });
+
             modelBuilder.Entity("Backend.Models.JobPosition", b =>
                 {
                     b.HasOne("Backend.Models.Department", "Department")
@@ -2355,6 +2549,17 @@ namespace Backend.Migrations
                 });
 
             modelBuilder.Entity("Backend.Models.TaskFomsInvoiceDetail", b =>
+                {
+                    b.HasOne("Backend.Models.Task", "Task")
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Task");
+                });
+
+            modelBuilder.Entity("Backend.Models.TaskFomsLiquidationDetail", b =>
                 {
                     b.HasOne("Backend.Models.Task", "Task")
                         .WithMany()
