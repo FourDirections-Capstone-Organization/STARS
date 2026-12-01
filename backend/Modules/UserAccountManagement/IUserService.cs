@@ -5,7 +5,7 @@ namespace Backend.Modules.UserAccountManagement;
 
 public interface IUserService
 {
-    Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto);
+    Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto, string? frontendBaseUrl = null);
     Task<ApiResponseDTO<PaginatedResponseDTO<UserResponseDTO>>> GetAllAsync(int pageNumber = 1, int pageSize = 10, string? search = null, string? role = null, Guid? departmentId = null, string? status = null);
     Task<ApiResponseDTO<UserResponseDTO>> GetByIdAsync(Guid id);
     Task<ApiResponseDTO<UserResponseDTO>> GetByEmployeeNumberAsync(string employeeNumber);

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Backend.Data;
 using Backend.Models;
 using Backend.Modules.Email;
@@ -24,6 +25,7 @@ public class UserService : IUserService
     private readonly string _frontendUrl;
     private readonly ILogger<UserService> _logger;
     private readonly Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? _sessionStateCache;
+    private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
 
     public UserService(
         AppDbContext db,
@@ -34,7 +36,8 @@ public class UserService : IUserService
         IFomsIntegrationService fomsService,
         IConfiguration configuration,
         ILogger<UserService> logger,
-        Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null)
+        Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null,
+        IEmailBackgroundQueue? emailBackgroundQueue = null)
     {
         _db = db;
         _emailService = emailService;
@@ -42,12 +45,16 @@ public class UserService : IUserService
         _auditLogService = auditLogService;
         _dmsService = dmsService;
         _fomsService = fomsService;
-        _frontendUrl = configuration["AppSettings:FrontendUrl"] ?? "http://localhost:5173";
+        _frontendUrl = (configuration["AppSettings:FrontendUrl"]
+            ?? configuration["AppSettings__FrontendUrl"]
+            ?? configuration["FrontendUrl"]
+            ?? "https://stars-two-chi.vercel.app").TrimEnd('/');
         _logger = logger;
         _sessionStateCache = sessionStateCache;
+        _emailBackgroundQueue = emailBackgroundQueue;
     }
 
-    public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto)
+    public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto, string? frontendBaseUrl = null)
     {
         // 0. Auto-correct email address typos (e.g. gmaill.com -> gmail.com, .con -> .com)
         if (!string.IsNullOrWhiteSpace(dto.Email))
@@ -158,6 +165,13 @@ public class UserService : IUserService
         var passwordHasher = new PasswordHasher<User>();
         user.PasswordHash = passwordHasher.HashPassword(user, tempPassword);
 
+        var verificationToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace("+", "-")
+            .Replace("/", "_")
+            .TrimEnd('=');
+        user.EmailVerificationToken = TokenHasher.HashToken(verificationToken);
+        user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
+
         _db.Users.Add(user);
         await _db.SaveChangesAsync();
 
@@ -165,12 +179,27 @@ public class UserService : IUserService
         if (user.DepartmentId.HasValue) await _db.Entry(user).Reference(u => u.Department).LoadAsync();
         if (user.JobPositionId.HasValue) await _db.Entry(user).Reference(u => u.JobPosition).LoadAsync();
 
-        var verificationUrl = $"{_frontendUrl}/verify-email";
-        await _emailVerificationService.SendVerificationEmailForUserAsync(user.Id, verificationUrl);
-
-        // Send welcome email with login credentials
+        var baseUrl = !string.IsNullOrWhiteSpace(frontendBaseUrl) ? frontendBaseUrl.TrimEnd('/') : _frontendUrl;
+        var verificationUrl = $"{baseUrl}/verify-email";
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
-        await _emailService.SendWelcomeEmailAsync(user.Email, fullName, user.EmployeeNumber, tempPassword);
+
+        if (_emailBackgroundQueue is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(user.Email))
+            {
+                await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateVerification(user.Email, fullName, verificationToken, verificationUrl));
+                await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateWelcome(user.Email, fullName, user.EmployeeNumber, tempPassword));
+                if (_emailService.IsConfigured)
+                {
+                    EmailVerificationService.RecordCooldownForUser(user.Id, user.Email, DateTime.UtcNow);
+                }
+            }
+        }
+        else
+        {
+            await _emailVerificationService.SendVerificationEmailForUserAsync(user.Id, verificationUrl);
+            await _emailService.SendWelcomeEmailAsync(user.Email, fullName, user.EmployeeNumber, tempPassword);
+        }
 
         _logger.LogInformation("New user registered: {EmployeeNumber} - {Email} (Systems: {AllowedSystems})", 
             user.EmployeeNumber, user.Email, user.AllowedSystems);
@@ -186,6 +215,10 @@ public class UserService : IUserService
 
         // 7. Multi-System Cross-System Provisioning Dispatch
         var notices = new List<string>();
+        if (!_emailService.IsConfigured)
+        {
+            notices.Add("SMTP is not configured; verification and welcome emails were not delivered.");
+        }
 
         if (targetSystems.Contains("DMS"))
         {
@@ -970,7 +1003,14 @@ public class UserService : IUserService
             };
 
             user.PasswordHash = passwordHasher.HashPassword(user, tempPassword);
-            _db.Users.Add(user);
+            var verificationToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace("+", "-")
+            .Replace("/", "_")
+            .TrimEnd('=');
+        user.EmailVerificationToken = TokenHasher.HashToken(verificationToken);
+        user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
+
+        _db.Users.Add(user);
 
             _logger.LogInformation("Test account created: {Email} ({Role}) with password: [REDACTED_TEMP_PASSWORD]", account.Email, account.Role);
         }

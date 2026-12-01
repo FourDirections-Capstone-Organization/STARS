@@ -3,6 +3,7 @@ using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Modules.RoleBasedAccessControl;
 using Backend.Modules.UserAccountManagement;
+using Backend.Modules.Utilities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -16,17 +17,29 @@ namespace Backend.Controllers;
 public class UserController : ControllerBase
 {
     private readonly IUserService _userService;
+    private readonly bool _isDevelopment;
 
-    public UserController(IUserService userService)
+    public UserController(IUserService userService, IWebHostEnvironment? env = null)
     {
         _userService = userService;
+        _isDevelopment = env?.IsDevelopment() ?? false;
     }
 
     [HttpPost("register")]
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
     public async Task<IActionResult> Register(RegisterUserDTO dto)
     {
-        var result = await _userService.RegisterAsync(dto);
+        string? frontendBaseUrl = null;
+        if (Request?.Headers.TryGetValue("Origin", out var origin) == true && !string.IsNullOrWhiteSpace(origin))
+        {
+            var originStr = origin.ToString().TrimEnd('/');
+            if (CorsPolicyHelper.IsOriginAllowed(originStr, _isDevelopment))
+            {
+                frontendBaseUrl = originStr;
+            }
+        }
+
+        var result = await _userService.RegisterAsync(dto, frontendBaseUrl);
         if (!result.IsSuccess)
             return BadRequest(result);
 

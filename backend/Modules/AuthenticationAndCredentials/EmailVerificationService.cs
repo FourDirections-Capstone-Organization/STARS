@@ -20,17 +20,20 @@ public class EmailVerificationService : IEmailVerificationService
     private readonly IEmailService _emailService;
     private readonly IAuditLogService _auditLogService;
     private readonly ILogger<EmailVerificationService> _logger;
+    private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
 
     public EmailVerificationService(
         AppDbContext db,
         IEmailService emailService,
         IAuditLogService auditLogService,
-        ILogger<EmailVerificationService> logger)
+        ILogger<EmailVerificationService> logger,
+        IEmailBackgroundQueue? emailBackgroundQueue = null)
     {
         _db = db;
         _emailService = emailService;
         _auditLogService = auditLogService;
         _logger = logger;
+        _emailBackgroundQueue = emailBackgroundQueue;
     }
 
     public async Task<ApiResponseDTO<bool>> VerifyEmailAsync(string token)
@@ -180,9 +183,13 @@ public class EmailVerificationService : IEmailVerificationService
             var fullName = $"{user.FirstName} {user.LastName}".Trim();
             if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
 
-            await _emailService.SendEmailVerificationAsync(user.Email, fullName, token, verificationUrl);
+            if (_emailBackgroundQueue is not null)
+                await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateVerification(user.Email, fullName, token, verificationUrl));
+            else
+                await _emailService.SendEmailVerificationAsync(user.Email, fullName, token, verificationUrl);
 
-            RecordCooldown(userKey, emailKey, now);
+            if (_emailService.IsConfigured)
+                RecordCooldown(userKey, emailKey, now);
 
             try
             {
@@ -264,11 +271,15 @@ public class EmailVerificationService : IEmailVerificationService
 
             if (!string.IsNullOrWhiteSpace(user.Email))
             {
+                if (_emailBackgroundQueue is not null)
+                await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateVerification(user.Email, fullName, token, verificationUrl));
+            else
                 await _emailService.SendEmailVerificationAsync(user.Email, fullName, token, verificationUrl);
             }
 
             var now = DateTime.UtcNow;
-            RecordCooldown(user.Id.ToString(), (user.Email ?? string.Empty).Trim().ToLowerInvariant(), now);
+            if (_emailService.IsConfigured)
+                RecordCooldown(user.Id.ToString(), (user.Email ?? string.Empty).Trim().ToLowerInvariant(), now);
 
             try
             {
@@ -316,6 +327,11 @@ public class EmailVerificationService : IEmailVerificationService
         }
 
         return false;
+    }
+
+    internal static void RecordCooldownForUser(Guid userId, string? email, DateTime now)
+    {
+        RecordCooldown(userId.ToString(), (email ?? string.Empty).Trim().ToLowerInvariant(), now);
     }
 
     private static void RecordCooldown(string userKey, string emailKey, DateTime now)
