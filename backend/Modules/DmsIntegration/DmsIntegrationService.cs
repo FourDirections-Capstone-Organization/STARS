@@ -30,6 +30,7 @@ public class DmsIntegrationService : IDmsIntegrationService
     private readonly IMemoryCache? _cache;
 
     private const string DmsPendingOrdersCacheKey = "dms_pending_orders_cache";
+    private const string DmsPerformanceSummaryCacheKey = "dms_performance_summary_cache";
     private static readonly TimeSpan DmsPendingOrdersTtl = TimeSpan.FromSeconds(60);
 
     public DmsIntegrationService(
@@ -1161,13 +1162,23 @@ public class DmsIntegrationService : IDmsIntegrationService
             var completedUtc = rec.CompletedAt.Kind == DateTimeKind.Utc ? rec.CompletedAt : rec.CompletedAt.ToUniversalTime();
             var slaUtc = rec.SlaTargetAt.Kind == DateTimeKind.Utc ? rec.SlaTargetAt : rec.SlaTargetAt.ToUniversalTime();
 
+            var normalizedDriverId = !string.IsNullOrWhiteSpace(rec.DriverId) &&
+                                     !string.Equals(rec.DriverId.Trim(), "Field Courier", StringComparison.OrdinalIgnoreCase) &&
+                                     !string.Equals(rec.DriverId.Trim(), "Unassigned", StringComparison.OrdinalIgnoreCase)
+                ? rec.DriverId.Trim()
+                : null;
+            var normalizedDriverName = !IsPlaceholderDriverValue(rec.DriverName, normalizedDriverId)
+                ? rec.DriverName!.Trim()
+                : null;
+
             if (!existingByWaybill.TryGetValue(waybill, out var existing))
             {
                 var entry = new DmsDeliveryPerformance
                 {
                     WaybillNo = waybill,
                     StarsTaskId = rec.StarsTaskId != Guid.Empty ? rec.StarsTaskId : null,
-                    DriverId = rec.DriverId,
+                    DriverId = normalizedDriverId,
+                    DriverName = normalizedDriverName,
                     CompletedAt = completedUtc,
                     SlaTargetAt = slaUtc,
                     IsOnTime = rec.IsOnTime,
@@ -1178,7 +1189,14 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
             else
             {
-                existing.DriverId = rec.DriverId ?? existing.DriverId;
+                if (normalizedDriverId != null)
+                    existing.DriverId = normalizedDriverId;
+                else if (string.Equals(existing.DriverId, "Field Courier", StringComparison.OrdinalIgnoreCase))
+                    existing.DriverId = null;
+
+                if (normalizedDriverName != null)
+                    existing.DriverName = normalizedDriverName;
+
                 existing.CompletedAt = completedUtc;
                 existing.SlaTargetAt = slaUtc;
                 existing.IsOnTime = rec.IsOnTime;
@@ -1187,16 +1205,17 @@ public class DmsIntegrationService : IDmsIntegrationService
 
             if (detailsByWaybill.TryGetValue(waybill, out var detail))
             {
-                if (string.IsNullOrWhiteSpace(detail.CourierEmployeeId) && !string.IsNullOrWhiteSpace(rec.DriverId))
-                    detail.CourierEmployeeId = rec.DriverId.Trim();
-                if (string.IsNullOrWhiteSpace(detail.CourierFullName) && !string.IsNullOrWhiteSpace(rec.DriverName))
-                    detail.CourierFullName = rec.DriverName.Trim();
+                if (IsPlaceholderDriverValue(detail.CourierEmployeeId) && normalizedDriverId != null)
+                    detail.CourierEmployeeId = normalizedDriverId;
+                if (IsPlaceholderDriverValue(detail.CourierFullName, detail.CourierEmployeeId) && normalizedDriverName != null)
+                    detail.CourierFullName = normalizedDriverName;
             }
 
             processed++;
         }
 
         await _db.SaveChangesAsync();
+        _cache?.Remove(DmsPerformanceSummaryCacheKey);
 
         await _auditLogService.LogAsync(
             null,
@@ -1212,12 +1231,16 @@ public class DmsIntegrationService : IDmsIntegrationService
 
     public async Task<ApiResponseDTO<DmsPerformanceSummaryDTO>> GetPerformanceSummaryAsync(string? driverId = null)
     {
-        var query = _db.DmsDeliveryPerformances.AsNoTracking().AsQueryable();
+        var normalizedFilter = string.IsNullOrWhiteSpace(driverId) ? null : driverId.Trim();
+        if (normalizedFilter == null && _cache != null &&
+            _cache.TryGetValue(DmsPerformanceSummaryCacheKey, out ApiResponseDTO<DmsPerformanceSummaryDTO>? cachedSummary) &&
+            cachedSummary != null)
+        {
+            return cachedSummary;
+        }
 
-        if (!string.IsNullOrWhiteSpace(driverId))
-            query = query.Where(p => p.DriverId == driverId.Trim());
-
-        var list = await query
+        var list = await _db.DmsDeliveryPerformances
+            .AsNoTracking()
             .OrderByDescending(p => p.CompletedAt)
             .Take(500)
             .ToListAsync();
@@ -1235,6 +1258,8 @@ public class DmsIntegrationService : IDmsIntegrationService
                             d.DmsStatus == "Completed" ||
                             d.DmsStatus == "COMPLETED")) ||
                         (d.Task != null && d.Task.Status == Backend.Models.Enums.TaskStatus.Completed))
+            .OrderByDescending(d => d.DmsLastSyncedAt ?? d.UpdatedAt ?? d.CreatedAt)
+            .Take(500)
             .Select(d => new
             {
                 d.DmsWaybillNo,
@@ -1256,14 +1281,14 @@ public class DmsIntegrationService : IDmsIntegrationService
             if (string.IsNullOrWhiteSpace(d.DmsWaybillNo)) continue;
             if (existingWaybills.Contains(d.DmsWaybillNo)) continue;
 
-            var dDriver = !string.IsNullOrWhiteSpace(d.CourierEmployeeId)
-                ? d.CourierEmployeeId
-                : (!string.IsNullOrWhiteSpace(d.CourierFullName) ? d.CourierFullName : "Field Courier");
-
-            if (!string.IsNullOrWhiteSpace(driverId) &&
-                !string.Equals(dDriver, driverId.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(d.CourierEmployeeId, driverId.Trim(), StringComparison.OrdinalIgnoreCase))
-                continue;
+            var dDriverId = !string.IsNullOrWhiteSpace(d.CourierEmployeeId) &&
+                            !string.Equals(d.CourierEmployeeId.Trim(), "Field Courier", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(d.CourierEmployeeId.Trim(), "Unassigned", StringComparison.OrdinalIgnoreCase)
+                ? d.CourierEmployeeId.Trim()
+                : null;
+            var dDriverName = !IsPlaceholderDriverValue(d.CourierFullName, dDriverId)
+                ? d.CourierFullName!.Trim()
+                : null;
 
             var completedAt = d.DmsLastSyncedAt ?? d.UpdatedAt ?? d.CreatedAt;
             var slaTarget = d.TaskRevisedDeadline ?? d.TaskDeadline ?? d.CreatedAt.AddHours(24);
@@ -1273,7 +1298,8 @@ public class DmsIntegrationService : IDmsIntegrationService
             {
                 WaybillNo = d.DmsWaybillNo,
                 StarsTaskId = d.TaskId,
-                DriverId = dDriver,
+                DriverId = dDriverId,
+                DriverName = dDriverName,
                 CompletedAt = completedAt,
                 SlaTargetAt = slaTarget,
                 IsOnTime = isOnTime,
@@ -1281,39 +1307,6 @@ public class DmsIntegrationService : IDmsIntegrationService
             });
             existingWaybills.Add(d.DmsWaybillNo);
         }
-
-        list = list.OrderByDescending(p => p.CompletedAt).ToList();
-
-        var total = list.Count;
-        var onTime = list.Count(p => p.IsOnTime);
-        var late = total - onTime;
-        var pct = total > 0 ? Math.Round((double)onTime / total * 100, 2) : 100.0;
-
-        // Resolve driver names in a single batch query (Zero N+1)
-        var distinctDriverIds = list
-            .Select(p => p.DriverId)
-            .Concat(deliveredDetails.Select(d => d.CourierEmployeeId))
-            .Where(id => !string.IsNullOrWhiteSpace(id))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var driverUsers = await _db.Users
-            .AsNoTracking()
-            .Where(u => distinctDriverIds.Contains(u.EmployeeNumber))
-            .Select(u => new
-            {
-                u.EmployeeNumber,
-                u.FirstName,
-                u.LastName,
-                u.IsActive,
-                u.IsDeactivated
-            })
-            .ToListAsync();
-
-        var driverDict = driverUsers
-            .Where(u => !string.IsNullOrWhiteSpace(u.EmployeeNumber))
-            .GroupBy(u => u.EmployeeNumber, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         var detailsByWaybill = deliveredDetails
             .Where(d => !string.IsNullOrWhiteSpace(d.DmsWaybillNo))
@@ -1352,38 +1345,108 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
         }
 
+        if (normalizedFilter != null)
+        {
+            list = list.Where(p =>
+                (!string.IsNullOrWhiteSpace(p.DriverId) && string.Equals(p.DriverId.Trim(), normalizedFilter, StringComparison.OrdinalIgnoreCase)) ||
+                (detailsByWaybill.TryGetValue(p.WaybillNo, out var md) &&
+                 !string.IsNullOrWhiteSpace(md.CourierEmployeeId) &&
+                 string.Equals(md.CourierEmployeeId.Trim(), normalizedFilter, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+
+        list = list.OrderByDescending(p => p.CompletedAt).ToList();
+
+        var total = list.Count;
+        var onTime = list.Count(p => p.IsOnTime);
+        var late = total - onTime;
+        var pct = total > 0 ? Math.Round((double)onTime / total * 100, 2) : 100.0;
+
+        // Resolve all candidate driver IDs (including extraDetails) in a single case-insensitive batch query
+        var normalizedDriverIds = list
+            .Select(p => p.DriverId)
+            .Concat(detailsByWaybill.Values.Select(d => d.CourierEmployeeId))
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!.Trim().ToLowerInvariant())
+            .Distinct()
+            .ToList();
+
+        var driverUsers = normalizedDriverIds.Count > 0
+            ? await _db.Users
+                .AsNoTracking()
+                .Where(u => u.EmployeeNumber != null && normalizedDriverIds.Contains(u.EmployeeNumber.ToLower()))
+                .Select(u => new
+                {
+                    u.EmployeeNumber,
+                    u.FirstName,
+                    u.LastName,
+                    u.IsActive,
+                    u.IsDeactivated
+                })
+                .ToListAsync()
+            : [];
+
+        var driverDict = driverUsers
+            .Where(u => !string.IsNullOrWhiteSpace(u.EmployeeNumber))
+            .GroupBy(u => u.EmployeeNumber!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
         var records = list.Select(p =>
         {
             string? driverName = null;
             bool? driverIsActive = null;
 
-            if (!string.IsNullOrWhiteSpace(p.DriverId) && driverDict.TryGetValue(p.DriverId, out var u))
+            var cleanDriverId = !string.IsNullOrWhiteSpace(p.DriverId) &&
+                                !string.Equals(p.DriverId.Trim(), "Field Courier", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(p.DriverId.Trim(), "Unassigned", StringComparison.OrdinalIgnoreCase)
+                ? p.DriverId.Trim()
+                : null;
+
+            detailsByWaybill.TryGetValue(p.WaybillNo, out var matchedDetail);
+            var detailEmpId = matchedDetail != null && !string.IsNullOrWhiteSpace(matchedDetail.CourierEmployeeId)
+                ? matchedDetail.CourierEmployeeId.Trim()
+                : null;
+
+            // Priority 1: Matched STARS Users full name
+            if (cleanDriverId != null && driverDict.TryGetValue(cleanDriverId, out var u))
             {
                 driverName = $"{u.FirstName} {u.LastName}".Trim();
                 driverIsActive = u.IsActive && !u.IsDeactivated;
             }
-            else if (detailsByWaybill.TryGetValue(p.WaybillNo, out var matchedDetail) &&
-                     !string.IsNullOrWhiteSpace(matchedDetail.CourierEmployeeId) &&
-                     driverDict.TryGetValue(matchedDetail.CourierEmployeeId, out var cu))
+            else if (detailEmpId != null && driverDict.TryGetValue(detailEmpId, out var cu))
             {
                 driverName = $"{cu.FirstName} {cu.LastName}".Trim();
                 driverIsActive = cu.IsActive && !cu.IsDeactivated;
             }
-            else if (detailsByWaybill.TryGetValue(p.WaybillNo, out var detailWithName) &&
-                     !string.IsNullOrWhiteSpace(detailWithName.CourierFullName))
+            // Priority 2: Persisted DmsDeliveryPerformance.DriverName (non-placeholder)
+            else if (!IsPlaceholderDriverValue(p.DriverName, cleanDriverId))
             {
-                driverName = detailWithName.CourierFullName.Trim();
+                driverName = p.DriverName!.Trim();
             }
-            else if (!string.IsNullOrWhiteSpace(p.DriverId))
+            // Priority 3: Persisted TaskDeliveryDetail.CourierFullName (non-placeholder)
+            else if (matchedDetail != null && !IsPlaceholderDriverValue(matchedDetail.CourierFullName, detailEmpId))
             {
-                driverName = p.DriverId;
+                driverName = matchedDetail.CourierFullName!.Trim();
+            }
+            // Priority 4: DriverId if present; otherwise "Unassigned"
+            else if (cleanDriverId != null)
+            {
+                driverName = cleanDriverId;
+            }
+            else if (detailEmpId != null)
+            {
+                driverName = detailEmpId;
+            }
+            else
+            {
+                driverName = "Unassigned";
             }
 
             return new DmsPerformanceRecordDTO
             {
                 WaybillNo = p.WaybillNo,
                 StarsTaskId = p.StarsTaskId ?? Guid.Empty,
-                DriverId = p.DriverId,
+                DriverId = cleanDriverId ?? detailEmpId,
                 DriverName = driverName,
                 DriverIsActive = driverIsActive,
                 CompletedAt = p.CompletedAt,
@@ -1398,11 +1461,17 @@ public class DmsIntegrationService : IDmsIntegrationService
             OnTimeCount = onTime,
             LateCount = late,
             OnTimePercentage = pct,
-            DriverFilter = driverId,
+            DriverFilter = normalizedFilter,
             Records = records
         };
 
-        return ApiResponseDTO<DmsPerformanceSummaryDTO>.Success(dto);
+        var result = ApiResponseDTO<DmsPerformanceSummaryDTO>.Success(dto);
+        if (normalizedFilter == null)
+        {
+            _cache?.Set(DmsPerformanceSummaryCacheKey, result, TimeSpan.FromSeconds(15));
+        }
+
+        return result;
     }
 
     public async Task<ApiResponseDTO<List<DmsDeliveryItemDTO>>> GetAllDeliveriesAsync()
