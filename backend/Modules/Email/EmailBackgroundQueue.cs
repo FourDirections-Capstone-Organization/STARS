@@ -2,16 +2,62 @@ using System.Threading.Channels;
 
 namespace Backend.Modules.Email;
 
-public sealed record EmailQueueItem(
-    string ToEmail,
-    string ToName,
-    string Title,
-    string Message);
+public enum EmailJobKind
+{
+    TaskNotification = 0,
+    EmailVerification = 1,
+    WelcomeCredentials = 2,
+    RawHtml = 3
+}
+
+public sealed record EmailQueueItem
+{
+    public EmailJobKind Kind { get; init; } = EmailJobKind.TaskNotification;
+    public string ToEmail { get; init; }
+    public string ToName { get; init; }
+    public string Title { get; init; }
+    public string Message { get; init; }
+    public string? TokenOrPassword { get; init; }
+    public string? UrlOrEmployeeNumber { get; init; }
+
+    // Preserved 4-arg constructor for existing TaskNotification callers & tests
+    public EmailQueueItem(string toEmail, string toName, string title, string message)
+    {
+        Kind = EmailJobKind.TaskNotification;
+        ToEmail = toEmail;
+        ToName = toName;
+        Title = title;
+        Message = message;
+    }
+
+    public static EmailQueueItem CreateVerification(string toEmail, string toName, string verificationToken, string verificationUrl) =>
+        new(toEmail, toName, "Verify Your Email - STARS", string.Empty)
+        {
+            Kind = EmailJobKind.EmailVerification,
+            TokenOrPassword = verificationToken,
+            UrlOrEmployeeNumber = verificationUrl
+        };
+
+    public static EmailQueueItem CreateWelcome(string toEmail, string toName, string employeeNumber, string tempPassword) =>
+        new(toEmail, toName, "Welcome to STARS | Your Login Credentials", string.Empty)
+        {
+            Kind = EmailJobKind.WelcomeCredentials,
+            TokenOrPassword = tempPassword,
+            UrlOrEmployeeNumber = employeeNumber
+        };
+
+    public static EmailQueueItem CreateRawHtml(string toEmail, string subject, string htmlBody) =>
+        new(toEmail, string.Empty, subject, htmlBody)
+        {
+            Kind = EmailJobKind.RawHtml
+        };
+}
 
 public interface IEmailBackgroundQueue
 {
     ValueTask EnqueueAsync(EmailQueueItem item, CancellationToken cancellationToken = default);
     ValueTask<EmailQueueItem> DequeueAsync(CancellationToken cancellationToken);
+    bool TryDequeue(out EmailQueueItem? item);
 }
 
 public sealed class EmailBackgroundQueue : IEmailBackgroundQueue
@@ -38,5 +84,10 @@ public sealed class EmailBackgroundQueue : IEmailBackgroundQueue
     public ValueTask<EmailQueueItem> DequeueAsync(CancellationToken cancellationToken)
     {
         return _queue.Reader.ReadAsync(cancellationToken);
+    }
+
+    public bool TryDequeue(out EmailQueueItem? item)
+    {
+        return _queue.Reader.TryRead(out item);
     }
 }
