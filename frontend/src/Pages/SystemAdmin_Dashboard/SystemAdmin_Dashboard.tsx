@@ -215,6 +215,8 @@ interface ActivityLog {
 }
 
 interface RecentEmployee {
+    id?: string;
+    isEmailVerified?: boolean;
     employeeNumber: string;
     employeeName: string;
     firstName?: string;
@@ -1681,9 +1683,12 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
         setSubmitting(true);
         setApiError('');
         try {
-            const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(employee.employeeNumber)}`);
-            const lookupData = lookupRes.data;
-            const userId = lookupData?.data?.id ?? lookupData?.id;
+            let userId = employee.id;
+            if (!userId) {
+                const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(employee.employeeNumber)}`);
+                const lookupData = lookupRes.data;
+                userId = lookupData?.data?.id ?? lookupData?.id;
+            }
             if (!userId) throw new Error('Employee not found.');
 
             const statusChanged = form.accountStatus !== employee.accountStatus;
@@ -1717,14 +1722,6 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
 
             if (statusChanged && form.accountStatus !== 'Active') {
                 await api.patch(`/api/User/${userId}/deactivate`);
-            }
-
-            if (isStars) {
-                const newRoleVal = toBackendRole(form.role);
-                const oldRoleVal = typeof employee.role === 'number' ? employee.role : parseInt(employee.role, 10);
-                if (newRoleVal !== oldRoleVal) {
-                    await api.patch(`/api/Role/user/${userId}/role`, { newRole: newRoleVal, reason: 'Role updated via admin panel' });
-                }
             }
 
             const deptObj = departments.find(d => (d.departmentId ?? d.id) === form.departmentId);
@@ -5382,6 +5379,8 @@ export default function Dashboard() {
                 if (!result.isSuccess) throw new Error(result.message ?? 'Failed to fetch');
                 const raw: any[] = Array.isArray(result.data?.items) ? result.data.items : (Array.isArray(result.data) ? result.data : []);
                 const list: RecentEmployee[] = raw.map((e: any) => ({
+                    id: e.id,
+                    isEmailVerified: Boolean(e.isEmailVerified),
                     employeeNumber: e.employeeNumber,
                     firstName: e.firstName ?? '',
                     middleName: e.middleName ?? '',
