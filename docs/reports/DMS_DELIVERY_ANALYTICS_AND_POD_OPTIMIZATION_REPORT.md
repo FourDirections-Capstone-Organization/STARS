@@ -42,7 +42,7 @@ All 8 backend root causes (`RC-1` through `RC-8`) and 3 approved frontend call-p
 - **Backend (`dotnet test backend/Tests/Backend.Tests.csproj --configuration Release --no-restore`):**
   - **1,206 passed, 0 failed, 0 skipped** (Duration: 9s).
 - **Frontend (`npm --prefix frontend test -- --run`):**
-  - **614 passed, 13 failed** across 67 test files (62 passed, 5 failed; Duration: 94.90s), including 1 failure in `src/test/DmsCallPatternOptimizations.test.tsx` (`FE-OPT-1 & FE-OPT-2`) and `src/test/DmsPendingForDeliveryStatus.test.tsx`.
+  - **627 passed, 0 failed** across 67 test files (Duration: 91.77s), after resolving the `pendingList` `ReferenceError` in `DmsDeliveryTab.tsx` and updating the `FE-OPT-1` mock in `DmsPendingForDeliveryStatus.test.tsx`.
 
 ---
 

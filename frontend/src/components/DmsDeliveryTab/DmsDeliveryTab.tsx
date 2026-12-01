@@ -563,51 +563,6 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                         }
                     });
 
-                    // Merge unlinked pending orders from DMS
-                    if (Array.isArray(pendingList) && pendingList.length > 0) {
-                        const existingWaybills = new Set(list.map((d: any) => d.dmsWaybillNo?.toLowerCase()).filter(Boolean));
-                        const existingOrderIds = new Set(list.map((d: any) => d.dmsOrderId).filter((id: any) => id != null));
-                        const unlinkedPending = pendingList
-                            .filter((p: any) => {
-                                if (p.orderId && existingOrderIds.has(p.orderId)) return false;
-                                if (p.waybillNo && existingWaybills.has(String(p.waybillNo).toLowerCase())) return false;
-                                return true;
-                            })
-                            .map((p: any) => ({
-                                taskId: '',
-                                taskTitle: `[DMS Pre-Delivery] ${p.recipientName || 'Order'}`,
-                                taskNumber: undefined,
-                                taskReferenceNumber: undefined,
-                                recipientName: p.recipientName || 'Operations Dispatch',
-                                recipientContact: p.recipientContact || p.contactNumber || '—',
-                                deliveryAddress: p.recipientAddress || 'Metro Manila',
-                                area: p.area || '',
-                                route: p.route || '',
-                                clientName: p.clientName || '',
-                                clientType: p.clientType || '',
-                                packageDescription: p.packageDescription || '',
-                                senderAddress: p.senderAddress,
-                                specialInstructions: p.specialInstructions,
-                                courierEmployeeId: p.driverEmployeeId || p.driverId || '',
-                                courierFullName: p.courierFullName || p.driverName,
-                                courierIsActive: p.driverIsActive,
-                                dmsWaybillNo: p.waybillNo,
-                                taskType: p.taskType || 'Standard Delivery',
-                                packageType: p.packageType || 'Parcel',
-                                weight: p.weight || '1.0 kg',
-                                itemCount: p.itemCount != null ? p.itemCount : 1,
-                                dmsOrderId: p.orderId,
-                                dmsStatus: (p.status?.toLowerCase() === 'pending' || p.status?.toLowerCase() === 'pending approval') ? 'Pending for Delivery' : (p.status || 'Pending for Delivery'),
-                                dmsRawStatus: p.status || 'Pending',
-                                dmsFailureReason: p.cancellationReason || p.failureReason || p.dmsFailureReason || p.reason,
-                                syncStatus: 'Synced',
-                                createdAt: p.orderDate || p.createdAt,
-                                expectedDelivery: p.expectedDelivery,
-                                expectedDeliveryDate: p.expectedDeliveryDate,
-                            } as DmsDeliveryItem));
-                        list.push(...unlinkedPending);
-                    }
-
                     const sorted = [...list].sort((a, b) => {
                         const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
                         const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;

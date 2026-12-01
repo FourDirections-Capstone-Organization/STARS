@@ -324,9 +324,10 @@ describe('STARS-DMS Integ 2: "Pending for Delivery" Status Display Fix', () => {
                 dmsWaybillNo: 'WB-ITEM-333',
                 dmsOrderId: 888,
                 dmsStatus: 'Pending for Delivery',
-                itemCount: 1, // Backend or STARS default
-                weight: '1.0 kg',
-                packageType: 'Parcel',
+                itemCount: 3, // Merged from DMS order by backend
+                weight: '4.5 kg',
+                packageType: 'Heavy Carton',
+                taskType: 'Priority Cargo',
             };
 
             const mockPendingDmsOrders = [
@@ -357,7 +358,7 @@ describe('STARS-DMS Integ 2: "Pending for Delivery" Status Display Fix', () => {
                             isSuccess: true,
                             data: {
                                 ...mockDeliveryWithDefaultItem,
-                                itemCount: 1, // Default from backend detail
+                                itemCount: 3,
                             },
                         },
                     };
