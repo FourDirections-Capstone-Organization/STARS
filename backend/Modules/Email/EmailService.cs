@@ -21,15 +21,85 @@ public class EmailService : IEmailService
     private readonly SmtpSettings _smtpSettings;
     private readonly ILogger<EmailService> _logger;
     private readonly string _frontendUrl;
+    private readonly bool _isDevelopment;
 
-    public EmailService(IOptions<SmtpSettings> smtpSettings, ILogger<EmailService> logger, IConfiguration configuration)
+    public EmailService(
+        IOptions<SmtpSettings> smtpSettings,
+        ILogger<EmailService> logger,
+        IConfiguration configuration,
+        IHostEnvironment? environment = null)
     {
-        _smtpSettings = smtpSettings.Value;
+        _smtpSettings = ResolveEffectiveSettings(smtpSettings.Value, configuration);
         _logger = logger;
         _frontendUrl = configuration["AppSettings:FrontendUrl"] ?? "https://stars-two-chi.vercel.app";
+        _isDevelopment = environment?.IsDevelopment() ?? false;
     }
 
-    public async Task SendWelcomeEmailAsync(string toEmail, string toName, string employeeNumber, string tempPassword)
+    public bool IsConfigured =>
+        !IsPlaceholderOrEmpty(_smtpSettings.Host) &&
+        !IsPlaceholderOrEmpty(_smtpSettings.Username) &&
+        !IsPlaceholderOrEmpty(_smtpSettings.Password);
+
+    public static bool IsPlaceholderOrEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ||
+        value.Contains("YOUR_SMTP_APP_PASSWORD", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("YOUR_SMTP_EMAIL_ADDRESS", StringComparison.OrdinalIgnoreCase);
+
+    public static SecureSocketOptions ResolveSecureSocketOptions(int port) => port switch
+    {
+        465 => SecureSocketOptions.SslOnConnect,
+        587 => SecureSocketOptions.StartTls,
+        _ => SecureSocketOptions.Auto
+    };
+
+    public static SmtpSettings ResolveEffectiveSettings(SmtpSettings configured, IConfiguration configuration)
+    {
+        var host = !IsPlaceholderOrEmpty(configured.Host)
+            ? configured.Host
+            : configuration["SMTP_HOST"] ?? string.Empty;
+
+        var port = configured.Port > 0
+            ? configured.Port
+            : int.TryParse(configuration["SMTP_PORT"], out var envPort) && envPort > 0
+                ? envPort
+                : 587;
+
+        var username = !IsPlaceholderOrEmpty(configured.Username)
+            ? configured.Username
+            : configuration["SMTP_USERNAME"] ?? string.Empty;
+
+        var password = !IsPlaceholderOrEmpty(configured.Password)
+            ? configured.Password
+            : configuration["SMTP_PASSWORD"] ?? string.Empty;
+
+        var fromEmail = !IsPlaceholderOrEmpty(configured.FromEmail)
+            ? configured.FromEmail
+            : configuration["SMTP_FROM_EMAIL"] ?? string.Empty;
+
+        if ((string.IsNullOrWhiteSpace(fromEmail) ||
+             fromEmail.Equals("noreply@stars.com", StringComparison.OrdinalIgnoreCase)) &&
+            host.Contains("smtp.gmail.com", StringComparison.OrdinalIgnoreCase) &&
+            !IsPlaceholderOrEmpty(username))
+        {
+            fromEmail = username;
+        }
+
+        var fromName = !string.IsNullOrWhiteSpace(configured.FromName)
+            ? configured.FromName
+            : configuration["SMTP_FROM_NAME"] ?? "STARS System";
+
+        return new SmtpSettings
+        {
+            Host = host,
+            Port = port,
+            Username = username,
+            Password = password,
+            FromEmail = fromEmail,
+            FromName = fromName
+        };
+    }
+
+    public (string Subject, string HtmlBody) BuildWelcomeEmail(string toName, string employeeNumber, string tempPassword)
     {
         var subject = "Welcome to STARS | Your Login Credentials";
         var body = $@"
@@ -60,7 +130,12 @@ public class EmailService : IEmailService
             </body>
             </html>
         ";
+        return (subject, body);
+    }
 
+    public async Task SendWelcomeEmailAsync(string toEmail, string toName, string employeeNumber, string tempPassword)
+    {
+        var (subject, body) = BuildWelcomeEmail(toName, employeeNumber, tempPassword);
         await SendEmailAsync(toEmail, subject, body);
     }
 
@@ -101,7 +176,7 @@ public class EmailService : IEmailService
         await SendEmailAsync(toEmail, subject, body);
     }
 
-    public async Task SendEmailVerificationAsync(string toEmail, string toName, string verificationToken, string verificationUrl)
+    public (string Subject, string HtmlBody) BuildEmailVerificationEmail(string toName, string verificationToken, string verificationUrl)
     {
         var subject = "Verify Your Email - STARS";
         var verificationLink = $"{verificationUrl}?token={verificationToken}";
@@ -134,7 +209,12 @@ public class EmailService : IEmailService
             </body>
             </html>
         ";
+        return (subject, body);
+    }
 
+    public async Task SendEmailVerificationAsync(string toEmail, string toName, string verificationToken, string verificationUrl)
+    {
+        var (subject, body) = BuildEmailVerificationEmail(toName, verificationToken, verificationUrl);
         await SendEmailAsync(toEmail, subject, body);
     }
 
@@ -149,7 +229,7 @@ public class EmailService : IEmailService
                     <p>Dear {toName},</p>
                     <p>{message}</p>
                     <div style='text-align: center; margin: 30px 0;'>
-                        <a href='http://localhost:5173' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>View in STARS</a>
+                        <a href='{_frontendUrl}' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>View in STARS</a>
                     </div>
                     <p>Best regards,<br/>STARS System</p>
                     <hr style='border: none; border-top: 1px solid #eee; margin: 20px 0;'/>
@@ -191,17 +271,17 @@ public class EmailService : IEmailService
     }
 
 
-    private async Task SendEmailAsync(string toEmail, string subject, string htmlBody)
+    public Task<bool> SendRawEmailAsync(string toEmail, string subject, string htmlBody) =>
+        SendEmailAsync(toEmail, subject, htmlBody);
+
+    private async Task<bool> SendEmailAsync(string toEmail, string subject, string htmlBody)
     {
         toEmail = EmailHelper.AutoCorrectEmail(toEmail);
 
-        if (string.IsNullOrWhiteSpace(_smtpSettings.Host) ||
-            string.IsNullOrWhiteSpace(_smtpSettings.Username) ||
-            string.IsNullOrWhiteSpace(_smtpSettings.Password) ||
-            _smtpSettings.Password.Contains("YOUR_SMTP_APP_PASSWORD"))
+        if (!IsConfigured)
         {
             _logger.LogWarning("SMTP credentials are not configured or are placeholder. Skipped sending email to {Email}.", toEmail);
-            return;
+            return false;
         }
 
         try
@@ -217,24 +297,28 @@ public class EmailService : IEmailService
             };
             message.Body = bodyBuilder.ToMessageBody();
 
-            using var client = new SmtpClient();
-            client.ServerCertificateValidationCallback = (s, c, h, e) => true;
+            using var client = new SmtpClient
+            {
+                Timeout = 15000
+            };
+            if (_isDevelopment)
+            {
+                client.ServerCertificateValidationCallback = (s, c, h, e) => true;
+            }
 
-            // Steps to send the email.
-                // 1. Connect to the mail server using Start TLS - Plain text to encrypted.
-                // 2. Authenticate with the username and password like logging in
-                // 3. Send the email message
-                // 4. Disconnect gracefully
-            await client.ConnectAsync(_smtpSettings.Host, _smtpSettings.Port, SecureSocketOptions.StartTls);
+            var secureOptions = ResolveSecureSocketOptions(_smtpSettings.Port);
+            await client.ConnectAsync(_smtpSettings.Host, _smtpSettings.Port, secureOptions);
             await client.AuthenticateAsync(_smtpSettings.Username, _smtpSettings.Password);
             await client.SendAsync(message);
             await client.DisconnectAsync(true);
 
             _logger.LogInformation("Email sent successfully to {Email}", toEmail);
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send email to {Email}", toEmail);
+            return false;
         }
     }
 }
