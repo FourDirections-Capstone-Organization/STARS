@@ -314,6 +314,26 @@ public class DmsStatusWebhookDTO
         }
     }
 
+    public string? CourierName
+    {
+        get => _driverName;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(_driverName))
+                _driverName = value?.Trim();
+        }
+    }
+
+    public string? DriverFullName
+    {
+        get => _driverName;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(_driverName))
+                _driverName = value?.Trim();
+        }
+    }
+
     public string? FailureReason { get; set; }
 
     public double? Latitude { get; set; }
@@ -331,6 +351,36 @@ public class DmsStatusWebhookDTO
     public string? PodUrl { get; set; }
     public string? PodImage { get; set; }
     public string? PotImage { get; set; }
+
+    public string? PodImageUrl
+    {
+        get => PodUrl;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(PodUrl))
+                PodUrl = value?.Trim();
+        }
+    }
+
+    public string? ProofOfDelivery
+    {
+        get => PodImage ?? PodUrl;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(PodImage))
+                PodImage = value?.Trim();
+        }
+    }
+
+    public string? ProofOfDeliveryUrl
+    {
+        get => PodUrl;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(PodUrl))
+                PodUrl = value?.Trim();
+        }
+    }
 
     public string? TaskType { get; set; }
     public string? TaskStatus { get; set; }
@@ -392,7 +442,9 @@ public class DmsDeliveryItemDTO
     public bool? CourierIsActive { get; set; }
     public bool? DriverIsActive => CourierIsActive;
     public string? PodUrl { get; set; }
+    public string? PodFileName { get; set; }
     public DateTime? PodUploadedAt { get; set; }
+    public string? PodUploadedBy { get; set; }
     public string? DmsWaybillNo { get; set; }
     public int? DmsOrderId { get; set; }
     public string DmsStatus { get; set; } = string.Empty;

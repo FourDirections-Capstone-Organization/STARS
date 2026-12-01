@@ -159,29 +159,29 @@ Scanning `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`, `frontend
 ---
 
 ### Phase 2: Defect 2 Fix — Reliable POD Persistence, Courier Name Wiring & Delivered-Sync Backfill (`step-2-dms-pod-and-courier-wiring`)
-- [ ] **Step 2.1:** Create branch `step-2-dms-pod-and-courier-wiring` from `feature/dms-analytics-and-pod-optimization`.
-- [ ] **Step 2.2:** Update `backend/Models/DTOs/DmsIntegrationDTOs.cs`:
+- [x] **Step 2.1:** Create branch `step-2-dms-pod-and-courier-wiring` from `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 2.2:** Update `backend/Models/DTOs/DmsIntegrationDTOs.cs`:
   - Add setter aliases on `DmsStatusWebhookDTO` (`CourierName`, `DriverFullName`, `PodImageUrl`, `ProofOfDelivery`, `ProofOfDeliveryUrl`).
   - Add `PodFileName` and `PodUploadedBy` to `DmsDeliveryItemDTO` (matching frontend contract).
-- [ ] **Step 2.3:** Add clean private helpers in `backend/Modules/DmsIntegration/DmsIntegrationService.cs`:
+- [x] **Step 2.3:** Add clean private helpers in `backend/Modules/DmsIntegration/DmsIntegrationService.cs`:
   - `IsPlaceholderDriverValue(string? value, string? employeeId = null)` to detect empty/`"Unassigned"`/`"Field Courier"`/raw-ID placeholders.
   - `UpsertPodAttachmentAsync(Guid taskId, string podCandidate, string? waybillNo, Guid? preferredUploaderId, Guid? taskCreatorId)` that:
     - Guarantees a valid non-empty `UploadedById` (never `Guid.Empty`).
     - Computes `FileSize` accurately for base64 data URIs.
     - Updates an existing POD attachment when DMS provides a newer/valid `FilePath`.
     - Invalidates any negative POD cache entry (`dms_pod_miss:{taskId}`).
-- [ ] **Step 2.4:** Fix `ProcessStatusUpdateAsync`:
+- [x] **Step 2.4:** Fix `ProcessStatusUpdateAsync`:
   - Overwrite placeholder `CourierFullName` values when DMS sends a real `driverName` or when `Users` lookup succeeds (case-insensitive `EmployeeNumber` match).
   - Use `UpsertPodAttachmentAsync` so real base64/URL PODs persist reliably.
   - Persist `DriverName` and clean `DriverId` (no `"Field Courier"` hardcoding) when auto-syncing `DmsDeliveryPerformances`.
-- [ ] **Step 2.5:** Fix `SyncDeliveryStatusForTaskAsync`:
+- [x] **Step 2.5:** Fix `SyncDeliveryStatusForTaskAsync`:
   - When status is `Delivered`/`Completed`, check if both a non-placeholder `CourierFullName` and a local POD attachment exist.
   - If both exist, return `MapToDTO(detail, driverUser, podAttachment)` (fixing the bug where `null, null` was returned).
   - If either POD or courier name is missing, query DMS (`/api/integration/stars/delivery-orders/{taskId}`) to backfill `CourierEmployeeId`, `CourierFullName`, and POD attachment cleanly.
-- [ ] **Step 2.6:** Fix `GetTaskPodAsync` & `GetOrFetchPodAttachmentAsync`:
+- [x] **Step 2.6:** Fix `GetTaskPodAsync` & `GetOrFetchPodAttachmentAsync`:
   - In `GetTaskPodAsync`, prefer resolved courier/driver full name for `UploadedByName` (instead of the Coordinator who created the task).
   - In `GetOrFetchPodAttachmentAsync`, gate outbound DMS calls to POD-eligible statuses, add a 30s negative-result cache (`dms_pod_miss:{taskId}`) to prevent duplicate concurrent outbound calls, check both `podImage`/`podUrl`/`potImage`/`podImageUrl`/`proofOfDelivery`, and backfill missing `CourierEmployeeId`/`CourierFullName` if returned by DMS.
-- [ ] **Step 2.7:** Run `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 2.7:** Run `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
 
 ---
 
