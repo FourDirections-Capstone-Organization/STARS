@@ -7,6 +7,7 @@ using Backend.Modules.Utilities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 
 namespace Backend.Controllers;
@@ -44,6 +45,21 @@ public class UserController : ControllerBase
             return BadRequest(result);
 
         return CreatedAtAction(nameof(GetById), new { id = result.Data!.Id }, result);
+    }
+
+    [HttpPost("{id:guid}/resend-credentials")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> ResendCredentials(Guid id)
+    {
+        Guid? requestUserId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedId)
+            ? parsedId
+            : null;
+        var result = await _userService.ResendLoginCredentialsAsync(id, requestUserId);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
     }
 
     [HttpGet]

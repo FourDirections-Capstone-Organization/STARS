@@ -161,4 +161,46 @@ public class UserRegistrationEmailTests
         Assert.True(queue.TryDequeue(out var queued));
         Assert.Equal(EmailJobKind.EmailVerification, queued!.Kind);
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ResendLoginCredentialsAsync_RotatesPassword_RevokesSession_EnqueuesEmail_AndEnforcesCooldown()
+    {
+        using var db = CreateInMemoryDb();
+        var (service, queue, _) = CreateService(db, smtpConfigured: true);
+
+        var user = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-9004",
+            Email = "creds@example.com",
+            FirstName = "Bob",
+            LastName = "Builder",
+            Role = UserRole.Coordinator,
+            PasswordHash = "old-hash",
+            IsPasswordChanged = true,
+            RefreshToken = "active-refresh",
+            RefreshTokenExpiry = DateTime.UtcNow.AddDays(1),
+            IsDeactivated = false
+        };
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var result = await service.ResendLoginCredentialsAsync(user.Id, Guid.NewGuid());
+        Assert.True(result.IsSuccess);
+
+        var updated = await db.Users.FindAsync(user.Id);
+        Assert.NotNull(updated);
+        Assert.NotEqual("old-hash", updated!.PasswordHash);
+        Assert.False(updated.IsPasswordChanged);
+        Assert.Null(updated.RefreshToken);
+        Assert.Null(updated.RefreshTokenExpiry);
+
+        Assert.True(queue.TryDequeue(out var queued));
+        Assert.Equal(EmailJobKind.WelcomeCredentials, queued!.Kind);
+        Assert.Equal("EMP-9004", queued.UrlOrEmployeeNumber);
+
+        var cooldownResult = await service.ResendLoginCredentialsAsync(user.Id, Guid.NewGuid());
+        Assert.False(cooldownResult.IsSuccess);
+        Assert.Contains("wait", cooldownResult.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }
