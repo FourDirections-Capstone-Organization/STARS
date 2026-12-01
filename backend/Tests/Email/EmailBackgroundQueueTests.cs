@@ -50,19 +50,70 @@ public class EmailBackgroundQueueTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<EmailBackgroundWorker>.Instance);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await worker.StartAsync(cts.Token);
 
         await queue.EnqueueAsync(new EmailQueueItem("fail@example.com", "Fail", "T1", "M1"), cts.Token);
         await queue.EnqueueAsync(new EmailQueueItem("ok@example.com", "Ok", "T2", "M2"), cts.Token);
 
-        var completed = await Task.WhenAny(secondProcessed.Task, Task.Delay(3000, cts.Token));
+        var completed = await Task.WhenAny(secondProcessed.Task, Task.Delay(7000, cts.Token));
         Assert.Same(secondProcessed.Task, completed);
 
         await worker.StopAsync(CancellationToken.None);
 
         emailServiceMock.Verify(
             s => s.SendTaskNotificationEmailAsync("ok@example.com", "Ok", "T2", "M2"),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Worker_DispatchesVerificationAndWelcomeJobs_AndRetriesTransientFailures()
+    {
+        var queue = new EmailBackgroundQueue(capacity: 10);
+        var emailServiceMock = new Mock<IEmailService>();
+        var welcomeDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int verificationAttempts = 0;
+
+        emailServiceMock
+            .Setup(s => s.SendEmailVerificationAsync("v@example.com", "Val", "tok-1", "https://app/verify"))
+            .Returns(() =>
+            {
+                verificationAttempts++;
+                if (verificationAttempts == 1)
+                {
+                    throw new InvalidOperationException("Transient failure");
+                }
+                return Task.CompletedTask;
+            });
+
+        emailServiceMock
+            .Setup(s => s.SendWelcomeEmailAsync("w@example.com", "Wes", "EMP-99", "TempPass!"))
+            .Callback(() => welcomeDone.TrySetResult(true))
+            .Returns(Task.CompletedTask);
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => emailServiceMock.Object);
+        using var provider = services.BuildServiceProvider();
+
+        var worker = new EmailBackgroundWorker(
+            queue,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<EmailBackgroundWorker>.Instance);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await worker.StartAsync(cts.Token);
+
+        await queue.EnqueueAsync(EmailQueueItem.CreateVerification("v@example.com", "Val", "tok-1", "https://app/verify"), cts.Token);
+        await queue.EnqueueAsync(EmailQueueItem.CreateWelcome("w@example.com", "Wes", "EMP-99", "TempPass!"), cts.Token);
+
+        var completed = await Task.WhenAny(welcomeDone.Task, Task.Delay(5000, cts.Token));
+        Assert.Same(welcomeDone.Task, completed);
+
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Equal(2, verificationAttempts);
+        emailServiceMock.Verify(
+            s => s.SendWelcomeEmailAsync("w@example.com", "Wes", "EMP-99", "TempPass!"),
             Times.Once);
     }
 }
