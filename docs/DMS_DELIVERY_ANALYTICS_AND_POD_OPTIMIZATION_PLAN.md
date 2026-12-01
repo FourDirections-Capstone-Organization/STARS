@@ -221,17 +221,17 @@ Scanning `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`, `frontend
 ---
 
 ### Phase 5: Approved Frontend Call-Pattern Optimizations (`step-5-frontend-dms-call-optimizations`)
-- [ ] **Step 5.1:** Create branch `step-5-frontend-dms-call-optimizations` from `feature/dms-analytics-and-pod-optimization`.
-- [ ] **Step 5.2 (`FE-OPT-1`):** Optimize `frontend/src/components/DmsDeliveryTab/DmsDeliveryTab.tsx`:
+- [x] **Step 5.1:** Create branch `step-5-frontend-dms-call-optimizations` from `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 5.2 (`FE-OPT-1`):** Optimize `frontend/src/components/DmsDeliveryTab/DmsDeliveryTab.tsx`:
   - Remove redundant `GET /api/dms-integration/pending-orders` calls from `fetchDeliveries` (when `/api/dms-integration/deliveries` succeeds), `fetchPodAndDetail`, 8-second detail polling, and `handleSyncSelected` — keeping `/pending-orders` strictly in the fallback branch if `/deliveries` fails.
   - Preserve all existing metadata fields (`itemCount`, `taskType`, `packageType`, `weight`, `dmsFailureReason`, `courierFullName`, `podUrl`, etc.) returned by the backend.
-- [ ] **Step 5.3 (`FE-OPT-2`):** Optimize `frontend/src/components/DmsDeliveryTab/DmsDeliveryTab.tsx`:
+- [x] **Step 5.3 (`FE-OPT-2`):** Optimize `frontend/src/components/DmsDeliveryTab/DmsDeliveryTab.tsx`:
   - In `fetchPodAndDetail`, 8-second detail polling, and `handleSyncSelected`, call `GET /api/dms-integration/tasks/{taskId}/delivery-details` first and hydrate `podData` directly from `ddData.podUrl` / `podFileName` / `podUploadedAt` / `podUploadedBy` when present.
   - Only call `GET /api/dms-integration/tasks/{taskId}/pod` if `delivery-details` did not return `podUrl` and the shipment is in a POD-eligible status (`Delivered`/`Completed`) — preserving 403 RBAC error handling and POD preview/download behavior.
-- [ ] **Step 5.4 (`FE-OPT-3`):** Optimize `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`:
+- [x] **Step 5.4 (`FE-OPT-3`):** Optimize `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`:
   - In `augmentDmsRecords()`, treat genuinely unassigned records (where `driverId` is empty or `"Unassigned"` and `driverName` is empty or `"Unassigned"`) with a valid `starsTaskId` as already resolved so `needsEnrichment` does not trigger the 3-endpoint burst (`/deliveries`, `/pending-orders`, `/api/User?pageSize=200`).
-- [ ] **Step 5.5:** Add/update Vitest unit tests in `frontend/src/test/` verifying `FE-OPT-1`, `FE-OPT-2`, and `FE-OPT-3` (asserting redundant API calls are eliminated while courier names and POD preview/download continue to render accurately).
-- [ ] **Step 5.6:** Run `npm --prefix frontend test` and `npm --prefix frontend run build`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 5.5:** Add/update Vitest unit tests in `frontend/src/test/` verifying `FE-OPT-1`, `FE-OPT-2`, and `FE-OPT-3` (asserting redundant API calls are eliminated while courier names and POD preview/download continue to render accurately).
+- [x] **Step 5.6:** Run `npm --prefix frontend test` and `npm --prefix frontend run build`, commit, push, and merge into `feature/dms-analytics-and-pod-optimization`.
 
 ---
 

@@ -216,6 +216,26 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         return () => window.removeEventListener('stars:navigate-dms-tracker' as any, handleNav);
     }, [deliveries]);
 
+    const isPodEligibleStatus = (status?: string, rawStatus?: string) => {
+        const combined = `${status || ''} ${rawStatus || ''}`.toLowerCase();
+        return combined.includes('delivered') || combined.includes('completed');
+    };
+
+    const buildPodDataFromDetail = (taskId: string, waybillNo: string | undefined, ddData: any, fallbackDelivery: any) => {
+        const podUrl = ddData?.podUrl || fallbackDelivery?.podUrl;
+        if (!podUrl) return null;
+        return {
+            taskId,
+            waybillNo,
+            hasPod: true,
+            podUrl,
+            downloadUrl: `/api/dms-integration/tasks/${taskId}/pod/download`,
+            fileName: ddData?.podFileName || fallbackDelivery?.podFileName || `POD_${waybillNo || 'delivery'}.jpg`,
+            uploadedAt: ddData?.podUploadedAt || fallbackDelivery?.podUploadedAt,
+            uploadedByName: ddData?.podUploadedBy || fallbackDelivery?.podUploadedBy || ddData?.courierFullName || fallbackDelivery?.courierFullName,
+        };
+    };
+
     // Fetch POD data & delivery details when a delivery is selected
     useEffect(() => {
         let active = true;
@@ -230,67 +250,33 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             setPodLoading(true);
             setPodError(null);
             try {
-                const [podRes, ddRes, pendingRes] = await Promise.allSettled([
-                    api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`),
-                    api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`),
-                    api.get('/api/dms-integration/pending-orders'),
-                ]);
+                const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`);
+                const ddData: any = ddRes?.data?.data ?? ddRes?.data ?? null;
 
-                let matchedPending: any = null;
-                if (pendingRes.status === 'fulfilled') {
-                    const pList = pendingRes.value?.data?.data ?? pendingRes.value?.data;
-                    if (Array.isArray(pList)) {
-                        matchedPending = pList.find((p: any) =>
-                            (selectedDelivery.dmsWaybillNo && p.waybillNo && String(p.waybillNo).toLowerCase() === String(selectedDelivery.dmsWaybillNo).toLowerCase()) ||
-                            (selectedDelivery.dmsOrderId && p.orderId && p.orderId === selectedDelivery.dmsOrderId)
-                        );
-                    }
-                }
-
-                let ddData: any = null;
-                if (active && ddRes.status === 'fulfilled') {
-                    ddData = ddRes.value?.data?.data ?? ddRes.value?.data;
-                    if (ddData) {
-                        const accurateItemCount = (ddData.itemCount != null && ddData.itemCount > 1)
-                            ? ddData.itemCount
-                            : (matchedPending?.itemCount ?? ddData.itemCount);
-                        const accurateTaskType = (ddData.taskType && ddData.taskType !== 'Standard Delivery')
-                            ? ddData.taskType
-                            : (matchedPending?.taskType || ddData.taskType);
-                        const accuratePackageType = (ddData.packageType && ddData.packageType !== 'Parcel')
-                            ? ddData.packageType
-                            : (matchedPending?.packageType || ddData.packageType);
-                        const accurateWeight = (ddData.weight && ddData.weight !== '—' && ddData.weight !== '1.0 kg')
-                            ? ddData.weight
-                            : (matchedPending?.weight || ddData.weight);
-
-                        setSelectedDelivery(prev => {
-                            if (!prev || prev.taskId !== selectedDelivery.taskId) return prev;
-                            return {
-                                ...prev,
-                                ...ddData,
-                                itemCount: accurateItemCount ?? prev.itemCount,
-                                taskType: accurateTaskType || prev.taskType,
-                                packageType: accuratePackageType || prev.packageType,
-                                weight: accurateWeight || prev.weight,
-                                courierFullName: ddData.courierFullName || prev.courierFullName,
-                                courierEmployeeId: ddData.courierEmployeeId || prev.courierEmployeeId,
-                                courierIsActive: ddData.courierIsActive !== undefined ? ddData.courierIsActive : prev.courierIsActive,
-                                podUrl: ddData.podUrl || prev.podUrl,
-                                podFileName: ddData.podFileName || prev.podFileName,
-                                podUploadedAt: ddData.podUploadedAt || prev.podUploadedAt,
-                                podUploadedBy: ddData.podUploadedBy || prev.podUploadedBy,
-                                dmsFailureReason: ddData.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || matchedPending?.dmsFailureReason || prev.dmsFailureReason,
-                                clientName: matchedPending?.clientName || prev.clientName,
-                                clientType: matchedPending?.clientType || prev.clientType,
-                                route: matchedPending?.route || prev.route,
-                            };
-                        });
-                    }
+                if (active && ddData) {
+                    setSelectedDelivery(prev => {
+                        if (!prev || prev.taskId !== selectedDelivery.taskId) return prev;
+                        return {
+                            ...prev,
+                            ...ddData,
+                            itemCount: ddData.itemCount ?? prev.itemCount,
+                            taskType: ddData.taskType || prev.taskType,
+                            packageType: ddData.packageType || prev.packageType,
+                            weight: ddData.weight || prev.weight,
+                            courierFullName: ddData.courierFullName || prev.courierFullName,
+                            courierEmployeeId: ddData.courierEmployeeId || prev.courierEmployeeId,
+                            courierIsActive: ddData.courierIsActive !== undefined ? ddData.courierIsActive : prev.courierIsActive,
+                            podUrl: ddData.podUrl || prev.podUrl,
+                            podFileName: ddData.podFileName || prev.podFileName,
+                            podUploadedAt: ddData.podUploadedAt || prev.podUploadedAt,
+                            podUploadedBy: ddData.podUploadedBy || prev.podUploadedBy,
+                            dmsFailureReason: ddData.dmsFailureReason || prev.dmsFailureReason,
+                        };
+                    });
                 }
 
                 // Fallback: if cancelled/failed and dmsFailureReason is still missing, check task comments for [Order Cancelled in DMS]
-                const effectiveReason = ddData?.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || selectedDelivery.dmsFailureReason;
+                const effectiveReason = ddData?.dmsFailureReason || selectedDelivery.dmsFailureReason;
                 const combinedSt = `${ddData?.dmsStatus || selectedDelivery.dmsStatus || ''} ${ddData?.dmsRawStatus || selectedDelivery.dmsRawStatus || ''}`.toLowerCase();
                 if (active && !effectiveReason && (combinedSt.includes('cancel') || combinedSt.includes('fail'))) {
                     try {
@@ -313,45 +299,31 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     }
                 }
 
-                if (active && podRes.status === 'fulfilled') {
-                    const json = podRes.value?.data;
-                    const d = json?.data ?? json;
-                    if (d && (d.hasPod || d.podUrl || d.downloadUrl)) {
-                        setPodData(d);
-                    } else if (ddData?.podUrl || selectedDelivery?.podUrl) {
-                        setPodData({
-                            taskId: selectedDelivery.taskId,
-                            waybillNo: selectedDelivery.dmsWaybillNo,
-                            hasPod: true,
-                            podUrl: ddData?.podUrl || selectedDelivery?.podUrl,
-                            downloadUrl: `/api/dms-integration/tasks/${selectedDelivery.taskId}/pod/download`,
-                            fileName: ddData?.podFileName || (selectedDelivery as any)?.podFileName || `POD_${selectedDelivery.dmsWaybillNo || 'delivery'}.jpg`,
-                            uploadedAt: ddData?.podUploadedAt || selectedDelivery?.podUploadedAt,
-                            uploadedByName: ddData?.podUploadedBy || (selectedDelivery as any)?.podUploadedBy || ddData?.courierFullName || selectedDelivery?.courierFullName,
-                        });
-                    } else {
-                        setPodData(null);
+                const hydratedPod = buildPodDataFromDetail(selectedDelivery.taskId, selectedDelivery.dmsWaybillNo, ddData, selectedDelivery);
+                if (active && hydratedPod) {
+                    setPodData(hydratedPod);
+                } else if (active && isPodEligibleStatus(ddData?.dmsStatus || selectedDelivery.dmsStatus, ddData?.dmsRawStatus || selectedDelivery.dmsRawStatus)) {
+                    try {
+                        const podRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`);
+                        const json = podRes?.data;
+                        const d = json?.data ?? json;
+                        if (active && d && (d.hasPod || d.podUrl || d.downloadUrl)) {
+                            setPodData(d);
+                        } else if (active) {
+                            setPodData(null);
+                        }
+                    } catch (err: any) {
+                        if (!active) return;
+                        if (err?.response?.status === 403) {
+                            setPodError('Access denied: You do not have permission to view Proof of Delivery.');
+                        } else if (err?.response?.status !== 404) {
+                            setPodError('Unable to load Proof of Delivery details.');
+                        } else {
+                            setPodData(null);
+                        }
                     }
-                } else if (active && podRes.status === 'rejected') {
-                    const err: any = podRes.reason;
-                    if (err?.response?.status === 403) {
-                        setPodError('Access denied: You do not have permission to view Proof of Delivery.');
-                    } else if (ddData?.podUrl || selectedDelivery?.podUrl) {
-                        setPodData({
-                            taskId: selectedDelivery.taskId,
-                            waybillNo: selectedDelivery.dmsWaybillNo,
-                            hasPod: true,
-                            podUrl: ddData?.podUrl || selectedDelivery?.podUrl,
-                            downloadUrl: `/api/dms-integration/tasks/${selectedDelivery.taskId}/pod/download`,
-                            fileName: ddData?.podFileName || (selectedDelivery as any)?.podFileName || `POD_${selectedDelivery.dmsWaybillNo || 'delivery'}.jpg`,
-                            uploadedAt: ddData?.podUploadedAt || selectedDelivery?.podUploadedAt,
-                            uploadedByName: ddData?.podUploadedBy || (selectedDelivery as any)?.podUploadedBy || ddData?.courierFullName || selectedDelivery?.courierFullName,
-                        });
-                    } else if (err?.response?.status !== 404) {
-                        setPodError('Unable to load Proof of Delivery details.');
-                    } else {
-                        setPodData(null);
-                    }
+                } else if (active) {
+                    setPodData(null);
                 }
             } finally {
                 if (active) setPodLoading(false);
@@ -487,46 +459,15 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                 // Active status sync from DMS so updated delivery milestone reflects immediately
                 await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/sync`, {}).catch(() => {});
 
-                const [ddRes, podRes, pendingRes] = await Promise.allSettled([
-                    api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`),
-                    api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`),
-                    api.get('/api/dms-integration/pending-orders'),
-                ]);
-                const data = ddRes.status === 'fulfilled' ? (ddRes.value?.data?.data ?? ddRes.value?.data) : null;
-                let matchedPending: any = null;
-                if (pendingRes.status === 'fulfilled') {
-                    const pList = pendingRes.value?.data?.data ?? pendingRes.value?.data;
-                    if (Array.isArray(pList)) {
-                        matchedPending = pList.find((p: any) =>
-                            (selectedDelivery.dmsWaybillNo && p.waybillNo && String(p.waybillNo).toLowerCase() === String(selectedDelivery.dmsWaybillNo).toLowerCase()) ||
-                            (selectedDelivery.dmsOrderId && p.orderId && p.orderId === selectedDelivery.dmsOrderId)
-                        );
-                    }
-                }
+                const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`);
+                const data = ddRes?.data?.data ?? ddRes?.data ?? null;
 
                 if (data) {
-                    const accurateItemCount = (data.itemCount != null && data.itemCount > 1)
-                        ? data.itemCount
-                        : (matchedPending?.itemCount ?? data.itemCount);
-                    const accurateTaskType = (data.taskType && data.taskType !== 'Standard Delivery')
-                        ? data.taskType
-                        : (matchedPending?.taskType || data.taskType);
-                    const accuratePackageType = (data.packageType && data.packageType !== 'Parcel')
-                        ? data.packageType
-                        : (matchedPending?.packageType || data.packageType);
-                    const accurateWeight = (data.weight && data.weight !== '—' && data.weight !== '1.0 kg')
-                        ? data.weight
-                        : (matchedPending?.weight || data.weight);
-
                     const normStatus = (data.dmsStatus?.toLowerCase() === 'pending' || data.dmsStatus?.toLowerCase() === 'pending approval')
                         ? 'Pending for Delivery'
                         : (data.dmsStatus || 'Pending for Delivery');
                     const updated = {
                         ...data,
-                        itemCount: accurateItemCount ?? data.itemCount,
-                        taskType: accurateTaskType || data.taskType,
-                        packageType: accuratePackageType || data.packageType,
-                        weight: accurateWeight || data.weight,
                         dmsStatus: normStatus,
                         dmsRawStatus: data.dmsRawStatus || data.dmsStatus || normStatus,
                     };
@@ -534,8 +475,12 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     setDeliveries(prev => prev.map(d => d.taskId === selectedDelivery.taskId ? { ...d, ...updated } : d));
                 }
 
-                if (podRes.status === 'fulfilled') {
-                    const pJson = podRes.value?.data;
+                const hydratedPod = buildPodDataFromDetail(selectedDelivery.taskId, selectedDelivery.dmsWaybillNo, data, selectedDelivery);
+                if (hydratedPod) {
+                    setPodData(hydratedPod);
+                } else if (isPodEligibleStatus(data?.dmsStatus || selectedDelivery.dmsStatus, data?.dmsRawStatus || selectedDelivery.dmsRawStatus)) {
+                    const podRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`).catch(() => null);
+                    const pJson = podRes?.data;
                     const pData = pJson?.data ?? pJson;
                     if (pData && (pData.hasPod || pData.podUrl || pData.downloadUrl)) {
                         setPodData(pData);
@@ -582,79 +527,13 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                 }
             });
 
-            // 1. Fetch all deliveries directly from the dedicated deliveries endpoint
+            // 1. Fetch all deliveries directly from the dedicated deliveries endpoint (already merged with pending orders on backend)
             try {
-                const [res, pendingRes] = await Promise.allSettled([
-                    api.get('/api/dms-integration/deliveries'),
-                    api.get('/api/dms-integration/pending-orders'),
-                ]);
-                const list = res.status === 'fulfilled' ? (res.value?.data?.data ?? res.value?.data) : null;
-                const pendingList = pendingRes.status === 'fulfilled' ? (pendingRes.value?.data?.data ?? pendingRes.value?.data) : null;
-
-                const pendingMapByWaybill = new Map<string, any>();
-                const pendingMapById = new Map<number, any>();
-                if (Array.isArray(pendingList)) {
-                    pendingList.forEach((p: any) => {
-                        if (p.waybillNo) pendingMapByWaybill.set(String(p.waybillNo).toLowerCase(), p);
-                        if (p.orderId) pendingMapById.set(Number(p.orderId), p);
-                    });
-                }
+                const res = await api.get('/api/dms-integration/deliveries');
+                const list = res?.data?.data ?? res?.data;
 
                 if (Array.isArray(list) && list.length > 0) {
                     list.forEach((item: DmsDeliveryItem) => {
-                        const matchedPending = (item.dmsWaybillNo ? pendingMapByWaybill.get(item.dmsWaybillNo.toLowerCase()) : null) ||
-                            (item.dmsOrderId ? pendingMapById.get(Number(item.dmsOrderId)) : null);
-                        if (matchedPending) {
-                            if (matchedPending.itemCount != null && (!item.itemCount || (item.itemCount <= 1 && matchedPending.itemCount > 1))) {
-                                item.itemCount = matchedPending.itemCount;
-                            }
-                            if (matchedPending.taskType && (!item.taskType || item.taskType === 'Standard Delivery')) {
-                                item.taskType = matchedPending.taskType;
-                            }
-                            if (matchedPending.packageType && (!item.packageType || item.packageType === 'Parcel')) {
-                                item.packageType = matchedPending.packageType;
-                            }
-                            if (matchedPending.weight && (!item.weight || item.weight === '—' || item.weight === '1.0 kg')) {
-                                item.weight = matchedPending.weight;
-                            }
-                            if (matchedPending.packageDescription && (!item.packageDescription || item.packageDescription === 'Delivery Task' || item.packageDescription === 'Parcel')) {
-                                item.packageDescription = matchedPending.packageDescription;
-                            }
-                            if (matchedPending.specialInstructions && !item.specialInstructions) {
-                                item.specialInstructions = matchedPending.specialInstructions;
-                            }
-                            if (matchedPending.recipientName && (!item.recipientName || item.recipientName === 'Operations Dispatch')) {
-                                item.recipientName = matchedPending.recipientName;
-                            }
-                            if (matchedPending.recipientContact && (!item.recipientContact || item.recipientContact === '—')) {
-                                item.recipientContact = matchedPending.recipientContact;
-                            }
-                            if (matchedPending.recipientAddress && (!item.deliveryAddress || item.deliveryAddress === 'Metro Manila')) {
-                                item.deliveryAddress = matchedPending.recipientAddress;
-                            }
-                            if (matchedPending.area && !item.area) {
-                                item.area = matchedPending.area;
-                            }
-                            if (matchedPending.route && !item.route) {
-                                item.route = matchedPending.route;
-                            }
-                            if (matchedPending.clientName && !item.clientName) {
-                                item.clientName = matchedPending.clientName;
-                            }
-                            if (matchedPending.clientType && !item.clientType) {
-                                item.clientType = matchedPending.clientType;
-                            }
-                            if ((matchedPending.driverName || matchedPending.courierFullName) && (!item.courierFullName || item.courierFullName === 'Unassigned')) {
-                                item.courierFullName = matchedPending.driverName || matchedPending.courierFullName;
-                            }
-                            if (matchedPending.driverEmployeeId && !item.courierEmployeeId) {
-                                item.courierEmployeeId = matchedPending.driverEmployeeId;
-                            }
-                            const pendingReason = matchedPending.cancellationReason || matchedPending.failureReason || matchedPending.dmsFailureReason || matchedPending.reason;
-                            if (pendingReason && !item.dmsFailureReason) {
-                                item.dmsFailureReason = pendingReason;
-                            }
-                        }
 
                         const s = String(item.dmsStatus || item.dmsRawStatus || '').toLowerCase();
                         const isTaskCompleted = Boolean(item.taskId && completedTaskIds.has(String(item.taskId)));
@@ -1008,49 +887,21 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             const syncRes = await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/sync`, {});
             const syncData = syncRes?.data?.data ?? syncRes?.data;
 
-            const [podRes, ddRes, pendingRes] = await Promise.allSettled([
-                api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`),
-                api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`),
-                api.get('/api/dms-integration/pending-orders'),
-            ]);
-
-            const ddData = (ddRes.status === 'fulfilled' ? (ddRes.value?.data?.data ?? ddRes.value?.data) : null) || syncData;
-            let matchedPending: any = null;
-            if (pendingRes.status === 'fulfilled') {
-                const pList = pendingRes.value?.data?.data ?? pendingRes.value?.data;
-                if (Array.isArray(pList)) {
-                    matchedPending = pList.find((p: any) =>
-                        (selectedDelivery.dmsWaybillNo && p.waybillNo && String(p.waybillNo).toLowerCase() === String(selectedDelivery.dmsWaybillNo).toLowerCase()) ||
-                        (selectedDelivery.dmsOrderId && p.orderId && p.orderId === selectedDelivery.dmsOrderId)
-                    );
-                }
-            }
+            const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`).catch(() => null);
+            const ddData = (ddRes?.data?.data ?? ddRes?.data) || syncData;
 
             if (ddData) {
                 const normalizedStatus = (ddData.dmsStatus?.toLowerCase() === 'pending' || ddData.dmsStatus?.toLowerCase() === 'pending approval')
                     ? 'Pending for Delivery'
                     : (ddData.dmsStatus || 'Pending for Delivery');
 
-                const accurateItemCount = (ddData.itemCount != null && ddData.itemCount > 1)
-                    ? ddData.itemCount
-                    : (matchedPending?.itemCount ?? ddData.itemCount ?? selectedDelivery.itemCount);
-                const accurateTaskType = (ddData.taskType && ddData.taskType !== 'Standard Delivery')
-                    ? ddData.taskType
-                    : (matchedPending?.taskType || ddData.taskType || selectedDelivery.taskType);
-                const accuratePackageType = (ddData.packageType && ddData.packageType !== 'Parcel')
-                    ? ddData.packageType
-                    : (matchedPending?.packageType || ddData.packageType || selectedDelivery.packageType);
-                const accurateWeight = (ddData.weight && ddData.weight !== '—' && ddData.weight !== '1.0 kg')
-                    ? ddData.weight
-                    : (matchedPending?.weight || ddData.weight || selectedDelivery.weight);
-
                 const updatedItem: DmsDeliveryItem = {
                     ...selectedDelivery,
                     ...ddData,
-                    itemCount: accurateItemCount,
-                    taskType: accurateTaskType,
-                    packageType: accuratePackageType,
-                    weight: accurateWeight,
+                    itemCount: ddData.itemCount ?? selectedDelivery.itemCount,
+                    taskType: ddData.taskType || selectedDelivery.taskType,
+                    packageType: ddData.packageType || selectedDelivery.packageType,
+                    weight: ddData.weight || selectedDelivery.weight,
                     dmsStatus: normalizedStatus,
                     dmsRawStatus: ddData.dmsRawStatus || ddData.dmsStatus || normalizedStatus,
                 };
@@ -1059,36 +910,20 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                 setDeliveries(prev => prev.map(d => d.taskId === selectedDelivery.taskId ? { ...d, ...updatedItem } : d));
             }
 
-            if (podRes.status === 'fulfilled') {
-                const pJson = podRes.value?.data;
+            const hydratedPod = buildPodDataFromDetail(selectedDelivery.taskId, selectedDelivery.dmsWaybillNo, ddData, selectedDelivery);
+            if (hydratedPod) {
+                setPodData(hydratedPod);
+            } else if (isPodEligibleStatus(ddData?.dmsStatus || selectedDelivery.dmsStatus, ddData?.dmsRawStatus || selectedDelivery.dmsRawStatus)) {
+                const podRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`).catch(() => null);
+                const pJson = podRes?.data;
                 const pData = pJson?.data ?? pJson;
                 if (pData && (pData.hasPod || pData.podUrl || pData.downloadUrl)) {
                     setPodData(pData);
-                } else if (ddData?.podUrl || selectedDelivery.podUrl) {
-                    setPodData({
-                        taskId: selectedDelivery.taskId,
-                        waybillNo: selectedDelivery.dmsWaybillNo,
-                        hasPod: true,
-                        podUrl: ddData?.podUrl || selectedDelivery.podUrl,
-                        downloadUrl: `/api/dms-integration/tasks/${selectedDelivery.taskId}/pod/download`,
-                        fileName: ddData?.podFileName || (selectedDelivery as any)?.podFileName || `POD_${selectedDelivery.dmsWaybillNo || 'delivery'}.jpg`,
-                        uploadedAt: ddData?.podUploadedAt || selectedDelivery?.podUploadedAt,
-                        uploadedByName: ddData?.podUploadedBy || (selectedDelivery as any)?.podUploadedBy || ddData?.courierFullName || selectedDelivery?.courierFullName,
-                    });
                 } else {
                     setPodData(null);
                 }
-            } else if (ddData?.podUrl || selectedDelivery.podUrl) {
-                setPodData({
-                    taskId: selectedDelivery.taskId,
-                    waybillNo: selectedDelivery.dmsWaybillNo,
-                    hasPod: true,
-                    podUrl: ddData?.podUrl || selectedDelivery.podUrl,
-                    downloadUrl: `/api/dms-integration/tasks/${selectedDelivery.taskId}/pod/download`,
-                    fileName: ddData?.podFileName || (selectedDelivery as any)?.podFileName || `POD_${selectedDelivery.dmsWaybillNo || 'delivery'}.jpg`,
-                    uploadedAt: ddData?.podUploadedAt || selectedDelivery?.podUploadedAt,
-                    uploadedByName: ddData?.podUploadedBy || (selectedDelivery as any)?.podUploadedBy || ddData?.courierFullName || selectedDelivery?.courierFullName,
-                });
+            } else {
+                setPodData(null);
             }
 
             toastSuccess('Re-synced with DMS successfully.');
@@ -1098,49 +933,21 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                 const resendRes = await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/resend`, {});
                 const resendData = resendRes?.data?.data ?? resendRes?.data;
 
-                const [podRes, ddRes, pendingRes] = await Promise.allSettled([
-                    api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`),
-                    api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`),
-                    api.get('/api/dms-integration/pending-orders'),
-                ]);
-
-                const ddData = (ddRes.status === 'fulfilled' ? (ddRes.value?.data?.data ?? ddRes.value?.data) : null) || resendData;
-                let matchedPending: any = null;
-                if (pendingRes.status === 'fulfilled') {
-                    const pList = pendingRes.value?.data?.data ?? pendingRes.value?.data;
-                    if (Array.isArray(pList)) {
-                        matchedPending = pList.find((p: any) =>
-                            (selectedDelivery.dmsWaybillNo && p.waybillNo && String(p.waybillNo).toLowerCase() === String(selectedDelivery.dmsWaybillNo).toLowerCase()) ||
-                            (selectedDelivery.dmsOrderId && p.orderId && p.orderId === selectedDelivery.dmsOrderId)
-                        );
-                    }
-                }
+                const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`).catch(() => null);
+                const ddData = (ddRes?.data?.data ?? ddRes?.data) || resendData;
 
                 if (ddData) {
                     const normalizedStatus = (ddData.dmsStatus?.toLowerCase() === 'pending' || ddData.dmsStatus?.toLowerCase() === 'pending approval')
                         ? 'Pending for Delivery'
                         : (ddData.dmsStatus || 'Pending for Delivery');
 
-                    const accurateItemCount = (ddData.itemCount != null && ddData.itemCount > 1)
-                        ? ddData.itemCount
-                        : (matchedPending?.itemCount ?? ddData.itemCount ?? selectedDelivery.itemCount);
-                    const accurateTaskType = (ddData.taskType && ddData.taskType !== 'Standard Delivery')
-                        ? ddData.taskType
-                        : (matchedPending?.taskType || ddData.taskType || selectedDelivery.taskType);
-                    const accuratePackageType = (ddData.packageType && ddData.packageType !== 'Parcel')
-                        ? ddData.packageType
-                        : (matchedPending?.packageType || ddData.packageType || selectedDelivery.packageType);
-                    const accurateWeight = (ddData.weight && ddData.weight !== '—' && ddData.weight !== '1.0 kg')
-                        ? ddData.weight
-                        : (matchedPending?.weight || ddData.weight || selectedDelivery.weight);
-
                     const updatedItem: DmsDeliveryItem = {
                         ...selectedDelivery,
                         ...ddData,
-                        itemCount: accurateItemCount,
-                        taskType: accurateTaskType,
-                        packageType: accuratePackageType,
-                        weight: accurateWeight,
+                        itemCount: ddData.itemCount ?? selectedDelivery.itemCount,
+                        taskType: ddData.taskType || selectedDelivery.taskType,
+                        packageType: ddData.packageType || selectedDelivery.packageType,
+                        weight: ddData.weight || selectedDelivery.weight,
                         dmsStatus: normalizedStatus,
                         dmsRawStatus: ddData.dmsRawStatus || ddData.dmsStatus || normalizedStatus,
                     };
@@ -1149,36 +956,20 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     setDeliveries(prev => prev.map(d => d.taskId === selectedDelivery.taskId ? { ...d, ...updatedItem } : d));
                 }
 
-                if (podRes.status === 'fulfilled') {
-                    const pJson = podRes.value?.data;
+                const hydratedPod = buildPodDataFromDetail(selectedDelivery.taskId, selectedDelivery.dmsWaybillNo, ddData, selectedDelivery);
+                if (hydratedPod) {
+                    setPodData(hydratedPod);
+                } else if (isPodEligibleStatus(ddData?.dmsStatus || selectedDelivery.dmsStatus, ddData?.dmsRawStatus || selectedDelivery.dmsRawStatus)) {
+                    const podRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/pod`).catch(() => null);
+                    const pJson = podRes?.data;
                     const pData = pJson?.data ?? pJson;
                     if (pData && (pData.hasPod || pData.podUrl || pData.downloadUrl)) {
                         setPodData(pData);
-                    } else if (ddData?.podUrl || selectedDelivery.podUrl) {
-                        setPodData({
-                            taskId: selectedDelivery.taskId,
-                            waybillNo: selectedDelivery.dmsWaybillNo,
-                            hasPod: true,
-                            podUrl: ddData?.podUrl || selectedDelivery.podUrl,
-                            downloadUrl: `/api/dms-integration/tasks/${selectedDelivery.taskId}/pod/download`,
-                            fileName: ddData?.podFileName || (selectedDelivery as any)?.podFileName || `POD_${selectedDelivery.dmsWaybillNo || 'delivery'}.jpg`,
-                            uploadedAt: ddData?.podUploadedAt || selectedDelivery?.podUploadedAt,
-                            uploadedByName: ddData?.podUploadedBy || (selectedDelivery as any)?.podUploadedBy || ddData?.courierFullName || selectedDelivery?.courierFullName,
-                        });
                     } else {
                         setPodData(null);
                     }
-                } else if (ddData?.podUrl || selectedDelivery.podUrl) {
-                    setPodData({
-                        taskId: selectedDelivery.taskId,
-                        waybillNo: selectedDelivery.dmsWaybillNo,
-                        hasPod: true,
-                        podUrl: ddData?.podUrl || selectedDelivery.podUrl,
-                        downloadUrl: `/api/dms-integration/tasks/${selectedDelivery.taskId}/pod/download`,
-                        fileName: ddData?.podFileName || (selectedDelivery as any)?.podFileName || `POD_${selectedDelivery.dmsWaybillNo || 'delivery'}.jpg`,
-                        uploadedAt: ddData?.podUploadedAt || selectedDelivery?.podUploadedAt,
-                        uploadedByName: ddData?.podUploadedBy || (selectedDelivery as any)?.podUploadedBy || ddData?.courierFullName || selectedDelivery?.courierFullName,
-                    });
+                } else {
+                    setPodData(null);
                 }
 
                 toastSuccess('Dispatched and re-synced with DMS.');

@@ -5743,7 +5743,8 @@ export const ReportsTab: React.FC<{
         const needsEnrichment = summaryData.records.some((r: any) => {
             const dName = (r.driverName || '').trim();
             const dId = (r.driverId || '').trim();
-            const hasResolvedName = dName.length > 0 && dName !== dId && !isDriverIdPlaceholder(dName);
+            const isGenuinelyUnassigned = (!dId || dId.toLowerCase() === 'unassigned') && (!dName || dName.toLowerCase() === 'unassigned');
+            const hasResolvedName = isGenuinelyUnassigned || (dName.length > 0 && dName !== dId && !isDriverIdPlaceholder(dName));
             const hasValidTaskId = Boolean(r.starsTaskId && String(r.starsTaskId).trim().length > 0);
             return !hasResolvedName || !hasValidTaskId;
         });
