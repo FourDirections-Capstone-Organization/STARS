@@ -15,7 +15,7 @@ const makeTask = (id: string, title: string, status: TMTask['status']): TMTask =
     status,
     priority: 'Medium',
     dueDate: '2026-12-01',
-    assignees: ['u1'],
+    assignees: [{ id: 'u1', name: 'Coordinator One' }],
     client: 'Test Client',
     classification: 'General',
 });

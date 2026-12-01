@@ -90,7 +90,7 @@ const PRIORITIES: TMTask['priority'][] = ['Urgent', 'High', 'Medium', 'Low'];
 const PRIO_COLORS: Record<string, string> = { Urgent: '#dc2626', High: '#ea580c', Medium: '#d97706', Low: '#2563eb' };
 const PRIO_BG: Record<string, string> = { Urgent: '#fef2f2', High: '#fff7ed', Medium: '#fffbeb', Low: '#eff6ff' };
 const ASSIGNEE_COLORS = ['#4318ff', '#059669', '#dc2626', '#d97706', '#0284c7', '#7c3aed', '#db2777', '#0891b2', '#65a30d', '#c026d3'];
-const getAc = (n: string) => ASSIGNEE_COLORS[n.length % ASSIGNEE_COLORS.length];
+const getAc = (n?: string) => ASSIGNEE_COLORS[(n?.length ?? 0) % ASSIGNEE_COLORS.length];
 const fmtDate = (d: string) => { try { return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); } catch { return d; } };
 
 export const isSpecialTask = (c?: string | number): boolean => {
@@ -115,8 +115,8 @@ const PriorityBadge = ({ p }: { p: string }) => (
     </span>
 );
 
-const AssigneeAvatar = ({ name, size = 24 }: { name: string; size?: number }) => (
-    <div style={{ width: size, height: size, borderRadius: '50%', background: getAc(name), color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.max(8, Math.round(size * 0.44)), fontWeight: 700, flexShrink: 0 }} title={name}>
+const AssigneeAvatar = ({ name, size = 24 }: { name?: string; size?: number }) => (
+    <div style={{ width: size, height: size, borderRadius: '50%', background: getAc(name), color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.max(8, Math.round(size * 0.44)), fontWeight: 700, flexShrink: 0 }} title={name || ''}>
         {(name || '?').charAt(0).toUpperCase()}
     </div>
 );

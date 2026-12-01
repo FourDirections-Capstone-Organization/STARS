@@ -149,9 +149,9 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
             expect(screen.getByTestId('decision-option-reject')).toBeInTheDocument();
             expect(screen.getByTestId('decision-option-rts')).toBeInTheDocument();
 
-            expect(screen.getByText('Approve Redelivery')).toBeInTheDocument();
-            expect(screen.getByText('Reject Redelivery')).toBeInTheDocument();
-            expect(screen.getByText('Return to Sender')).toBeInTheDocument();
+            expect(screen.getByTestId('decision-option-approve')).toHaveTextContent('Approve');
+            expect(screen.getByTestId('decision-option-reject')).toHaveTextContent('Reject');
+            expect(screen.getByTestId('decision-option-rts')).toHaveTextContent('Return to Sender');
         });
 
         it('disables date selection of today or past dates via min attribute and validates date boundary on submit', async () => {
