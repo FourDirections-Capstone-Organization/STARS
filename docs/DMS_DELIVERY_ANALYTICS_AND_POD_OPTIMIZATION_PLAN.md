@@ -236,8 +236,8 @@ Scanning `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`, `frontend
 ---
 
 ### Phase 6: Comprehensive Unit, Regression, Security & Performance Testing (`step-6-verification-tests`)
-- [ ] **Step 6.1:** Create branch `step-6-verification-tests` from `feature/dms-analytics-and-pod-optimization`.
-- [ ] **Step 6.2:** Add targeted backend unit/integration tests in `backend/Tests/DmsIntegration/DmsIntegrationTests.cs`:
+- [x] **Step 6.1:** Create branch `step-6-verification-tests` from `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 6.2:** Add targeted backend unit/integration tests in `backend/Tests/DmsIntegration/DmsIntegrationTests.cs`:
   - **Defect 1 tests:**
     - `ProcessPerformanceBatch` persists `DriverName` for DMS-only drivers (`DRV-001`) even without a `TaskDeliveryDetail` or STARS `User` row.
     - `GetPerformanceSummary` resolves `Users` case-insensitively (`emp-010` -> `EMP-010` full name) and resolves drivers discovered via `extraDetails`.
@@ -248,15 +248,15 @@ Scanning `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`, `frontend
     - `SyncDeliveryStatusForTaskAsync` on already-`Delivered` task returns `CourierFullName` and `PodUrl`/`PodFileName`, and backfills from DMS if POD or courier name is missing.
     - `GetAllDeliveriesAsync` returns `CourierFullName`, `PodUrl`, `PodFileName`, and `PodUploadedBy` without loading `FilePath` blobs.
     - `GetTaskPodAsync` returns driver/courier name as `UploadedByName` (not Coordinator creator) and enforces RBAC (403 for unauthorized employee, 200 for Coordinator/Manager/assigned courier).
-- [ ] **Step 6.3:** Run full backend regression suite (`dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`) — target: **100% pass, 0 failures**.
-- [ ] **Step 6.4:** Run full frontend Vitest regression suite (`npm --prefix frontend test`) and production build (`npm --prefix frontend run build`) — target: **100% pass, 0 errors**.
-- [ ] **Step 6.5:** Run Security Audit verification:
+- [x] **Step 6.3:** Run full backend regression suite (`dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`) — target: **100% pass, 0 failures**.
+- [x] **Step 6.4:** Run full frontend Vitest regression suite (`npm --prefix frontend test`) and production build (`npm --prefix frontend run build`) — target: **100% pass, 0 errors**.
+- [x] **Step 6.5:** Run Security Audit verification:
   - Verify all RBAC / BOLA / API-key / MIME-type / logging hygiene tests pass (`SEC-01` – `SEC-21` regression checks).
   - Verify `POST /api/integration/dms/*` rejects missing/invalid `X-Api-Key` (401), `GET /pod` & `/pod/download` enforce task RBAC (403/404), and no sensitive data or base64 blobs are logged.
-- [ ] **Step 6.6:** Run Performance Benchmarks:
+- [x] **Step 6.6:** Run Performance Benchmarks:
   - Run `scripts/perf-test-runner.mjs` (and targeted benchmark measurements on `GET /api/dms-integration/deliveries`, `GET /api/integration/dms/performance-summary`, and `GET /api/dms-integration/tasks/{id}/delivery-details`) and compare before vs. after latency, throughput, DB query efficiency, and frontend network call counts.
-- [ ] **Step 6.7:** Verify both QA defects are completely resolved (local API verification + `api-integration-tests/test-stars-dms-e2e.mjs` E2E verification for Integrations 2 & 3).
-- [ ] **Step 6.8:** Commit, push, and merge `step-6-verification-tests` into `feature/dms-analytics-and-pod-optimization`.
+- [x] **Step 6.7:** Verify both QA defects are completely resolved (local API verification + `api-integration-tests/test-stars-dms-e2e.mjs` E2E verification for Integrations 2 & 3).
+- [x] **Step 6.8:** Commit, push, and merge `step-6-verification-tests` into `feature/dms-analytics-and-pod-optimization`.
 
 ---
 

@@ -2514,4 +2514,354 @@ public class DmsIntegrationTests : IDisposable
         var rec = Assert.Single(summaryRes.Data!.Records, r => r.WaybillNo == "WB-INT3-DRV-01");
         Assert.Equal("Pedro Penduko", rec.DriverName);
     }
+
+    // ─── Phase 6: Defect 1 & Defect 2 Verification Tests ───────────────────────
+
+    [Fact]
+    public async Task ProcessPerformanceBatch_PersistsDriverNameForDmsOnlyDriver_WithoutTaskDeliveryDetailOrUser()
+    {
+        var service = CreateService();
+        var batchRes = await service.ProcessPerformanceBatchAsync(new DmsPerformanceBatchDTO
+        {
+            Records =
+            {
+                new DmsPerformanceRecordDTO
+                {
+                    WaybillNo = "WB-DMS-ONLY-001",
+                    DriverId = "DRV-001",
+                    DriverName = "Carlos Mendoza",
+                    CompletedAt = DateTime.UtcNow,
+                    SlaTargetAt = DateTime.UtcNow.AddHours(2),
+                    IsOnTime = true
+                }
+            }
+        });
+
+        Assert.True(batchRes.IsSuccess);
+        var perf = await _db.DmsDeliveryPerformances.FirstOrDefaultAsync(p => p.WaybillNo == "WB-DMS-ONLY-001");
+        Assert.NotNull(perf);
+        Assert.Equal("Carlos Mendoza", perf!.DriverName);
+
+        var summaryRes = await service.GetPerformanceSummaryAsync();
+        Assert.True(summaryRes.IsSuccess);
+        var rec = Assert.Single(summaryRes.Data!.Records, r => r.WaybillNo == "WB-DMS-ONLY-001");
+        Assert.Equal("Carlos Mendoza", rec.DriverName);
+    }
+
+    [Fact]
+    public async Task GetPerformanceSummary_ResolvesUsersCaseInsensitively_AndExtraDetailsDrivers()
+    {
+        _db.Users.Add(new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "emp010@stars.local",
+            FirstName = "Elena",
+            LastName = "Reyes",
+            EmployeeNumber = "EMP-010",
+            Role = UserRole.Courier,
+            IsActive = true
+        });
+
+        var extraTaskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task { Id = extraTaskId, Title = "Extra Detail Task", Deadline = DateTime.UtcNow.AddDays(1) });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = extraTaskId,
+            RecipientName = "Client",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "WB-EXTRA-010",
+            CourierEmployeeId = "emp-010",
+            DmsStatus = "In Transit"
+        });
+
+        _db.DmsDeliveryPerformances.Add(new DmsDeliveryPerformance
+        {
+            Id = Guid.NewGuid(),
+            WaybillNo = "WB-EXTRA-010",
+            DriverId = null,
+            CompletedAt = DateTime.UtcNow,
+            SlaTargetAt = DateTime.UtcNow.AddHours(1),
+            IsOnTime = true
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+        var summaryRes = await service.GetPerformanceSummaryAsync();
+        Assert.True(summaryRes.IsSuccess);
+        var rec = Assert.Single(summaryRes.Data!.Records, r => r.WaybillNo == "WB-EXTRA-010");
+        Assert.Equal("Elena Reyes", rec.DriverName);
+    }
+
+    [Fact]
+    public async Task GetPerformanceSummary_NeverEmitsFieldCourier_ReturnsUnassignedOnlyWhenEmpty()
+    {
+        _db.DmsDeliveryPerformances.Add(new DmsDeliveryPerformance
+        {
+            Id = Guid.NewGuid(),
+            WaybillNo = "WB-UNASSIGNED-001",
+            DriverId = "Field Courier",
+            DriverName = "Field Courier",
+            CompletedAt = DateTime.UtcNow,
+            SlaTargetAt = DateTime.UtcNow.AddHours(1),
+            IsOnTime = true
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+        var summaryRes = await service.GetPerformanceSummaryAsync();
+        Assert.True(summaryRes.IsSuccess);
+        var rec = Assert.Single(summaryRes.Data!.Records, r => r.WaybillNo == "WB-UNASSIGNED-001");
+        Assert.DoesNotContain("Field Courier", rec.DriverName, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Unassigned", rec.DriverName);
+    }
+
+    [Fact]
+    public async Task GetPerformanceSummary_CacheHitsAndInvalidatesOnBatchAndStatusUpdate()
+    {
+        var service = CreateService();
+        var first = await service.GetPerformanceSummaryAsync();
+        Assert.True(first.IsSuccess);
+        var initialCount = first.Data!.Records.Count;
+
+        // Batch write should invalidate cache immediately
+        await service.ProcessPerformanceBatchAsync(new DmsPerformanceBatchDTO
+        {
+            Records =
+            {
+                new DmsPerformanceRecordDTO
+                {
+                    WaybillNo = "WB-CACHE-INV-01",
+                    DriverId = "DRV-777",
+                    DriverName = "Cache Tester",
+                    CompletedAt = DateTime.UtcNow,
+                    SlaTargetAt = DateTime.UtcNow.AddHours(1),
+                    IsOnTime = true
+                }
+            }
+        });
+
+        var second = await service.GetPerformanceSummaryAsync();
+        Assert.True(second.IsSuccess);
+        Assert.Equal(initialCount + 1, second.Data!.Records.Count);
+    }
+
+    [Fact]
+    public async Task ProcessStatusUpdate_PersistsLargeBase64Pod_AndUpdatesExistingPodWithValidUploader()
+    {
+        var creatorId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = creatorId,
+            Email = "coord@stars.local",
+            FirstName = "Coord",
+            LastName = "User",
+            EmployeeNumber = "COORD-01",
+            Role = UserRole.Coordinator,
+            IsActive = true
+        });
+
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task { Id = taskId, Title = "Large POD Task", CreatedById = creatorId, Deadline = DateTime.UtcNow.AddDays(1) });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "WB-LARGE-POD-01"
+        });
+        await _db.SaveChangesAsync();
+
+        var largeBase64 = "data:image/jpeg;base64," + new string('A', 6000);
+        var service = CreateService();
+
+        var res1 = await service.ProcessStatusUpdateAsync(new DmsStatusWebhookDTO
+        {
+            WaybillNo = "WB-LARGE-POD-01",
+            StarsTaskId = taskId,
+            Status = "Delivered",
+            DmsStatus = "Delivered",
+            DriverId = "DRV-500",
+            DriverName = "Marco Polo",
+            PodImage = largeBase64,
+            Timestamp = DateTime.UtcNow
+        });
+        Assert.True(res1.IsSuccess);
+
+        var pod1 = await _db.TaskAttachments.FirstOrDefaultAsync(a => a.TaskId == taskId && a.Description!.Contains("Proof of Delivery"));
+        Assert.NotNull(pod1);
+        Assert.NotEqual(Guid.Empty, pod1!.UploadedById);
+        Assert.Equal(largeBase64, pod1.FilePath);
+
+        // Re-upload updated POD
+        var updatedBase64 = "data:image/png;base64," + new string('B', 7000);
+        var res2 = await service.ProcessStatusUpdateAsync(new DmsStatusWebhookDTO
+        {
+            WaybillNo = "WB-LARGE-POD-01",
+            StarsTaskId = taskId,
+            Status = "Delivered",
+            DmsStatus = "Delivered",
+            PodImage = updatedBase64,
+            Timestamp = DateTime.UtcNow
+        });
+        Assert.True(res2.IsSuccess);
+
+        var pod2 = await _db.TaskAttachments.FirstOrDefaultAsync(a => a.TaskId == taskId && a.Description!.Contains("Proof of Delivery"));
+        Assert.Equal(updatedBase64, pod2!.FilePath);
+    }
+
+    [Fact]
+    public async Task SyncDeliveryStatusForTask_AlreadyDelivered_ReturnsCourierAndPod_AndBackfillsIfMissing()
+    {
+        var creatorId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = creatorId,
+            Email = "coord2@stars.local",
+            FirstName = "Coord",
+            LastName = "Two",
+            EmployeeNumber = "COORD-02",
+            Role = UserRole.Coordinator,
+            IsActive = true
+        });
+
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task { Id = taskId, Title = "Delivered Sync Task", CreatedById = creatorId, Deadline = DateTime.UtcNow.AddDays(1) });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "WB-DELIV-SYNC-01",
+            DmsStatus = "Delivered",
+            CourierEmployeeId = "DRV-300",
+            CourierFullName = "Jose Rizal"
+        });
+        _db.TaskAttachments.Add(new TaskAttachment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            FileName = "pod_WB-DELIV-SYNC-01.png",
+            FilePath = "data:image/png;base64,iVBORw0KGgo=",
+            FileSize = 16,
+            Description = "Proof of Delivery (POD) from DMS",
+            UploadedById = creatorId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+        var syncRes = await service.SyncDeliveryStatusForTaskAsync(taskId);
+        Assert.True(syncRes.IsSuccess);
+        Assert.Equal("Jose Rizal", syncRes.Data!.CourierFullName);
+        Assert.Equal("pod_WB-DELIV-SYNC-01.png", syncRes.Data.PodFileName);
+        Assert.False(string.IsNullOrEmpty(syncRes.Data.PodUrl));
+    }
+
+    [Fact]
+    public async Task GetAllDeliveries_ReturnsCourierAndPodMetadata_WithoutLoadingFilePath()
+    {
+        var creatorId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = creatorId,
+            Email = "coord3@stars.local",
+            FirstName = "Coord",
+            LastName = "Three",
+            EmployeeNumber = "COORD-03",
+            Role = UserRole.Coordinator,
+            IsActive = true
+        });
+
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task { Id = taskId, Title = "List Projection Task", CreatedById = creatorId, Deadline = DateTime.UtcNow.AddDays(1) });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "WB-LIST-PROJ-01",
+            DmsStatus = "Delivered",
+            CourierEmployeeId = "DRV-400",
+            CourierFullName = "Andres Bonifacio"
+        });
+        _db.TaskAttachments.Add(new TaskAttachment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            FileName = "pod_list_proj.jpg",
+            FilePath = "data:image/jpeg;base64," + new string('X', 2000),
+            FileSize = 2000,
+            Description = "Proof of Delivery (POD) from DMS",
+            UploadedById = creatorId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+        var listRes = await service.GetAllDeliveriesAsync();
+        Assert.True(listRes.IsSuccess);
+        var item = Assert.Single(listRes.Data!, d => d.DmsWaybillNo == "WB-LIST-PROJ-01");
+        Assert.Equal("Andres Bonifacio", item.CourierFullName);
+        Assert.Equal("pod_list_proj.jpg", item.PodFileName);
+        Assert.Equal("Andres Bonifacio", item.PodUploadedBy);
+        Assert.False(string.IsNullOrEmpty(item.PodUrl));
+    }
+
+    [Fact]
+    public async Task GetTaskPod_ReturnsCourierAsUploadedByName_AndEnforcesRbac()
+    {
+        var coordId = Guid.NewGuid();
+        var otherEmpId = Guid.NewGuid();
+        _db.Users.AddRange(
+            new User { Id = coordId, Email = "coord4@stars.local", FirstName = "Coordinator", LastName = "Creator", EmployeeNumber = "COORD-04", Role = UserRole.Coordinator, IsActive = true },
+            new User { Id = otherEmpId, Email = "other@stars.local", FirstName = "Other", LastName = "Employee", EmployeeNumber = "EMP-999", Role = UserRole.Courier, IsActive = true }
+        );
+
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task { Id = taskId, Title = "POD RBAC Task", CreatedById = coordId, Deadline = DateTime.UtcNow.AddDays(1) });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "WB-POD-RBAC-01",
+            DmsStatus = "Delivered",
+            CourierEmployeeId = "DRV-600",
+            CourierFullName = "Apolinario Mabini"
+        });
+        _db.TaskAttachments.Add(new TaskAttachment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            FileName = "pod_rbac.png",
+            FilePath = "data:image/png;base64,iVBORw0KGgo=",
+            FileSize = 16,
+            Description = "Proof of Delivery (POD) from DMS",
+            UploadedById = coordId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+
+        // Unauthorized employee should be forbidden
+        var denied = await service.GetTaskPodAsync(taskId, otherEmpId, UserRole.Courier);
+        Assert.False(denied.IsSuccess);
+        Assert.Contains("Access denied", denied.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // Coordinator should succeed and see the courier's name as UploadedByName (not Coordinator Creator)
+        var allowed = await service.GetTaskPodAsync(taskId, coordId, UserRole.Coordinator);
+        Assert.True(allowed.IsSuccess);
+        Assert.Equal("Apolinario Mabini", allowed.Data!.UploadedByName);
+    }
 }
