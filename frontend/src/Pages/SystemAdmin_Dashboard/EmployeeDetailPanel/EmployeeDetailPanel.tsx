@@ -67,6 +67,8 @@ const CONFIRM_CLOSED: ConfirmModalState = {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface RecentEmployee {
+    id?: string;
+    isEmailVerified?: boolean;
     employeeNumber: string;
     employeeName: string;
     firstName?: string;
@@ -411,9 +413,12 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
     const doSave = async () => {
         setSubmitting(true);
         try {
-            const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
-            const lookupData = lookupRes.data;
-            const userId = lookupData?.data?.id ?? lookupData?.id;
+            let userId = profile.id;
+            if (!userId) {
+                const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+                const lookupData = lookupRes.data;
+                userId = lookupData?.data?.id ?? lookupData?.id;
+            }
             if (!userId) throw new Error('Employee not found.');
 
             const statusChanged = form.accountStatus !== profile.accountStatus;
@@ -447,14 +452,6 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
 
             if (statusChanged && form.accountStatus !== 'Active') {
                 await api.patch(`/api/User/${userId}/deactivate`);
-            }
-
-            if (isStars) {
-                const newRoleVal = toBackendRole(form.role);
-                const oldRoleVal = typeof profile.role === 'number' ? profile.role : parseInt(profile.role, 10);
-                if (newRoleVal !== oldRoleVal) {
-                    await api.patch(`/api/Role/user/${userId}/role`, { newRole: newRoleVal, reason: 'Role updated via admin panel' });
-                }
             }
 
             const deptObj = departments.find(d => (d.departmentId ?? d.id) === form.departmentId);
