@@ -26,6 +26,7 @@ public class UserService : IUserService
     private readonly ILogger<UserService> _logger;
     private readonly Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? _sessionStateCache;
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _resendCredentialsCooldowns = new();
 
     public UserService(
         AppDbContext db,
@@ -809,6 +810,72 @@ public class UserService : IUserService
 
         return ApiResponseDTO<bool>.Success(true, "User activated successfully");
 
+    }
+
+    public async Task<ApiResponseDTO<bool>> ResendLoginCredentialsAsync(Guid userId, Guid? requestUserId = null)
+    {
+        var user = await _db.Users.FindAsync(userId);
+        if (user is null || user.IsDeactivated)
+            return ApiResponseDTO<bool>.Failure("User not found or deactivated.");
+
+        if (string.IsNullOrWhiteSpace(user.Email))
+            return ApiResponseDTO<bool>.Failure("User does not have an email address.");
+
+        var now = DateTime.UtcNow;
+        if (_resendCredentialsCooldowns.TryGetValue(user.Id, out var lastSent))
+        {
+            var elapsed = (now - lastSent).TotalSeconds;
+            if (elapsed < 60)
+            {
+                var remaining = Math.Max(1, (int)Math.Ceiling(60 - elapsed));
+                return ApiResponseDTO<bool>.Failure($"Please wait {remaining} second(s) before resending credentials.");
+            }
+        }
+
+        var tempPassword = GenerateTempPassword();
+        var passwordHasher = new PasswordHasher<User>();
+        user.PasswordHash = passwordHasher.HashPassword(user, tempPassword);
+        user.IsPasswordChanged = false;
+        user.RefreshToken = null;
+        user.RefreshTokenExpiry = null;
+        user.UpdatedAt = now;
+
+        await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
+
+        var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
+        if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
+
+        if (_emailBackgroundQueue is not null)
+        {
+            await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateWelcome(user.Email, fullName, user.EmployeeNumber, tempPassword));
+        }
+        else
+        {
+            await _emailService.SendWelcomeEmailAsync(user.Email, fullName, user.EmployeeNumber, tempPassword);
+        }
+
+        if (_emailService.IsConfigured)
+        {
+            _resendCredentialsCooldowns[user.Id] = now;
+        }
+
+        await _auditLogService.LogAsync(
+            requestUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            null,
+            $"Temporary login credentials regenerated and resent for {fullName} ({user.EmployeeNumber})",
+            "UserManagement");
+
+        _logger.LogInformation("Temporary login credentials regenerated and queued for user {UserId} ({EmployeeNumber})", user.Id, user.EmployeeNumber);
+
+        var message = _emailService.IsConfigured
+            ? "Temporary login credentials have been sent."
+            : "Temporary login credentials regenerated, but SMTP is not configured so email was not delivered.";
+
+        return ApiResponseDTO<bool>.Success(true, message);
     }
 
     public async Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync()

@@ -12,6 +12,7 @@ public interface IUserService
     Task<ApiResponseDTO<UserResponseDTO>> UpdateAsync(Guid id, UpdateUserDTO dto, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> DeactivateAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ActivateAsync(Guid id, Guid? requestUserId = null);
+    Task<ApiResponseDTO<bool>> ResendLoginCredentialsAsync(Guid userId, Guid? requestUserId = null);
     Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync();
     System.Threading.Tasks.Task SeedDefaultManagerAsync();
     System.Threading.Tasks.Task SeedTestAccountsAsync();
