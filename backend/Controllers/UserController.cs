@@ -62,6 +62,27 @@ public class UserController : ControllerBase
         return Ok(result);
     }
 
+    #region TEMPORARY_TESTING_EMAIL_CHANGE
+    // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
+    [HttpPatch("{id:guid}/temp-change-email")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    public async Task<IActionResult> TempChangeVerifiedEmail(Guid id, [FromBody] TempChangeEmailDTO dto)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest(ModelState);
+
+        Guid? requestUserId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedId)
+            ? parsedId
+            : null;
+
+        var result = await _userService.TempChangeVerifiedAccountEmailAsync(id, dto.NewEmail, requestUserId);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
+    }
+    #endregion
+
     [HttpGet]
     public async Task<IActionResult> GetAll(
         [FromQuery] int pageNumber = 1,
