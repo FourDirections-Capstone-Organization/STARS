@@ -133,7 +133,7 @@ The following 4 targeted frontend improvements are **approved for inclusion** in
   - **Verification:** `dotnet build backend/Backend.csproj --configuration Release` + `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`.
 
 ### Phase 2: Account Lifecycle Separation (`Deactivate` vs. `Archive`) & Auth Guards
-- [ ] **Step 2: Implement `ArchiveAsync`, Status Filtering, `AccountStatus` Mapping & Auth Guards**
+- [x] **Step 2: Implement `ArchiveAsync`, Status Filtering, `AccountStatus` Mapping & Auth Guards**
   - **Branch:** `step-2-account-lifecycle-separation`
   - **Target Files:**
     - `backend/Modules/UserAccountManagement/IUserService.cs` — Add `ArchiveAsync(Guid id, Guid? requestUserId = null)`.

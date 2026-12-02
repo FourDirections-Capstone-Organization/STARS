@@ -176,6 +176,25 @@ public class UserController : ControllerBase
         return Ok(result);
     }
 
+    [HttpPatch("{id:guid}/archive")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    public async Task<IActionResult> Archive(Guid id)
+    {
+        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        Guid? requestUserId = Guid.TryParse(userId, out var guid) ? guid : null;
+
+        var result = await _userService.ArchiveAsync(id, requestUserId);
+        if (!result.IsSuccess)
+        {
+            if (result.Message.Contains("not found"))
+                return NotFound(result);
+
+            return BadRequest(result);
+        }
+
+        return Ok(result);
+    }
+
     [HttpGet("next-employee-number")]
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
     public async Task<IActionResult> GetNextEmployeeNumber()
