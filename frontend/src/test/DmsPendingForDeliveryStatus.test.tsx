@@ -63,7 +63,7 @@ describe('STARS-DMS Integ 2: "Pending for Delivery" Status Display Fix', () => {
     });
 
     describe('syncDmsTaskCompleted utility', () => {
-        it('sets dmsStatus to "Pending for Delivery" instead of "Delivered" when task is completed', async () => {
+        it('does NOT call /resend or overwrite dmsStatus with "Pending for Delivery" when already Synced with a real DMS status', async () => {
             const taskId = 'task-test-sync-1';
             vi.mocked(api.get).mockResolvedValueOnce({
                 data: {
@@ -75,39 +75,17 @@ describe('STARS-DMS Integ 2: "Pending for Delivery" Status Display Fix', () => {
                         deliveryAddress: '456 Manila Ave',
                         dmsOrderId: 101,
                         dmsWaybillNo: 'WB-2026-9999',
-                        dmsStatus: 'Pending',
+                        dmsStatus: 'Assigned',
+                        syncStatus: 'Synced',
                         itemCount: 3,
                     },
                 },
             });
-            vi.mocked(api.post).mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        dmsStatus: 'Pending',
-                    },
-                },
-            });
-            vi.mocked(api.put).mockResolvedValueOnce({
-                data: { isSuccess: true },
-            });
 
             await syncDmsTaskCompleted(taskId);
 
-            expect(api.put).toHaveBeenCalledWith(
-                `/api/dms-integration/tasks/${taskId}/delivery-details`,
-                expect.objectContaining({
-                    dmsStatus: 'Pending for Delivery',
-                    itemCount: 3,
-                })
-            );
-            // Must NOT have sent 'Delivered'
-            expect(api.put).not.toHaveBeenCalledWith(
-                expect.anything(),
-                expect.objectContaining({
-                    dmsStatus: 'Delivered',
-                })
-            );
+            expect(api.post).not.toHaveBeenCalled();
+            expect(api.put).not.toHaveBeenCalled();
         });
     });
 

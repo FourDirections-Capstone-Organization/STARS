@@ -483,12 +483,16 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         if (isTerminal) return;
 
         const intervalId = setInterval(async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             try {
                 // Active status sync from DMS so updated delivery milestone reflects immediately
-                await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/sync`, {}).catch(() => {});
+                const syncRes = await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/sync`, {}).catch(() => null);
+                let data = syncRes?.data?.data ?? syncRes?.data ?? null;
 
-                const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`);
-                const data = ddRes?.data?.data ?? ddRes?.data ?? null;
+                if (!data) {
+                    const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`);
+                    data = ddRes?.data?.data ?? ddRes?.data ?? null;
+                }
 
                 if (data) {
                     const normStatus = (data.dmsStatus?.toLowerCase() === 'pending' || data.dmsStatus?.toLowerCase() === 'pending approval')
@@ -499,8 +503,16 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                         dmsStatus: normStatus,
                         dmsRawStatus: data.dmsRawStatus || data.dmsStatus || normStatus,
                     };
-                    setSelectedDelivery(prev => prev ? { ...prev, ...updated } : null);
-                    setDeliveries(prev => prev.map(d => d.taskId === selectedDelivery.taskId ? { ...d, ...updated } : d));
+                    setSelectedDelivery(prev => prev ? {
+                        ...prev,
+                        ...updated,
+                        dmsWaybillNo: (prev.dmsWaybillNo && prev.dmsWaybillNo.trim()) ? prev.dmsWaybillNo : updated.dmsWaybillNo,
+                    } : null);
+                    setDeliveries(prev => prev.map(d => d.taskId === selectedDelivery.taskId ? {
+                        ...d,
+                        ...updated,
+                        dmsWaybillNo: (d.dmsWaybillNo && d.dmsWaybillNo.trim()) ? d.dmsWaybillNo : updated.dmsWaybillNo,
+                    } : d));
                 }
 
                 const hydratedPod = buildPodDataFromDetail(selectedDelivery.taskId, selectedDelivery.dmsWaybillNo, data, selectedDelivery);
@@ -822,12 +834,13 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
 
     // Live Auto-Refresh polling (runs silently every 8s if enabled to auto-reflect live status without full-page spinner)
     useEffect(() => {
-        if (!autoSync) return;
+        if (!autoSync || selectedDelivery) return;
         const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             fetchDeliveries(true);
         }, 8000);
         return () => clearInterval(interval);
-    }, [autoSync, fetchDeliveries]);
+    }, [autoSync, selectedDelivery, fetchDeliveries]);
 
     const handleCopy = (waybill: string) => {
         navigator.clipboard.writeText(waybill);
@@ -888,8 +901,11 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             const syncRes = await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/sync`, {});
             const syncData = syncRes?.data?.data ?? syncRes?.data;
 
-            const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`).catch(() => null);
-            const ddData = (ddRes?.data?.data ?? ddRes?.data) || syncData;
+            let ddData = syncData;
+            if (!ddData) {
+                const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`).catch(() => null);
+                ddData = ddRes?.data?.data ?? ddRes?.data;
+            }
 
             if (ddData) {
                 const normalizedStatus = (ddData.dmsStatus?.toLowerCase() === 'pending' || ddData.dmsStatus?.toLowerCase() === 'pending approval')
@@ -899,6 +915,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                 const updatedItem: DmsDeliveryItem = {
                     ...selectedDelivery,
                     ...ddData,
+                    dmsWaybillNo: (selectedDelivery.dmsWaybillNo && selectedDelivery.dmsWaybillNo.trim()) ? selectedDelivery.dmsWaybillNo : ddData.dmsWaybillNo,
                     itemCount: ddData.itemCount ?? selectedDelivery.itemCount,
                     taskType: ddData.taskType || selectedDelivery.taskType,
                     packageType: ddData.packageType || selectedDelivery.packageType,

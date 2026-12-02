@@ -53,7 +53,10 @@ export const syncDmsTaskCompleted = async (taskId: string): Promise<void> => {
             currentStatus.includes('transit') ||
             currentStatus.includes('out for delivery');
 
-        if (!isAlreadyFinalOrTransit) {
+        const syncStatus = String(data.syncStatus || '').toLowerCase();
+        const needsResend = syncStatus === 'failed' || syncStatus === 'pending' || !syncStatus;
+
+        if (!isAlreadyFinalOrTransit && needsResend) {
             try {
                 const resendRes = await api.post<any>(`/api/dms-integration/tasks/${taskId}/resend`, {});
                 const resendData = resendRes?.data?.data ?? resendRes?.data;
@@ -66,7 +69,15 @@ export const syncDmsTaskCompleted = async (taskId: string): Promise<void> => {
         }
 
         const postResendStatus = String(data.dmsStatus || '').toLowerCase();
-        if (!postResendStatus.includes('delivered') && !postResendStatus.includes('completed') && !postResendStatus.includes('transit') && !postResendStatus.includes('out for delivery')) {
+        const hasRealDmsStatus =
+            postResendStatus === 'assigned' ||
+            postResendStatus === 'pending' ||
+            postResendStatus.includes('transit') ||
+            postResendStatus.includes('out for delivery') ||
+            postResendStatus.includes('delivered') ||
+            postResendStatus.includes('completed');
+
+        if (!hasRealDmsStatus) {
             let taskType = data.taskType;
             let packageType = data.packageType;
             let weight = data.weight;
