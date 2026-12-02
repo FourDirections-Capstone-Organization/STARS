@@ -1476,7 +1476,9 @@ const TaskView: React.FC<TaskViewProps> = ({
         fetchDeliveryDetail(false);
     }, [fetchDeliveryDetail]);
 
-    // Live Auto-Refresh polling while task modal is open and delivery is in progress (6s polling, halts on terminal status)
+    // Live Auto-Refresh polling while task modal is open and delivery is in progress (6s polling with in-flight guard & backoff, halts on terminal status)
+    const syncInFlightRef = useRef(false);
+
     useEffect(() => {
         if (!task?.taskId || !deliveryDetail?.dmsWaybillNo) return;
         const currentSt = (deliveryDetail?.dmsRawStatus || deliveryDetail?.dmsStatus || '').toLowerCase();
@@ -1484,39 +1486,75 @@ const TaskView: React.FC<TaskViewProps> = ({
             return;
         }
 
-        const interval = setInterval(async () => {
-            if (typeof document !== 'undefined' && document.hidden) return;
+        let cancelled = false;
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        let currentDelay = 6000;
+        const nextBackoff = (delay: number) => (delay < 15000 ? 15000 : 30000);
+
+        const scheduleNext = (delay: number) => {
+            if (cancelled) return;
+            timeoutId = setTimeout(runPoll, delay);
+        };
+
+        const runPoll = async () => {
+            if (cancelled) return;
+            if ((typeof document !== 'undefined' && document.hidden) || syncInFlightRef.current) {
+                scheduleNext(currentDelay);
+                return;
+            }
+
+            syncInFlightRef.current = true;
+            let syncSucceeded = false;
             try {
                 // Silently pull latest telemetry/milestones from DMS
                 const syncRes = await api.post<any>(`/api/dms-integration/tasks/${task.taskId}/sync`, {}).catch(() => null);
-                const syncData = syncRes?.data?.data ?? syncRes?.data ?? null;
-                if (syncData && (syncData.recipientName || syncData.dmsWaybillNo || syncData.syncStatus)) {
-                    setDeliveryDetail(prev => ({
-                        ...(prev || {}),
-                        ...syncData,
-                        dmsWaybillNo: (prev?.dmsWaybillNo && prev.dmsWaybillNo.trim()) ? prev.dmsWaybillNo : syncData.dmsWaybillNo,
-                        taskType: syncData.taskType || prev?.taskType || 'Standard Delivery',
-                        packageType: syncData.packageType || prev?.packageType || 'Parcel',
-                        weight: syncData.weight || prev?.weight || '1.0 kg',
-                        itemCount: syncData.itemCount ?? prev?.itemCount ?? 1,
-                    }));
-                    const dStatus = String(syncData.dmsStatus || syncData.dmsRawStatus || '').toLowerCase();
-                    if (!dStatus.includes('pending') && (dStatus.includes('delivered') || dStatus.includes('completed'))) {
-                        setLocalStatus(prev => {
-                            if (prev !== 'Completed') {
-                                onUpdate?.({ ...task, taskStatus: 'Completed' });
-                                return 'Completed';
-                            }
-                            return prev;
-                        });
+                if (cancelled) return;
+                if (syncRes !== null) {
+                    syncSucceeded = true;
+                    currentDelay = 6000;
+                    const syncData = syncRes?.data?.data ?? syncRes?.data ?? null;
+                    if (syncData && (syncData.recipientName || syncData.dmsWaybillNo || syncData.syncStatus)) {
+                        setDeliveryDetail(prev => ({
+                            ...(prev || {}),
+                            ...syncData,
+                            dmsWaybillNo: (prev?.dmsWaybillNo && prev.dmsWaybillNo.trim()) ? prev.dmsWaybillNo : syncData.dmsWaybillNo,
+                            taskType: syncData.taskType || prev?.taskType || 'Standard Delivery',
+                            packageType: syncData.packageType || prev?.packageType || 'Parcel',
+                            weight: syncData.weight || prev?.weight || '1.0 kg',
+                            itemCount: syncData.itemCount ?? prev?.itemCount ?? 1,
+                        }));
+                        const dStatus = String(syncData.dmsStatus || syncData.dmsRawStatus || '').toLowerCase();
+                        if (!dStatus.includes('pending') && (dStatus.includes('delivered') || dStatus.includes('completed'))) {
+                            setLocalStatus(prev => {
+                                if (prev !== 'Completed') {
+                                    onUpdate?.({ ...task, taskStatus: 'Completed' });
+                                    return 'Completed';
+                                }
+                                return prev;
+                            });
+                        }
+                        return;
                     }
-                    return;
+                    await fetchDeliveryDetail(true);
+                } else {
+                    currentDelay = nextBackoff(currentDelay);
                 }
-            } catch { }
-            fetchDeliveryDetail(true);
-        }, 6000);
+            } catch {
+                currentDelay = nextBackoff(currentDelay);
+            } finally {
+                syncInFlightRef.current = false;
+                if (!cancelled) {
+                    scheduleNext(syncSucceeded ? 6000 : currentDelay);
+                }
+            }
+        };
 
-        return () => clearInterval(interval);
+        scheduleNext(currentDelay);
+
+        return () => {
+            cancelled = true;
+            if (timeoutId) clearTimeout(timeoutId);
+        };
     }, [task?.taskId, deliveryDetail?.dmsWaybillNo, deliveryDetail?.dmsStatus, deliveryDetail?.dmsRawStatus, fetchDeliveryDetail]);
 
     const handleSaveDelivery = async () => {
@@ -1554,7 +1592,9 @@ const TaskView: React.FC<TaskViewProps> = ({
             toastError('Operational delivery details are not configured for this task. Please save delivery details first.');
             return;
         }
+        if (syncInFlightRef.current) return;
         setResendingDms(true);
+        syncInFlightRef.current = true;
         try {
             // Use lightweight status sync endpoint if order already exists in DMS
             const endpoint = deliveryDetail?.dmsWaybillNo
@@ -1597,6 +1637,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                 toastError(friendlyMsg);
             }
         } finally {
+            syncInFlightRef.current = false;
             setResendingDms(false);
         }
     };

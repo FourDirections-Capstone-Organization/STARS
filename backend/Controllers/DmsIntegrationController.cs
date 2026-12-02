@@ -375,7 +375,7 @@ public class DmsIntegrationController : ControllerBase
                 targetTaskId = existingTask.Id;
             }
 
-            var result = await _dmsService.CreateDeliveryOrderForTaskAsync(targetTaskId);
+            var result = await _dmsService.CreateDeliveryOrderForTaskAsync(targetTaskId, forceApproved: true);
             return result.IsSuccess ? Ok(result) : BadRequest(result);
         }
         catch (Exception ex)

@@ -3070,4 +3070,137 @@ public class DmsIntegrationTests : IDisposable
 
         mockDms.Verify(s => s.CreateDeliveryOrderForTaskAsync(nonDeliveryTaskId, It.IsAny<Guid>(), It.IsAny<bool>()), Times.Never);
     }
+
+    [Fact]
+    public async Task SyncDeliveryStatusForTaskAsync_ConcurrentCalls_CoalesceIntoSingleOutboundGet()
+    {
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task
+        {
+            Id = taskId,
+            Title = "Coalesce Task",
+            Deadline = DateTime.UtcNow.AddDays(1)
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            DmsOrderId = 7001,
+            DmsWaybillNo = "PN-2026-7001",
+            DmsStatus = "Out for Delivery",
+            SyncStatus = "Synced",
+            RecipientName = "Coalesce User",
+            RecipientContact = "09170007001",
+            DeliveryAddress = "Makati"
+        });
+        await _db.SaveChangesAsync();
+
+        var getCount = 0;
+        var tcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.Method == HttpMethod.Get && req.RequestUri!.ToString().Contains($"/api/integration/stars/delivery-orders/{taskId}")),
+                ItExpr.IsAny<CancellationToken>())
+            .Returns(() =>
+            {
+                Interlocked.Increment(ref getCount);
+                return tcs.Task;
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+
+        var callers = Enumerable.Range(0, 5)
+            .Select(_ => service.SyncDeliveryStatusForTaskAsync(taskId))
+            .ToArray();
+
+        await Task.Delay(50);
+        tcs.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"orderId\":7001,\"waybillNo\":\"PN-2026-7001\",\"status\":\"Out for Delivery\",\"hasPod\":false,\"hasPot\":false}",
+                System.Text.Encoding.UTF8,
+                "application/json")
+        });
+
+        var results = await Task.WhenAll(callers);
+        Assert.All(results, r => Assert.True(r.IsSuccess));
+        Assert.Equal(1, getCount);
+    }
+
+    [Fact]
+    public async Task SyncDeliveryStatusForTaskAsync_TransientTimeoutOnSyncedOrder_PreservesSyncedStatus()
+    {
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task
+        {
+            Id = taskId,
+            Title = "Timeout Preserve Task",
+            Deadline = DateTime.UtcNow.AddDays(1)
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            DmsOrderId = 7002,
+            DmsWaybillNo = "PN-2026-7002",
+            DmsStatus = "Out for Delivery",
+            SyncStatus = "Synced",
+            RecipientName = "Timeout User",
+            RecipientContact = "09170007002",
+            DeliveryAddress = "Taguig"
+        });
+        await _db.SaveChangesAsync();
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .ThrowsAsync(new TaskCanceledException("Simulated DMS timeout"));
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+        var result = await service.SyncDeliveryStatusForTaskAsync(taskId);
+
+        Assert.False(result.IsSuccess);
+        var detail = await _db.TaskDeliveryDetails.FirstAsync(d => d.TaskId == taskId);
+        Assert.Equal("Synced", detail.SyncStatus);
+    }
+
+    [Fact]
+    public async Task TriggerDispatch_PassesForceApprovedTrue()
+    {
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task
+        {
+            Id = taskId,
+            Title = "Dispatch Task",
+            Deadline = DateTime.UtcNow.AddDays(1)
+        });
+        await _db.SaveChangesAsync();
+
+        var mockDms = new Mock<IDmsIntegrationService>();
+        mockDms.Setup(s => s.CreateDeliveryOrderForTaskAsync(taskId, It.IsAny<Guid?>(), true))
+            .ReturnsAsync(ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(
+                new TaskDeliveryDetailResponseDTO { TaskId = taskId, DmsWaybillNo = "PN-2026-7003" }));
+
+        var controller = new Backend.Controllers.DmsIntegrationController(
+            mockDms.Object,
+            _db,
+            Options.Create(new Backend.Modules.DmsIntegration.DmsIntegrationSettings { InboundApiKey = "test-key" }),
+            new Mock<ILogger<Backend.Controllers.DmsIntegrationController>>().Object)
+        {
+            ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext()
+            }
+        };
+        controller.Request.Headers["X-API-Key"] = "test-key";
+
+        var actionResult = await controller.TriggerDispatch(null);
+        Assert.NotNull(actionResult);
+        mockDms.Verify(s => s.CreateDeliveryOrderForTaskAsync(taskId, It.IsAny<Guid?>(), true), Times.Once);
+    }
 }

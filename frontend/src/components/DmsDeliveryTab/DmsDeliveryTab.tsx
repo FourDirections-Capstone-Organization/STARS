@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
     Truck,
     Search,
@@ -474,7 +474,9 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         }
     };
 
-    // 6-second auto-polling for active in-flight delivery (halts on terminal status)
+    // 6-second auto-polling for active in-flight delivery with in-flight guard & backoff (halts on terminal status)
+    const syncInFlightRef = useRef(false);
+
     useEffect(() => {
         if (!selectedDelivery?.taskId || selectedDelivery.taskId === '00000000-0000-0000-0000-000000000000') return;
         if (isLocalMockDeliveryEnabled() && selectedDelivery.taskId.startsWith('mock-del-')) return;
@@ -482,11 +484,36 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         const isTerminal = !s.includes('pending') && (s.includes('delivered') || s.includes('completed') || s.includes('cancel'));
         if (isTerminal) return;
 
-        const intervalId = setInterval(async () => {
-            if (typeof document !== 'undefined' && document.hidden) return;
+        let cancelled = false;
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        let currentDelay = 6000;
+        const nextBackoff = (delay: number) => (delay < 15000 ? 15000 : 30000);
+
+        const scheduleNext = (delay: number) => {
+            if (cancelled) return;
+            timeoutId = setTimeout(runPoll, delay);
+        };
+
+        const runPoll = async () => {
+            if (cancelled) return;
+            if ((typeof document !== 'undefined' && document.hidden) || syncInFlightRef.current) {
+                scheduleNext(currentDelay);
+                return;
+            }
+
+            syncInFlightRef.current = true;
+            let syncSucceeded = false;
             try {
                 // Active status sync from DMS so updated delivery milestone reflects immediately
                 const syncRes = await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/sync`, {}).catch(() => null);
+                if (cancelled) return;
+                if (syncRes === null) {
+                    currentDelay = nextBackoff(currentDelay);
+                    return;
+                }
+
+                syncSucceeded = true;
+                currentDelay = 6000;
                 let data = syncRes?.data?.data ?? syncRes?.data ?? null;
 
                 if (!data) {
@@ -527,11 +554,21 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     }
                 }
             } catch {
-                // Silently ignore polling errors
+                currentDelay = nextBackoff(currentDelay);
+            } finally {
+                syncInFlightRef.current = false;
+                if (!cancelled) {
+                    scheduleNext(syncSucceeded ? 6000 : currentDelay);
+                }
             }
-        }, 8000);
+        };
 
-        return () => clearInterval(intervalId);
+        scheduleNext(currentDelay);
+
+        return () => {
+            cancelled = true;
+            if (timeoutId) clearTimeout(timeoutId);
+        };
     }, [selectedDelivery?.taskId, selectedDelivery?.dmsStatus, selectedDelivery?.dmsRawStatus]);
 
     // Fetch Performance Summary from Backend
