@@ -531,6 +531,11 @@ interface ParsedFomsLiquidationInfo {
     amount?: number | null;
     amountFormatted?: string;
     remarks?: string | null;
+    voucherReference?: string | null;
+    leftoverCashReturned?: number | null;
+    reimbursementDue?: number | null;
+    expenseSummary?: string | null;
+    supportingNotes?: string | null;
 }
 
 const parseFomsLiquidation = (title?: string, desc?: string): ParsedFomsLiquidationInfo | null => {
@@ -542,14 +547,18 @@ const parseFomsLiquidation = (title?: string, desc?: string): ParsedFomsLiquidat
     if (!isLiquidation) return null;
 
     const reqMatch = rawDesc.match(/Request ID:\s*([^\n]+)/i) || rawTitle.match(/\[Liquidation Correction\]\s*([^\s-]+)/i);
+    const voucherMatch = rawDesc.match(/Voucher\s*\/\s*Trip Reference:\s*([^\n]+)/i);
     const liqIdMatch = rawDesc.match(/Liquidation ID:\s*([^\n]+)/i);
     const reqerMatch = rawDesc.match(/Requester:\s*([^\n]+)/i);
     const delMatch = rawDesc.match(/Delivery\/Trip Reference:\s*([^\n]+)/i);
     const statusMatch = rawDesc.match(/Status:\s*([^\n]+)/i);
     const reasonMatch = rawDesc.match(/Correction Reason:\s*([^\n]+)/i);
-    const amountMatch = rawDesc.match(/Amount:\s*₱?([^\n]+)/i);
+    const amountMatch = rawDesc.match(/(?:Total Liquidated Amount|Amount):\s*₱?([^\n]+)/i);
+    const leftoverMatch = rawDesc.match(/Leftover Cash Returned:\s*₱?([^\n]+)/i);
+    const reimbMatch = rawDesc.match(/Reimbursement Due:\s*₱?([^\n]+)/i);
+    const purposeMatch = rawDesc.match(/Purpose\s*\/\s*Expense Summary:\s*([^\n]+)/i);
     const dueMatch = rawDesc.match(/Due Date:\s*([^\n]+)/i);
-    const remarksMatch = rawDesc.match(/Remarks:\s*([^\n]+)/i);
+    const remarksMatch = rawDesc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
 
     let requester = 'Courier Staff';
     let requesterEmployeeId: string | null = null;
@@ -570,8 +579,15 @@ const parseFomsLiquidation = (title?: string, desc?: string): ParsedFomsLiquidat
     }
 
     const requestId = reqMatch ? reqMatch[1].trim() : 'LIQ-REQ';
-    const rawAmount = amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) : null;
+    const parseMoneyVal = (m: RegExpMatchArray | null): number | null => {
+        if (!m) return null;
+        const n = parseFloat(m[1].replace(/,/g, '').trim());
+        return isNaN(n) ? null : n;
+    };
+    const rawAmount = parseMoneyVal(amountMatch);
     const amountFormatted = rawAmount != null ? `₱${rawAmount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : undefined;
+    const leftoverCashReturned = parseMoneyVal(leftoverMatch);
+    const reimbursementDue = parseMoneyVal(reimbMatch);
 
     return {
         isLiquidationTask: true,
@@ -580,11 +596,16 @@ const parseFomsLiquidation = (title?: string, desc?: string): ParsedFomsLiquidat
         requester,
         requesterEmployeeId,
         deliveryReference: delMatch ? delMatch[1].trim() : null,
+        voucherReference: voucherMatch ? voucherMatch[1].trim() : (delMatch ? delMatch[1].trim() : requestId),
         liquidationStatus: statusMatch ? statusMatch[1].trim() : (rawTitle.toLowerCase().includes('reject') ? 'Rejected' : 'For Correction'),
         correctionReason: reasonMatch ? reasonMatch[1].trim() : 'Missing or invalid receipt proof noted by Finance.',
         dueDate: dueMatch && dueMatch[1].trim() !== 'N/A' ? dueMatch[1].trim() : null,
         amount: rawAmount,
         amountFormatted,
+        leftoverCashReturned,
+        reimbursementDue,
+        expenseSummary: purposeMatch ? purposeMatch[1].trim() : null,
+        supportingNotes: remarksMatch ? remarksMatch[1].trim() : null,
         remarks: remarksMatch ? remarksMatch[1].trim() : null,
     };
 };
@@ -1324,6 +1345,19 @@ const TaskView: React.FC<TaskViewProps> = ({
         fetchLiquidationDetail();
     }, [fetchLiquidationDetail]);
 
+    const isFomsTask = useMemo(() => {
+        if (fomsCollection || fomsEndorsement || fomsLiquidation) return true;
+        const cat = (task.taskCategory || '').toLowerCase();
+        const tit = (task.taskTitle || '').toLowerCase();
+        const desc = (task.taskDescription || '').toLowerCase();
+        return (
+            cat.includes('foms') ||
+            tit.includes('[foms') ||
+            desc.includes('routed from foms') ||
+            desc.includes('from foms')
+        );
+    }, [fomsCollection, fomsEndorsement, fomsLiquidation, task.taskCategory, task.taskTitle, task.taskDescription]);
+
     const handleAuthorizeLiquidation = async () => {
         if (!task.taskId || !fomsLiquidation) return;
         setAuthorizingLiquidation(true);
@@ -2019,6 +2053,14 @@ const TaskView: React.FC<TaskViewProps> = ({
                     } catch { }
                 }
                 await fetchEndorsementDetail();
+            }
+
+            // When approving a FOMS liquidation correction task, automatically trigger FOMS callback
+            if (fomsLiquidation && task.taskId) {
+                try {
+                    await api.post(`/api/foms-integration/liquidation-tasks/${task.taskId}/callback`, {});
+                    await fetchLiquidationDetail();
+                } catch { }
             }
 
             const msg = res?.data?.message || res?.message;
@@ -3351,6 +3393,48 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     <span className="liq-meta-value">#{liquidationDetail.liquidationId}</span>
                                                 </div>
                                             )}
+                                            <div className="liq-meta-row">
+                                                <span className="liq-meta-label">Voucher / Trip Reference:</span>
+                                                <span className="liq-meta-value">
+                                                    {fomsLiquidation.voucherReference || liquidationDetail?.deliveryReference || liquidationDetail?.requestId || fomsLiquidation.requestId}
+                                                </span>
+                                            </div>
+                                            <div className="liq-meta-row">
+                                                <span className="liq-meta-label">Total Liquidated Amount:</span>
+                                                <span className="liq-meta-value">
+                                                    {liquidationDetail?.amount != null
+                                                        ? `₱${Number(liquidationDetail.amount).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                                        : (fomsLiquidation.amountFormatted || '₱0.00')}
+                                                </span>
+                                            </div>
+                                            <div className="liq-meta-row">
+                                                <span className="liq-meta-label">Leftover Cash Returned:</span>
+                                                <span className="liq-meta-value">
+                                                    {fomsLiquidation.leftoverCashReturned != null
+                                                        ? `₱${Number(fomsLiquidation.leftoverCashReturned).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                                        : '₱0.00'}
+                                                </span>
+                                            </div>
+                                            <div className="liq-meta-row">
+                                                <span className="liq-meta-label">Reimbursement Due:</span>
+                                                <span className="liq-meta-value">
+                                                    {fomsLiquidation.reimbursementDue != null
+                                                        ? `₱${Number(fomsLiquidation.reimbursementDue).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                                        : '₱0.00'}
+                                                </span>
+                                            </div>
+                                            {fomsLiquidation.expenseSummary && (
+                                                <div className="liq-meta-row">
+                                                    <span className="liq-meta-label">Purpose / Expense Summary:</span>
+                                                    <span className="liq-meta-value">{fomsLiquidation.expenseSummary}</span>
+                                                </div>
+                                            )}
+                                            {(fomsLiquidation.supportingNotes || fomsLiquidation.remarks) && (
+                                                <div className="liq-meta-row">
+                                                    <span className="liq-meta-label">Supporting Notes / Receipt Remarks:</span>
+                                                    <span className="liq-meta-value">{fomsLiquidation.supportingNotes || fomsLiquidation.remarks}</span>
+                                                </div>
+                                            )}
                                         </div>
 
                                         {/* Correction Reason Callout */}
@@ -3447,6 +3531,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                             )}
 
                             {/* ── DMS Delivery Details & Tracking Card (Integration 1) ── */}
+                            {!isFomsTask && (
                             <div className="tv-section tv-dms-section">
                                 <div className="tv-dms-header">
                                     <div className="tv-dms-header-title">
@@ -3938,6 +4023,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                     </div>
                                 )}
                             </div>
+                            )}
 
                         </div>
 

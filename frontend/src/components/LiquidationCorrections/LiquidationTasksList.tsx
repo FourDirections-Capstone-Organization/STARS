@@ -14,7 +14,9 @@ import {
     User,
     Calendar,
     DollarSign,
-    Loader2
+    Loader2,
+    PlusCircle,
+    Eye
 } from 'lucide-react';
 import { LiquidationTaskItem, LiquidationTasksListProps } from './types';
 import SubmitCorrectionModal from './SubmitCorrectionModal';
@@ -35,6 +37,9 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
     onAttachReceipts,
     onAuthorizeCompletion,
     onRetrySync,
+    onCreateTask,
+    onViewRecordDetails,
+    isAwaitingTask = false,
 }) => {
     const { success: toastSuccess, error: toastError } = useToast();
 
@@ -313,7 +318,7 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                                     )}
                                                 </div>
                                                 <span className="liq-task-number">
-                                                    Task #{item.taskNumber || 'TASK'}
+                                                    {isAwaitingTask ? 'Awaiting STARS Task' : `Task #${item.taskNumber || 'TASK'}`}
                                                 </span>
                                             </div>
                                         </td>
@@ -373,8 +378,46 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                         </td>
 
                                         {/* FSM Action Buttons */}
-                                        <td style={{ width: 76, textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                            {(() => {
+                                        <td style={{ width: isAwaitingTask ? 210 : 76, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                            {isAwaitingTask && onCreateTask ? (
+                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                                                    {onViewRecordDetails && (
+                                                        <button
+                                                            type="button"
+                                                            className="liq-btn liq-btn-outline"
+                                                            style={{ padding: '0.35rem 0.55rem', fontSize: '0.75rem' }}
+                                                            onClick={() => onViewRecordDetails(item)}
+                                                            title="View Liquidation Details"
+                                                            data-testid="view-liquidation-details-btn"
+                                                        >
+                                                            <Eye size={13} />
+                                                            <span>View</span>
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="liq-btn liq-btn-primary"
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '0.35rem',
+                                                            padding: '0.35rem 0.7rem',
+                                                            fontSize: '0.76rem',
+                                                            fontWeight: 600,
+                                                            borderRadius: 6,
+                                                            background: 'var(--teal, #00A99D)',
+                                                            color: '#fff',
+                                                            border: 'none',
+                                                            cursor: 'pointer',
+                                                        }}
+                                                        onClick={() => onCreateTask(item)}
+                                                        data-testid="create-liquidation-task-btn"
+                                                    >
+                                                        <PlusCircle size={13} />
+                                                        <span>Create Task</span>
+                                                    </button>
+                                                </div>
+                                            ) : (() => {
                                                 const rowActions: DropdownAction[] = [];
                                                 if (isInProgress) {
                                                     rowActions.push({

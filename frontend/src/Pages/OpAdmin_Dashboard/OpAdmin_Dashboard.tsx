@@ -12291,6 +12291,7 @@ export default function OpsAdminDashboard() {
                     <div className="dashboard-content">
                         <FomsFinancialMetricsView
                             onCreateTaskForEndorsement={handleCreateTaskFromEndorsement}
+                            onTaskCreated={() => { fetchTasks(); }}
                             onViewClientTasks={() => {
                                 handleNavChange('tasks');
                                 setTaskTab('active');

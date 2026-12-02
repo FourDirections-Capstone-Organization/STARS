@@ -143,6 +143,7 @@ export interface FomsFinancialMetricsViewProps {
     onViewClientTasks?: (clientName: string, accountId: string) => void;
     onOpenTask?: (taskId: string) => void;
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
+    onTaskCreated?: () => void;
     initialClientAccountId?: string | null;
     onSummaryDataChange?: (summary: FomsDashboardFinancialSummary) => void;
 }

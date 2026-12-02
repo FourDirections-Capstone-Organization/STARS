@@ -2250,6 +2250,10 @@ public class FomsIntegrationService : IFomsIntegrationService
         var taskNumber = TaskNumberGenerator.Generate(8);
         var now = DateTime.UtcNow;
         var effectiveDueDate = ToUtc(dto.DueDate) ?? now.AddDays(2);
+        var effectiveAmount = dto.Amount ?? dto.TotalLiquidatedAmount;
+        var effectiveVoucher = !string.IsNullOrWhiteSpace(dto.VoucherReference) ? dto.VoucherReference.Trim() : (!string.IsNullOrWhiteSpace(dto.DeliveryReference) ? dto.DeliveryReference.Trim() : dto.RequestId.Trim());
+        var effectivePurpose = !string.IsNullOrWhiteSpace(dto.ExpenseSummary) ? dto.ExpenseSummary.Trim() : dto.Purpose?.Trim();
+        var effectiveNotes = !string.IsNullOrWhiteSpace(dto.SupportingNotes) ? dto.SupportingNotes.Trim() : dto.Remarks?.Trim();
 
         var task = new Models.Task
         {
@@ -2258,14 +2262,18 @@ public class FomsIntegrationService : IFomsIntegrationService
             Title = $"[Liquidation Correction] {dto.RequestId.Trim()} - {dto.Requester.Trim()}",
             Description = $"Automated liquidation correction routed from FOMS.\n" +
                           $"Request ID: {dto.RequestId.Trim()}\n" +
+                          $"Voucher / Trip Reference: {effectiveVoucher}\n" +
                           (dto.LiquidationId.HasValue ? $"Liquidation ID: {dto.LiquidationId.Value}\n" : "") +
                           $"Requester: {dto.Requester.Trim()}" + (!string.IsNullOrWhiteSpace(dto.RequesterEmployeeId) ? $" ({dto.RequesterEmployeeId.Trim()})\n" : "\n") +
                           (!string.IsNullOrWhiteSpace(dto.DeliveryReference) ? $"Delivery/Trip Reference: {dto.DeliveryReference.Trim()}\n" : "") +
                           $"Status: {dto.LiquidationStatus.Trim()}\n" +
                           $"Correction Reason: {dto.CorrectionReason.Trim()}\n" +
-                          (dto.Amount.HasValue ? $"Amount: ₱{dto.Amount.Value:N2}\n" : "") +
+                          (effectiveAmount.HasValue ? $"Total Liquidated Amount: ₱{effectiveAmount.Value:N2}\n" : "") +
+                          (dto.LeftoverCashReturned.HasValue ? $"Leftover Cash Returned: ₱{dto.LeftoverCashReturned.Value:N2}\n" : "") +
+                          (dto.ReimbursementDue.HasValue ? $"Reimbursement Due: ₱{dto.ReimbursementDue.Value:N2}\n" : "") +
+                          (!string.IsNullOrWhiteSpace(effectivePurpose) ? $"Purpose / Expense Summary: {effectivePurpose}\n" : "") +
                           $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "N/A")}\n" +
-                          $"Remarks: {dto.Remarks ?? "Please collect corrected receipts and resolve discrepancy with requester."}",
+                          $"Supporting Notes / Receipt Remarks: {effectiveNotes ?? "Please collect corrected receipts and resolve discrepancy with requester."}",
             PriorityLevel = priority,
             Status = Models.Enums.TaskStatus.NotStarted,
             Classification = TaskClassification.SpecialTask,
@@ -2289,7 +2297,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             LiquidationStatus = dto.LiquidationStatus.Trim(),
             CorrectionReason = dto.CorrectionReason.Trim(),
             DueDate = ToUtc(dto.DueDate),
-            Amount = dto.Amount,
+            Amount = effectiveAmount,
             CorrectionStatus = "PendingCorrection",
             FomsSyncStatus = "Pending",
             CreatedAt = now,
@@ -2653,6 +2661,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 correctionReason = d.CorrectionReason,
                 dueDate = d.DueDate,
                 amount = d.Amount,
+                description = d.Task != null ? d.Task.Description : null,
                 correctionStatus = d.CorrectionStatus,
                 correctedReceiptsUrl = d.CorrectedReceiptsUrl,
                 resolutionRemarks = d.ResolutionRemarks,

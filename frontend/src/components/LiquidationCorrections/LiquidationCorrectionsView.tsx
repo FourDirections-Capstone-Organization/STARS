@@ -8,7 +8,12 @@ import {
     Layers,
     FileSpreadsheet,
     Zap,
-    ChevronRight
+    ChevronRight,
+    Clock,
+    CheckSquare,
+    X,
+    Loader2,
+    PlusCircle
 } from 'lucide-react';
 import { LiquidationTaskItem, LiquidationCorrectionsViewProps } from './types';
 import LiquidationTasksList from './LiquidationTasksList';
@@ -25,6 +30,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     userRole = 'Coordinator',
     currentUserId,
     onOpenTask: propOnOpenTask,
+    onTaskCreated,
 }) => {
     const { success: toastSuccess, error: toastError } = useToast();
 
@@ -40,6 +46,23 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     // Selected task for submitting correction modal
     const [selectedTaskForCorrection, setSelectedTaskForCorrection] = useState<LiquidationTaskItem | null>(null);
     const [isCorrectionModalOpen, setIsCorrectionModalOpen] = useState<boolean>(false);
+
+    // Sub-tab segregation: Awaiting STARS Task vs Active Tasks
+    const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active'>('pending');
+    const [hasManualTabSwitch, setHasManualTabSwitch] = useState<boolean>(false);
+    const [createdItemIds, setCreatedItemIds] = useState<Set<string>>(new Set());
+
+    // Create STARS Task modal state
+    const [taskModalItem, setTaskModalItem] = useState<LiquidationTaskItem | null>(null);
+    const [detailModalItem, setDetailModalItem] = useState<LiquidationTaskItem | null>(null);
+    const [assignableUsers, setAssignableUsers] = useState<{ id: string; fullName: string; role: string }[]>([]);
+    const [loadingUsers, setLoadingUsers] = useState<boolean>(false);
+    const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>('');
+    const [taskTitle, setTaskTitle] = useState<string>('');
+    const [taskDescription, setTaskDescription] = useState<string>('');
+    const [taskPriority, setTaskPriority] = useState<'High' | 'Urgent' | 'Medium'>('High');
+    const [taskDeadline, setTaskDeadline] = useState<string>('');
+    const [creatingTask, setCreatingTask] = useState<boolean>(false);
 
     // Fetch liquidation correction tasks
     const fetchTasks = useCallback(async (isSilent = false) => {
@@ -156,6 +179,231 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     }, [fetchTasks]);
 
     const effectiveTasks = tasks;
+
+    // Determine whether a liquidation record has already been created as an active STARS operational task
+    const isItemCreatedAsTask = useCallback((item: LiquidationTaskItem): boolean => {
+        try {
+            const raw = localStorage.getItem('stars_created_liquidations');
+            if (raw) {
+                const arr = JSON.parse(raw);
+                if (Array.isArray(arr)) {
+                    if (arr.includes(item.id) || (item.taskId && arr.includes(item.taskId)) || arr.includes(item.requestId)) {
+                        return true;
+                    }
+                }
+            }
+        } catch { }
+
+        if (createdItemIds.has(item.id) || (item.taskId && createdItemIds.has(item.taskId)) || createdItemIds.has(item.requestId)) {
+            return true;
+        }
+
+        if (item.correctedReceiptsUrl) return true;
+        const cs = (item.correctionStatus || '').toLowerCase();
+        if (cs === 'corrected' || cs === 'completed' || cs === 'inprogress') return true;
+
+        const ts = (item.taskStatus || '').toLowerCase();
+        if (
+            ts === 'completed' ||
+            ts === 'done' ||
+            ts === 'in progress' ||
+            ts === 'inprogress' ||
+            ts === 'in review' ||
+            ts === 'donependingreview' ||
+            ts === 'done/pending review' ||
+            ts === 'pendingreview'
+        ) {
+            return true;
+        }
+
+        return false;
+    }, [createdItemIds]);
+
+    const pendingLiquidations = useMemo(
+        () => effectiveTasks.filter(item => !isItemCreatedAsTask(item)),
+        [effectiveTasks, isItemCreatedAsTask]
+    );
+
+    const activeLiquidations = useMemo(
+        () => effectiveTasks.filter(item => isItemCreatedAsTask(item)),
+        [effectiveTasks, isItemCreatedAsTask]
+    );
+
+    useEffect(() => {
+        if (!hasManualTabSwitch && !loading) {
+            if (pendingLiquidations.length > 0) {
+                setActiveSubTab('pending');
+            } else if (activeLiquidations.length > 0) {
+                setActiveSubTab('active');
+            }
+        }
+    }, [pendingLiquidations.length, activeLiquidations.length, loading, hasManualTabSwitch]);
+
+    const extractLiquidationDetails = useCallback((item: LiquidationTaskItem) => {
+        const desc = item.description || '';
+        const parseMoney = (regex: RegExp): number | null => {
+            const m = desc.match(regex);
+            if (!m) return null;
+            const n = parseFloat(m[1].replace(/,/g, '').trim());
+            return isNaN(n) ? null : n;
+        };
+        const formatMoney = (val: number | null | undefined, fallback = '₱0.00') =>
+            val != null ? `₱${Number(val).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : fallback;
+
+        const voucherMatch = desc.match(/Voucher\s*\/\s*Trip Reference:\s*([^\n]+)/i) || desc.match(/Delivery\/Trip Reference:\s*([^\n]+)/i);
+        const purposeMatch = desc.match(/Purpose\s*\/\s*Expense Summary:\s*([^\n]+)/i);
+        const notesMatch = desc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
+
+        const voucherReference = item.voucherReference || (voucherMatch ? voucherMatch[1].trim() : null) || item.deliveryReference || item.requestId;
+        const totalLiquidatedAmount = item.amount != null ? item.amount : parseMoney(/(?:Total Liquidated Amount|Amount):\s*₱?([^\n]+)/i);
+        const leftoverCashReturned = item.leftoverCashReturned != null ? item.leftoverCashReturned : parseMoney(/Leftover Cash Returned:\s*₱?([^\n]+)/i);
+        const reimbursementDue = item.reimbursementDue != null ? item.reimbursementDue : parseMoney(/Reimbursement Due:\s*₱?([^\n]+)/i);
+        const expenseSummary = item.expenseSummary || (purposeMatch ? purposeMatch[1].trim() : null) || item.correctionReason || '—';
+        const supportingNotes = item.supportingNotes || (notesMatch ? notesMatch[1].trim() : null) || item.resolutionRemarks || '—';
+
+        return {
+            voucherReference,
+            totalLiquidatedAmount,
+            totalLiquidatedFormatted: formatMoney(totalLiquidatedAmount, '—'),
+            leftoverCashReturned,
+            leftoverCashFormatted: formatMoney(leftoverCashReturned, '₱0.00'),
+            reimbursementDue,
+            reimbursementDueFormatted: formatMoney(reimbursementDue, '₱0.00'),
+            expenseSummary,
+            supportingNotes,
+        };
+    }, []);
+
+    const handleOpenCreateTaskModal = async (item: LiquidationTaskItem) => {
+        const meta = extractLiquidationDetails(item);
+        setTaskModalItem(item);
+        setTaskTitle(`[Liquidation Correction] ${item.requestId} - ${item.requester}`);
+        setTaskDescription(
+            `Automated liquidation correction routed from FOMS.\n` +
+            `Request ID: ${item.requestId}\n` +
+            `Voucher / Trip Reference: ${meta.voucherReference}\n` +
+            (item.liquidationId ? `Liquidation ID: ${item.liquidationId}\n` : '') +
+            `Requester: ${item.requester}${item.requesterEmployeeId ? ` (${item.requesterEmployeeId})` : ''}\n` +
+            (item.deliveryReference ? `Delivery/Trip Reference: ${item.deliveryReference}\n` : '') +
+            `Status: ${item.liquidationStatus}\n` +
+            `Correction Reason: ${item.correctionReason}\n` +
+            `Total Liquidated Amount: ${meta.totalLiquidatedFormatted}\n` +
+            `Leftover Cash Returned: ${meta.leftoverCashFormatted}\n` +
+            `Reimbursement Due: ${meta.reimbursementDueFormatted}\n` +
+            `Purpose / Expense Summary: ${meta.expenseSummary}\n` +
+            `Due Date: ${item.dueDate ? item.dueDate.substring(0, 10) : 'N/A'}\n` +
+            `Supporting Notes / Receipt Remarks: ${meta.supportingNotes}`
+        );
+        const isUrgent = (item.liquidationStatus || '').toLowerCase().includes('reject') || item.priorityLevel === 'Urgent';
+        setTaskPriority(isUrgent ? 'Urgent' : 'High');
+        const defaultDue = item.dueDate
+            ? item.dueDate.substring(0, 10)
+            : new Date(Date.now() + 2 * 86400000).toISOString().substring(0, 10);
+        setTaskDeadline(defaultDue);
+        setSelectedAssigneeId('');
+
+        setLoadingUsers(true);
+        try {
+            const res = await api.get('/api/Users?pageSize=200');
+            const rawList = res.data?.data?.items || res.data?.data || res.data?.items || res.data || [];
+            const activeStaff = (Array.isArray(rawList) ? rawList : [])
+                .filter((u: any) => u.isActive !== false && u.isDeactivated !== true && (u.employmentStatus === 'Active' || !u.employmentStatus))
+                .map((u: any) => ({
+                    id: u.id || u.userId,
+                    fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'User',
+                    role: u.roleName || u.role || 'Staff',
+                }))
+                .filter((u: any) => u.id);
+            setAssignableUsers(activeStaff);
+            const defaultCoord = activeStaff.find(u =>
+                u.role.toLowerCase().includes('coordinator') || u.role.toLowerCase().includes('accountant')
+            );
+            if (defaultCoord) setSelectedAssigneeId(defaultCoord.id);
+        } catch {
+            setAssignableUsers([]);
+            toastError('Failed to load assignable STARS employees.');
+        } finally {
+            setLoadingUsers(false);
+        }
+    };
+
+    const handleSubmitCreateTask = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!taskModalItem) return;
+        if (!selectedAssigneeId) {
+            toastError('Please select an active STARS employee to assign this task.');
+            return;
+        }
+
+        setCreatingTask(true);
+        try {
+            const priorityLevel = taskPriority === 'Urgent' ? 3 : taskPriority === 'High' ? 2 : 1;
+            const deadlineIso = taskDeadline
+                ? new Date(`${taskDeadline}T23:59:59.000Z`).toISOString()
+                : (taskModalItem.dueDate || new Date(Date.now() + 2 * 86400000).toISOString());
+
+            const taskPayload = {
+                title: taskTitle.trim() || `[Liquidation Correction] ${taskModalItem.requestId} - ${taskModalItem.requester}`,
+                description: taskDescription,
+                category: 'Financial Operations',
+                classification: 1,
+                assignmentScope: 0,
+                priority: taskPriority,
+                priorityLevel,
+                deadline: deadlineIso,
+                assignedUserIds: [selectedAssigneeId],
+            };
+
+            const createRes = await api.post('/api/Task', taskPayload);
+            const data = createRes.data?.data || createRes.data;
+            const createdTaskId = data?.id || data?.taskId || data?.Id || taskModalItem.taskId;
+
+            if (createdTaskId) {
+                await api.post('/api/foms-integration/tasks/link-liquidation', {
+                    taskId: createdTaskId,
+                    requestId: taskModalItem.requestId,
+                    requester: taskModalItem.requester,
+                    requesterEmployeeId: taskModalItem.requesterEmployeeId,
+                    deliveryReference: taskModalItem.deliveryReference,
+                    liquidationStatus: taskModalItem.liquidationStatus,
+                    correctionReason: taskModalItem.correctionReason,
+                    amount: taskModalItem.amount,
+                }).catch(() => {});
+            }
+
+            try {
+                const raw = localStorage.getItem('stars_created_liquidations');
+                const arr = raw ? JSON.parse(raw) : [];
+                const set = new Set(Array.isArray(arr) ? arr : []);
+                set.add(taskModalItem.id);
+                if (taskModalItem.taskId) set.add(taskModalItem.taskId);
+                if (createdTaskId) set.add(createdTaskId);
+                if (taskModalItem.requestId) set.add(taskModalItem.requestId);
+                localStorage.setItem('stars_created_liquidations', JSON.stringify(Array.from(set)));
+            } catch { }
+
+            setCreatedItemIds(prev => {
+                const next = new Set(prev);
+                next.add(taskModalItem.id);
+                if (taskModalItem.taskId) next.add(taskModalItem.taskId);
+                if (createdTaskId) next.add(createdTaskId);
+                if (taskModalItem.requestId) next.add(taskModalItem.requestId);
+                return next;
+            });
+
+            const assignedEmp = assignableUsers.find(u => u.id === selectedAssigneeId);
+            toastSuccess(`Operational task created for ${taskModalItem.requestId} and assigned to ${assignedEmp?.fullName || 'selected employee'}.`);
+            setTaskModalItem(null);
+            setHasManualTabSwitch(true);
+            setActiveSubTab('pending');
+            if (onTaskCreated) onTaskCreated();
+            await fetchTasks(true);
+        } catch (err: any) {
+            toastError(err?.response?.data?.message || err?.message || 'Failed to create STARS task for liquidation correction.');
+        } finally {
+            setCreatingTask(false);
+        }
+    };
 
     // KPI Metrics calculation
     const metrics = useMemo(() => {
@@ -311,16 +559,243 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                 </div>
             )}
 
+            {/* Sub-Tabs: Awaiting STARS Task vs Active Tasks */}
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+                <button
+                    type="button"
+                    className={`liq-btn ${activeSubTab === 'pending' ? 'liq-btn-primary' : 'liq-btn-outline'}`}
+                    style={activeSubTab === 'pending' ? { background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' } : {}}
+                    onClick={() => { setHasManualTabSwitch(true); setActiveSubTab('pending'); }}
+                    data-testid="liquidation-awaiting-tab"
+                >
+                    <Clock size={14} />
+                    <span>Awaiting STARS Task ({pendingLiquidations.length})</span>
+                </button>
+                <button
+                    type="button"
+                    className={`liq-btn ${activeSubTab === 'active' ? 'liq-btn-primary' : 'liq-btn-outline'}`}
+                    style={activeSubTab === 'active' ? { background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' } : {}}
+                    onClick={() => { setHasManualTabSwitch(true); setActiveSubTab('active'); }}
+                    data-testid="liquidation-active-tab"
+                >
+                    <CheckSquare size={14} />
+                    <span>Active Tasks ({activeLiquidations.length})</span>
+                </button>
+            </div>
+
             {/* Tasks List */}
             <LiquidationTasksList
-                tasks={effectiveTasks}
+                tasks={activeSubTab === 'pending' ? pendingLiquidations : activeLiquidations}
                 loading={loading}
                 onRefresh={() => fetchTasks(true)}
                 onOpenTask={handleOpenTask}
                 userRole={userRole}
                 currentUserId={currentUserId}
                 onAttachReceipts={handleAttachReceipts}
+                onCreateTask={handleOpenCreateTaskModal}
+                onViewRecordDetails={(item) => setDetailModalItem(item)}
+                isAwaitingTask={activeSubTab === 'pending'}
             />
+
+            {/* Liquidation Record Details Modal (Before Task Creation) */}
+            {detailModalItem && (() => {
+                const meta = extractLiquidationDetails(detailModalItem);
+                return (
+                    <div className="liq-modal-overlay" onClick={() => setDetailModalItem(null)} data-testid="liquidation-record-details-modal">
+                        <div className="liq-modal-dialog" onClick={e => e.stopPropagation()} style={{ maxWidth: 560 }}>
+                            <div className="liq-modal-header">
+                                <div className="liq-modal-title">
+                                    <Receipt size={18} color="#2563eb" />
+                                    <span>Liquidation Correction Details — {detailModalItem.requestId}</span>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="liq-modal-close"
+                                    onClick={() => setDetailModalItem(null)}
+                                    aria-label="Close"
+                                >
+                                    <X size={16} />
+                                </button>
+                            </div>
+                            <div style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', background: '#f8fafc', padding: '0.85rem', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.82rem' }}>
+                                    <div>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Voucher / Trip Reference</div>
+                                        <div style={{ fontWeight: 600, color: '#0f172a', marginTop: 2 }}>{meta.voucherReference}</div>
+                                    </div>
+                                    <div>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Total Liquidated Amount</div>
+                                        <div style={{ fontWeight: 700, color: '#0f172a', marginTop: 2 }}>{meta.totalLiquidatedFormatted}</div>
+                                    </div>
+                                    <div>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Leftover Cash Returned</div>
+                                        <div style={{ fontWeight: 600, color: '#0f172a', marginTop: 2 }}>{meta.leftoverCashFormatted}</div>
+                                    </div>
+                                    <div>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Reimbursement Due</div>
+                                        <div style={{ fontWeight: 600, color: '#0f172a', marginTop: 2 }}>{meta.reimbursementDueFormatted}</div>
+                                    </div>
+                                    <div style={{ gridColumn: '1 / -1' }}>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Purpose / Expense Summary</div>
+                                        <div style={{ color: '#0f172a', marginTop: 2 }}>{meta.expenseSummary}</div>
+                                    </div>
+                                    <div style={{ gridColumn: '1 / -1' }}>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Supporting Notes / Receipt Remarks</div>
+                                        <div style={{ color: '#334155', marginTop: 2 }}>{meta.supportingNotes}</div>
+                                    </div>
+                                </div>
+
+                                <div style={{ fontSize: '0.8rem', color: '#475569', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                                    <span><strong>Requester:</strong> {detailModalItem.requester}</span>
+                                    <span><strong>Status:</strong> {detailModalItem.liquidationStatus}</span>
+                                </div>
+
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
+                                    <button
+                                        type="button"
+                                        className="liq-btn liq-btn-outline"
+                                        onClick={() => setDetailModalItem(null)}
+                                    >
+                                        Close
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="liq-btn liq-btn-primary"
+                                        style={{ background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' }}
+                                        onClick={() => {
+                                            const item = detailModalItem;
+                                            setDetailModalItem(null);
+                                            handleOpenCreateTaskModal(item);
+                                        }}
+                                    >
+                                        <PlusCircle size={13} />
+                                        <span>Create Task</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
+
+            {/* Create STARS Task Modal */}
+            {taskModalItem && (
+                <div className="liq-modal-overlay" onClick={() => !creatingTask && setTaskModalItem(null)} data-testid="create-liquidation-task-modal">
+                    <div className="liq-modal-dialog" onClick={e => e.stopPropagation()} style={{ maxWidth: 540 }}>
+                        <div className="liq-modal-header">
+                            <div className="liq-modal-title">
+                                <PlusCircle size={18} color="#00A99D" />
+                                <span>Create STARS Liquidation Task</span>
+                            </div>
+                            <button
+                                type="button"
+                                className="liq-modal-close"
+                                onClick={() => !creatingTask && setTaskModalItem(null)}
+                                aria-label="Close"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <form onSubmit={handleSubmitCreateTask} style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                            {(() => {
+                                const meta = extractLiquidationDetails(taskModalItem);
+                                return (
+                                    <div style={{ fontSize: '0.8rem', color: '#475569', background: '#f8fafc', padding: '0.75rem 0.85rem', borderRadius: 8, border: '1px solid #e2e8f0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem 0.75rem' }}>
+                                        <div><strong>Voucher / Trip Ref:</strong> {meta.voucherReference}</div>
+                                        <div><strong>Total Liquidated:</strong> {meta.totalLiquidatedFormatted}</div>
+                                        <div><strong>Leftover Cash Returned:</strong> {meta.leftoverCashFormatted}</div>
+                                        <div><strong>Reimbursement Due:</strong> {meta.reimbursementDueFormatted}</div>
+                                        <div style={{ gridColumn: '1 / -1' }}><strong>Purpose / Expense Summary:</strong> {meta.expenseSummary}</div>
+                                        <div style={{ gridColumn: '1 / -1' }}><strong>Supporting Notes / Receipt Remarks:</strong> {meta.supportingNotes}</div>
+                                    </div>
+                                );
+                            })()}
+
+                            <div>
+                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Task Title</label>
+                                <input
+                                    type="text"
+                                    className="table-card-search-input"
+                                    style={{ width: '100%', paddingLeft: '0.75rem' }}
+                                    value={taskTitle}
+                                    onChange={e => setTaskTitle(e.target.value)}
+                                    required
+                                />
+                            </div>
+
+                            <div>
+                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Assign To (Active STARS Employee) *</label>
+                                {loadingUsers ? (
+                                    <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <Loader2 size={13} className="spin" /> Loading employees...
+                                    </div>
+                                ) : (
+                                    <select
+                                        className="dt-filter-select"
+                                        style={{ width: '100%' }}
+                                        value={selectedAssigneeId}
+                                        onChange={e => setSelectedAssigneeId(e.target.value)}
+                                        required
+                                    >
+                                        <option value="">-- Select Assignee --</option>
+                                        {assignableUsers.map(u => (
+                                            <option key={u.id} value={u.id}>
+                                                {u.fullName} ({u.role})
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Priority</label>
+                                    <select
+                                        className="dt-filter-select"
+                                        style={{ width: '100%' }}
+                                        value={taskPriority}
+                                        onChange={e => setTaskPriority(e.target.value as any)}
+                                    >
+                                        <option value="Urgent">Urgent</option>
+                                        <option value="High">High</option>
+                                        <option value="Medium">Medium</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Due Date</label>
+                                    <input
+                                        type="date"
+                                        className="dt-filter-select"
+                                        style={{ width: '100%' }}
+                                        value={taskDeadline}
+                                        onChange={e => setTaskDeadline(e.target.value)}
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+                                <button
+                                    type="button"
+                                    className="liq-btn liq-btn-outline"
+                                    onClick={() => setTaskModalItem(null)}
+                                    disabled={creatingTask}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    className="liq-btn liq-btn-primary"
+                                    style={{ background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' }}
+                                    disabled={creatingTask || !selectedAssigneeId}
+                                    data-testid="confirm-create-liquidation-task-btn"
+                                >
+                                    {creatingTask ? 'Creating Task...' : 'Create & Assign Task'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
 
             {/* Submit Correction Modal */}
             {isCorrectionModalOpen && selectedTaskForCorrection && (

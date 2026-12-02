@@ -4556,8 +4556,7 @@ export default function Dashboard() {
 
     const handleManagerTaskView = (id: string) => {
         const found = tmTasks.find(t => t.id === id);
-        if (!found) return;
-        if (import.meta.env.DEV && String(id).startsWith('mock-task-')) {
+        if (found && import.meta.env.DEV && String(id).startsWith('mock-task-')) {
             setTmDetailTask(mapMockToTaskView(found));
             return;
         }
@@ -4569,12 +4568,12 @@ export default function Dashboard() {
                 const raw = json?.data ?? json;
                 if (raw) {
                     setTmDetailTask(mapManagerTaskToView(raw));
-                } else {
+                } else if (found) {
                     setTmDetailTask(mapMockToTaskView(found));
                 }
             })
             .catch(() => {
-                setTmDetailTask(mapMockToTaskView(found));
+                if (found) setTmDetailTask(mapMockToTaskView(found));
             });
     };
 
@@ -5843,6 +5842,7 @@ export default function Dashboard() {
                     <div className="dashboard-content">
                         <FomsFinancialMetricsView
                             onCreateTaskForEndorsement={handleCreateTaskFromEndorsement}
+                            onTaskCreated={() => { fetchManagerTasks(true); }}
                             onViewClientTasks={() => {
                                 handleNavChange('tasks');
                             }}

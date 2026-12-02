@@ -332,6 +332,15 @@
     color: #334155;
 }
 
+[data-testid="liquidation-tasks-list"] .table-card-data-table th {
+    padding: 0.85rem 1.25rem;
+}
+
+[data-testid="liquidation-tasks-list"] .table-card-data-table td {
+    padding: 1rem 1.25rem;
+    vertical-align: middle;
+}
+
 .liquidation-table tr:hover td {
     background: #f8fafc;
 }
