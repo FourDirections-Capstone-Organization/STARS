@@ -759,7 +759,7 @@ public class FomsIntegrationController : ControllerBase
             }
         }
 
-        var result = await _fomsService.GetDashboardFinancialSummaryAsync(userId, userRole);
+        var result = await _fomsService.GetDashboardFinancialSummaryAsync(userId, userRole, includeTestData: hasApiKey);
         return Ok(result);
     }
 

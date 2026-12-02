@@ -42,7 +42,7 @@ public interface IFomsIntegrationService
     /// Supports role-based scoping (Coordinators see managed accounts, Managers/API see company-wide).
     /// </summary>
     Task<ApiResponseDTO<FomsDashboardFinancialSummaryDTO>> GetDashboardFinancialSummaryAsync(
-        Guid? requestingUserId = null, Backend.Models.Enums.UserRole? role = null);
+        Guid? requestingUserId = null, Backend.Models.Enums.UserRole? role = null, bool includeTestData = false);
 
     /// <summary>
     /// Retrieves the FOMS endorsement details linked to a STARS task.
