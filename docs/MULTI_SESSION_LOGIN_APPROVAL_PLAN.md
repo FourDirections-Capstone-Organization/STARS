@@ -1,6 +1,6 @@
 # Implementation Plan: Multi-Session Support, Device Login Approval Flow & Active Sessions Management
 
-**Status:** IN PROGRESS (Phase 1 & Phase 2 Complete)  
+**Status:** IN PROGRESS (Phase 1, Phase 2 & Phase 3 Complete)  
 **Target Architecture:** Multi-Session `UserSessions` + Cache-First `ISessionStateCache` Snapshot + Real-Time Cache-Backed Device Login Approval Flow + Speedex OneUI **Sessions** Tab across all 3 Dashboards  
 **Scope:** Fullstack (`backend/**`, `backend/Tests/**`, `frontend/src/**`, `docs/**`)
 
@@ -196,7 +196,7 @@ flowchart LR
 ---
 
 ### Phase 3: Backend Multi-Session Lifecycle, Login Approval Endpoints & Middleware
-- [ ] **Step 4: Implement Multi-Session Lifecycle & Login Approval Workflow in `AuthService`, `UserService` & `AuthController`**
+- [x] **Step 4: Implement Multi-Session Lifecycle & Login Approval Workflow in `AuthService`, `UserService` & `AuthController`**
   - **Branch:** `step-3-auth-multisession-and-approval-flow` (from `feature/multi-session-login-approval`)
   - **Target Files:**
     - `[MODIFY] backend/Modules/AuthenticationAndCredentials/IAuthService.cs` — Add optional `userAgent` parameter to `LoginAsync` (default `null` for backward compatibility), optional `sessionId` parameter to `LogoutAsync` (default `null`), and new methods:
@@ -240,7 +240,7 @@ flowchart LR
     - Run `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release` (0 failures).
     - Commit and merge `step-3-auth-multisession-and-approval-flow` into `feature/multi-session-login-approval`.
 
-- [ ] **Step 5: Update `SessionTimeoutMiddleware` for Multi-Session `sid` Validation & Instant `SESSION_REVOKED` Eviction**
+- [x] **Step 5: Update `SessionTimeoutMiddleware` for Multi-Session `sid` Validation & Instant `SESSION_REVOKED` Eviction**
   - **Branch:** `step-4-middleware-multisession-validation` (from `feature/multi-session-login-approval`)
   - **Target Files:**
     - `[MODIFY] backend/Middleware/SessionTimeoutMiddleware.cs`:
