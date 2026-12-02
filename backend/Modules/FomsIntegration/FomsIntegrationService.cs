@@ -2399,6 +2399,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 Content = JsonContent.Create(payload)
             };
             req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+            req.Headers.Add("Idempotency-Key", $"STARS-LIQ-{detail.RequestId}-{task.Id}");
 
             var res = await client.SendAsync(req);
             var responseBody = await res.Content.ReadAsStringAsync();

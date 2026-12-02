@@ -361,7 +361,7 @@ async function main() {
       headers: { "X-Api-Key": STARS_TO_FOMS_KEY },
       body: {
         invoiceNumber: disputedInvoiceNo,
-        starsTaskId: "b0000000-0000-0000-0000-000000000001",
+        starsTaskId: crypto.randomUUID(),
         starsTaskNumber: "DISP-001",
         outcome: "Disputed",
         actionTaken: "Audit Review",
@@ -766,10 +766,11 @@ async function main() {
 
   // 5. STARS completion callback to FOMS; FOMS attaches document and resets status to Under Review
   await testOrSkip5("FOMS receives completion callback; records LiquidationDocument and resets status to Under Review (FR-050, FR-052)", async () => {
+    const round2TaskId = crypto.randomUUID();
     const callbackPayload = {
       requestId: testLiqRequestId,
       liquidationId: 9901,
-      starsTaskId: createdLiqTaskId || "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      starsTaskId: round2TaskId,
       starsTaskNumber: createdLiqTaskNumber || "TK82C101",
       correctedReceiptsReference: "https://stars.blob.core.windows.net/receipts/corrected-official-receipt-shell-slex.pdf",
       remarks: "Coordinator obtained physical BIR receipt from Shell SLEX. TIN: 000-123-456-000 verified.",
@@ -785,7 +786,20 @@ async function main() {
     expect(res.status === 200, `expected 200 OK from FOMS callback endpoint but got ${res.status}: ${res.text}`);
     expect(res.json?.isSuccess === true, `expected isSuccess=true: ${res.text}`);
     expect(res.json?.message?.includes("Under Review"), `expected 'Under Review' in response message: ${res.json?.message}`);
-    return `Status updated to Under Review: ${res.json?.message}`;
+
+    // Idempotency replay check: re-sending the exact same requestId + starsTaskId must be deduplicated
+    const replayRes = await call("POST", `${FOMS_URL}/api/integration/stars/liquidation-correction-callback`, {
+      headers: { "X-Api-Key": STARS_TO_FOMS_KEY },
+      body: callbackPayload
+    });
+    expect(replayRes.status === 200, `expected 200 OK on idempotent replay but got ${replayRes.status}: ${replayRes.text}`);
+    expect(replayRes.json?.isSuccess === true, `expected isSuccess=true on idempotent replay: ${replayRes.text}`);
+    expect(
+      replayRes.json?.message?.includes("already been processed"),
+      `expected duplicate-rejected message on idempotent replay: ${replayRes.json?.message}`
+    );
+
+    return `Status updated to Under Review & replay deduplicated: ${res.json?.message}`;
   });
 
   // 6. Deduction flagging verification (CSH-08, FR-074 to FR-076)
