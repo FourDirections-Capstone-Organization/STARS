@@ -2,8 +2,8 @@ import { useEffect, useState, useRef, useMemo } from 'react';
 import {
     Building2, Briefcase, Users, ArrowRight, Loader2, AlertCircle, CheckCircle2,
     Plus, Pencil, Trash2, X, Search, RefreshCw, GitBranch, UserCircle2,
-    Shield, Mail, Phone, Hash, XCircle, Eye, Download, Check, Layers, ChevronRight, UserPlus,
-    Filter
+    Shield, Mail, Phone, Hash, XCircle, Eye, EyeOff, Lock, Download, Check, Layers, ChevronRight, ChevronDown, UserPlus,
+    Filter, List
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -195,7 +195,7 @@ function DefinedDepartmentsBanner({ onAssignClick }: { onAssignClick?: () => voi
                     Every employee account belongs to exactly one of the three defined departments.
                 </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginLeft: 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div className="dept-pills-row">
                     <div className="dept-pill pill-coord">
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#00A99D' }} />
@@ -233,6 +233,82 @@ function DefinedDepartmentsBanner({ onAssignClick }: { onAssignClick?: () => voi
                     </button>
                 )}
             </div>
+        </div>
+    );
+}
+
+async function verifyUserPassword(password: string): Promise<void> {
+    if (!password) {
+        throw new Error('Please enter your password to authorize this action.');
+    }
+    const adminId = localStorage.getItem('employeeId') ?? '';
+    const verifyRes = await api.post('/api/Auth/verify-password', { employeeID: adminId, password });
+    const verifyData = verifyRes.data;
+    if (!verifyData?.isSuccess) {
+        throw new Error(verifyData?.message || verifyData?.Message || 'Incorrect password. Please try again.');
+    }
+}
+
+function PasswordGateField({
+    password,
+    setPassword,
+    showPassword,
+    setShowPassword,
+    errorMsg,
+}: {
+    password: string;
+    setPassword: (v: string) => void;
+    showPassword: boolean;
+    setShowPassword: (v: boolean) => void;
+    errorMsg: string;
+}) {
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
+            <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--navy, #1A2238)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                <Lock size={12} color="var(--primary, #00A99D)" />
+                Confirm Your Password <span style={{ color: '#dc2626' }}>*</span>
+            </label>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="Enter your account password..."
+                    autoComplete="current-password"
+                    style={{
+                        width: '100%',
+                        height: 36,
+                        padding: '0 36px 0 11px',
+                        borderRadius: 8,
+                        border: `1px solid ${errorMsg ? '#ef4444' : 'var(--border, #cbd5e1)'}`,
+                        fontSize: 13,
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                    }}
+                />
+                <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    style={{
+                        position: 'absolute',
+                        right: 8,
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#64748b',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        padding: 2,
+                    }}
+                >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+            </div>
+            {errorMsg && (
+                <span style={{ fontSize: 11.5, color: '#dc2626', display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <AlertCircle size={12} /> {errorMsg}
+                </span>
+            )}
         </div>
     );
 }
@@ -326,6 +402,12 @@ function OrgChartView({ departments, positions, employees, teams, onOpenMap, onS
     const [filterDeptId, setFilterDeptId] = useState<string>('');
     const [filterTeamId, setFilterTeamId] = useState<string>('');
     const [filterEmployeeId, setFilterEmployeeId] = useState<string>('');
+    const [treeSearch, setTreeSearch] = useState('');
+    const [chartViewMode, setChartViewMode] = useState<'chart' | 'list'>('chart');
+    const [listPage, setListPage] = useState(1);
+    const [chartZoom, setChartZoom] = useState(100);
+    const [expandedTreeDepts, setExpandedTreeDepts] = useState<Set<string>>(() => new Set());
+    const [expandedTreeTeams, setExpandedTreeTeams] = useState<Set<string>>(() => new Set());
 
     const baseActiveEmps = useMemo(() => employees.filter(e => e.isActive && !e.isDeactivated), [employees]);
 
@@ -466,288 +548,506 @@ function OrgChartView({ departments, positions, employees, teams, onOpenMap, onS
         );
     }
 
-    const deptListToRender = departments.filter(d => {
-        if (!d.isActive) return false;
+    const activeDeptsList = departments.filter(d => d.isActive);
+    const allExpanded = activeDeptsList.length > 0 && activeDeptsList.every(d => expandedTreeDepts.has(d.id));
+    const toggleExpandAll = () => {
+        if (allExpanded) {
+            setExpandedTreeDepts(new Set());
+            setExpandedTreeTeams(new Set());
+        } else {
+            setExpandedTreeDepts(new Set(activeDeptsList.map(d => d.id)));
+            setExpandedTreeTeams(new Set(teams.map(t => t.id)));
+        }
+    };
+    const toggleTreeDept = (deptId: string) => {
+        setExpandedTreeDepts(prev => {
+            const next = new Set(prev);
+            if (next.has(deptId)) next.delete(deptId);
+            else next.add(deptId);
+            return next;
+        });
+    };
+    const toggleTreeTeam = (teamId: string) => {
+        setExpandedTreeTeams(prev => {
+            const next = new Set(prev);
+            if (next.has(teamId)) next.delete(teamId);
+            else next.add(teamId);
+            return next;
+        });
+    };
+
+    const unassignedTreeEmps = baseActiveEmps.filter(e => !e.departmentId || !e.jobPositionId);
+
+    const qTree = treeSearch.trim().toLowerCase();
+    const visibleTreeDepts = activeDeptsList.filter(d => {
+        if (!qTree) return true;
+        if (d.name.toLowerCase().includes(qTree)) return true;
+        const deptTeams = teams.filter(t => t.departmentId === d.id);
+        return deptTeams.some(t => t.name.toLowerCase().includes(qTree));
+    });
+
+    const displayedActiveEmps = qTree
+        ? activeEmps.filter(e =>
+            buildName(e).toLowerCase().includes(qTree) ||
+            (e.departmentName || '').toLowerCase().includes(qTree) ||
+            (e.jobPositionName || '').toLowerCase().includes(qTree) ||
+            toDisplayRole(e.role).toLowerCase().includes(qTree)
+        )
+        : activeEmps;
+
+    const dispManagers = displayedActiveEmps.filter(e => toDisplayRole(e.role) === 'Manager');
+    const dispCoordinators = displayedActiveEmps.filter(e => toDisplayRole(e.role) === 'Coordinator');
+    const dispStaffMembers = displayedActiveEmps.filter(e => ['Dispatcher', 'Encoder', 'Courier'].includes(toDisplayRole(e.role)));
+
+    const LIST_PER_PAGE = 8;
+    const listTotalPages = Math.max(1, Math.ceil(displayedActiveEmps.length / LIST_PER_PAGE));
+    const safeListPage = Math.min(listPage, listTotalPages);
+    const pagedListEmps = displayedActiveEmps.slice((safeListPage - 1) * LIST_PER_PAGE, safeListPage * LIST_PER_PAGE);
+
+    const deptListToRender = activeDeptsList.filter(d => {
         if (!filterDeptId) return true;
         return d.id === filterDeptId || (selectedDept && d.name.trim().toLowerCase() === selectedDept.name.trim().toLowerCase());
     });
 
     return (
         <div className="org-content">
-            <HierarchyFlowBanner onMapClick={() => onOpenMap()} />
-
             <div className="org-stats-grid">
-                <StatusCard icon={<Shield size={18} />} label="Level 1: Manager" value={managers.length} subtext="Executive Management" variant="teal" />
-                <StatusCard icon={<GitBranch size={18} />} label="Level 2: Coordinators" value={coordinators.length} subtext="Operations Leads" variant="teal" />
-                <StatusCard icon={<Users size={18} />} label="Level 3: Execution Staff" value={staffMembers.length} subtext="Dispatchers, Encoders, Couriers" variant="success" />
-                <StatusCard icon={<Building2 size={18} />} label="Departments" value={deptListToRender.length} subtext={filterDeptId ? 'Filtered unit' : 'Active units'} variant="teal" />
+                <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={activeDeptsList.length} subtext="Active units" variant="teal" />
+                <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext="Defined roles" variant="info" />
+                <StatusCard icon={<Users size={18} />} label="Total Employees" value={baseActiveEmps.length} subtext={`${dispManagers.length} mgr · ${dispCoordinators.length} coord`} variant="success" />
+                <StatusCard icon={<Layers size={18} />} label="Teams & Levels" value={teams.length || 3} subtext="3 hierarchy tiers" variant="warning" />
             </div>
 
-            <div className="card" style={{ padding: 20 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-                    <div>
-                        <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Corporate Organizational Chart</h3>
-                        <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 0' }}>Visual hierarchy: Manager → Coordinator → Dispatcher / Encoder / Courier</p>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <button className="btn btn-outline btn-sm" onClick={downloadPdf} disabled={pdfLoading}>
-                            {pdfLoading ? <Loader2 size={14} className="fm-spin" /> : <Download size={14} />}
-                            {pdfLoading ? 'Generating...' : 'Download PDF'}
+            <div className="org-split-layout">
+                {/* Left Hierarchy Tree Panel */}
+                <aside className="org-tree-panel">
+                    <div className="org-tree-header">
+                        <h3 className="org-tree-title"><Layers size={14} /> Hierarchy View</h3>
+                        <button
+                            type="button"
+                            className="org-action-btn org-action-btn--primary"
+                            style={{ height: 26, fontSize: 11, padding: '0 9px' }}
+                            onClick={toggleExpandAll}
+                        >
+                            <Layers size={12} />
+                            {allExpanded ? 'Collapse All' : 'Expand All'}
                         </button>
-                        <button className="btn btn-primary btn-sm" onClick={() => onOpenMap()}>
-                            <GitBranch size={14} />
-                            Map Hierarchy
-                        </button>
                     </div>
-                </div>
 
-                {/* Embedded Cascading Filter Bar: Department > Team > Employee Member */}
-                <div className="org-embedded-filter-bar">
-                    <div className="org-embedded-filter-row">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 120 }}>
-                            <Filter size={15} style={{ color: 'var(--primary)' }} />
-                            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>Filter Hierarchy:</span>
-                        </div>
+                    <div className="org-tree-search">
+                        <Search size={13} className="org-tree-search__icon" />
+                        <input
+                            type="text"
+                            className="org-tree-search__input"
+                            placeholder="Search department, team, or member..."
+                            value={treeSearch}
+                            onChange={e => setTreeSearch(e.target.value)}
+                        />
+                    </div>
 
-                        {/* Level 1 Filter: Department */}
-                        <div className="org-embedded-filter-group">
-                            <span className="org-embedded-filter-label">1. Dept:</span>
-                            <SearchableSelect
-                                value={filterDeptId}
-                                onChange={newDeptId => {
-                                    setFilterDeptId(newDeptId);
-                                    if (newDeptId && filterTeamId) {
-                                        const team = teams.find(t => t.id === filterTeamId);
-                                        if (team?.departmentId && team.departmentId !== newDeptId) {
-                                            setFilterTeamId('');
-                                            setFilterEmployeeId('');
-                                        }
-                                    }
-                                }}
-                                placeholder={`All Departments (${departments.filter(d => d.isActive).length})`}
-                                searchPlaceholder="Search departments..."
-                                options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
-                                width={180}
-                            />
-                        </div>
+                    <div className="org-tree-list">
+                        <button
+                            type="button"
+                            className={`org-tree-root-btn${!filterDeptId && !filterTeamId ? ' active' : ''}`}
+                            onClick={clearFilters}
+                        >
+                            <span className="org-tree-label">
+                                <Building2 size={14} />
+                                <span>Corporate</span>
+                            </span>
+                            <span className="org-tree-count">({baseActiveEmps.length})</span>
+                        </button>
 
-                        {/* Level 2 Filter: Team */}
-                        <div className="org-embedded-filter-group">
-                            <span className="org-embedded-filter-label">2. Team:</span>
-                            <SearchableSelect
-                                value={filterTeamId}
-                                onChange={newTeamId => {
-                                    setFilterTeamId(newTeamId);
-                                    if (newTeamId) {
-                                        const team = teams.find(t => t.id === newTeamId);
-                                        if (team?.departmentId && !filterDeptId) {
-                                            setFilterDeptId(team.departmentId);
-                                        }
-                                    }
-                                    setFilterEmployeeId('');
-                                }}
-                                placeholder={`All Teams (${availableTeams.length})`}
-                                searchPlaceholder="Search teams..."
-                                options={availableTeams.map(t => ({
-                                    value: t.id,
-                                    label: `${t.name}${t.departmentName ? ` (${t.departmentName})` : ''} • ${t.memberCount ?? t.members?.length ?? 0} mbrs`
-                                }))}
-                                width={200}
-                            />
-                        </div>
+                        {visibleTreeDepts.map(dept => {
+                            const deptTeams = teams.filter(t => t.departmentId === dept.id);
+                            const deptEmpCount = baseActiveEmps.filter(e =>
+                                (e.departmentId && e.departmentId.toLowerCase() === dept.id.toLowerCase()) ||
+                                (e.departmentName && e.departmentName.trim().toLowerCase() === dept.name.trim().toLowerCase())
+                            ).length;
+                            const isExpanded = expandedTreeDepts.has(dept.id) || !!qTree;
+                            const isSelectedDept = filterDeptId === dept.id && !filterTeamId;
 
-                        {/* Level 3 Filter: Employee Member */}
-                        <div className="org-embedded-filter-group">
-                            <span className="org-embedded-filter-label">3. Member:</span>
-                            <SearchableSelect
-                                value={filterEmployeeId}
-                                onChange={val => setFilterEmployeeId(val)}
-                                placeholder={`All Members (${availableEmployees.length})`}
-                                searchPlaceholder="Search members..."
-                                options={availableEmployees.map(e => ({
-                                    value: e.id,
-                                    label: `${buildName(e)} (${toDisplayRole(e.role)})`
-                                }))}
-                                width={210}
-                            />
-                        </div>
+                            return (
+                                <div key={dept.id}>
+                                    <div className="org-tree-dept-row">
+                                        <button
+                                            type="button"
+                                            className="org-tree-expand-btn"
+                                            onClick={() => toggleTreeDept(dept.id)}
+                                            aria-label={`Toggle ${dept.name}`}
+                                        >
+                                            {deptTeams.length > 0 ? (isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : <span style={{ width: 13 }} />}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className={`org-tree-dept-btn${isSelectedDept ? ' active' : ''}`}
+                                            onClick={() => { setFilterDeptId(dept.id); setFilterTeamId(''); setFilterEmployeeId(''); }}
+                                        >
+                                            <span className="org-tree-label">
+                                                <Building2 size={13} style={{ color: '#4318FF', flexShrink: 0 }} />
+                                                <span>{dept.name}</span>
+                                            </span>
+                                            <span className="org-tree-count">({deptEmpCount})</span>
+                                        </button>
+                                    </div>
 
-                        {/* Reset Button */}
-                        {hasActiveFilter && (
-                            <button
-                                className="btn btn-outline btn-sm"
-                                onClick={clearFilters}
-                                style={{ height: 34, padding: '0 10px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}
-                            >
-                                <X size={12} /> Clear Filter
-                            </button>
+                                    {isExpanded && deptTeams.length > 0 && (
+                                        <div className="org-tree-team-list">
+                                            {deptTeams.map(tm => {
+                                                const tmMembers = tm.members ?? [];
+                                                const isTeamExpanded = expandedTreeTeams.has(tm.id) || !!qTree;
+                                                return (
+                                                    <div key={tm.id}>
+                                                        <div className="org-tree-dept-row">
+                                                            <button
+                                                                type="button"
+                                                                className="org-tree-expand-btn"
+                                                                onClick={() => toggleTreeTeam(tm.id)}
+                                                                aria-label={`Toggle ${tm.name}`}
+                                                            >
+                                                                {tmMembers.length > 0 ? (isTeamExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />) : <span style={{ width: 11 }} />}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className={`org-tree-team-btn${filterTeamId === tm.id ? ' active' : ''}`}
+                                                                onClick={() => { setFilterDeptId(dept.id); setFilterTeamId(tm.id); setFilterEmployeeId(''); }}
+                                                            >
+                                                                <span className="org-tree-label">
+                                                                    <Users size={12} style={{ color: '#00A99D', flexShrink: 0 }} />
+                                                                    <span>{tm.name}</span>
+                                                                </span>
+                                                                <span className="org-tree-count">({tm.memberCount ?? tmMembers.length})</span>
+                                                            </button>
+                                                        </div>
+
+                                                        {isTeamExpanded && tmMembers.length > 0 && (
+                                                            <div className="org-tree-member-list">
+                                                                {tmMembers.map(mbr => {
+                                                                    const initials = mbr.fullName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
+                                                                    return (
+                                                                        <button
+                                                                            key={mbr.userId}
+                                                                            type="button"
+                                                                            className="org-tree-member-btn"
+                                                                            onClick={() => onSelectEmployee ? onSelectEmployee(mbr.userId) : undefined}
+                                                                            title="Click to view employee dashboard"
+                                                                        >
+                                                                            <span className="org-tree-label">
+                                                                                <span className="org-tree-member-avatar">{initials}</span>
+                                                                                <span>{mbr.fullName}</span>
+                                                                            </span>
+                                                                            {mbr.role && <span className="org-tree-member-role">{mbr.role}</span>}
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+
+                        {unassignedTreeEmps.length > 0 && (
+                            <div style={{ marginTop: 4, paddingTop: 6, borderTop: '1px dashed #e2e8f0' }}>
+                                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#d97706', padding: '2px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                    <span>Unassigned ({unassignedTreeEmps.length})</span>
+                                    <button type="button" onClick={() => onOpenMap(unassignedTreeEmps[0])} style={{ border: 'none', background: 'transparent', color: '#00A99D', fontSize: 10.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}>
+                                        Map →
+                                    </button>
+                                </div>
+                                <div className="org-tree-member-list" style={{ marginLeft: 8, paddingLeft: 10 }}>
+                                    {unassignedTreeEmps.map(u => {
+                                        const initials = `${u.firstName?.[0] ?? ''}${u.lastName?.[0] ?? ''}`.toUpperCase() || '?';
+                                        return (
+                                            <button key={u.id} type="button" className="org-tree-member-btn" onClick={() => onOpenMap(u)} title="Click to map hierarchy">
+                                                <span className="org-tree-label">
+                                                    <span className="org-tree-member-avatar" style={{ background: '#fef3c7', color: '#d97706' }}>{initials}</span>
+                                                    <span>{buildName(u)}</span>
+                                                </span>
+                                                <span className="org-tree-member-role">{toDisplayRole(u.role)}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
                         )}
                     </div>
+                </aside>
 
-                    {/* Active Filter Chips and Showing Count */}
-                    {hasActiveFilter && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+                {/* Right Organizational Chart Panel */}
+                <div className="org-chart-panel">
+                    <div className="org-chart-panel-header">
+                        <div className="org-chart-panel-title-wrap">
+                            <div className="org-chart-panel-icon"><GitBranch size={17} /></div>
+                            <div>
+                                <h3 className="org-chart-panel-title">Corporate Organizational Chart</h3>
+                                <p className="org-chart-panel-sub">Visual hierarchy: Manager → Coordinator → Dispatcher / Encoder / Courier</p>
+                            </div>
+                        </div>
+                        <div className="org-chart-panel-actions">
+                            <div className="org-view-toggle">
+                                <button type="button" className={`org-view-toggle-btn${chartViewMode === 'chart' ? ' active' : ''}`} onClick={() => setChartViewMode('chart')}>
+                                    <GitBranch size={11} /> Org Chart
+                                </button>
+                                <button type="button" className={`org-view-toggle-btn${chartViewMode === 'list' ? ' active' : ''}`} onClick={() => setChartViewMode('list')}>
+                                    <List size={11} /> List
+                                </button>
+                            </div>
+                            <button type="button" className="org-action-btn" onClick={downloadPdf} disabled={pdfLoading}>
+                                {pdfLoading ? <Loader2 size={13} className="fm-spin" /> : <Download size={13} />}
+                                {pdfLoading ? 'Generating...' : 'Download PDF'}
+                            </button>
+                            <button type="button" className="org-action-btn org-action-btn--primary" onClick={() => onOpenMap()}>
+                                <GitBranch size={13} />
+                                Map Hierarchy
+                            </button>
+                        </div>
+                    </div>
+
+                    {(hasActiveFilter || qTree) && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>Active:</span>
                             {filterDeptId && (
                                 <span className="org-filter-chip">
                                     Dept: {selectedDept?.name || 'Selected'}
-                                    <X size={12} onClick={() => { setFilterDeptId(''); setFilterTeamId(''); setFilterEmployeeId(''); }} />
+                                    <X size={11} onClick={() => { setFilterDeptId(''); setFilterTeamId(''); setFilterEmployeeId(''); }} />
                                 </span>
                             )}
                             {filterTeamId && (
                                 <span className="org-filter-chip">
                                     Team: {selectedTeam?.name || 'Selected'}
-                                    <X size={12} onClick={() => { setFilterTeamId(''); setFilterEmployeeId(''); }} />
+                                    <X size={11} onClick={() => { setFilterTeamId(''); setFilterEmployeeId(''); }} />
                                 </span>
                             )}
-                            {filterEmployeeId && (
+                            {qTree && (
                                 <span className="org-filter-chip">
-                                    Member: {(() => { const emp = employees.find(e => e.id === filterEmployeeId); return emp ? buildName(emp) : 'Selected'; })()}
-                                    <X size={12} onClick={() => setFilterEmployeeId('')} />
+                                    Search: "{treeSearch}"
+                                    <X size={11} onClick={() => setTreeSearch('')} />
                                 </span>
                             )}
+                            <button type="button" className="btn btn-outline btn-sm" onClick={() => { clearFilters(); setTreeSearch(''); }} style={{ height: 24, fontSize: 10.5, padding: '0 8px' }}>
+                                Reset
+                            </button>
                             <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginLeft: 'auto' }}>
-                                Showing <strong>{activeEmps.length}</strong> of <strong>{baseActiveEmps.length}</strong> personnel
+                                Showing <strong>{displayedActiveEmps.length}</strong> of <strong>{baseActiveEmps.length}</strong> personnel
                             </span>
                         </div>
                     )}
-                </div>
 
-                <div className="org-chart-container" ref={chartRef}>
-                    {!roles.some(r => hasRole(r)) ? (
-                        <div style={{ padding: '60px 20px', textAlign: 'center' }}>
-                            <Users size={32} style={{ opacity: 0.3, marginBottom: 8 }} />
-                            <div style={{ fontWeight: 600 }}>No employees assigned yet</div>
-                            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Add employees with roles to see the organizational chart.</div>
-                        </div>
-                    ) : activeEmps.length === 0 ? (
-                        <div style={{ padding: '50px 20px', textAlign: 'center' }}>
-                            <AlertCircle size={32} style={{ color: 'var(--primary)', opacity: 0.7, marginBottom: 8 }} />
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>No personnel matching the selected filter</div>
-                            <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
-                                Try selecting a different Department, Team, or Employee Member.
+                    {chartViewMode === 'list' ? (
+                        displayedActiveEmps.length === 0 ? (
+                            <div style={{ padding: '40px 20px', textAlign: 'center', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                                No personnel matching the selected filter.
                             </div>
-                            <button className="btn btn-outline btn-sm" onClick={clearFilters}>
-                                <X size={13} /> Reset Filter
-                            </button>
-                        </div>
-                    ) : (
-                        <>
-                    {/* Level 1: Management */}
-                    <div className="org-chart-level">
-                        <div className="org-chart-level-header">
-                            <span className="org-chart-level-label" style={{ borderLeft: '3px solid #4318FF' }}>
-                                Level 1: Manager ({managers.length})
-                            </span>
-                        </div>
-                        <div className="org-chart-level-row">
-                            {managers.length === 0 ? (
-                                <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontStyle: 'italic' }}>
-                                    {hasActiveFilter ? 'No Manager matching selected filter' : 'No Manager assigned'}
-                                </div>
-                            ) : (
-                                managers.map(e => (
-                                    <div key={e.id} className="org-chart-node" onClick={() => onSelectEmployee ? onSelectEmployee(e.id) : onOpenMap(e)} title="Click to view employee dashboard">
-                                        <div className="org-chart-node-card manager-card">
-                                            <div className="node-role" style={{ color: ROLE_COLORS.Manager }}>Manager</div>
-                                            <div style={{ fontSize: 13, fontWeight: 600 }}>{buildName(e)}</div>
-                                            <div className="node-count">#{e.employeeNumber} • {e.departmentName || 'Coordinator & Customer Service Team'}</div>
-                                            {userTeamMap.get(e.id) && (
-                                                <div className="node-team-tag">Team: {userTeamMap.get(e.id)}</div>
-                                            )}
-                                        </div>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="org-chart-connector" />
-
-                    {/* Level 2: Coordinators */}
-                    <div className="org-chart-level">
-                        <div className="org-chart-level-header">
-                            <span className="org-chart-level-label" style={{ borderLeft: '3px solid #00A99D' }}>
-                                Level 2: Coordinator ({coordinators.length})
-                            </span>
-                        </div>
-                        <div className="org-chart-level-row">
-                            {coordinators.length === 0 ? (
-                                <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontStyle: 'italic' }}>
-                                    {hasActiveFilter ? 'No Coordinators matching selected filter' : 'No Coordinators assigned'}
-                                </div>
-                            ) : (
-                                coordinators.map(e => (
-                                    <div key={e.id} className="org-chart-node" onClick={() => onSelectEmployee ? onSelectEmployee(e.id) : onOpenMap(e)} title="Click to view employee dashboard">
-                                        <div className="org-chart-node-card coordinator-card">
-                                            <div className="node-role" style={{ color: ROLE_COLORS.Coordinator }}>Coordinator</div>
-                                            <div style={{ fontSize: 13, fontWeight: 600 }}>{buildName(e)}</div>
-                                            <div className="node-count">#{e.employeeNumber} • {e.departmentName || '—'}</div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{e.jobPositionName || 'Operations Lead'}</div>
-                                            {userTeamMap.get(e.id) && (
-                                                <div className="node-team-tag">Team: {userTeamMap.get(e.id)}</div>
-                                            )}
-                                        </div>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="org-chart-connector" />
-
-                    {/* Level 3: Execution Staff (Dispatcher / Encoder / Courier) */}
-                    <div className="org-chart-level">
-                        <div className="org-chart-level-header">
-                            <span className="org-chart-level-label" style={{ borderLeft: '3px solid #FFB547' }}>
-                                Level 3: Dispatcher / Encoder / Courier ({staffMembers.length})
-                            </span>
-                        </div>
-                        <div className="org-chart-level-row" style={{ alignItems: 'flex-start' }}>
-                            {staffMembers.length === 0 ? (
-                                <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontStyle: 'italic', padding: 12 }}>
-                                    {hasActiveFilter ? 'No Execution Staff matching selected filter' : 'No Execution Staff assigned'}
-                                </div>
-                            ) : (
-                                deptListToRender.map(dept => {
-                                    const staff = staffMembers.filter(e => 
-                                        (e.departmentId && e.departmentId.toLowerCase() === dept.id.toLowerCase()) || 
-                                        (e.departmentName && e.departmentName.trim().toLowerCase() === dept.name.trim().toLowerCase())
-                                    );
-                                    if (staff.length === 0) return null;
-                                    return (
-                                        <div key={dept.id} className="org-chart-department-group">
-                                            <div className="dept-header">
-                                                <span>{dept.name}</span>
-                                                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>({staff.length})</span>
-                                            </div>
-                                            <div className="dept-members">
-                                                {staff.map(e => {
-                                                    const role = toDisplayRole(e.role);
-                                                    return (
-                                                        <div key={e.id} className="dept-member"
-                                                            style={{ borderLeft: `3px solid ${ROLE_COLORS[role] || '#ccc'}` }}
-                                                            onClick={() => onSelectEmployee ? onSelectEmployee(e.id) : onOpenMap(e)} title="Click to view employee dashboard">
+                        ) : (
+                            <div className="org-list-table-wrap">
+                                <table className="org-list-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Employee</th>
+                                            <th>Role</th>
+                                            <th>Department</th>
+                                            <th>Job Position</th>
+                                            <th>Team</th>
+                                            <th style={{ width: 28 }} />
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {pagedListEmps.map(e => {
+                                            const role = toDisplayRole(e.role);
+                                            const initials = `${e.firstName?.[0] ?? ''}${e.lastName?.[0] ?? ''}`.toUpperCase() || '?';
+                                            const roleColor = ROLE_COLORS[role] || '#64748b';
+                                            const teamName = userTeamMap.get(e.id);
+                                            return (
+                                                <tr key={e.id} onClick={() => onSelectEmployee ? onSelectEmployee(e.id) : onOpenMap(e)} title="Click to view employee dashboard">
+                                                    <td>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                                                            <div className="org-directory-avatar">{initials}</div>
                                                             <div>
-                                                                <div style={{ fontWeight: 500, fontSize: 12 }}>{buildName(e)}</div>
-                                                                <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                                                                    #{e.employeeNumber} • {e.jobPositionName || '—'}
-                                                                    {userTeamMap.get(e.id) && ` • Team: ${userTeamMap.get(e.id)}`}
-                                                                </div>
+                                                                <div style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--navy, #1A2238)' }}>{buildName(e)}</div>
+                                                                <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>#{e.employeeNumber}</div>
                                                             </div>
-                                                            <span style={{ fontSize: 11, color: ROLE_COLORS[role] || '#999', fontWeight: 700 }}>{role}</span>
+                                                        </div>
+                                                    </td>
+                                                    <td>
+                                                        <span style={{ fontSize: 11, fontWeight: 700, color: roleColor, background: `${roleColor}15`, padding: '2px 8px', borderRadius: 999 }}>
+                                                            {role}
+                                                        </span>
+                                                    </td>
+                                                    <td style={{ fontSize: 12 }}>{e.departmentName || <span style={{ color: '#94a3b8' }}>Unassigned</span>}</td>
+                                                    <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{e.jobPositionName || '—'}</td>
+                                                    <td style={{ fontSize: 11.5 }}>{teamName || <span style={{ color: '#94a3b8' }}>—</span>}</td>
+                                                    <td><ChevronRight size={14} color="#94a3b8" /></td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                                <div className="org-list-pager">
+                                    <span>
+                                        Showing {(safeListPage - 1) * LIST_PER_PAGE + 1}–{Math.min(safeListPage * LIST_PER_PAGE, displayedActiveEmps.length)} of {displayedActiveEmps.length} personnel
+                                    </span>
+                                    <div className="org-list-pager-btns">
+                                        <button type="button" className="org-list-pager-btn" disabled={safeListPage <= 1} onClick={() => setListPage(safeListPage - 1)}>‹</button>
+                                        <span className="org-list-pager-btn active">{safeListPage}</span>
+                                        <button type="button" className="org-list-pager-btn" disabled={safeListPage >= listTotalPages} onClick={() => setListPage(safeListPage + 1)}>›</button>
+                                    </div>
+                                </div>
+                            </div>
+                        )
+                    ) : (
+                        <div className="org-chart-container" ref={chartRef} style={{ zoom: `${chartZoom}%` }}>
+                            {!roles.some(r => hasRole(r)) ? (
+                                <div style={{ padding: '48px 20px', textAlign: 'center' }}>
+                                    <Users size={28} style={{ opacity: 0.3, marginBottom: 8 }} />
+                                    <div style={{ fontWeight: 600, fontSize: 13 }}>No employees assigned yet</div>
+                                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Add employees with roles to see the organizational chart.</div>
+                                </div>
+                            ) : displayedActiveEmps.length === 0 ? (
+                                <div style={{ padding: '40px 20px', textAlign: 'center' }}>
+                                    <AlertCircle size={28} style={{ color: 'var(--primary)', opacity: 0.7, marginBottom: 8 }} />
+                                    <div style={{ fontWeight: 600, fontSize: 13 }}>No personnel matching the selected filter</div>
+                                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
+                                        Try selecting a different Department, Team, or search term.
+                                    </div>
+                                    <button type="button" className="btn btn-outline btn-sm" onClick={() => { clearFilters(); setTreeSearch(''); }}>
+                                        <X size={12} /> Reset Filter
+                                    </button>
+                                </div>
+                            ) : (
+                                <>
+                                    {/* Level 1: Management */}
+                                    <div className="org-chart-level">
+                                        <div className="org-chart-level-header">
+                                            <span className="org-chart-level-label" style={{ borderLeft: '3px solid #4318FF' }}>
+                                                Level 1: Manager ({dispManagers.length})
+                                            </span>
+                                        </div>
+                                        <div className="org-chart-level-row">
+                                            {dispManagers.length === 0 ? (
+                                                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontStyle: 'italic' }}>
+                                                    {hasActiveFilter ? 'No Manager matching selected filter' : 'No Manager assigned'}
+                                                </div>
+                                            ) : (
+                                                dispManagers.map(e => (
+                                                    <div key={e.id} className="org-chart-node" onClick={() => onSelectEmployee ? onSelectEmployee(e.id) : onOpenMap(e)} title="Click to view employee dashboard">
+                                                        <div className="org-chart-node-card manager-card">
+                                                            <div className="node-role" style={{ color: ROLE_COLORS.Manager }}>Manager</div>
+                                                            <div style={{ fontSize: 12.5, fontWeight: 700 }}>{buildName(e)}</div>
+                                                            <div className="node-count">#{e.employeeNumber} • {e.departmentName || 'Coordinator & Customer Service Team'}</div>
+                                                            {userTeamMap.get(e.id) && (
+                                                                <div className="node-team-tag">Team: {userTeamMap.get(e.id)}</div>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="org-chart-connector" />
+
+                                    {/* Level 2: Coordinators */}
+                                    <div className="org-chart-level">
+                                        <div className="org-chart-level-header">
+                                            <span className="org-chart-level-label" style={{ borderLeft: '3px solid #00A99D' }}>
+                                                Level 2: Coordinator ({dispCoordinators.length})
+                                            </span>
+                                        </div>
+                                        <div className="org-chart-level-row">
+                                            {dispCoordinators.length === 0 ? (
+                                                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontStyle: 'italic' }}>
+                                                    {hasActiveFilter ? 'No Coordinators matching selected filter' : 'No Coordinators assigned'}
+                                                </div>
+                                            ) : (
+                                                dispCoordinators.map(e => (
+                                                    <div key={e.id} className="org-chart-node" onClick={() => onSelectEmployee ? onSelectEmployee(e.id) : onOpenMap(e)} title="Click to view employee dashboard">
+                                                        <div className="org-chart-node-card coordinator-card">
+                                                            <div className="node-role" style={{ color: ROLE_COLORS.Coordinator }}>Coordinator</div>
+                                                            <div style={{ fontSize: 12.5, fontWeight: 700 }}>{buildName(e)}</div>
+                                                            <div className="node-count">#{e.employeeNumber} • {e.departmentName || '—'}</div>
+                                                            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>{e.jobPositionName || 'Operations Lead'}</div>
+                                                            {userTeamMap.get(e.id) && (
+                                                                <div className="node-team-tag">Team: {userTeamMap.get(e.id)}</div>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="org-chart-connector" />
+
+                                    {/* Level 3: Execution Staff (Dispatcher / Encoder / Courier) */}
+                                    <div className="org-chart-level">
+                                        <div className="org-chart-level-header">
+                                            <span className="org-chart-level-label" style={{ borderLeft: '3px solid #FFB547' }}>
+                                                Level 3: Dispatcher / Encoder / Courier ({dispStaffMembers.length})
+                                            </span>
+                                        </div>
+                                        <div className="org-chart-level-row" style={{ alignItems: 'flex-start' }}>
+                                            {dispStaffMembers.length === 0 ? (
+                                                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontStyle: 'italic', padding: 10 }}>
+                                                    {hasActiveFilter ? 'No Execution Staff matching selected filter' : 'No Execution Staff assigned'}
+                                                </div>
+                                            ) : (
+                                                deptListToRender.map(dept => {
+                                                    const staff = dispStaffMembers.filter(e =>
+                                                        (e.departmentId && e.departmentId.toLowerCase() === dept.id.toLowerCase()) ||
+                                                        (e.departmentName && e.departmentName.trim().toLowerCase() === dept.name.trim().toLowerCase())
+                                                    );
+                                                    if (staff.length === 0) return null;
+                                                    return (
+                                                        <div key={dept.id} className="org-chart-department-group">
+                                                            <div className="dept-header">
+                                                                <span>{dept.name}</span>
+                                                                <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--text-secondary)' }}>({staff.length})</span>
+                                                            </div>
+                                                            <div className="dept-members">
+                                                                {staff.map(e => {
+                                                                    const role = toDisplayRole(e.role);
+                                                                    return (
+                                                                        <div key={e.id} className="dept-member"
+                                                                            style={{ borderLeft: `3px solid ${ROLE_COLORS[role] || '#ccc'}` }}
+                                                                            onClick={() => onSelectEmployee ? onSelectEmployee(e.id) : onOpenMap(e)} title="Click to view employee dashboard">
+                                                                            <div>
+                                                                                <div style={{ fontWeight: 600, fontSize: 11.5 }}>{buildName(e)}</div>
+                                                                                <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+                                                                                    #{e.employeeNumber} • {e.jobPositionName || '—'}
+                                                                                    {userTeamMap.get(e.id) && ` • Team: ${userTeamMap.get(e.id)}`}
+                                                                                </div>
+                                                                            </div>
+                                                                            <span style={{ fontSize: 10.5, color: ROLE_COLORS[role] || '#999', fontWeight: 700 }}>{role}</span>
+                                                                        </div>
+                                                                    );
+                                                                })}
+                                                            </div>
                                                         </div>
                                                     );
-                                                })}
-                                            </div>
+                                                })
+                                            )}
                                         </div>
-                                    );
-                                })
+                                    </div>
+                                </>
                             )}
                         </div>
-                    </div>
-                        </>
                     )}
+
+                    <div className="org-chart-footer-bar">
+                        <span>Click on any employee card to view their dashboard, or select a department on the left to filter.</span>
+                        {chartViewMode === 'chart' && (
+                            <div className="org-zoom-controls">
+                                <button type="button" className="org-zoom-btn" onClick={() => setChartZoom(z => Math.max(70, z - 10))} title="Zoom out">−</button>
+                                <span className="org-zoom-val">{chartZoom}%</span>
+                                <button type="button" className="org-zoom-btn" onClick={() => setChartZoom(z => Math.min(130, z + 10))} title="Zoom in">+</button>
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>
@@ -808,19 +1108,34 @@ function HierarchyMappingView({
     const currentRole = selectedEmp ? toDisplayRole(selectedEmp.role) : '';
     const computedLevel = selectedEmp ? deriveHierarchyLevel(currentRole) : null;
 
+    const [gatePassword, setGatePassword] = useState('');
+    const [showGatePassword, setShowGatePassword] = useState(false);
+    const [gateError, setGateError] = useState('');
+
     const handleValidateAndSubmit = () => {
         if (!selectedEmp) {
             setApiErr('Please select an employee account from the database.');
             return;
         }
         setApiErr('');
+        setGatePassword('');
+        setGateError('');
+        setShowGatePassword(false);
         setConfirmModal(true);
     };
 
     const executeMapping = async () => {
         if (!selectedEmp) return;
         setSubmitting(true);
+        setGateError('');
         setApiErr('');
+        try {
+            await verifyUserPassword(gatePassword);
+        } catch (err: any) {
+            setGateError(err.response?.data?.message || err.message || 'Incorrect password. Please try again.');
+            setSubmitting(false);
+            return;
+        }
         try {
             await api.post('/api/Hierarchy/map', {
                 employeeId: selectedEmp.id,
@@ -852,19 +1167,19 @@ function HierarchyMappingView({
             <div className="hierarchy-mapping-layout">
                 {/* Left Panel: Employee Search & Select (Criteria 1 & 4) */}
                 <div className="hierarchy-mapping-panel">
-                    <h4 className="hierarchy-mapping-title">
-                        <Search size={16} color="var(--primary)" />
+                    <h4 className="hierarchy-mapping-title" style={{ margin: 0, fontSize: 13.5 }}>
+                        <Search size={14} color="var(--primary)" />
                         Select Employee Account
                     </h4>
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12 }}>
-                        Search and select an active employee in the database to map their corporate hierarchy position.
+                    <p style={{ fontSize: 11.5, color: 'var(--text-secondary)', margin: 0 }}>
+                        Search and select an active employee to map their corporate hierarchy position.
                     </p>
 
-                    <div className="table-card-search-input-wrap" style={{ marginBottom: 12, width: '100%' }}>
-                        <Search size={14} className="table-card-search-icon" />
+                    <div className="org-tree-search">
+                        <Search size={13} className="org-tree-search__icon" />
                         <input
                             type="text"
-                            className="table-card-search-input"
+                            className="org-tree-search__input"
                             value={searchQuery}
                             onChange={e => setSearchQuery(e.target.value)}
                             placeholder="Search by Employee ID, Name, or Email..."
@@ -918,11 +1233,11 @@ function HierarchyMappingView({
 
                 {/* Right Panel: Hierarchy Mapping Form (Criteria 1, 2, 6, 7, 8) */}
                 <div className="hierarchy-mapping-panel">
-                    <h4 className="hierarchy-mapping-title">
-                        <GitBranch size={16} color="var(--primary)" />
+                    <h4 className="hierarchy-mapping-title" style={{ margin: 0, fontSize: 13.5 }}>
+                        <GitBranch size={14} color="var(--primary)" />
                         Hierarchy Mapping Form
                     </h4>
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16 }}>
+                    <p style={{ fontSize: 11.5, color: 'var(--text-secondary)', margin: 0 }}>
                         Hierarchy level is automatically computed from the employee's system role. Confirm position alignment.
                     </p>
 
@@ -931,7 +1246,7 @@ function HierarchyMappingView({
                             {/* Employee ID (Search Field / DB Verified) */}
                             <div className="h-field">
                                 <label className="h-label">
-                                    <span>Employee ID (Database Verified)</span>
+                                    <span>Employee ID</span>
                                     <span style={{ color: 'var(--status-active)', fontSize: 11, fontWeight: 700 }}>✓ Verified Account</span>
                                 </label>
                                 <div className="h-display-box">
@@ -943,8 +1258,8 @@ function HierarchyMappingView({
                             {/* System Role (Display Field derived from FR-009) */}
                             <div className="h-field">
                                 <label className="h-label">
-                                    <span>System Role (Derived from Role Assignment)</span>
-                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>FR-009 System Role</span>
+                                    <span>System Role</span>
+                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}></span>
                                 </label>
                                 <div className="h-display-box">
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -958,8 +1273,8 @@ function HierarchyMappingView({
                             {/* Hierarchy Level (System-Computed) */}
                             <div className="h-field">
                                 <label className="h-label">
-                                    <span>Hierarchy Level (System-Computed)</span>
-                                    <span style={{ color: 'var(--status-active)', fontSize: 11, fontWeight: 700 }}>Auto-Derived</span>
+                                    <span>Hierarchy Level</span>
+
                                 </label>
                                 <div className="h-display-box computed">
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1022,8 +1337,9 @@ function HierarchyMappingView({
                             )}
 
                             <button
-                                className="btn btn-primary"
-                                style={{ marginTop: 12, height: 42, width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8 }}
+                                type="button"
+                                className="org-action-btn org-action-btn--primary"
+                                style={{ marginTop: 10, height: 38, width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, fontSize: 13 }}
                                 onClick={handleValidateAndSubmit}
                                 disabled={submitting}
                             >
@@ -1059,13 +1375,20 @@ function HierarchyMappingView({
                             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                                 Saving will update the corporate hierarchy position and record an entry in the Audit Log.
                             </div>
+                            <PasswordGateField
+                                password={gatePassword}
+                                setPassword={v => { setGatePassword(v); if (gateError) setGateError(''); }}
+                                showPassword={showGatePassword}
+                                setShowPassword={setShowGatePassword}
+                                errorMsg={gateError}
+                            />
                         </div>
                     ) : ''
                 }
                 confirmLabel="Confirm & Save"
                 isLoading={submitting}
                 onConfirm={executeMapping}
-                onCancel={() => setConfirmModal(false)}
+                onCancel={() => { setConfirmModal(false); setGatePassword(''); setGateError(''); }}
             />
 
             {/* Success Modal */}
@@ -1352,7 +1675,11 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
 }) {
     const { success, error } = useToast();
     const [search, setSearch] = useState('');
-    const [page, setPage] = useState(1);
+    const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [selectedDeptId, setSelectedDeptId] = useState<string>('');
+    const [expandedDeptIds, setExpandedDeptIds] = useState<Set<string>>(() => new Set());
+    const [detailTab, setDetailTab] = useState<'overview' | 'employees' | 'positions'>('overview');
+    const [membersPage, setMembersPage] = useState(1);
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState<DeptDTO | null>(null);
     const [formName, setFormName] = useState('');
@@ -1364,13 +1691,23 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
     const [showAssignModal, setShowAssignModal] = useState(false);
 
     const filtered = departments.filter(d => {
+        const matchesStatus = statusFilter === 'all' || (statusFilter === 'active' ? d.isActive : !d.isActive);
+        if (!matchesStatus) return false;
         if (!search) return true;
         const q = search.toLowerCase();
         return d.name.toLowerCase().includes(q) || (d.description || '').toLowerCase().includes(q);
     });
-    const paged = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
-    const totalPages = Math.ceil(filtered.length / PER_PAGE) || 1;
     const activeDepts = departments.filter(d => d.isActive).length;
+    const selectedDept = filtered.find(d => d.id === selectedDeptId) ?? filtered[0] ?? null;
+
+    const toggleExpandDept = (id: string) => {
+        setExpandedDeptIds(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
 
     const openCreate = () => { setEditing(null); setFormName(''); setFormDesc(''); setApiErr(''); setShowForm(true); };
     const openEdit = (d: DeptDTO) => { setEditing(d); setFormName(d.name); setFormDesc(d.description || ''); setApiErr(''); setShowForm(true); };
@@ -1423,113 +1760,281 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
     };
 
     const deptMembers = (deptId: string) => employees.filter(e => e.departmentId === deptId && e.isActive && !e.isDeactivated);
+    const totalActiveEmps = employees.filter(e => e.isActive && !e.isDeactivated).length;
+    const selectedMembers = selectedDept ? deptMembers(selectedDept.id) : [];
+    const selectedPositions = selectedDept ? positions.filter(p => p.departmentId === selectedDept.id) : [];
+    const MEMBERS_PER_PAGE = 5;
+    const membersTotalPages = Math.max(1, Math.ceil(selectedMembers.length / MEMBERS_PER_PAGE));
+    const safeMembersPage = Math.min(membersPage, membersTotalPages);
+    const pagedMembers = selectedMembers.slice((safeMembersPage - 1) * MEMBERS_PER_PAGE, safeMembersPage * MEMBERS_PER_PAGE);
 
     return (
         <div className="org-content">
-            <DefinedDepartmentsBanner onAssignClick={() => setShowAssignModal(true)} />
+            <div className="org-stats-grid">
+                <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={departments.length} subtext="Corporate units" variant="teal" />
+                <StatusCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext="Currently operational" variant="success" />
+                <StatusCard icon={<Users size={18} />} label="Total Employees" value={totalActiveEmps} subtext="Assigned personnel" variant="info" />
+                <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext="Across departments" variant="warning" />
+            </div>
 
-            {/* Department Roster Cards for the 3 Defined Departments */}
-            <div className="dept-rosters-grid">
-                {departments.filter(d => d.isActive).map(dept => {
-                    const members = deptMembers(dept.id);
-                    return (
-                        <div key={dept.id} className="dept-roster-card">
-                            <div className="dept-roster-header">
-                                <div>
-                                    <div className="dept-roster-name">{dept.name}</div>
-                                    <div className="dept-roster-desc">{dept.description || 'Department grouping'}</div>
+            <div className="org-split-layout">
+                {/* Left Department Tree List */}
+                <aside className="org-tree-panel">
+                    <div className="org-tree-header">
+                        <h3 className="org-tree-title"><Layers size={14} /> Department List</h3>
+                        <button type="button" className="org-action-btn org-action-btn--primary" style={{ height: 26, fontSize: 11, padding: '0 9px' }} onClick={openCreate}>
+                            <Plus size={12} /> Add Dept
+                        </button>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 6 }}>
+                        <div className="org-tree-search" style={{ flex: 1 }}>
+                            <Search size={13} className="org-tree-search__icon" />
+                            <input
+                                type="text"
+                                className="org-tree-search__input"
+                                placeholder="Search department..."
+                                value={search}
+                                onChange={e => setSearch(e.target.value)}
+                            />
+                        </div>
+                        <select
+                            value={statusFilter}
+                            onChange={e => setStatusFilter(e.target.value as any)}
+                            style={{ height: 32, borderRadius: 8, border: '1px solid var(--border, #e2e8f0)', background: '#f8fafc', fontSize: 11, fontWeight: 600, padding: '0 6px', color: 'var(--text-primary)' }}
+                        >
+                            <option value="all">All</option>
+                            <option value="active">Active</option>
+                            <option value="inactive">Inactive</option>
+                        </select>
+                    </div>
+
+                    <div className="org-tree-list">
+                        {filtered.length === 0 ? (
+                            <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
+                                No departments found.
+                            </div>
+                        ) : filtered.map(d => {
+                            const members = deptMembers(d.id);
+                            const isSelected = selectedDept?.id === d.id;
+                            const isExpanded = expandedDeptIds.has(d.id) || !!search;
+                            return (
+                                <div key={d.id}>
+                                    <div className="org-tree-dept-row">
+                                        <button type="button" className="org-tree-expand-btn" onClick={() => toggleExpandDept(d.id)} aria-label={`Toggle ${d.name}`}>
+                                            {members.length > 0 ? (isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : <span style={{ width: 13 }} />}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className={`org-tree-dept-btn${isSelected ? ' active' : ''}`}
+                                            onClick={() => { setSelectedDeptId(d.id); setMembersPage(1); }}
+                                        >
+                                            <span className="org-tree-label">
+                                                <Building2 size={13} style={{ color: d.isActive ? '#00A99D' : '#94a3b8', flexShrink: 0 }} />
+                                                <span>{d.name}</span>
+                                            </span>
+                                            <span className="org-tree-count">{members.length}</span>
+                                        </button>
+                                    </div>
+                                    {isExpanded && members.length > 0 && (
+                                        <div className="org-tree-member-list">
+                                            {members.map(m => {
+                                                const role = toDisplayRole(m.role);
+                                                const initials = `${m.firstName?.[0] ?? ''}${m.lastName?.[0] ?? ''}`.toUpperCase() || '?';
+                                                return (
+                                                    <div key={m.id} className="org-tree-member-btn" style={{ cursor: 'default' }}>
+                                                        <span className="org-tree-label">
+                                                            <span className="org-tree-member-avatar">{initials}</span>
+                                                            <span>{buildName(m)}</span>
+                                                        </span>
+                                                        <span className="org-tree-member-role">{role}</span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
                                 </div>
-                                <span className="dept-roster-count">{members.length} Member{members.length !== 1 ? 's' : ''}</span>
+                            );
+                        })}
+                    </div>
+                </aside>
+
+                {/* Right Department Detail Panel */}
+                <div className="org-chart-panel">
+                    {!selectedDept ? (
+                        <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: 12.5 }}>
+                            Select a department from the list to view its summary and members.
+                        </div>
+                    ) : (
+                        <>
+                            <div className="org-chart-panel-header">
+                                <div className="org-chart-panel-title-wrap">
+                                    <div className="org-chart-panel-icon" style={{ background: '#e6faf8', color: '#00A99D' }}>
+                                        <Building2 size={17} />
+                                    </div>
+                                    <div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                            <h3 className="org-chart-panel-title">{selectedDept.name}</h3>
+                                            <StatusBadge status={selectedDept.isActive ? 'Active' : 'Inactive'} size="sm" />
+                                        </div>
+                                        <p className="org-chart-panel-sub">{selectedDept.description || 'Department grouping & operational roster.'}</p>
+                                    </div>
+                                </div>
+                                <div className="org-chart-panel-actions">
+                                    <button type="button" className="org-action-btn" onClick={() => openEdit(selectedDept)}>
+                                        <Pencil size={12} /> Edit
+                                    </button>
+                                    <button type="button" className="org-action-btn" onClick={() => setViewDept(selectedDept)}>
+                                        <Eye size={12} /> Roster
+                                    </button>
+                                    <button type="button" className="org-action-btn org-action-btn--primary" onClick={() => setShowAssignModal(true)}>
+                                        <UserPlus size={12} /> Assign
+                                    </button>
+                                    <button type="button" className="org-action-btn" style={{ color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }} onClick={() => handleDelete(selectedDept)} title="Deactivate department">
+                                        <Trash2 size={12} />
+                                    </button>
+                                </div>
                             </div>
 
-                            <div className="dept-roster-list">
-                                {members.length === 0 ? (
-                                    <div style={{ fontSize: 11, color: 'var(--text-secondary)', padding: '10px 0', textAlign: 'center', fontStyle: 'italic' }}>
-                                        No employees assigned to this department.
+                            {/* Inner Detail Tabs */}
+                            <div style={{ display: 'flex', gap: 14, borderBottom: '1px solid var(--border, #E9EDF7)' }}>
+                                {[
+                                    { key: 'overview', label: 'Overview' },
+                                    { key: 'employees', label: `Employees (${selectedMembers.length})` },
+                                    { key: 'positions', label: `Positions (${selectedPositions.length})` },
+                                ].map(t => (
+                                    <button
+                                        key={t.key}
+                                        type="button"
+                                        onClick={() => setDetailTab(t.key as any)}
+                                        style={{
+                                            padding: '6px 2px 8px',
+                                            border: 'none',
+                                            borderBottom: detailTab === t.key ? '2px solid var(--primary, #00A99D)' : '2px solid transparent',
+                                            marginBottom: -1,
+                                            background: 'transparent',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            color: detailTab === t.key ? 'var(--primary, #00A99D)' : 'var(--text-secondary)',
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        {t.label}
+                                    </button>
+                                ))}
+                            </div>
+
+                            {detailTab === 'overview' && (
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                                    <div style={{ padding: '10px 12px', borderRadius: 9, border: '1px solid var(--border, #E9EDF7)', background: 'linear-gradient(135deg, #f0fdfa 0%, #ffffff 100%)' }}>
+                                        <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--text-secondary)' }}>Total Members</div>
+                                        <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--navy, #1A2238)' }}>{selectedMembers.length}</div>
+                                    </div>
+                                    <div style={{ padding: '10px 12px', borderRadius: 9, border: '1px solid var(--border, #E9EDF7)', background: '#fcfdff' }}>
+                                        <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--text-secondary)' }}>Positions</div>
+                                        <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--navy, #1A2238)' }}>{selectedPositions.length}</div>
+                                    </div>
+                                    <div style={{ padding: '10px 12px', borderRadius: 9, border: '1px solid var(--border, #E9EDF7)', background: '#fcfdff' }}>
+                                        <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--text-secondary)' }}>Status</div>
+                                        <div style={{ fontSize: 14, fontWeight: 700, color: selectedDept.isActive ? '#059669' : '#d97706', marginTop: 3 }}>
+                                            {selectedDept.isActive ? 'Operational' : 'Inactive'}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {(detailTab === 'overview' || detailTab === 'employees') && (
+                                <div className="org-list-table-wrap">
+                                    <table className="org-list-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Member</th>
+                                                <th>Role</th>
+                                                <th>Job Position</th>
+                                                <th>Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {pagedMembers.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={4} style={{ textAlign: 'center', padding: 20, color: 'var(--text-secondary)' }}>
+                                                        No employees assigned to this department yet.
+                                                    </td>
+                                                </tr>
+                                            ) : pagedMembers.map(m => {
+                                                const role = toDisplayRole(m.role);
+                                                const initials = `${m.firstName?.[0] ?? ''}${m.lastName?.[0] ?? ''}`.toUpperCase() || '?';
+                                                const roleColor = ROLE_COLORS[role] || '#64748b';
+                                                return (
+                                                    <tr key={m.id} style={{ cursor: 'default' }}>
+                                                        <td>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                                <div className="org-directory-avatar">{initials}</div>
+                                                                <div>
+                                                                    <div style={{ fontWeight: 700, fontSize: 12 }}>{buildName(m)}</div>
+                                                                    <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>#{m.employeeNumber}</div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            <span style={{ fontSize: 10.5, fontWeight: 700, color: roleColor, background: `${roleColor}15`, padding: '2px 7px', borderRadius: 999 }}>
+                                                                {role}
+                                                            </span>
+                                                        </td>
+                                                        <td style={{ fontSize: 11.5 }}>{m.jobPositionName || '—'}</td>
+                                                        <td><StatusBadge status={m.isActive ? 'Active' : 'Inactive'} size="sm" /></td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                    {selectedMembers.length > MEMBERS_PER_PAGE && (
+                                        <div className="org-list-pager">
+                                            <span>
+                                                Showing {(safeMembersPage - 1) * MEMBERS_PER_PAGE + 1}–{Math.min(safeMembersPage * MEMBERS_PER_PAGE, selectedMembers.length)} of {selectedMembers.length}
+                                            </span>
+                                            <div className="org-list-pager-btns">
+                                                <button type="button" className="org-list-pager-btn" disabled={safeMembersPage <= 1} onClick={() => setMembersPage(safeMembersPage - 1)}>‹</button>
+                                                <span className="org-list-pager-btn active">{safeMembersPage}</span>
+                                                <button type="button" className="org-list-pager-btn" disabled={safeMembersPage >= membersTotalPages} onClick={() => setMembersPage(safeMembersPage + 1)}>›</button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {detailTab === 'positions' && (
+                                selectedPositions.length === 0 ? (
+                                    <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: 12 }}>
+                                        No job positions defined for this department.
                                     </div>
                                 ) : (
-                                    members.slice(0, 5).map(m => (
-                                        <div key={m.id} className="dept-roster-item">
-                                            <div>
-                                                <div style={{ fontWeight: 600 }}>{buildName(m)}</div>
-                                                <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>#{m.employeeNumber} • {m.jobPositionName || '—'}</div>
-                                            </div>
-                                            <StatusBadge status={toDisplayRole(m.role)} size="sm" />
-                                        </div>
-                                    ))
-                                )}
-                                {members.length > 5 && (
-                                    <div style={{ fontSize: 11, color: 'var(--primary)', textAlign: 'center', cursor: 'pointer', fontWeight: 600, paddingTop: 4 }}
-                                        onClick={() => setViewDept(dept)}>
-                                        + {members.length - 5} more members (View Full Roster)
+                                    <div className="org-list-table-wrap">
+                                        <table className="org-list-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Position</th>
+                                                    <th>Status</th>
+                                                    <th style={{ textAlign: 'center' }}>Assigned</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {selectedPositions.map(p => (
+                                                    <tr key={p.id} style={{ cursor: 'default' }}>
+                                                        <td style={{ fontWeight: 600, fontSize: 12 }}>{p.name}</td>
+                                                        <td><StatusBadge status={p.isActive ? 'Active' : 'Inactive'} size="sm" /></td>
+                                                        <td style={{ textAlign: 'center', fontWeight: 600 }}>{p.userCount}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
                                     </div>
-                                )}
-                            </div>
-
-                            <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 8 }}>
-                                <button
-                                    className="btn btn-outline btn-sm"
-                                    style={{ flex: 1, borderColor: '#00A99D', color: '#008177', background: '#ffffff', fontWeight: 600 }}
-                                    onClick={() => setViewDept(dept)}
-                                >
-                                    <Eye size={13} /> View Roster
-                                </button>
-                                <button
-                                    className="btn btn-cyan btn-sm"
-                                    style={{ flex: 1, background: '#00A99D', borderColor: '#00A99D', color: '#ffffff', fontWeight: 600 }}
-                                    onClick={() => setShowAssignModal(true)}
-                                >
-                                    <UserPlus size={13} /> Assign
-                                </button>
-                            </div>
-                        </div>
-                    );
-                })}
+                                )
+                            )}
+                        </>
+                    )}
+                </div>
             </div>
-
-            <div className="org-stats-grid" style={{ marginTop: 8 }}>
-                <StatusCard icon={<Building2 size={18} />} label="Client Departments" value={departments.length} subtext="Corporate units" variant="teal" />
-                <StatusCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext="Operational" variant="success" />
-                <StatusCard icon={<Users size={18} />} label="Total Employees Assigned" value={employees.filter(e => e.isActive && !e.isDeactivated).length} subtext="100% mapped" variant="teal" />
-                <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={departments.reduce((s, d) => s + d.positionCount, 0)} subtext="Across departments" variant="teal" />
-            </div>
-
-            <DataTable
-                title="Department Management" totalResults={filtered.length}
-                searchQuery={search} setSearchQuery={v => { setSearch(v); setPage(1); }}
-                searchPlaceholder="Search departments…"
-                headers={['Department', 'Description', 'Status', 'Roster Count', 'Positions', 'Actions']}
-                loading={false} emptyMessage="No departments found." emptyIcon={<Building2 size={20} />}
-                actionButton={{ label: 'Assign Employee', icon: <UserPlus size={14} />, onClick: () => setShowAssignModal(true) }}
-                currentPage={page} totalPages={totalPages} onPageChange={setPage}
-            >
-                {paged.map(d => (
-                    <tr key={d.id}>
-                        <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => setViewDept(d)}>
-                                <div style={{ width: 32, height: 32, borderRadius: 8, background: '#e6faf8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <Building2 size={15} color="var(--primary)" />
-                                </div>
-                                <div>
-                                    <div style={{ fontSize: 13, fontWeight: 600 }}>{d.name}</div>
-                                </div>
-                            </div>
-                        </td>
-                        <td style={{ fontSize: 12, color: 'var(--text-secondary)', maxWidth: 250 }}>{d.description || '—'}</td>
-                        <td><StatusBadge status={d.isActive ? 'Active' : 'Inactive'} /></td>
-                        <td><span style={{ fontWeight: 600, fontSize: 13 }}>{d.userCount}</span></td>
-                        <td><span style={{ fontWeight: 500, fontSize: 13 }}>{d.positionCount}</span></td>
-                        <td>
-                            <ActionsDropdown actions={[
-                                { label: 'View Roster', icon: <Eye size={13} />, onClick: () => setViewDept(d) },
-                                { label: 'Assign Employee', icon: <UserPlus size={13} />, onClick: () => setShowAssignModal(true) },
-                                { label: 'Edit', icon: <Pencil size={13} />, onClick: () => openEdit(d) },
-                                { label: 'Deactivate', icon: <Trash2 size={13} />, onClick: () => handleDelete(d), variant: 'danger' },
-                            ]} />
-                        </td>
-                    </tr>
-                ))}
-            </DataTable>
 
             {viewDept && (
                 <ViewMembersModal isOpen={true} onClose={() => setViewDept(null)}
@@ -1776,6 +2281,10 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
         setConfirmTransfer(false);
     };
 
+    const [transferGatePw, setTransferGatePw] = useState('');
+    const [showTransferGatePw, setShowTransferGatePw] = useState(false);
+    const [transferGateErr, setTransferGateErr] = useState('');
+
     const handleTransfer = () => {
         if (!selectedEmp) {
             setApiErr('Please search for and select an employee account from the database.');
@@ -1794,12 +2303,23 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
             return;
         }
         setApiErr('');
+        setTransferGatePw('');
+        setTransferGateErr('');
+        setShowTransferGatePw(false);
         setConfirmTransfer(true);
     };
 
     const doTransfer = async () => {
         setSubmitting(true);
+        setTransferGateErr('');
         setApiErr('');
+        try {
+            await verifyUserPassword(transferGatePw);
+        } catch (err: any) {
+            setTransferGateErr(err.response?.data?.message || err.message || 'Incorrect password. Please try again.');
+            setSubmitting(false);
+            return;
+        }
         try {
             await api.post(`/api/Transfer/${selectedEmp!.id}`, {
                 newDepartmentId: targetDeptId,
@@ -1833,205 +2353,205 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
         <div className="org-content">
             <DefinedDepartmentsBanner />
 
-            <div className="card">
-                <div className="transfer-layout">
-                    {/* Panel 1: Search and Select Employee (Step 3 & 4) */}
-                    <div className="transfer-panel">
-                        <h4 className="transfer-panel-title">
-                            <Search size={16} color="var(--primary)" />
-                            Search Employee (Must exist in database)
-                        </h4>
-                        <div className="table-card-search-input-wrap" style={{ marginBottom: 12, width: '100%' }}>
-                            <Search size={14} className="table-card-search-icon" />
-                            <input
-                                type="text"
-                                className="table-card-search-input"
-                                value={search}
-                                onChange={e => setSearch(e.target.value)}
-                                placeholder="Search by Employee ID, Name, or Email..."
-                            />
-                        </div>
-                        <div className="employee-select-list" style={{ maxHeight: 340 }}>
-                            {filteredEmps.length === 0 ? (
-                                <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>
-                                    No active employees found in database.
+            <div className="transfer-layout">
+                {/* Panel 1: Search and Select Employee (Step 3 & 4) */}
+                <div className="transfer-panel">
+                    <h4 className="transfer-panel-title" style={{ margin: 0, fontSize: 13.5 }}>
+                        <Search size={14} color="var(--primary)" />
+                        Search Employee
+                    </h4>
+                    <div className="org-tree-search">
+                        <Search size={13} className="org-tree-search__icon" />
+                        <input
+                            type="text"
+                            className="org-tree-search__input"
+                            value={search}
+                            onChange={e => setSearch(e.target.value)}
+                            placeholder="Search by Employee ID, Name, or Email..."
+                        />
+                    </div>
+                    <div className="employee-select-list" style={{ maxHeight: 340 }}>
+                        {filteredEmps.length === 0 ? (
+                            <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>
+                                No active employees found in database.
+                            </div>
+                        ) : filteredEmps.map(e => (
+                            <div
+                                key={e.id}
+                                className={`employee-select-item${selectedEmp?.id === e.id ? ' selected' : ''}`}
+                                onClick={() => {
+                                    setSelectedEmp(e);
+                                    setTargetDeptId('');
+                                    setTargetPosId('');
+                                    setIsConfirmed(false);
+                                    setApiErr('');
+                                }}
+                            >
+                                <div>
+                                    <div className="esi-name">{buildName(e)}</div>
+                                    <div className="esi-detail">ID: #{e.employeeNumber} • {toDisplayRole(e.role)}</div>
                                 </div>
-                            ) : filteredEmps.map(e => (
-                                <div
-                                    key={e.id}
-                                    className={`employee-select-item${selectedEmp?.id === e.id ? ' selected' : ''}`}
-                                    onClick={() => {
-                                        setSelectedEmp(e);
-                                        setTargetDeptId('');
+                                <div style={{ textAlign: 'right' }}>
+                                    <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)' }}>
+                                        {e.departmentName || 'Unassigned'}
+                                    </div>
+                                    <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>{e.jobPositionName || '—'}</div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="transfer-divider" />
+
+                {/* Panel 2: Department Transfer Form (Fields 1-5 + User Flow) */}
+                <div className="transfer-panel">
+                    <h4 className="transfer-panel-title" style={{ margin: 0, fontSize: 13.5 }}>
+                        <GitBranch size={14} color="var(--primary)" />
+                        Department Transfer Form
+                    </h4>
+
+                    {selectedEmp ? (
+                        <div className="transfer-fields">
+                            {/* Employee ID Display Field */}
+                            <div className="tf-field">
+                                <label className="tf-label">
+                                    <span>Employee ID</span>
+                                    <span style={{ color: 'var(--status-active)', fontSize: 11 }}>✓ Verified</span>
+                                </label>
+                                <div className="h-display-box">
+                                    <span><strong>#{selectedEmp.employeeNumber}</strong> — {buildName(selectedEmp)}</span>
+                                    <StatusBadge status={toDisplayRole(selectedEmp.role)} size="sm" />
+                                </div>
+                            </div>
+
+                            {/* Current Department/Team (System Display Field, Read-only) */}
+                            <div className="tf-field">
+                                <label className="tf-label">
+                                    <span>Current Department / Team</span>
+                                </label>
+                                <div className="h-display-box" style={{ background: '#f8fafc' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <Building2 size={15} color="var(--text-secondary)" />
+                                        <strong>{currentDeptName}</strong>
+                                    </div>
+                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{selectedEmp.jobPositionName || 'No position'}</span>
+                                </div>
+                            </div>
+
+                            {/* New Department/Team (Dropdown Input, Required: 3 Defined Departments) */}
+                            <div className="tf-field">
+                                <label className="tf-label">
+                                    <span>New Department / Team <span style={{ color: 'var(--status-failed)' }}>*</span></span>
+                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Required: 3 Client Departments</span>
+                                </label>
+                                <SearchableSelect
+                                    value={targetDeptId}
+                                    onChange={val => {
+                                        setTargetDeptId(val);
                                         setTargetPosId('');
-                                        setIsConfirmed(false);
-                                        setApiErr('');
                                     }}
-                                >
-                                    <div>
-                                        <div className="esi-name">{buildName(e)}</div>
-                                        <div className="esi-detail">ID: #{e.employeeNumber} • {toDisplayRole(e.role)}</div>
+                                    placeholder="Select destination department/team"
+                                    searchPlaceholder="Search departments..."
+                                    options={departments
+                                        .filter(d => d.isActive && d.id !== selectedEmp?.departmentId)
+                                        .map(d => ({ value: d.id, label: d.name }))}
+                                    width="100%"
+                                />
+                            </div>
+
+                            {/* Target Job Position (Optional) */}
+                            <div className="tf-field">
+                                <label className="tf-label">
+                                    <span>Target Job Position (Optional)</span>
+                                </label>
+                                <SearchableSelect
+                                    value={targetPosId}
+                                    onChange={val => setTargetPosId(val)}
+                                    disabled={!targetDeptId}
+                                    placeholder={targetDeptId ? 'Select job position' : 'Select department first'}
+                                    searchPlaceholder="Search positions..."
+                                    options={targetPositions.map(p => ({ value: p.id, label: p.name }))}
+                                    width="100%"
+                                />
+                            </div>
+
+                            {/* Effective Date of Transfer (Date Input, Required) */}
+                            <div className="tf-field">
+                                <label className="tf-label">
+                                    <span>Effective Date of Transfer <span style={{ color: 'var(--status-failed)' }}>*</span></span>
+                                </label>
+                                <input
+                                    type="date"
+                                    className="fm-input"
+                                    value={effectiveDate}
+                                    onChange={e => setEffectiveDate(e.target.value)}
+                                    required
+                                />
+                            </div>
+
+                            {/* Transfer Summary / Task Scope Preview */}
+                            {targetDept && (
+                                <div className="transfer-preview">
+                                    <div className="tp-row">
+                                        <span className="tp-label">Employee</span>
+                                        <span className="tp-value">{buildName(selectedEmp)}</span>
                                     </div>
-                                    <div style={{ textAlign: 'right' }}>
-                                        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)' }}>
-                                            {e.departmentName || 'Unassigned'}
-                                        </div>
-                                        <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>{e.jobPositionName || '—'}</div>
+                                    <div className="tp-row">
+                                        <span className="tp-label">From Department</span>
+                                        <span className="tp-value">{currentDeptName}</span>
+                                    </div>
+                                    <div className="tp-row">
+                                        <span className="tp-label">To Department</span>
+                                        <span className="tp-value tp-highlight">{targetDept.name}</span>
+                                    </div>
+                                    <div className="tp-row">
+                                        <span className="tp-label">Task Visibility Scope</span>
+                                        <span className="tp-value" style={{ color: 'var(--status-active)' }}>
+                                            Reassigned to {targetDept.name}
+                                        </span>
                                     </div>
                                 </div>
-                            ))}
+                            )}
+
+                            {/* Confirmation Checkbox (Checkbox Input, Required) */}
+                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 4, padding: '10px 12px', background: 'var(--bg-input)', borderRadius: 8 }}>
+                                <input
+                                    type="checkbox"
+                                    id="transferConfirmCheckbox"
+                                    checked={isConfirmed}
+                                    onChange={e => setIsConfirmed(e.target.checked)}
+                                    style={{ marginTop: 2, cursor: 'pointer' }}
+                                />
+                                <label htmlFor="transferConfirmCheckbox" style={{ fontSize: 12, color: 'var(--text-primary)', cursor: 'pointer', lineHeight: 1.4 }}>
+                                    <strong>Confirmation:</strong> I confirm that I want to transfer this employee to <strong>{targetDept?.name || 'the selected department'}</strong>, effective <strong>{effectiveDate}</strong>, and update their task visibility and assignment scope.
+                                </label>
+                            </div>
+
+                            {apiErr && (
+                                <div className="transfer-error">
+                                    <AlertCircle size={14} /> {apiErr}
+                                </div>
+                            )}
+
+                            <button
+                                type="button"
+                                className="org-action-btn org-action-btn--primary"
+                                style={{ marginTop: 6, height: 38, width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, fontSize: 13 }}
+                                disabled={!targetDeptId || !isConfirmed || submitting}
+                                onClick={handleTransfer}
+                            >
+                                {submitting ? <Loader2 size={15} className="fm-spin" /> : <ArrowRight size={15} />}
+                                {submitting ? 'Transferring...' : 'Transfer Employee'}
+                            </button>
                         </div>
-                    </div>
-
-                    <div className="transfer-divider" />
-
-                    {/* Panel 2: Department Transfer Form (Fields 1-5 + User Flow) */}
-                    <div className="transfer-panel">
-                        <h4 className="transfer-panel-title">
-                            <GitBranch size={16} color="var(--primary)" />
-                            Department Transfer Form
-                        </h4>
-
-                        {selectedEmp ? (
-                            <div className="transfer-fields">
-                                {/* Employee ID Display Field */}
-                                <div className="tf-field">
-                                    <label className="tf-label">
-                                        <span>Employee ID (Database Verified)</span>
-                                        <span style={{ color: 'var(--status-active)', fontSize: 11 }}>✓ Verified</span>
-                                    </label>
-                                    <div className="h-display-box">
-                                        <span><strong>#{selectedEmp.employeeNumber}</strong> — {buildName(selectedEmp)}</span>
-                                        <StatusBadge status={toDisplayRole(selectedEmp.role)} size="sm" />
-                                    </div>
-                                </div>
-
-                                {/* Current Department/Team (System Display Field, Read-only) */}
-                                <div className="tf-field">
-                                    <label className="tf-label">
-                                        <span>Current Department / Team (System Display Field, Read-only)</span>
-                                    </label>
-                                    <div className="h-display-box" style={{ background: '#f8fafc' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                            <Building2 size={15} color="var(--text-secondary)" />
-                                            <strong>{currentDeptName}</strong>
-                                        </div>
-                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{selectedEmp.jobPositionName || 'No position'}</span>
-                                    </div>
-                                </div>
-
-                                {/* New Department/Team (Dropdown Input, Required: 3 Defined Departments) */}
-                                <div className="tf-field">
-                                    <label className="tf-label">
-                                        <span>New Department / Team <span style={{ color: 'var(--status-failed)' }}>*</span></span>
-                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Required: 3 Client Departments</span>
-                                    </label>
-                                    <SearchableSelect
-                                        value={targetDeptId}
-                                        onChange={val => {
-                                            setTargetDeptId(val);
-                                            setTargetPosId('');
-                                        }}
-                                        placeholder="Select destination department/team"
-                                        searchPlaceholder="Search departments..."
-                                        options={departments
-                                            .filter(d => d.isActive && d.id !== selectedEmp?.departmentId)
-                                            .map(d => ({ value: d.id, label: d.name }))}
-                                        width="100%"
-                                    />
-                                </div>
-
-                                {/* Target Job Position (Optional) */}
-                                <div className="tf-field">
-                                    <label className="tf-label">
-                                        <span>Target Job Position (Optional)</span>
-                                    </label>
-                                    <SearchableSelect
-                                        value={targetPosId}
-                                        onChange={val => setTargetPosId(val)}
-                                        disabled={!targetDeptId}
-                                        placeholder={targetDeptId ? 'Select job position' : 'Select department first'}
-                                        searchPlaceholder="Search positions..."
-                                        options={targetPositions.map(p => ({ value: p.id, label: p.name }))}
-                                        width="100%"
-                                    />
-                                </div>
-
-                                {/* Effective Date of Transfer (Date Input, Required) */}
-                                <div className="tf-field">
-                                    <label className="tf-label">
-                                        <span>Effective Date of Transfer <span style={{ color: 'var(--status-failed)' }}>*</span></span>
-                                    </label>
-                                    <input
-                                        type="date"
-                                        className="fm-input"
-                                        value={effectiveDate}
-                                        onChange={e => setEffectiveDate(e.target.value)}
-                                        required
-                                    />
-                                </div>
-
-                                {/* Transfer Summary / Task Scope Preview */}
-                                {targetDept && (
-                                    <div className="transfer-preview">
-                                        <div className="tp-row">
-                                            <span className="tp-label">Employee</span>
-                                            <span className="tp-value">{buildName(selectedEmp)}</span>
-                                        </div>
-                                        <div className="tp-row">
-                                            <span className="tp-label">From Department</span>
-                                            <span className="tp-value">{currentDeptName}</span>
-                                        </div>
-                                        <div className="tp-row">
-                                            <span className="tp-label">To Department</span>
-                                            <span className="tp-value tp-highlight">{targetDept.name}</span>
-                                        </div>
-                                        <div className="tp-row">
-                                            <span className="tp-label">Task Visibility Scope</span>
-                                            <span className="tp-value" style={{ color: 'var(--status-active)' }}>
-                                                Reassigned to {targetDept.name}
-                                            </span>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Confirmation Checkbox (Checkbox Input, Required) */}
-                                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 4, padding: '10px 12px', background: 'var(--bg-input)', borderRadius: 8 }}>
-                                    <input
-                                        type="checkbox"
-                                        id="transferConfirmCheckbox"
-                                        checked={isConfirmed}
-                                        onChange={e => setIsConfirmed(e.target.checked)}
-                                        style={{ marginTop: 2, cursor: 'pointer' }}
-                                    />
-                                    <label htmlFor="transferConfirmCheckbox" style={{ fontSize: 12, color: 'var(--text-primary)', cursor: 'pointer', lineHeight: 1.4 }}>
-                                        <strong>Confirmation:</strong> I confirm that I want to transfer this employee to <strong>{targetDept?.name || 'the selected department'}</strong>, effective <strong>{effectiveDate}</strong>, and update their task visibility and assignment scope.
-                                    </label>
-                                </div>
-
-                                {apiErr && (
-                                    <div className="transfer-error">
-                                        <AlertCircle size={14} /> {apiErr}
-                                    </div>
-                                )}
-
-                                <button
-                                    className="btn btn-primary transfer-btn"
-                                    disabled={!targetDeptId || !isConfirmed || submitting}
-                                    onClick={handleTransfer}
-                                >
-                                    {submitting ? <Loader2 size={15} className="fm-spin" /> : <ArrowRight size={15} />}
-                                    {submitting ? 'Transferring...' : 'Transfer Employee'}
-                                </button>
-                            </div>
-                        ) : (
-                            <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-secondary)', background: 'var(--bg-input)', borderRadius: 8 }}>
-                                <UserCircle2 size={36} style={{ opacity: 0.3, marginBottom: 10 }} />
-                                <div style={{ fontWeight: 600, fontSize: 14 }}>No Employee Selected</div>
-                                <div style={{ fontSize: 12, marginTop: 4 }}>Search and select an active employee from the left panel to begin transfer.</div>
-                            </div>
-                        )}
-                    </div>
+                    ) : (
+                        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-secondary)', background: 'var(--bg-input)', borderRadius: 8 }}>
+                            <UserCircle2 size={36} style={{ opacity: 0.3, marginBottom: 10 }} />
+                            <div style={{ fontWeight: 600, fontSize: 14 }}>No Employee Selected</div>
+                            <div style={{ fontSize: 12, marginTop: 4 }}>Search and select an active employee from the left panel to begin transfer.</div>
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -2052,13 +2572,20 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
                             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                                 Employee task visibility and department scope will update immediately. This action will be logged in the Audit Log.
                             </div>
+                            <PasswordGateField
+                                password={transferGatePw}
+                                setPassword={v => { setTransferGatePw(v); if (transferGateErr) setTransferGateErr(''); }}
+                                showPassword={showTransferGatePw}
+                                setShowPassword={setShowTransferGatePw}
+                                errorMsg={transferGateErr}
+                            />
                         </div>
                     ) : ''
                 }
                 confirmLabel="Confirm & Finalize Transfer"
                 isLoading={submitting}
                 onConfirm={doTransfer}
-                onCancel={() => setConfirmTransfer(false)}
+                onCancel={() => { setConfirmTransfer(false); setTransferGatePw(''); setTransferGateErr(''); }}
             />
 
             {/* Confirmation Message Modal (Step 11) */}
@@ -2085,6 +2612,19 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
 
 // ─── Main OrgStructureTab ─────────────────────────────────────────────────────
 
+const isLocalMockOrgEnabled = (): boolean =>
+    Boolean(
+        import.meta.env.DEV &&
+        import.meta.env.MODE !== 'test' &&
+        import.meta.env.VITE_LOCAL_MOCK_ORG_STRUCTURE === 'true'
+    );
+
+const getLocalMockOrgData = () => {
+    if (!isLocalMockOrgEnabled()) return null;
+    const mods = (import.meta as any).glob('./orgStructureLocalMockData.ts', { eager: true }) as Record<string, any>;
+    return mods['./orgStructureLocalMockData.ts'] ?? null;
+};
+
 export default function OrgStructureTab({ initialEmployeeId }: { initialEmployeeId?: string | null } = {}) {
     const [subTab, setSubTab] = useState<SubTab>('org-chart');
     const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(() => {
@@ -2104,11 +2644,11 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
     const [employees, setEmployees] = useState<EmployeeDTO[]>([]);
     const [teams, setTeams] = useState<TeamDTO[]>([]);
     const [selectedMappingEmp, setSelectedMappingEmp] = useState<EmployeeDTO | null>(null);
+    const [isMappingMode, setIsMappingMode] = useState(false);
     const [loading, setLoading] = useState(true);
 
     const SUB_TABS: { key: SubTab; label: string }[] = [
         { key: 'org-chart', label: 'Org Chart' },
-        { key: 'hierarchy-mapping', label: 'Hierarchy Mapping' },
         { key: 'departments', label: 'Departments' },
         { key: 'positions', label: 'Job Positions' },
         { key: 'transfers', label: 'Transfers' },
@@ -2116,6 +2656,7 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
 
     const fetchAll = async () => {
         setLoading(true);
+        const mock = getLocalMockOrgData();
         try {
             const [deptRes, posRes, empRes, teamRes] = await Promise.all([
                 api.get<DeptDTO[]>('/api/Department'),
@@ -2131,11 +2672,18 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
             const pos = fromResponse(posRes) as PosDTO[] | null;
             const emps = fromResponse(empRes) as EmployeeDTO[] | null;
             const tms = fromResponse(teamRes) as TeamDTO[] | null;
-            if (depts) setDepartments(depts);
-            if (pos) setPositions(pos);
-            if (emps) setEmployees(emps);
-            if (tms) setTeams(tms);
-        } catch { /* silently ignore */ }
+            setDepartments(Array.isArray(depts) && depts.length > 0 ? depts : (mock?.MOCK_ORG_DEPARTMENTS ?? depts ?? []));
+            setPositions(Array.isArray(pos) && pos.length > 0 ? pos : (mock?.MOCK_ORG_POSITIONS ?? pos ?? []));
+            setEmployees(Array.isArray(emps) && emps.length > 0 ? emps : (mock?.MOCK_ORG_EMPLOYEES ?? emps ?? []));
+            setTeams(Array.isArray(tms) && tms.length > 0 ? tms : (mock?.MOCK_ORG_TEAMS ?? tms ?? []));
+        } catch {
+            if (mock) {
+                setDepartments(mock.MOCK_ORG_DEPARTMENTS ?? []);
+                setPositions(mock.MOCK_ORG_POSITIONS ?? []);
+                setEmployees(mock.MOCK_ORG_EMPLOYEES ?? []);
+                setTeams(mock.MOCK_ORG_TEAMS ?? []);
+            }
+        }
         setLoading(false);
     };
 
@@ -2186,6 +2734,7 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
 
     const handleSubTabChange = (t: SubTab) => {
         setSubTab(t);
+        setIsMappingMode(false);
         if (selectedEmployeeId) {
             handleBackToOrgChart();
         }
@@ -2198,7 +2747,8 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
         if (selectedEmployeeId) {
             handleBackToOrgChart();
         }
-        setSubTab('hierarchy-mapping');
+        setSubTab('org-chart');
+        setIsMappingMode(true);
     };
 
     if (loading) {
@@ -2220,6 +2770,21 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
                         employeeId={selectedEmployeeId}
                         onBack={handleBackToOrgChart}
                     />
+                ) : isMappingMode ? (
+                    <div className="org-content">
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <button type="button" className="org-action-btn" onClick={() => setIsMappingMode(false)}>
+                                ← Back to Org Chart
+                            </button>
+                        </div>
+                        <HierarchyMappingView
+                            employees={employees}
+                            departments={departments}
+                            positions={positions}
+                            selectedInitialEmployee={selectedMappingEmp}
+                            onComplete={async () => { await fetchAll(); setIsMappingMode(false); }}
+                        />
+                    </div>
                 ) : (
                     <OrgChartView
                         departments={departments}
@@ -2230,15 +2795,6 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
                         onSelectEmployee={handleNavigateToEmployeeDashboard}
                     />
                 )
-            )}
-            {subTab === 'hierarchy-mapping' && (
-                <HierarchyMappingView
-                    employees={employees}
-                    departments={departments}
-                    positions={positions}
-                    selectedInitialEmployee={selectedMappingEmp}
-                    onComplete={fetchAll}
-                />
             )}
             {subTab === 'departments' && (
                 <DepartmentsView

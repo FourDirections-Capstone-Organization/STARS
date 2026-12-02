@@ -6,11 +6,11 @@
 .ed-dashboard-container {
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 10px;
     width: 100%;
     max-width: 1440px;
     margin: 0 auto;
-    padding: 0 0 36px 0;
+    padding: 0 0 16px 0;
     box-sizing: border-box;
     animation: edFadeIn 0.25s ease-out;
 }
@@ -28,31 +28,48 @@
 
 /* ── Section Dividers & Headers ──────────────────────────────── */
 
+.ed-split-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 10px;
+    align-items: start;
+    width: 100%;
+}
+
+@media (max-width: 1200px) {
+    .ed-split-body {
+        grid-template-columns: 1fr;
+    }
+}
+
 .ed-analytics-section,
 .ed-tasks-section {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 8px;
     width: 100%;
+    min-width: 0;
 }
 
 .ed-section-header {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
     padding-left: 2px;
 }
 
 .ed-section-title {
-    font-size: 1.05rem;
+    font-size: 0.92rem;
     font-weight: 700;
-    color: var(--text-primary, #0F172A);
+    color: var(--navy, #1A2238);
     margin: 0;
     letter-spacing: -0.01em;
 }
 
 .ed-section-subtitle {
-    font-size: 0.82rem;
+    font-size: 0.74rem;
     color: var(--text-secondary, #64748B);
     margin: 0;
 }

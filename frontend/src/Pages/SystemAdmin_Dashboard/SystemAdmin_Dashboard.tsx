@@ -376,7 +376,7 @@ const NAV_GROUPS = [
         items: [
             { tab: 'announcements' as NavTab, icon: 'Megaphone', label: 'Announcements' },
             { tab: 'settings' as NavTab, icon: 'Settings', label: 'Settings' },
-            { tab: 'org-structure' as NavTab, icon: 'GitBranch', label: 'Org Structure' },
+            { tab: 'org-structure' as NavTab, icon: 'GitBranch', label: 'Organizational Structure' },
             { tab: 'notifications' as NavTab, icon: 'Bell', label: 'Notifications' },
             { tab: 'activity_logs' as NavTab, icon: 'Activity', label: 'Activity Logs' },
         ],
@@ -1036,254 +1036,254 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                 } : undefined}
             >
                 <div className="mgr-modal-hierarchy" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18, alignItems: 'start' }}>
-                {/* ── Column 1: System Access & Role Assignment ── */}
-                <div>
-                    <SystemAccessConfigCard
-                    targetSystems={form.targetSystems || []}
-                    onChangeTargetSystems={next => {
-                        setForm(prev => ({ ...prev, targetSystems: next, targetSystem: next.join(',') }));
-                        setDirty(true);
-                        if (errors.targetSystems) setErrors(prev => ({ ...prev, targetSystems: undefined }));
-                    }}
-                    departmentId={form.departmentId}
-                    jobPositionId={form.jobPositionId}
-                    role={form.role}
-                    onChangeDepartmentId={deptId => {
-                        setForm(prev => {
-                            const currentPos = jobPositions.find(p => {
-                                const pId = p.jobPositionId ?? p.id;
-                                return pId && prev.jobPositionId && String(pId).toLowerCase() === String(prev.jobPositionId).toLowerCase();
-                            });
-                            const posMatchesDept = currentPos && deptId && String(currentPos.departmentId).toLowerCase() === String(deptId).toLowerCase();
-                            const nextPosId = posMatchesDept ? prev.jobPositionId : '';
-                            let nextRole = prev.role;
-                            if (!posMatchesDept) {
-                                const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
-                                const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
-                                if (deptRoles.length > 0 && (!prev.role || !deptRoles.includes(prev.role))) {
-                                    nextRole = deptRoles[0];
-                                }
-                            }
-                            return {
-                                ...prev,
-                                departmentId: deptId,
-                                jobPositionId: nextPosId,
-                                role: nextRole,
-                            };
-                        });
-                        setDirty(true);
-                        if (errors.departmentId) setErrors(prev => ({ ...prev, departmentId: undefined }));
-                    }}
-                    onChangeJobPositionId={posId => {
-                        const pos = jobPositions.find(p => {
-                            const pId = p.jobPositionId ?? p.id;
-                            return pId && posId && String(pId).toLowerCase() === String(posId).toLowerCase();
-                        });
-                        const allowedRoles = getRolesForPosition(pos?.name, availableRoles);
-                        const autoFomsRole = getFomsRoleForPosition(pos?.name);
-                        const autoDmsRole = getDmsRoleForPosition(pos?.name);
-                        setForm(prev => {
-                            const resolvedRole = allowedRoles.includes(prev.role) && prev.role ? prev.role : (allowedRoles[0] || '');
-                            const resolvedDept = prev.departmentId || pos?.departmentId || '';
-                            return {
-                                ...prev,
-                                jobPositionId: posId,
-                                role: resolvedRole,
-                                departmentId: resolvedDept,
-                                fomsRole: autoFomsRole || prev.fomsRole,
-                                dmsRole: autoDmsRole || prev.dmsRole,
-                            };
-                        });
-                        setDirty(true);
-                        if (errors.jobPositionId) setErrors(prev => ({ ...prev, jobPositionId: undefined }));
-                        if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
-                        if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
-                        if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
-                    }}
-                    onChangeRole={r => {
-                        setForm(prev => ({ ...prev, role: r }));
-                        setDirty(true);
-                        if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
-                    }}
-                    departments={departments}
-                    jobPositions={jobPositions}
-                    availableRoles={availableRoles}
-                    loadingOrg={loadingOrg}
-                    dmsRole={form.dmsRole}
-                    dmsAreas={form.dmsAreas}
-                    onChangeDmsRole={r => {
-                        setForm(prev => ({ ...prev, dmsRole: r }));
-                        setDirty(true);
-                        if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
-                    }}
-                    onChangeDmsAreas={areas => {
-                        setForm(prev => ({ ...prev, dmsAreas: areas }));
-                        setDirty(true);
-                        if (errors.dmsAreas) setErrors(prev => ({ ...prev, dmsAreas: undefined }));
-                    }}
-                    fomsRole={form.fomsRole}
-                    onChangeFomsRole={r => {
-                        setForm(prev => ({ ...prev, fomsRole: r }));
-                        setDirty(true);
-                        if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
-                    }}
-                    errors={errors}
-                    isCollapsed={false}
-                    onToggleCollapse={() => setSystemAccessCollapsed(prev => !prev)}
-                />
-                </div>
-
-                {/* ── Column 2: General Profile & Employment Info ── */}
-                <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
-                    <h5 className="fm-section-title">General Employee Profile & Employment Details</h5>
-                    <div className="fm-field-grid">
-                        {/* Employee Number */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-number">
-                                Employee ID <span className="optional" style={{ fontWeight: 600, background: 'var(--status-new-bg)', color: 'var(--primary)', padding: '1px 6px', borderRadius: 4, textTransform: 'uppercase' }}>AUTO</span>
-                            </label>
-                            <div style={{ position: 'relative' }}>
-                                <input
-                                    id="emp-number"
-                                    type="text"
-                                    value={empNumLoading ? '' : form.employeeNumber}
-                                    readOnly
-                                    placeholder={empNumLoading ? 'Generating…' : ''}
-                                    className="fm-input"
-                                    style={{
-                                        background: 'var(--bg-input)',
-                                        color: empNumLoading ? 'var(--text-secondary)' : 'var(--text-primary)',
-                                        cursor: 'not-allowed',
-                                        paddingRight: 36,
-                                        border: empNumError ? '1px solid var(--status-failed)' : '1px solid var(--border)'
-                                    }}
-                                />
-                                <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', color: empNumLoading ? 'var(--text-secondary)' : 'var(--status-active)' }}>
-                                    {empNumLoading ? <Loader2 size={13} className="fm-spin" /> : <CheckCircle2 size={13} />}
-                                </span>
-                            </div>
-                            {empNumError ? (
-                                <span className="field-error" style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--status-failed)', fontSize: 11, marginTop: 4 }}>
-                                    <AlertCircle size={12} /> {empNumError}
-                                </span>
-                            ) : !empNumLoading && (
-                                <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>Assigned automatically. Cannot be changed.</span>
-                            )}
-                        </div>
-
-                        {/* First Name */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-fname">
-                                First Name <span style={{ color: 'var(--status-failed)' }}>*</span>
-                            </label>
-                            <input id="emp-fname" type="text" placeholder="e.g. Juan"
-                                value={form.firstName} onChange={handleChange('firstName')}
-                                className="fm-input" style={inputStyle(errors.firstName)} maxLength={50} />
-                            <FieldErr msg={errors.firstName} />
-                        </div>
-                        {/* Middle Name */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-mname">
-                                Middle Name <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 400 }}>(optional)</span>
-                            </label>
-                            <input id="emp-mname" type="text" placeholder="e.g. Santos"
-                                value={form.middleName} onChange={handleChange('middleName')}
-                                className="fm-input" style={inputStyle(errors.middleName)} maxLength={50} />
-                            <FieldErr msg={errors.middleName} />
-                        </div>
-                        {/* Last Name */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-lname">
-                                Last Name <span style={{ color: 'var(--status-failed)' }}>*</span>
-                            </label>
-                            <input id="emp-lname" type="text" placeholder="e.g. Dela Cruz"
-                                value={form.lastName} onChange={handleChange('lastName')}
-                                className="fm-input" style={inputStyle(errors.lastName)} maxLength={50} />
-                            <FieldErr msg={errors.lastName} />
-                        </div>
-                        {/* Suffix */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-suffix">
-                                Suffix <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 400 }}>(optional)</span>
-                            </label>
-                            <input id="emp-suffix" type="text" placeholder="e.g. Jr., III"
-                                value={form.suffix} onChange={handleChange('suffix')}
-                                className="fm-input" style={inputStyle(errors.suffix)} maxLength={10} />
-                            <FieldErr msg={errors.suffix} />
-                        </div>
-                        {/* Email Address */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-email">
-                                Email Address <span style={{ color: 'var(--status-failed)' }}>*</span>
-                            </label>
-                            <input
-                                id="emp-email"
-                                type="email"
-                                placeholder="e.g. name@company.com"
-                                value={form.email}
-                                onChange={handleChange('email')}
-                                onBlur={() => {
-                                    const corrected = autoCorrectEmail(form.email);
-                                    if (corrected.wasCorrected) {
-                                        setForm(prev => ({ ...prev, email: corrected.email }));
-                                        setErrors(prev => ({ ...prev, email: undefined }));
+                    {/* ── Column 1: System Access & Role Assignment ── */}
+                    <div>
+                        <SystemAccessConfigCard
+                            targetSystems={form.targetSystems || []}
+                            onChangeTargetSystems={next => {
+                                setForm(prev => ({ ...prev, targetSystems: next, targetSystem: next.join(',') }));
+                                setDirty(true);
+                                if (errors.targetSystems) setErrors(prev => ({ ...prev, targetSystems: undefined }));
+                            }}
+                            departmentId={form.departmentId}
+                            jobPositionId={form.jobPositionId}
+                            role={form.role}
+                            onChangeDepartmentId={deptId => {
+                                setForm(prev => {
+                                    const currentPos = jobPositions.find(p => {
+                                        const pId = p.jobPositionId ?? p.id;
+                                        return pId && prev.jobPositionId && String(pId).toLowerCase() === String(prev.jobPositionId).toLowerCase();
+                                    });
+                                    const posMatchesDept = currentPos && deptId && String(currentPos.departmentId).toLowerCase() === String(deptId).toLowerCase();
+                                    const nextPosId = posMatchesDept ? prev.jobPositionId : '';
+                                    let nextRole = prev.role;
+                                    if (!posMatchesDept) {
+                                        const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
+                                        const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
+                                        if (deptRoles.length > 0 && (!prev.role || !deptRoles.includes(prev.role))) {
+                                            nextRole = deptRoles[0];
+                                        }
                                     }
-                                }}
-                                className="fm-input"
-                                style={inputStyle(errors.email)}
-                                maxLength={100}
-                                autoComplete="off"
-                            />
-                            <FieldErr msg={errors.email} />
-                        </div>
-                        {/* Contact Number */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-contact">
-                                Contact Number <span style={{ color: 'var(--status-failed)' }}>*</span>
-                            </label>
-                            <input id="emp-contact" type="text" placeholder="e.g. 09171234567"
-                                value={form.contactNumber} onChange={handleChange('contactNumber')}
-                                className="fm-input" style={inputStyle(errors.contactNumber)} maxLength={11} />
-                            <FieldErr msg={errors.contactNumber} />
-                        </div>
+                                    return {
+                                        ...prev,
+                                        departmentId: deptId,
+                                        jobPositionId: nextPosId,
+                                        role: nextRole,
+                                    };
+                                });
+                                setDirty(true);
+                                if (errors.departmentId) setErrors(prev => ({ ...prev, departmentId: undefined }));
+                            }}
+                            onChangeJobPositionId={posId => {
+                                const pos = jobPositions.find(p => {
+                                    const pId = p.jobPositionId ?? p.id;
+                                    return pId && posId && String(pId).toLowerCase() === String(posId).toLowerCase();
+                                });
+                                const allowedRoles = getRolesForPosition(pos?.name, availableRoles);
+                                const autoFomsRole = getFomsRoleForPosition(pos?.name);
+                                const autoDmsRole = getDmsRoleForPosition(pos?.name);
+                                setForm(prev => {
+                                    const resolvedRole = allowedRoles.includes(prev.role) && prev.role ? prev.role : (allowedRoles[0] || '');
+                                    const resolvedDept = prev.departmentId || pos?.departmentId || '';
+                                    return {
+                                        ...prev,
+                                        jobPositionId: posId,
+                                        role: resolvedRole,
+                                        departmentId: resolvedDept,
+                                        fomsRole: autoFomsRole || prev.fomsRole,
+                                        dmsRole: autoDmsRole || prev.dmsRole,
+                                    };
+                                });
+                                setDirty(true);
+                                if (errors.jobPositionId) setErrors(prev => ({ ...prev, jobPositionId: undefined }));
+                                if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
+                                if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
+                                if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
+                            }}
+                            onChangeRole={r => {
+                                setForm(prev => ({ ...prev, role: r }));
+                                setDirty(true);
+                                if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
+                            }}
+                            departments={departments}
+                            jobPositions={jobPositions}
+                            availableRoles={availableRoles}
+                            loadingOrg={loadingOrg}
+                            dmsRole={form.dmsRole}
+                            dmsAreas={form.dmsAreas}
+                            onChangeDmsRole={r => {
+                                setForm(prev => ({ ...prev, dmsRole: r }));
+                                setDirty(true);
+                                if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
+                            }}
+                            onChangeDmsAreas={areas => {
+                                setForm(prev => ({ ...prev, dmsAreas: areas }));
+                                setDirty(true);
+                                if (errors.dmsAreas) setErrors(prev => ({ ...prev, dmsAreas: undefined }));
+                            }}
+                            fomsRole={form.fomsRole}
+                            onChangeFomsRole={r => {
+                                setForm(prev => ({ ...prev, fomsRole: r }));
+                                setDirty(true);
+                                if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
+                            }}
+                            errors={errors}
+                            isCollapsed={false}
+                            onToggleCollapse={() => setSystemAccessCollapsed(prev => !prev)}
+                        />
+                    </div>
 
-                        {/* Employment Status */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-status">
-                                Employment Status <span style={{ color: 'var(--status-failed)' }}>*</span>
-                            </label>
-                            <select
-                                id="emp-status"
-                                value={form.employmentStatus}
-                                onChange={handleChange('employmentStatus')}
-                                className="fm-select"
-                                style={inputStyle(errors.employmentStatus)}
-                            >
-                                <option value="">Select status</option>
-                                <option value="Regular">Regular</option>
-                                <option value="Probationary">Probationary</option>
-                                <option value="Contractual">Contractual</option>
-                            </select>
-                            <FieldErr msg={errors.employmentStatus} />
-                        </div>
+                    {/* ── Column 2: General Profile & Employment Info ── */}
+                    <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
+                        <h5 className="fm-section-title">General Employee Profile & Employment Details</h5>
+                        <div className="fm-field-grid">
+                            {/* Employee Number */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-number">
+                                    Employee ID <span className="optional" style={{ fontWeight: 600, background: 'var(--status-new-bg)', color: 'var(--primary)', padding: '1px 6px', borderRadius: 4, textTransform: 'uppercase' }}>AUTO</span>
+                                </label>
+                                <div style={{ position: 'relative' }}>
+                                    <input
+                                        id="emp-number"
+                                        type="text"
+                                        value={empNumLoading ? '' : form.employeeNumber}
+                                        readOnly
+                                        placeholder={empNumLoading ? 'Generating…' : ''}
+                                        className="fm-input"
+                                        style={{
+                                            background: 'var(--bg-input)',
+                                            color: empNumLoading ? 'var(--text-secondary)' : 'var(--text-primary)',
+                                            cursor: 'not-allowed',
+                                            paddingRight: 36,
+                                            border: empNumError ? '1px solid var(--status-failed)' : '1px solid var(--border)'
+                                        }}
+                                    />
+                                    <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', color: empNumLoading ? 'var(--text-secondary)' : 'var(--status-active)' }}>
+                                        {empNumLoading ? <Loader2 size={13} className="fm-spin" /> : <CheckCircle2 size={13} />}
+                                    </span>
+                                </div>
+                                {empNumError ? (
+                                    <span className="field-error" style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--status-failed)', fontSize: 11, marginTop: 4 }}>
+                                        <AlertCircle size={12} /> {empNumError}
+                                    </span>
+                                ) : !empNumLoading && (
+                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>Assigned automatically. Cannot be changed.</span>
+                                )}
+                            </div>
 
-                        {/* Hire Date */}
-                        <div className="fm-field">
-                            <label className="fm-label" htmlFor="emp-hire-date">
-                                Hire Date <span style={{ color: 'var(--status-failed)' }}>*</span>
-                            </label>
-                            <input
-                                id="emp-hire-date"
-                                type="date"
-                                value={form.hireDate}
-                                onChange={handleChange('hireDate')}
-                                className="fm-input"
-                                style={inputStyle(errors.hireDate)}
-                            />
-                            <FieldErr msg={errors.hireDate} />
+                            {/* First Name */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-fname">
+                                    First Name <span style={{ color: 'var(--status-failed)' }}>*</span>
+                                </label>
+                                <input id="emp-fname" type="text" placeholder="e.g. Juan"
+                                    value={form.firstName} onChange={handleChange('firstName')}
+                                    className="fm-input" style={inputStyle(errors.firstName)} maxLength={50} />
+                                <FieldErr msg={errors.firstName} />
+                            </div>
+                            {/* Middle Name */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-mname">
+                                    Middle Name <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 400 }}>(optional)</span>
+                                </label>
+                                <input id="emp-mname" type="text" placeholder="e.g. Santos"
+                                    value={form.middleName} onChange={handleChange('middleName')}
+                                    className="fm-input" style={inputStyle(errors.middleName)} maxLength={50} />
+                                <FieldErr msg={errors.middleName} />
+                            </div>
+                            {/* Last Name */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-lname">
+                                    Last Name <span style={{ color: 'var(--status-failed)' }}>*</span>
+                                </label>
+                                <input id="emp-lname" type="text" placeholder="e.g. Dela Cruz"
+                                    value={form.lastName} onChange={handleChange('lastName')}
+                                    className="fm-input" style={inputStyle(errors.lastName)} maxLength={50} />
+                                <FieldErr msg={errors.lastName} />
+                            </div>
+                            {/* Suffix */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-suffix">
+                                    Suffix <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 400 }}>(optional)</span>
+                                </label>
+                                <input id="emp-suffix" type="text" placeholder="e.g. Jr., III"
+                                    value={form.suffix} onChange={handleChange('suffix')}
+                                    className="fm-input" style={inputStyle(errors.suffix)} maxLength={10} />
+                                <FieldErr msg={errors.suffix} />
+                            </div>
+                            {/* Email Address */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-email">
+                                    Email Address <span style={{ color: 'var(--status-failed)' }}>*</span>
+                                </label>
+                                <input
+                                    id="emp-email"
+                                    type="email"
+                                    placeholder="e.g. name@company.com"
+                                    value={form.email}
+                                    onChange={handleChange('email')}
+                                    onBlur={() => {
+                                        const corrected = autoCorrectEmail(form.email);
+                                        if (corrected.wasCorrected) {
+                                            setForm(prev => ({ ...prev, email: corrected.email }));
+                                            setErrors(prev => ({ ...prev, email: undefined }));
+                                        }
+                                    }}
+                                    className="fm-input"
+                                    style={inputStyle(errors.email)}
+                                    maxLength={100}
+                                    autoComplete="off"
+                                />
+                                <FieldErr msg={errors.email} />
+                            </div>
+                            {/* Contact Number */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-contact">
+                                    Contact Number <span style={{ color: 'var(--status-failed)' }}>*</span>
+                                </label>
+                                <input id="emp-contact" type="text" placeholder="e.g. 09171234567"
+                                    value={form.contactNumber} onChange={handleChange('contactNumber')}
+                                    className="fm-input" style={inputStyle(errors.contactNumber)} maxLength={11} />
+                                <FieldErr msg={errors.contactNumber} />
+                            </div>
+
+                            {/* Employment Status */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-status">
+                                    Employment Status <span style={{ color: 'var(--status-failed)' }}>*</span>
+                                </label>
+                                <select
+                                    id="emp-status"
+                                    value={form.employmentStatus}
+                                    onChange={handleChange('employmentStatus')}
+                                    className="fm-select"
+                                    style={inputStyle(errors.employmentStatus)}
+                                >
+                                    <option value="">Select status</option>
+                                    <option value="Regular">Regular</option>
+                                    <option value="Probationary">Probationary</option>
+                                    <option value="Contractual">Contractual</option>
+                                </select>
+                                <FieldErr msg={errors.employmentStatus} />
+                            </div>
+
+                            {/* Hire Date */}
+                            <div className="fm-field">
+                                <label className="fm-label" htmlFor="emp-hire-date">
+                                    Hire Date <span style={{ color: 'var(--status-failed)' }}>*</span>
+                                </label>
+                                <input
+                                    id="emp-hire-date"
+                                    type="date"
+                                    value={form.hireDate}
+                                    onChange={handleChange('hireDate')}
+                                    className="fm-input"
+                                    style={inputStyle(errors.hireDate)}
+                                />
+                                <FieldErr msg={errors.hireDate} />
+                            </div>
                         </div>
                     </div>
-                </div>
                 </div>
 
             </FormModal>
@@ -1889,207 +1889,207 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                 }
             >
                 <div className="mgr-modal-hierarchy">
-                {isEditing ? (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18, alignItems: 'start' }}>
-                        {/* ── Column 1: System Access ── */}
-                        <div>
-                            <SystemAccessConfigCard
-                            targetSystems={form.targetSystems}
-                            onChangeTargetSystems={next => {
-                                setForm(prev => ({ ...prev, targetSystems: next }));
-                                if (errors.targetSystems) setErrors(prev => ({ ...prev, targetSystems: undefined }));
-                            }}
-                            departmentId={form.departmentId}
-                            jobPositionId={form.jobPositionId}
-                            role={form.role}
-                            onChangeDepartmentId={deptId => {
-                                setForm(prev => {
-                                    const currentPos = jobPositions.find(p => {
-                                        const pId = p.jobPositionId ?? p.id;
-                                        return pId && prev.jobPositionId && String(pId).toLowerCase() === String(prev.jobPositionId).toLowerCase();
-                                    });
-                                    const posMatchesDept = currentPos && deptId && String(currentPos.departmentId).toLowerCase() === String(deptId).toLowerCase();
-                                    const nextPosId = posMatchesDept ? prev.jobPositionId : '';
-                                    let nextRole = prev.role;
-                                    if (!posMatchesDept) {
-                                        const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
-                                        const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
-                                        if (deptRoles.length > 0 && (!prev.role || !deptRoles.includes(prev.role))) {
-                                            nextRole = deptRoles[0];
-                                        }
-                                    }
-                                    return {
-                                        ...prev,
-                                        departmentId: deptId,
-                                        jobPositionId: nextPosId,
-                                        role: nextRole,
-                                    };
-                                });
-                                if (errors.departmentId) setErrors(prev => ({ ...prev, departmentId: undefined }));
-                            }}
-                            onChangeJobPositionId={posId => {
-                                const pos = jobPositions.find(p => {
-                                    const pId = p.jobPositionId ?? p.id;
-                                    return pId && posId && String(pId).toLowerCase() === String(posId).toLowerCase();
-                                });
-                                const allowedRoles = getRolesForPosition(pos?.name, availableRoles);
-                                const autoFomsRole = getFomsRoleForPosition(pos?.name);
-                                const autoDmsRole = getDmsRoleForPosition(pos?.name);
-                                setForm(prev => {
-                                    const resolvedRole = allowedRoles.includes(prev.role) && prev.role ? prev.role : (allowedRoles[0] || '');
-                                    const resolvedDept = prev.departmentId || pos?.departmentId || '';
-                                    return {
-                                        ...prev,
-                                        jobPositionId: posId,
-                                        role: resolvedRole,
-                                        departmentId: resolvedDept,
-                                        fomsRole: autoFomsRole || prev.fomsRole,
-                                        dmsRole: autoDmsRole || prev.dmsRole,
-                                    };
-                                });
-                                if (errors.jobPositionId) setErrors(prev => ({ ...prev, jobPositionId: undefined }));
-                                if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
-                                if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
-                                if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
-                            }}
-                            onChangeRole={r => {
-                                setForm(prev => ({ ...prev, role: r }));
-                                if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
-                            }}
-                            departments={departments}
-                            jobPositions={jobPositions}
-                            availableRoles={availableRoles}
-                            loadingOrg={loadingOrg}
-                            dmsRole={form.dmsRole}
-                            dmsAreas={form.dmsAreas}
-                            onChangeDmsRole={r => {
-                                setForm(prev => ({ ...prev, dmsRole: r }));
-                                if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
-                            }}
-                            onChangeDmsAreas={areas => {
-                                setForm(prev => ({ ...prev, dmsAreas: areas }));
-                                if (errors.dmsAreas) setErrors(prev => ({ ...prev, dmsAreas: undefined }));
-                            }}
-                            fomsRole={form.fomsRole}
-                            onChangeFomsRole={r => {
-                                setForm(prev => ({ ...prev, fomsRole: r }));
-                                if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
-                            }}
-                            errors={errors}
-                            isCollapsed={false}
-                            onToggleCollapse={() => setIsSystemCardCollapsed(prev => !prev)}
-                        />
-                        </div>
+                    {isEditing ? (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18, alignItems: 'start' }}>
+                            {/* ── Column 1: System Access ── */}
+                            <div>
+                                <SystemAccessConfigCard
+                                    targetSystems={form.targetSystems}
+                                    onChangeTargetSystems={next => {
+                                        setForm(prev => ({ ...prev, targetSystems: next }));
+                                        if (errors.targetSystems) setErrors(prev => ({ ...prev, targetSystems: undefined }));
+                                    }}
+                                    departmentId={form.departmentId}
+                                    jobPositionId={form.jobPositionId}
+                                    role={form.role}
+                                    onChangeDepartmentId={deptId => {
+                                        setForm(prev => {
+                                            const currentPos = jobPositions.find(p => {
+                                                const pId = p.jobPositionId ?? p.id;
+                                                return pId && prev.jobPositionId && String(pId).toLowerCase() === String(prev.jobPositionId).toLowerCase();
+                                            });
+                                            const posMatchesDept = currentPos && deptId && String(currentPos.departmentId).toLowerCase() === String(deptId).toLowerCase();
+                                            const nextPosId = posMatchesDept ? prev.jobPositionId : '';
+                                            let nextRole = prev.role;
+                                            if (!posMatchesDept) {
+                                                const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
+                                                const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
+                                                if (deptRoles.length > 0 && (!prev.role || !deptRoles.includes(prev.role))) {
+                                                    nextRole = deptRoles[0];
+                                                }
+                                            }
+                                            return {
+                                                ...prev,
+                                                departmentId: deptId,
+                                                jobPositionId: nextPosId,
+                                                role: nextRole,
+                                            };
+                                        });
+                                        if (errors.departmentId) setErrors(prev => ({ ...prev, departmentId: undefined }));
+                                    }}
+                                    onChangeJobPositionId={posId => {
+                                        const pos = jobPositions.find(p => {
+                                            const pId = p.jobPositionId ?? p.id;
+                                            return pId && posId && String(pId).toLowerCase() === String(posId).toLowerCase();
+                                        });
+                                        const allowedRoles = getRolesForPosition(pos?.name, availableRoles);
+                                        const autoFomsRole = getFomsRoleForPosition(pos?.name);
+                                        const autoDmsRole = getDmsRoleForPosition(pos?.name);
+                                        setForm(prev => {
+                                            const resolvedRole = allowedRoles.includes(prev.role) && prev.role ? prev.role : (allowedRoles[0] || '');
+                                            const resolvedDept = prev.departmentId || pos?.departmentId || '';
+                                            return {
+                                                ...prev,
+                                                jobPositionId: posId,
+                                                role: resolvedRole,
+                                                departmentId: resolvedDept,
+                                                fomsRole: autoFomsRole || prev.fomsRole,
+                                                dmsRole: autoDmsRole || prev.dmsRole,
+                                            };
+                                        });
+                                        if (errors.jobPositionId) setErrors(prev => ({ ...prev, jobPositionId: undefined }));
+                                        if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
+                                        if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
+                                        if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
+                                    }}
+                                    onChangeRole={r => {
+                                        setForm(prev => ({ ...prev, role: r }));
+                                        if (errors.role) setErrors(prev => ({ ...prev, role: undefined }));
+                                    }}
+                                    departments={departments}
+                                    jobPositions={jobPositions}
+                                    availableRoles={availableRoles}
+                                    loadingOrg={loadingOrg}
+                                    dmsRole={form.dmsRole}
+                                    dmsAreas={form.dmsAreas}
+                                    onChangeDmsRole={r => {
+                                        setForm(prev => ({ ...prev, dmsRole: r }));
+                                        if (errors.dmsRole) setErrors(prev => ({ ...prev, dmsRole: undefined }));
+                                    }}
+                                    onChangeDmsAreas={areas => {
+                                        setForm(prev => ({ ...prev, dmsAreas: areas }));
+                                        if (errors.dmsAreas) setErrors(prev => ({ ...prev, dmsAreas: undefined }));
+                                    }}
+                                    fomsRole={form.fomsRole}
+                                    onChangeFomsRole={r => {
+                                        setForm(prev => ({ ...prev, fomsRole: r }));
+                                        if (errors.fomsRole) setErrors(prev => ({ ...prev, fomsRole: undefined }));
+                                    }}
+                                    errors={errors}
+                                    isCollapsed={false}
+                                    onToggleCollapse={() => setIsSystemCardCollapsed(prev => !prev)}
+                                />
+                            </div>
 
-                        {/* ── Column 2: Personal Information, Contact & Account Status ── */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                            {/* ── Column 2: Personal Information, Contact & Account Status ── */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                                <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
+                                    <h5 className="fm-section-title">Personal Information</h5>
+                                    <div className="fm-field-grid">
+                                        <div className="fm-field">
+                                            <label className="fm-label">First Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                            <input type="text" value={form.firstName} onChange={handleChange('firstName')} className="fm-input" maxLength={50} />
+                                            {errors.firstName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.firstName}</span>}
+                                        </div>
+                                        <div className="fm-field">
+                                            <label className="fm-label">Last Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                            <input type="text" value={form.lastName} onChange={handleChange('lastName')} className="fm-input" maxLength={50} />
+                                            {errors.lastName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.lastName}</span>}
+                                        </div>
+                                        <div className="fm-field">
+                                            <label className="fm-label">Middle Name <span className="optional">optional</span></label>
+                                            <input type="text" value={form.middleName} onChange={handleChange('middleName')} className="fm-input" maxLength={50} placeholder="None" />
+                                        </div>
+                                        <div className="fm-field">
+                                            <label className="fm-label">Suffix <span className="optional">optional</span></label>
+                                            <input type="text" value={form.suffix} onChange={handleChange('suffix')} className="fm-input" maxLength={10} placeholder="e.g. Jr., III" />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
+                                    <h5 className="fm-section-title">Contact</h5>
+                                    <div className="fm-field-grid">
+                                        <div className="fm-field">
+                                            <label className="fm-label">Contact Number</label>
+                                            <input type="tel" value={form.contactNumber} onChange={handleChange('contactNumber')} className="fm-input" />
+                                        </div>
+                                        <div className="fm-field">
+                                            <label className="fm-label">Email</label>
+                                            <input type="email" value={form.email} onChange={handleChange('email')} className="fm-input" maxLength={100} />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
+                                    <h5 className="fm-section-title">Account Status</h5>
+                                    <div className="fm-field-grid">
+                                        <div className="fm-field">
+                                            <label className="fm-label">Account Status</label>
+                                            <select value={form.accountStatus} onChange={handleChange('accountStatus')} className="fm-select">
+                                                <option value="Active">Active</option>
+                                                <option value="Inactive">Inactive</option>
+                                                <option value="Deactivated">Deactivated</option>
+                                                <option value="Archived">Archived</option>
+                                                {employee.accountStatus === 'On Leave' && <option value="On Leave">On Leave</option>}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16, alignItems: 'start' }}>
                             <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
-                                <h5 className="fm-section-title">Personal Information</h5>
-                                <div className="fm-field-grid">
-                                    <div className="fm-field">
-                                        <label className="fm-label">First Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
-                                        <input type="text" value={form.firstName} onChange={handleChange('firstName')} className="fm-input" maxLength={50} />
-                                        {errors.firstName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.firstName}</span>}
-                                    </div>
-                                    <div className="fm-field">
-                                        <label className="fm-label">Last Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
-                                        <input type="text" value={form.lastName} onChange={handleChange('lastName')} className="fm-input" maxLength={50} />
-                                        {errors.lastName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.lastName}</span>}
-                                    </div>
-                                    <div className="fm-field">
-                                        <label className="fm-label">Middle Name <span className="optional">optional</span></label>
-                                        <input type="text" value={form.middleName} onChange={handleChange('middleName')} className="fm-input" maxLength={50} placeholder="None" />
-                                    </div>
-                                    <div className="fm-field">
-                                        <label className="fm-label">Suffix <span className="optional">optional</span></label>
-                                        <input type="text" value={form.suffix} onChange={handleChange('suffix')} className="fm-input" maxLength={10} placeholder="e.g. Jr., III" />
-                                    </div>
+                                <h5 className="fm-section-title">Personal & Contact Details</h5>
+                                <div className="detail-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                                    <div className="detail-item"><span className="detail-label">Employee Number</span><span className="detail-value">{employee.employeeNumber}</span></div>
+                                    <div className="detail-item"><span className="detail-label">Account Status</span><span className="detail-value">{form.accountStatus}</span></div>
+                                    <div className="detail-item"><span className="detail-label">First Name</span><span className="detail-value">{form.firstName || '—'}</span></div>
+                                    <div className="detail-item"><span className="detail-label">Last Name</span><span className="detail-value">{form.lastName || '—'}</span></div>
+                                    <div className="detail-item"><span className="detail-label">Middle Name</span><span className="detail-value">{form.middleName || '—'}</span></div>
+                                    <div className="detail-item"><span className="detail-label">Suffix</span><span className="detail-value">{form.suffix || '—'}</span></div>
+                                    <div className="detail-item"><span className="detail-label">Contact Number</span><span className="detail-value">{form.contactNumber || '—'}</span></div>
+                                    <div className="detail-item"><span className="detail-label">Email</span><span className="detail-value">{form.email || '—'}</span></div>
                                 </div>
                             </div>
 
                             <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
-                                <h5 className="fm-section-title">Contact</h5>
-                                <div className="fm-field-grid">
-                                    <div className="fm-field">
-                                        <label className="fm-label">Contact Number</label>
-                                        <input type="tel" value={form.contactNumber} onChange={handleChange('contactNumber')} className="fm-input" />
+                                <h5 className="fm-section-title">System Access & Role</h5>
+                                <div className="detail-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                                    <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                                        <span className="detail-label">Authorized Systems</span>
+                                        <span className="detail-value" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                            {form.targetSystems.map(s => (
+                                                <span key={s} style={{
+                                                    padding: '2px 8px', borderRadius: 4, fontWeight: 600, fontSize: 11,
+                                                    background: 'rgba(59, 130, 246, 0.15)', color: 'var(--primary, #3b82f6)'
+                                                }}>
+                                                    {s}
+                                                </span>
+                                            ))}
+                                        </span>
                                     </div>
-                                    <div className="fm-field">
-                                        <label className="fm-label">Email</label>
-                                        <input type="email" value={form.email} onChange={handleChange('email')} className="fm-input" maxLength={100} />
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
-                                <h5 className="fm-section-title">Account Status</h5>
-                                <div className="fm-field-grid">
-                                    <div className="fm-field">
-                                        <label className="fm-label">Account Status</label>
-                                        <select value={form.accountStatus} onChange={handleChange('accountStatus')} className="fm-select">
-                                            <option value="Active">Active</option>
-                                            <option value="Inactive">Inactive</option>
-                                            <option value="Deactivated">Deactivated</option>
-                                            <option value="Archived">Archived</option>
-                                            {employee.accountStatus === 'On Leave' && <option value="On Leave">On Leave</option>}
-                                        </select>
-                                    </div>
+                                    {form.targetSystems.includes('STARS') && (
+                                        <>
+                                            <div className="detail-item"><span className="detail-label">STARS Department</span><span className="detail-value">{departments.find(d => (d.departmentId ?? d.id) === form.departmentId)?.name || employee.departmentName || '—'}</span></div>
+                                            <div className="detail-item"><span className="detail-label">STARS Position</span><span className="detail-value">{jobPositions.find(p => (p.jobPositionId ?? p.id) === form.jobPositionId)?.name || employee.jobPositionName || '—'}</span></div>
+                                            <div className="detail-item"><span className="detail-label">STARS Role</span><span className="detail-value">{form.role || '—'}</span></div>
+                                        </>
+                                    )}
+                                    {form.targetSystems.includes('DMS') && (
+                                        <>
+                                            <div className="detail-item"><span className="detail-label">DMS Role</span><span className="detail-value">{form.dmsRole || 'Encoder'}</span></div>
+                                            <div className="detail-item"><span className="detail-label">DMS Hubs</span><span className="detail-value">{form.dmsAreas.join(', ') || 'Manila'}</span></div>
+                                        </>
+                                    )}
+                                    {form.targetSystems.includes('FOMS') && (
+                                        <div className="detail-item"><span className="detail-label">FOMS Role</span><span className="detail-value">{form.fomsRole || 'Accountant'}</span></div>
+                                    )}
                                 </div>
                             </div>
                         </div>
-                    </div>
-                ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16, alignItems: 'start' }}>
-                        <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s1, #F7F9FF)' }}>
-                            <h5 className="fm-section-title">Personal & Contact Details</h5>
-                            <div className="detail-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                                <div className="detail-item"><span className="detail-label">Employee Number</span><span className="detail-value">{employee.employeeNumber}</span></div>
-                                <div className="detail-item"><span className="detail-label">Account Status</span><span className="detail-value">{form.accountStatus}</span></div>
-                                <div className="detail-item"><span className="detail-label">First Name</span><span className="detail-value">{form.firstName || '—'}</span></div>
-                                <div className="detail-item"><span className="detail-label">Last Name</span><span className="detail-value">{form.lastName || '—'}</span></div>
-                                <div className="detail-item"><span className="detail-label">Middle Name</span><span className="detail-value">{form.middleName || '—'}</span></div>
-                                <div className="detail-item"><span className="detail-label">Suffix</span><span className="detail-value">{form.suffix || '—'}</span></div>
-                                <div className="detail-item"><span className="detail-label">Contact Number</span><span className="detail-value">{form.contactNumber || '—'}</span></div>
-                                <div className="detail-item"><span className="detail-label">Email</span><span className="detail-value">{form.email || '—'}</span></div>
-                            </div>
-                        </div>
-
-                        <div className="fm-section" style={{ margin: 0, padding: 16, borderRadius: 12, border: '1px solid var(--border, #E2E8F0)', background: 'var(--s0, #FFFFFF)' }}>
-                            <h5 className="fm-section-title">System Access & Role</h5>
-                            <div className="detail-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                                <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
-                                    <span className="detail-label">Authorized Systems</span>
-                                    <span className="detail-value" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                        {form.targetSystems.map(s => (
-                                            <span key={s} style={{
-                                                padding: '2px 8px', borderRadius: 4, fontWeight: 600, fontSize: 11,
-                                                background: 'rgba(59, 130, 246, 0.15)', color: 'var(--primary, #3b82f6)'
-                                            }}>
-                                                {s}
-                                            </span>
-                                        ))}
-                                    </span>
-                                </div>
-                                {form.targetSystems.includes('STARS') && (
-                                    <>
-                                        <div className="detail-item"><span className="detail-label">STARS Department</span><span className="detail-value">{departments.find(d => (d.departmentId ?? d.id) === form.departmentId)?.name || employee.departmentName || '—'}</span></div>
-                                        <div className="detail-item"><span className="detail-label">STARS Position</span><span className="detail-value">{jobPositions.find(p => (p.jobPositionId ?? p.id) === form.jobPositionId)?.name || employee.jobPositionName || '—'}</span></div>
-                                        <div className="detail-item"><span className="detail-label">STARS Role</span><span className="detail-value">{form.role || '—'}</span></div>
-                                    </>
-                                )}
-                                {form.targetSystems.includes('DMS') && (
-                                    <>
-                                        <div className="detail-item"><span className="detail-label">DMS Role</span><span className="detail-value">{form.dmsRole || 'Encoder'}</span></div>
-                                        <div className="detail-item"><span className="detail-label">DMS Hubs</span><span className="detail-value">{form.dmsAreas.join(', ') || 'Manila'}</span></div>
-                                    </>
-                                )}
-                                {form.targetSystems.includes('FOMS') && (
-                                    <div className="detail-item"><span className="detail-label">FOMS Role</span><span className="detail-value">{form.fomsRole || 'Accountant'}</span></div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                )}
+                    )}
                 </div>
             </FormModal>
 
@@ -2732,11 +2732,11 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                                     activityLogs.map(log => {
                                                         const badgeVariant =
                                                             log.activityType === 'Login' ? 'audit-type-badge--login'
-                                                            : log.activityType === 'Logout' ? 'audit-type-badge--logout'
-                                                            : log.activityType === 'Profile Update' ? 'audit-type-badge--update'
-                                                            : log.activityType === 'Create' ? 'audit-type-badge--create'
-                                                            : log.activityType === 'Delete' ? 'audit-type-badge--delete'
-                                                            : '';
+                                                                : log.activityType === 'Logout' ? 'audit-type-badge--logout'
+                                                                    : log.activityType === 'Profile Update' ? 'audit-type-badge--update'
+                                                                        : log.activityType === 'Create' ? 'audit-type-badge--create'
+                                                                            : log.activityType === 'Delete' ? 'audit-type-badge--delete'
+                                                                                : '';
 
                                                         return (
                                                             <tr key={log.activityLogId}>
@@ -3891,7 +3891,7 @@ export default function Dashboard() {
                         { label: 'Manage Employee', onClick: () => { setEmpSubTab('employees'); handleNavChange('employees'); }, active: activeTab === 'employees' },
                         { label: 'Task Management', onClick: () => handleNavChange('tasks'), active: activeTab === 'tasks' },
                         { label: 'Reports', onClick: () => handleNavChange('reports'), active: activeTab === 'reports' },
-                        { label: 'Org Structure', onClick: () => handleNavChange('org-structure'), active: activeTab === 'org-structure' },
+                        { label: 'Organizational Structure', onClick: () => handleNavChange('org-structure'), active: activeTab === 'org-structure' },
                         { label: 'Activity Logs', onClick: () => handleNavChange('activity_logs'), active: activeTab === 'activity_logs' },
                         { label: 'Biomarker Scan', onClick: () => handleNavChange('biomarker'), active: activeTab === 'biomarker' },
                     ],
@@ -5557,34 +5557,34 @@ export default function Dashboard() {
                     onLogout={handleLogout}
                     onViewAllNotifications={() => handleNavChange('notifications')}
                     onNotificationsUpdate={(items) => {
-                            // GlobalHeader pushes back the full merged list (derived
-                            // pins + real notifications). Keep only the real rows to
-                            // avoid duplicating the pins when the list is re-merged.
-                            setHeaderNotifications((items as import('../../components/GlobalHeader/GlobalHeader').NotificationItem[]).filter(n => {
-                                const id = String(n.id ?? '');
-                                return !id.startsWith('review-') && !id.startsWith('overdue-');
-                            }));
-                        }}
-                        onNotificationAction={n => {
-                            const taskId = n.relatedEntityId
-                                || (n as any).relatedTaskId
-                                || (n as any).taskId
-                                || (typeof n.id === 'string' && (n.id.startsWith('review-') || n.id.startsWith('overdue-'))
-                                    ? n.id.replace('review-', '').replace('overdue-', '')
-                                    : null);
-                            if (taskId) {
-                                openManagerTaskById(taskId);
-                            } else if (n.relatedEntityType === 'announcement') {
-                                handleNavChange('announcements');
-                            } else {
-                                handleNavChange('notifications');
-                            }
-                        }}
-                    />
+                        // GlobalHeader pushes back the full merged list (derived
+                        // pins + real notifications). Keep only the real rows to
+                        // avoid duplicating the pins when the list is re-merged.
+                        setHeaderNotifications((items as import('../../components/GlobalHeader/GlobalHeader').NotificationItem[]).filter(n => {
+                            const id = String(n.id ?? '');
+                            return !id.startsWith('review-') && !id.startsWith('overdue-');
+                        }));
+                    }}
+                    onNotificationAction={n => {
+                        const taskId = n.relatedEntityId
+                            || (n as any).relatedTaskId
+                            || (n as any).taskId
+                            || (typeof n.id === 'string' && (n.id.startsWith('review-') || n.id.startsWith('overdue-'))
+                                ? n.id.replace('review-', '').replace('overdue-', '')
+                                : null);
+                        if (taskId) {
+                            openManagerTaskById(taskId);
+                        } else if (n.relatedEntityType === 'announcement') {
+                            handleNavChange('announcements');
+                        } else {
+                            handleNavChange('notifications');
+                        }
+                    }}
+                />
 
                 {activeTab === 'dashboard' && (
                     <>
-                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -12 }}>
+                        <div className="dashboard-content" style={{ paddingTop: 0, paddingBottom: 0, marginBottom: 0 }}>
                             <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => handleNavChange('announcements')} />
                         </div>
                         <DashboardTab
@@ -6162,670 +6162,670 @@ export default function Dashboard() {
                     submitLabel={newEnableDelivery ? "Create & Initialize Task" : "Create Task"}
                 >
                     <div className="mgr-modal-hierarchy fm-two-col">
-                    <div className="fm-col">
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Task Information</h5>
-                        <div className="fm-field">
-                            <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                            <input
-                                className="fm-input"
-                                value={newTaskForm.title}
-                                onChange={e => setNewTaskForm(p => ({ ...p, title: e.target.value }))}
-                                maxLength={150}
-                                placeholder="Enter task title"
-                            />
-                            {newTaskErrors.title && (
-                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                    <AlertCircle size={11} />{newTaskErrors.title}
-                                </span>
-                            )}
-                            {!newTaskErrors.title && newTaskForm.title.trim().length >= 3 && (() => {
-                                const preview = resolveIncrementalTitlePreview(newTaskForm.title, (tmTasks || []).map(taskItem => taskItem.name || ''));
-                                if (preview && preview !== newTaskForm.title.trim()) {
-                                    return (
-                                        <span style={{ fontSize: 11, color: '#0284c7', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                            <Info size={11} /> Existing title found: will create as &quot;<strong>{preview}</strong>&quot;
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Task Information</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <input
+                                        className="fm-input"
+                                        value={newTaskForm.title}
+                                        onChange={e => setNewTaskForm(p => ({ ...p, title: e.target.value }))}
+                                        maxLength={150}
+                                        placeholder="Enter task title"
+                                    />
+                                    {newTaskErrors.title && (
+                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                            <AlertCircle size={11} />{newTaskErrors.title}
                                         </span>
-                                    );
-                                }
-                                return null;
-                            })()}
-                        </div>
-                        <div className="fm-field">
-                            <label className="fm-label">Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                            <textarea
-                                className="fm-input"
-                                rows={4}
-                                value={newTaskForm.description}
-                                onChange={e => setNewTaskForm(p => ({ ...p, description: e.target.value }))}
-                                maxLength={2000}
-                                placeholder="Describe the task…"
-                            />
-                            {newTaskErrors.description && (
-                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                    <AlertCircle size={11} />{newTaskErrors.description}
-                                </span>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Schedule &amp; Priority</h5>
-                        <div className="fm-field-grid">
-                            <div className="fm-field">
-                                <label className="fm-label">Priority <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                <select
-                                    className="fm-select"
-                                    value={newTaskForm.priority}
-                                    onChange={e => {
-                                        const val = e.target.value;
-                                        const range = getPriorityDeadlineRange(val);
-                                        let newDl = newTaskForm.deadline;
-                                        if (val === 'Urgent') {
-                                            newDl = range.min;
-                                        } else if (range.max && newTaskForm.deadline && new Date(newTaskForm.deadline) > new Date(range.max)) {
-                                            newDl = range.max;
-                                        } else if (!newTaskForm.deadline && val) {
-                                            newDl = range.max || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16);
-                                        }
-                                        setNewTaskForm(p => ({ ...p, priority: val, deadline: newDl }));
-                                    }}
-                                >
-                                    <option value="">Select priority</option>
-                                    <option value="Low">🟢 Low</option>
-                                    <option value="Medium">🟡 Medium</option>
-                                    <option value="High">🟠 High</option>
-                                    <option value="Urgent">🔴 Urgent</option>
-                                </select>
-                                {newTaskErrors.priority && (
-                                    <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                        <AlertCircle size={11} />{newTaskErrors.priority}
-                                    </span>
-                                )}
-                                {!newTaskErrors.priority && newTaskForm.priority === 'Urgent' && (
-                                    <span style={{ fontSize: 11, color: '#7c1d1d', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                        <Lock size={11} /> Urgent — deadline auto-set to 24h from creation (SLA enforced)
-                                    </span>
-                                )}
-                            </div>
-                            <div className="fm-field">
-                                {(() => {
-                                    const range = getPriorityDeadlineRange(newTaskForm.priority);
-                                    const quickPicks = getQuickPickOptions(newTaskForm.priority);
-                                    return (
-                                        <>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                <label className="fm-label" style={{ marginBottom: 0 }}>
-                                                    Deadline <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span>
-                                                    {newTaskForm.priority === 'Urgent' && (
-                                                        <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c1d1d', background: '#fef2f2', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
-                                                            <Lock size={10} /> SLA LOCKED
-                                                        </span>
-                                                    )}
-                                                    {newEnableDelivery && (
-                                                        <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
-                                                            <Lock size={10} /> DMS PRE-SET DEADLINE
-                                                        </span>
-                                                    )}
-                                                </label>
-                                                {!newEnableDelivery && range.maxLabel && (
-                                                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--primary, #0284c7)', background: 'rgba(2,132,199,0.08)', padding: '1px 6px', borderRadius: 4 }}>
-                                                        Max: {range.maxLabel}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <input
-                                                type="datetime-local"
-                                                className="fm-input"
-                                                value={newTaskForm.deadline}
-                                                onChange={e => setNewTaskForm(p => ({ ...p, deadline: e.target.value }))}
-                                                disabled={newTaskForm.priority === 'Urgent' || newEnableDelivery}
-                                                min={newEnableDelivery ? undefined : range.min}
-                                                max={newEnableDelivery ? undefined : range.max}
-                                                style={(newTaskForm.priority === 'Urgent' || newEnableDelivery) ? { background: '#f1f5f9', cursor: 'not-allowed', opacity: 0.8, marginTop: 4 } : { marginTop: 4 }}
-                                            />
-                                            {newEnableDelivery && newTaskForm.deadline && (
-                                                <div>
-                                                    <span style={{ fontSize: 11, color: '#0369a1', marginTop: 3, display: 'block' }}>
-                                                        Deadline is synchronized and pre-set from DMS.
-                                                    </span>
-                                                    <div className="dms-deadline-dateonly-display" data-testid="dms-dateonly-display" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#0369a1' }}>
-                                                        <Calendar size={13} />
-                                                        <span>DMS Delivery Deadline: {formatDateOnly(newTaskForm.deadline)}</span>
-                                                    </div>
-                                                </div>
-                                            )}
-                                            {quickPicks.length > 0 && newTaskForm.priority !== 'Urgent' && !newEnableDelivery && (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                                                    <span style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>Quick Pick:</span>
-                                                    {quickPicks.map(qp => (
-                                                        <button
-                                                            key={qp.label}
-                                                            type="button"
-                                                            onClick={() => setNewTaskForm(p => ({ ...p, deadline: qp.value }))}
-                                                            style={{
-                                                                fontSize: 10,
-                                                                fontWeight: 600,
-                                                                padding: '2px 6px',
-                                                                borderRadius: 4,
-                                                                border: '1px solid var(--border, #e2e8f0)',
-                                                                background: newTaskForm.deadline === qp.value ? 'var(--primary, #0284c7)' : 'var(--bg-surface, #fff)',
-                                                                color: newTaskForm.deadline === qp.value ? '#fff' : 'var(--text-secondary, #64748b)',
-                                                                cursor: 'pointer'
-                                                            }}
-                                                        >
-                                                            {qp.label}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            )}
-                                            {newTaskErrors.deadline && (
-                                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                    <AlertCircle size={11} />{newTaskErrors.deadline}
+                                    )}
+                                    {!newTaskErrors.title && newTaskForm.title.trim().length >= 3 && (() => {
+                                        const preview = resolveIncrementalTitlePreview(newTaskForm.title, (tmTasks || []).map(taskItem => taskItem.name || ''));
+                                        if (preview && preview !== newTaskForm.title.trim()) {
+                                            return (
+                                                <span style={{ fontSize: 11, color: '#0284c7', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                    <Info size={11} /> Existing title found: will create as &quot;<strong>{preview}</strong>&quot;
                                                 </span>
-                                            )}
-                                        </>
-                                    );
-                                })()}
+                                            );
+                                        }
+                                        return null;
+                                    })()}
+                                </div>
+                                <div className="fm-field">
+                                    <label className="fm-label">Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <textarea
+                                        className="fm-input"
+                                        rows={4}
+                                        value={newTaskForm.description}
+                                        onChange={e => setNewTaskForm(p => ({ ...p, description: e.target.value }))}
+                                        maxLength={2000}
+                                        placeholder="Describe the task…"
+                                    />
+                                    {newTaskErrors.description && (
+                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                            <AlertCircle size={11} />{newTaskErrors.description}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
-                        </div>
-                    </div>
-                    </div>
-                    <div className="fm-col">
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Assignment Scope</h5>
-                        <div className="fm-field">
-                            <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                                {['SingleEmployee', 'Department'].map(scope => (
-                                    <label key={scope} onClick={() => setNewTaskForm(p => ({
-                                        ...p, assignmentScope: scope, assignedDepartmentId: '',
-                                        assignedTo: '', assignedUserIds: [],
-                                    }))}
-                                        style={{
-                                            flex: 1, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
-                                            fontSize: 12, fontWeight: 600, border: `2px solid ${newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--border)'}`,
-                                            background: newTaskForm.assignmentScope === scope ? 'rgba(67,24,255,0.06)' : '#fff',
-                                            color: newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--text-secondary)',
-                                        }}
-                                    >
-                                        <input type="radio" name="scope" value={scope}
-                                            checked={newTaskForm.assignmentScope === scope}
-                                            onChange={() => { }} style={{ display: 'none' }} />
-                                        {scope === 'SingleEmployee' ? 'Single' : 'Department'}
-                                    </label>
-                                ))}
-                            </div>
-                            {newTaskErrors.assignmentScope && (
-                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                    <AlertCircle size={11} />{newTaskErrors.assignmentScope}
-                                </span>
-                            )}
-                        </div>
-                        {newTaskForm.assignmentScope === 'Department' && (
-                            <div className="fm-field">
-                                <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                <select className="fm-input"
-                                    value={newTaskForm.assignedDepartmentId}
-                                    onChange={e => setNewTaskForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
-                                >
-                                    <option value="">Select department</option>
-                                    {departments.map(d => (
-                                        <option key={d.id} value={d.id}>{d.name}</option>
-                                    ))}
-                                </select>
-                                {newTaskErrors.assignedDepartmentId && (
-                                    <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                        <AlertCircle size={11} />{newTaskErrors.assignedDepartmentId}
-                                    </span>
-                                )}
-                            </div>
-                        )}
 
-                        {newTaskForm.assignmentScope === 'SingleEmployee' && (
-                            <div className="fm-field" style={{ marginTop: 10 }}>
-                                <label className="fm-label">Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                {newTaskRecommendation && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
-                                        <Lightbulb size={12} />
-                                        <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{newTaskRecommendation.employeeName}</strong> — {newTaskRecommendation.reason}</span>
-                                    </div>
-                                )}
-
-                                {/* Cascading Filters for New Task Single Employee */}
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                                    <div>
-                                        <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                            Filter by Department
-                                        </label>
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                <div className="fm-field-grid">
+                                    <div className="fm-field">
+                                        <label className="fm-label">Priority <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
                                         <select
                                             className="fm-select"
-                                            style={{ fontSize: 12, padding: '5px 8px' }}
-                                            value={newTaskFilterDeptId}
+                                            value={newTaskForm.priority}
                                             onChange={e => {
-                                                const dId = e.target.value;
-                                                setNewTaskFilterDeptId(dId);
-                                                setNewTaskFilterTeamId('');
-                                                if (newTaskForm.assignedTo) {
-                                                    const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
-                                                    if (dId && emp && emp.departmentId !== dId) {
-                                                        setNewTaskForm(p => ({ ...p, assignedTo: '' }));
-                                                    }
+                                                const val = e.target.value;
+                                                const range = getPriorityDeadlineRange(val);
+                                                let newDl = newTaskForm.deadline;
+                                                if (val === 'Urgent') {
+                                                    newDl = range.min;
+                                                } else if (range.max && newTaskForm.deadline && new Date(newTaskForm.deadline) > new Date(range.max)) {
+                                                    newDl = range.max;
+                                                } else if (!newTaskForm.deadline && val) {
+                                                    newDl = range.max || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16);
                                                 }
+                                                setNewTaskForm(p => ({ ...p, priority: val, deadline: newDl }));
                                             }}
                                         >
-                                            <option value="">All Departments ({departments.length})</option>
+                                            <option value="">Select priority</option>
+                                            <option value="Low">🟢 Low</option>
+                                            <option value="Medium">🟡 Medium</option>
+                                            <option value="High">🟠 High</option>
+                                            <option value="Urgent">🔴 Urgent</option>
+                                        </select>
+                                        {newTaskErrors.priority && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{newTaskErrors.priority}
+                                            </span>
+                                        )}
+                                        {!newTaskErrors.priority && newTaskForm.priority === 'Urgent' && (
+                                            <span style={{ fontSize: 11, color: '#7c1d1d', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                <Lock size={11} /> Urgent — deadline auto-set to 24h from creation (SLA enforced)
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="fm-field">
+                                        {(() => {
+                                            const range = getPriorityDeadlineRange(newTaskForm.priority);
+                                            const quickPicks = getQuickPickOptions(newTaskForm.priority);
+                                            return (
+                                                <>
+                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                        <label className="fm-label" style={{ marginBottom: 0 }}>
+                                                            Deadline <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span>
+                                                            {newTaskForm.priority === 'Urgent' && (
+                                                                <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c1d1d', background: '#fef2f2', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
+                                                                    <Lock size={10} /> SLA LOCKED
+                                                                </span>
+                                                            )}
+                                                            {newEnableDelivery && (
+                                                                <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
+                                                                    <Lock size={10} /> DMS PRE-SET DEADLINE
+                                                                </span>
+                                                            )}
+                                                        </label>
+                                                        {!newEnableDelivery && range.maxLabel && (
+                                                            <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--primary, #0284c7)', background: 'rgba(2,132,199,0.08)', padding: '1px 6px', borderRadius: 4 }}>
+                                                                Max: {range.maxLabel}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <input
+                                                        type="datetime-local"
+                                                        className="fm-input"
+                                                        value={newTaskForm.deadline}
+                                                        onChange={e => setNewTaskForm(p => ({ ...p, deadline: e.target.value }))}
+                                                        disabled={newTaskForm.priority === 'Urgent' || newEnableDelivery}
+                                                        min={newEnableDelivery ? undefined : range.min}
+                                                        max={newEnableDelivery ? undefined : range.max}
+                                                        style={(newTaskForm.priority === 'Urgent' || newEnableDelivery) ? { background: '#f1f5f9', cursor: 'not-allowed', opacity: 0.8, marginTop: 4 } : { marginTop: 4 }}
+                                                    />
+                                                    {newEnableDelivery && newTaskForm.deadline && (
+                                                        <div>
+                                                            <span style={{ fontSize: 11, color: '#0369a1', marginTop: 3, display: 'block' }}>
+                                                                Deadline is synchronized and pre-set from DMS.
+                                                            </span>
+                                                            <div className="dms-deadline-dateonly-display" data-testid="dms-dateonly-display" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#0369a1' }}>
+                                                                <Calendar size={13} />
+                                                                <span>DMS Delivery Deadline: {formatDateOnly(newTaskForm.deadline)}</span>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    {quickPicks.length > 0 && newTaskForm.priority !== 'Urgent' && !newEnableDelivery && (
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                                                            <span style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>Quick Pick:</span>
+                                                            {quickPicks.map(qp => (
+                                                                <button
+                                                                    key={qp.label}
+                                                                    type="button"
+                                                                    onClick={() => setNewTaskForm(p => ({ ...p, deadline: qp.value }))}
+                                                                    style={{
+                                                                        fontSize: 10,
+                                                                        fontWeight: 600,
+                                                                        padding: '2px 6px',
+                                                                        borderRadius: 4,
+                                                                        border: '1px solid var(--border, #e2e8f0)',
+                                                                        background: newTaskForm.deadline === qp.value ? 'var(--primary, #0284c7)' : 'var(--bg-surface, #fff)',
+                                                                        color: newTaskForm.deadline === qp.value ? '#fff' : 'var(--text-secondary, #64748b)',
+                                                                        cursor: 'pointer'
+                                                                    }}
+                                                                >
+                                                                    {qp.label}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                    {newTaskErrors.deadline && (
+                                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                            <AlertCircle size={11} />{newTaskErrors.deadline}
+                                                        </span>
+                                                    )}
+                                                </>
+                                            );
+                                        })()}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Assignment Scope</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                                        {['SingleEmployee', 'Department'].map(scope => (
+                                            <label key={scope} onClick={() => setNewTaskForm(p => ({
+                                                ...p, assignmentScope: scope, assignedDepartmentId: '',
+                                                assignedTo: '', assignedUserIds: [],
+                                            }))}
+                                                style={{
+                                                    flex: 1, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
+                                                    fontSize: 12, fontWeight: 600, border: `2px solid ${newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--border)'}`,
+                                                    background: newTaskForm.assignmentScope === scope ? 'rgba(67,24,255,0.06)' : '#fff',
+                                                    color: newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--text-secondary)',
+                                                }}
+                                            >
+                                                <input type="radio" name="scope" value={scope}
+                                                    checked={newTaskForm.assignmentScope === scope}
+                                                    onChange={() => { }} style={{ display: 'none' }} />
+                                                {scope === 'SingleEmployee' ? 'Single' : 'Department'}
+                                            </label>
+                                        ))}
+                                    </div>
+                                    {newTaskErrors.assignmentScope && (
+                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                            <AlertCircle size={11} />{newTaskErrors.assignmentScope}
+                                        </span>
+                                    )}
+                                </div>
+                                {newTaskForm.assignmentScope === 'Department' && (
+                                    <div className="fm-field">
+                                        <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <select className="fm-input"
+                                            value={newTaskForm.assignedDepartmentId}
+                                            onChange={e => setNewTaskForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
+                                        >
+                                            <option value="">Select department</option>
                                             {departments.map(d => (
                                                 <option key={d.id} value={d.id}>{d.name}</option>
                                             ))}
                                         </select>
+                                        {newTaskErrors.assignedDepartmentId && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{newTaskErrors.assignedDepartmentId}
+                                            </span>
+                                        )}
                                     </div>
-                                    <div>
-                                        <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                            Filter by Team
-                                        </label>
-                                        <select
-                                            className="fm-select"
-                                            style={{ fontSize: 12, padding: '5px 8px' }}
-                                            value={newTaskFilterTeamId}
-                                            onChange={e => {
-                                                const tId = e.target.value;
-                                                setNewTaskFilterTeamId(tId);
-                                                if (newTaskForm.assignedTo && tId) {
-                                                    const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
-                                                    const teamObj = managerTeams.find(t => t.id === tId);
-                                                    if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
-                                                        setNewTaskForm(p => ({ ...p, assignedTo: '' }));
-                                                    }
-                                                }
-                                            }}
-                                        >
-                                            <option value="">All Teams</option>
-                                            {managerTeams
-                                                .filter(t => !newTaskFilterDeptId || t.departmentId === newTaskFilterDeptId)
-                                                .map(t => (
-                                                    <option key={t.id} value={t.id}>{t.name}</option>
-                                                ))}
-                                        </select>
-                                    </div>
-                                </div>
+                                )}
 
-                                <input type="text" className="emp-picker-search" placeholder="Search employees…" value={newTaskSingleSearch}
-                                    onChange={e => setNewTaskSingleSearch(e.target.value)} />
-                                {(() => {
-                                    const filtered = newTaskEligibleEmployees.filter(e => {
-                                        if (newTaskFilterDeptId && e.departmentId !== newTaskFilterDeptId) return false;
-                                        if (newTaskFilterTeamId) {
-                                            const teamObj = managerTeams.find(t => t.id === newTaskFilterTeamId);
-                                            const matchTeam = e.teamId === newTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
-                                            if (!matchTeam) return false;
-                                        }
-                                        if (newTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(newTaskSingleSearch.toLowerCase())) return false;
-                                        return true;
-                                    });
+                                {newTaskForm.assignmentScope === 'SingleEmployee' && (
+                                    <div className="fm-field" style={{ marginTop: 10 }}>
+                                        <label className="fm-label">Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        {newTaskRecommendation && (
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
+                                                <Lightbulb size={12} />
+                                                <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{newTaskRecommendation.employeeName}</strong> — {newTaskRecommendation.reason}</span>
+                                            </div>
+                                        )}
 
-                                    return filtered.length > 0 ? (
-                                        <div className="emp-picker-list">
-                                            {filtered.map(e => {
-                                                const isSelected = newTaskForm.assignedTo === e.accountId;
-                                                const disabled = !e.isAvailable;
-                                                const isRecommended = newTaskRecommendation?.accountId === e.accountId;
-                                                const status = e.availabilityStatus || 'Unknown';
-                                                const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
-                                                return (
-                                                    <div key={e.accountId}
-                                                        className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
-                                                        onClick={() => { if (disabled) return; setNewTaskForm(p => ({ ...p, assignedTo: e.accountId })); }}
-                                                    >
-                                                        <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
-                                                        <div className="emp-picker-info">
-                                                            <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
-                                                            <div className="emp-picker-meta">
-                                                                <span className={`emp-picker-dot ${statusDot}`} />
-                                                                <span>{status}</span>
-                                                                <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
-                                                                {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
-                                                            </div>
-                                                        </div>
-                                                        {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
-                                                        {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
-                                                    </div>
-                                                );
-                                            })}
+                                        {/* Cascading Filters for New Task Single Employee */}
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                                            <div>
+                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                    Filter by Department
+                                                </label>
+                                                <select
+                                                    className="fm-select"
+                                                    style={{ fontSize: 12, padding: '5px 8px' }}
+                                                    value={newTaskFilterDeptId}
+                                                    onChange={e => {
+                                                        const dId = e.target.value;
+                                                        setNewTaskFilterDeptId(dId);
+                                                        setNewTaskFilterTeamId('');
+                                                        if (newTaskForm.assignedTo) {
+                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
+                                                            if (dId && emp && emp.departmentId !== dId) {
+                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    <option value="">All Departments ({departments.length})</option>
+                                                    {departments.map(d => (
+                                                        <option key={d.id} value={d.id}>{d.name}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                    Filter by Team
+                                                </label>
+                                                <select
+                                                    className="fm-select"
+                                                    style={{ fontSize: 12, padding: '5px 8px' }}
+                                                    value={newTaskFilterTeamId}
+                                                    onChange={e => {
+                                                        const tId = e.target.value;
+                                                        setNewTaskFilterTeamId(tId);
+                                                        if (newTaskForm.assignedTo && tId) {
+                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
+                                                            const teamObj = managerTeams.find(t => t.id === tId);
+                                                            if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
+                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    <option value="">All Teams</option>
+                                                    {managerTeams
+                                                        .filter(t => !newTaskFilterDeptId || t.departmentId === newTaskFilterDeptId)
+                                                        .map(t => (
+                                                            <option key={t.id} value={t.id}>{t.name}</option>
+                                                        ))}
+                                                </select>
+                                            </div>
                                         </div>
-                                    ) : (
-                                        <div className="emp-picker-empty">No eligible employees found matching filters.</div>
-                                    );
-                                })()}
-                                {newTaskErrors.assignedTo && (
-                                    <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                        <AlertCircle size={11} />{newTaskErrors.assignedTo}
-                                    </span>
+
+                                        <input type="text" className="emp-picker-search" placeholder="Search employees…" value={newTaskSingleSearch}
+                                            onChange={e => setNewTaskSingleSearch(e.target.value)} />
+                                        {(() => {
+                                            const filtered = newTaskEligibleEmployees.filter(e => {
+                                                if (newTaskFilterDeptId && e.departmentId !== newTaskFilterDeptId) return false;
+                                                if (newTaskFilterTeamId) {
+                                                    const teamObj = managerTeams.find(t => t.id === newTaskFilterTeamId);
+                                                    const matchTeam = e.teamId === newTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
+                                                    if (!matchTeam) return false;
+                                                }
+                                                if (newTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(newTaskSingleSearch.toLowerCase())) return false;
+                                                return true;
+                                            });
+
+                                            return filtered.length > 0 ? (
+                                                <div className="emp-picker-list">
+                                                    {filtered.map(e => {
+                                                        const isSelected = newTaskForm.assignedTo === e.accountId;
+                                                        const disabled = !e.isAvailable;
+                                                        const isRecommended = newTaskRecommendation?.accountId === e.accountId;
+                                                        const status = e.availabilityStatus || 'Unknown';
+                                                        const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
+                                                        return (
+                                                            <div key={e.accountId}
+                                                                className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
+                                                                onClick={() => { if (disabled) return; setNewTaskForm(p => ({ ...p, assignedTo: e.accountId })); }}
+                                                            >
+                                                                <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
+                                                                <div className="emp-picker-info">
+                                                                    <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
+                                                                    <div className="emp-picker-meta">
+                                                                        <span className={`emp-picker-dot ${statusDot}`} />
+                                                                        <span>{status}</span>
+                                                                        <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
+                                                                        {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
+                                                                    </div>
+                                                                </div>
+                                                                {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
+                                                                {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            ) : (
+                                                <div className="emp-picker-empty">No eligible employees found matching filters.</div>
+                                            );
+                                        })()}
+                                        {newTaskErrors.assignedTo && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{newTaskErrors.assignedTo}
+                                            </span>
+                                        )}
+                                    </div>
                                 )}
                             </div>
-                        )}
-                    </div>
 
-                    {/* ── Supporting Document ── */}
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Attachment</h5>
-                        <div className="fm-field">
-                            <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
-                            {newTaskForm.supportingEvidenceUrl && newTaskSupportingEvidence.length === 0 && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
-                                    <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                        {(newTaskForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
-                                    </span>
-                                </div>
-                            )}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                                <input ref={newTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
-                                    onChange={e => {
-                                        const files = Array.from(e.target.files ?? []);
-                                        if (newTaskFileRef.current) newTaskFileRef.current.value = '';
-                                        if (files.length === 0) return;
-                                        const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
-                                        for (const file of files) {
-                                            const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-                                            if (!allowed.includes(ext)) { setNewTaskApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
-                                            if (file.size > 20 * 1024 * 1024) { setNewTaskApiError('File size must not exceed 20MB.'); return; }
-                                        }
-                                        setNewTaskApiError('');
-                                        const existingKeys = new Set(newTaskSupportingEvidence.map(f => `${f.name}-${f.size}`));
-                                        const newUnique = files.filter(f => !existingKeys.has(`${f.name}-${f.size}`));
-                                        setNewTaskSupportingEvidence(prev => [...prev, ...newUnique]);
-                                    }}
-                                    style={{ display: newTaskSupportingEvidence.length > 0 ? 'none' : 'block', flex: 1, fontSize: 13 }} />
-                            </div>
-                            {newTaskSupportingEvidence.length > 0 && (
-                                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                        {newTaskSupportingEvidence.map((file, idx) => (
-                                            <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
-                                                <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                    ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
-                                                </span>
+                            {/* ── Supporting Document ── */}
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Attachment</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
+                                    {newTaskForm.supportingEvidenceUrl && newTaskSupportingEvidence.length === 0 && (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
+                                            <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {(newTaskForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
+                                            </span>
+                                        </div>
+                                    )}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                                        <input ref={newTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
+                                            onChange={e => {
+                                                const files = Array.from(e.target.files ?? []);
+                                                if (newTaskFileRef.current) newTaskFileRef.current.value = '';
+                                                if (files.length === 0) return;
+                                                const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
+                                                for (const file of files) {
+                                                    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+                                                    if (!allowed.includes(ext)) { setNewTaskApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
+                                                    if (file.size > 20 * 1024 * 1024) { setNewTaskApiError('File size must not exceed 20MB.'); return; }
+                                                }
+                                                setNewTaskApiError('');
+                                                const existingKeys = new Set(newTaskSupportingEvidence.map(f => `${f.name}-${f.size}`));
+                                                const newUnique = files.filter(f => !existingKeys.has(`${f.name}-${f.size}`));
+                                                setNewTaskSupportingEvidence(prev => [...prev, ...newUnique]);
+                                            }}
+                                            style={{ display: newTaskSupportingEvidence.length > 0 ? 'none' : 'block', flex: 1, fontSize: 13 }} />
+                                    </div>
+                                    {newTaskSupportingEvidence.length > 0 && (
+                                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                                {newTaskSupportingEvidence.map((file, idx) => (
+                                                    <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
+                                                        <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                            ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const next = newTaskSupportingEvidence.filter((_, i) => i !== idx);
+                                                                setNewTaskSupportingEvidence(next);
+                                                            }}
+                                                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
+                                                            aria-label={`Remove ${file.name}`}
+                                                        >
+                                                            <X size={14} />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => newTaskFileRef.current?.click()}
+                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', fontSize: 12, fontWeight: 600, color: 'var(--primary, #0284c7)', background: 'rgba(2, 132, 199, 0.08)', border: '1px dashed rgba(2, 132, 199, 0.4)', borderRadius: 6, cursor: 'pointer' }}
+                                                >
+                                                    <Plus size={13} /> Upload more
+                                                </button>
                                                 <button
                                                     type="button"
                                                     onClick={() => {
-                                                        const next = newTaskSupportingEvidence.filter((_, i) => i !== idx);
-                                                        setNewTaskSupportingEvidence(next);
+                                                        setNewTaskSupportingEvidence([]);
+                                                        if (newTaskFileRef.current) newTaskFileRef.current.value = '';
                                                     }}
-                                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
-                                                    aria-label={`Remove ${file.name}`}
+                                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4, fontSize: 11, fontWeight: 600 }}
                                                 >
-                                                    <X size={14} />
+                                                    Clear all
                                                 </button>
                                             </div>
-                                        ))}
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                                        <button
-                                            type="button"
-                                            onClick={() => newTaskFileRef.current?.click()}
-                                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', fontSize: 12, fontWeight: 600, color: 'var(--primary, #0284c7)', background: 'rgba(2, 132, 199, 0.08)', border: '1px dashed rgba(2, 132, 199, 0.4)', borderRadius: 6, cursor: 'pointer' }}
-                                        >
-                                            <Plus size={13} /> Upload more
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setNewTaskSupportingEvidence([]);
-                                                if (newTaskFileRef.current) newTaskFileRef.current.value = '';
-                                            }}
-                                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4, fontSize: 11, fontWeight: 600 }}
-                                        >
-                                            Clear all
-                                        </button>
-                                    </div>
-                                    <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                                        {newTaskSupportingEvidence.length} file{newTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Visibility</h5>
-                        <label className={`conf-card${newTaskForm.isConfidential ? ' active' : ''}`}>
-                            <input type="checkbox" checked={newTaskForm.isConfidential}
-                                onChange={e => setNewTaskForm(p => ({ ...p, isConfidential: e.target.checked }))} />
-                            <div className="conf-card-body">
-                                <div className="conf-label-row">
-                                    <span className="conf-icon">
-                                        <Lock size={14} color={newTaskForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
-                                    </span>
-                                    <span className="conf-title">Confidential Task</span>
-                                    {newTaskForm.isConfidential && <span className="conf-badge">Restricted</span>}
-                                </div>
-                                <span className="conf-desc">
-                                    {newTaskForm.isConfidential ? (
-                                        <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
-                                    ) : (
-                                        'Restrict visibility to Coordinators and Manager only'
-                                    )}
-                                </span>
-                            </div>
-                        </label>
-                    </div>
-
-                    {/* ── DMS Delivery Details Card (Optional) ── */}
-                    <div className="fm-section" style={{ border: newEnableDelivery ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)', borderRadius: 8, padding: 12, background: newEnableDelivery ? 'rgba(2, 132, 199, 0.03)' : 'var(--bg-input, #f8fafc)' }}>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
-                            <input
-                                type="checkbox"
-                                checked={newEnableDelivery}
-                                onChange={e => {
-                                    const checked = e.target.checked;
-                                    setNewEnableDelivery(checked);
-                                    if (checked && !newDeliveryForm.packageDescription) {
-                                        setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
-                                    }
-                                }}
-                            />
-                            <Truck size={15} color="var(--primary, #0284c7)" />
-                            <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
-                        </label>
-                        <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
-                            Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
-                        </p>
-
-                        {newEnableDelivery && (
-                            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Recipient Full Name <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                        <input
-                                            className="fm-input"
-                                            value={newDeliveryForm.recipientName}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientName: e.target.value }))}
-                                            placeholder="e.g. Engr. Roberto Cruz"
-                                            style={{ fontSize: 12 }}
-                                        />
-                                        {newTaskErrors.recipientName && (
-                                            <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientName}</span>
-                                        )}
-                                    </div>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Recipient Contact Number <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                        <input
-                                            className="fm-input"
-                                            value={newDeliveryForm.recipientContact}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientContact: e.target.value }))}
-                                            placeholder="e.g. 09171234567"
-                                            style={{ fontSize: 12 }}
-                                        />
-                                        {newTaskErrors.recipientContact && (
-                                            <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientContact}</span>
-                                        )}
-                                    </div>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Area / City</label>
-                                        <input
-                                            className="fm-input"
-                                            value={newDeliveryForm.area}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, area: e.target.value }))}
-                                            placeholder="e.g. Taguig, Makati"
-                                            style={{ fontSize: 12 }}
-                                        />
-                                    </div>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Sender / Pickup Address</label>
-                                        <input
-                                            className="fm-input"
-                                            value={newDeliveryForm.senderAddress}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, senderAddress: e.target.value }))}
-                                            placeholder="e.g. STARS Operations Office"
-                                            style={{ fontSize: 12 }}
-                                        />
-                                    </div>
-                                </div>
-                                <div className="fm-field" style={{ margin: 0 }}>
-                                    <label className="fm-label" style={{ fontSize: 11 }}>Delivery Destination Address <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                    <textarea
-                                        className="fm-input"
-                                        rows={2}
-                                        value={newDeliveryForm.deliveryAddress}
-                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, deliveryAddress: e.target.value }))}
-                                        placeholder="e.g. Tower 2, High Street South, Bonifacio Global City, Taguig"
-                                        style={{ fontSize: 12 }}
-                                    />
-                                    {newTaskErrors.deliveryAddress && (
-                                        <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.deliveryAddress}</span>
-                                    )}
-                                </div>
-                                <div className="fm-field" style={{ margin: 0 }}>
-                                    <label className="fm-label" style={{ fontSize: 11 }}>Package Description</label>
-                                    <input
-                                        className="fm-input"
-                                        value={newDeliveryForm.packageDescription}
-                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageDescription: e.target.value }))}
-                                        placeholder="e.g. Confidential Project Dossier"
-                                        style={{ fontSize: 12 }}
-                                    />
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Courier Employee ID (Optional)</label>
-                                            {newDeliveryForm.courierEmployeeId && (() => {
-                                                const courierId = newDeliveryForm.courierEmployeeId.trim().toLowerCase();
-                                                const emp = employees.find(e =>
-                                                    (e.employeeNumber && e.employeeNumber.toLowerCase() === courierId) ||
-                                                    (e.id && e.id.toLowerCase() === courierId)
-                                                );
-                                                const driverName = (newDeliveryForm as any).courierFullName || emp?.employeeName;
-                                                const driverDisplay = formatDriverDisplay(driverName, newDeliveryForm.courierEmployeeId, undefined, { layout: 'id-first' });
-                                                return (
-                                                    <span style={{ fontSize: 10, color: '#0369a1', fontWeight: 600 }} data-testid="dms-paired-driver-label">
-                                                        {driverDisplay.displayText}
-                                                    </span>
-                                                );
-                                            })()}
+                                            <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                                                {newTaskSupportingEvidence.length} file{newTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
+                                            </span>
                                         </div>
-                                        <input
-                                            className="fm-input"
-                                            value={newDeliveryForm.courierEmployeeId}
-                                            onChange={e => {
-                                                const val = e.target.value;
-                                                const matched = employees.find(emp =>
-                                                    (emp.employeeNumber && emp.employeeNumber.toLowerCase() === val.trim().toLowerCase()) ||
-                                                    (emp.id && emp.id.toLowerCase() === val.trim().toLowerCase())
-                                                );
-                                                setNewDeliveryForm(prev => {
-                                                    const next = { ...prev, courierEmployeeId: val };
-                                                    if (matched && !prev.courierFullName) {
-                                                        next.courierFullName = matched.employeeName;
-                                                    }
-                                                    return next;
-                                                });
-                                                if (matched) {
-                                                    setNewTaskForm(prev => ({ ...prev, assignedTo: matched.id }));
-                                                    setNewTaskErrors(prev => ({ ...prev, assignedTo: '' }));
-                                                }
-                                            }}
-                                            placeholder="e.g. DRV-001"
-                                            style={{ fontSize: 12 }}
-                                            data-testid="pre-delivery-courier-id-input"
-                                        />
-                                    </div>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Courier Name (Optional)</label>
-                                        <input
-                                            className="fm-input"
-                                            value={(newDeliveryForm as any).courierFullName || ''}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, courierFullName: e.target.value }))}
-                                            placeholder="e.g. Ricardo Bautista"
-                                            style={{ fontSize: 12 }}
-                                            data-testid="pre-delivery-courier-name-input"
-                                        />
-                                    </div>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Item Count</label>
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            className="fm-input"
-                                            value={(newDeliveryForm as any).itemCount ?? ''}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, itemCount: e.target.value ? parseInt(e.target.value, 10) : undefined } as any))}
-                                            placeholder="e.g. 3"
-                                            style={{ fontSize: 12 }}
-                                            data-testid="delivery-form-item-count"
-                                        />
-                                    </div>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Weight</label>
-                                        <input
-                                            className="fm-input"
-                                            value={(newDeliveryForm as any).weight || ''}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, weight: e.target.value } as any))}
-                                            placeholder="e.g. 2.5 kg"
-                                            style={{ fontSize: 12 }}
-                                            data-testid="delivery-form-weight"
-                                        />
-                                    </div>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Package Type</label>
-                                        <input
-                                            className="fm-input"
-                                            value={(newDeliveryForm as any).packageType || ''}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageType: e.target.value } as any))}
-                                            placeholder="e.g. Box, Parcel"
-                                            style={{ fontSize: 12 }}
-                                            data-testid="delivery-form-package-type"
-                                        />
-                                    </div>
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Task Type</label>
-                                        <input
-                                            className="fm-input"
-                                            value={(newDeliveryForm as any).taskType || ''}
-                                            onChange={e => setNewDeliveryForm(prev => ({ ...prev, taskType: e.target.value } as any))}
-                                            placeholder="e.g. Standard Delivery"
-                                            style={{ fontSize: 12 }}
-                                            data-testid="delivery-form-task-type"
-                                        />
-                                    </div>
-                                </div>
-                                <div className="fm-field" style={{ margin: 0 }}>
-                                    <label className="fm-label" style={{ fontSize: 11 }}>Special Instructions (Optional notes for DMS)</label>
-                                    <input
-                                        className="fm-input"
-                                        value={newDeliveryForm.specialInstructions}
-                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, specialInstructions: e.target.value }))}
-                                        placeholder="e.g. Fragile documents, call recipient upon arrival"
-                                        style={{ fontSize: 12 }}
-                                    />
+                                    )}
                                 </div>
                             </div>
-                        )}
-                    </div>
-                    </div>
+
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Visibility</h5>
+                                <label className={`conf-card${newTaskForm.isConfidential ? ' active' : ''}`}>
+                                    <input type="checkbox" checked={newTaskForm.isConfidential}
+                                        onChange={e => setNewTaskForm(p => ({ ...p, isConfidential: e.target.checked }))} />
+                                    <div className="conf-card-body">
+                                        <div className="conf-label-row">
+                                            <span className="conf-icon">
+                                                <Lock size={14} color={newTaskForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
+                                            </span>
+                                            <span className="conf-title">Confidential Task</span>
+                                            {newTaskForm.isConfidential && <span className="conf-badge">Restricted</span>}
+                                        </div>
+                                        <span className="conf-desc">
+                                            {newTaskForm.isConfidential ? (
+                                                <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
+                                            ) : (
+                                                'Restrict visibility to Coordinators and Manager only'
+                                            )}
+                                        </span>
+                                    </div>
+                                </label>
+                            </div>
+
+                            {/* ── DMS Delivery Details Card (Optional) ── */}
+                            <div className="fm-section" style={{ border: newEnableDelivery ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)', borderRadius: 8, padding: 12, background: newEnableDelivery ? 'rgba(2, 132, 199, 0.03)' : 'var(--bg-input, #f8fafc)' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={newEnableDelivery}
+                                        onChange={e => {
+                                            const checked = e.target.checked;
+                                            setNewEnableDelivery(checked);
+                                            if (checked && !newDeliveryForm.packageDescription) {
+                                                setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
+                                            }
+                                        }}
+                                    />
+                                    <Truck size={15} color="var(--primary, #0284c7)" />
+                                    <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
+                                </label>
+                                <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                    Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
+                                </p>
+
+                                {newEnableDelivery && (
+                                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Recipient Full Name <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={newDeliveryForm.recipientName}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientName: e.target.value }))}
+                                                    placeholder="e.g. Engr. Roberto Cruz"
+                                                    style={{ fontSize: 12 }}
+                                                />
+                                                {newTaskErrors.recipientName && (
+                                                    <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientName}</span>
+                                                )}
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Recipient Contact Number <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={newDeliveryForm.recipientContact}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientContact: e.target.value }))}
+                                                    placeholder="e.g. 09171234567"
+                                                    style={{ fontSize: 12 }}
+                                                />
+                                                {newTaskErrors.recipientContact && (
+                                                    <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientContact}</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Area / City</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={newDeliveryForm.area}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, area: e.target.value }))}
+                                                    placeholder="e.g. Taguig, Makati"
+                                                    style={{ fontSize: 12 }}
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Sender / Pickup Address</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={newDeliveryForm.senderAddress}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, senderAddress: e.target.value }))}
+                                                    placeholder="e.g. STARS Operations Office"
+                                                    style={{ fontSize: 12 }}
+                                                />
+                                            </div>
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Delivery Destination Address <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                            <textarea
+                                                className="fm-input"
+                                                rows={2}
+                                                value={newDeliveryForm.deliveryAddress}
+                                                onChange={e => setNewDeliveryForm(prev => ({ ...prev, deliveryAddress: e.target.value }))}
+                                                placeholder="e.g. Tower 2, High Street South, Bonifacio Global City, Taguig"
+                                                style={{ fontSize: 12 }}
+                                            />
+                                            {newTaskErrors.deliveryAddress && (
+                                                <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.deliveryAddress}</span>
+                                            )}
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Package Description</label>
+                                            <input
+                                                className="fm-input"
+                                                value={newDeliveryForm.packageDescription}
+                                                onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageDescription: e.target.value }))}
+                                                placeholder="e.g. Confidential Project Dossier"
+                                                style={{ fontSize: 12 }}
+                                            />
+                                        </div>
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Courier Employee ID (Optional)</label>
+                                                    {newDeliveryForm.courierEmployeeId && (() => {
+                                                        const courierId = newDeliveryForm.courierEmployeeId.trim().toLowerCase();
+                                                        const emp = employees.find(e =>
+                                                            (e.employeeNumber && e.employeeNumber.toLowerCase() === courierId) ||
+                                                            (e.id && e.id.toLowerCase() === courierId)
+                                                        );
+                                                        const driverName = (newDeliveryForm as any).courierFullName || emp?.employeeName;
+                                                        const driverDisplay = formatDriverDisplay(driverName, newDeliveryForm.courierEmployeeId, undefined, { layout: 'id-first' });
+                                                        return (
+                                                            <span style={{ fontSize: 10, color: '#0369a1', fontWeight: 600 }} data-testid="dms-paired-driver-label">
+                                                                {driverDisplay.displayText}
+                                                            </span>
+                                                        );
+                                                    })()}
+                                                </div>
+                                                <input
+                                                    className="fm-input"
+                                                    value={newDeliveryForm.courierEmployeeId}
+                                                    onChange={e => {
+                                                        const val = e.target.value;
+                                                        const matched = employees.find(emp =>
+                                                            (emp.employeeNumber && emp.employeeNumber.toLowerCase() === val.trim().toLowerCase()) ||
+                                                            (emp.id && emp.id.toLowerCase() === val.trim().toLowerCase())
+                                                        );
+                                                        setNewDeliveryForm(prev => {
+                                                            const next = { ...prev, courierEmployeeId: val };
+                                                            if (matched && !prev.courierFullName) {
+                                                                next.courierFullName = matched.employeeName;
+                                                            }
+                                                            return next;
+                                                        });
+                                                        if (matched) {
+                                                            setNewTaskForm(prev => ({ ...prev, assignedTo: matched.id }));
+                                                            setNewTaskErrors(prev => ({ ...prev, assignedTo: '' }));
+                                                        }
+                                                    }}
+                                                    placeholder="e.g. DRV-001"
+                                                    style={{ fontSize: 12 }}
+                                                    data-testid="pre-delivery-courier-id-input"
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Courier Name (Optional)</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={(newDeliveryForm as any).courierFullName || ''}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, courierFullName: e.target.value }))}
+                                                    placeholder="e.g. Ricardo Bautista"
+                                                    style={{ fontSize: 12 }}
+                                                    data-testid="pre-delivery-courier-name-input"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Item Count</label>
+                                                <input
+                                                    type="number"
+                                                    min="1"
+                                                    className="fm-input"
+                                                    value={(newDeliveryForm as any).itemCount ?? ''}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, itemCount: e.target.value ? parseInt(e.target.value, 10) : undefined } as any))}
+                                                    placeholder="e.g. 3"
+                                                    style={{ fontSize: 12 }}
+                                                    data-testid="delivery-form-item-count"
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Weight</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={(newDeliveryForm as any).weight || ''}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, weight: e.target.value } as any))}
+                                                    placeholder="e.g. 2.5 kg"
+                                                    style={{ fontSize: 12 }}
+                                                    data-testid="delivery-form-weight"
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Package Type</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={(newDeliveryForm as any).packageType || ''}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageType: e.target.value } as any))}
+                                                    placeholder="e.g. Box, Parcel"
+                                                    style={{ fontSize: 12 }}
+                                                    data-testid="delivery-form-package-type"
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Task Type</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={(newDeliveryForm as any).taskType || ''}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, taskType: e.target.value } as any))}
+                                                    placeholder="e.g. Standard Delivery"
+                                                    style={{ fontSize: 12 }}
+                                                    data-testid="delivery-form-task-type"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Special Instructions (Optional notes for DMS)</label>
+                                            <input
+                                                className="fm-input"
+                                                value={newDeliveryForm.specialInstructions}
+                                                onChange={e => setNewDeliveryForm(prev => ({ ...prev, specialInstructions: e.target.value }))}
+                                                placeholder="e.g. Fragile documents, call recipient upon arrival"
+                                                style={{ fontSize: 12 }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
                     </div>
                 </FormModal>
             )}
@@ -6909,440 +6909,440 @@ export default function Dashboard() {
                     submitLabel="Save Changes"
                 >
                     <div className="mgr-modal-hierarchy fm-two-col">
-                    <div className="fm-col">
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Task Information</h5>
-                        <div className="fm-field">
-                            <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                            <input
-                                className="fm-input"
-                                value={editForm.title}
-                                onChange={e => setEditForm(p => ({ ...p, title: e.target.value }))}
-                                maxLength={150}
-                                placeholder="Enter task title"
-                            />
-                            {editErrors.title && (
-                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                    <AlertCircle size={11} />{editErrors.title}
-                                </span>
-                            )}
-                        </div>
-                        <div className="fm-field">
-                            <label className="fm-label">Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                            <textarea
-                                className="fm-input"
-                                rows={4}
-                                value={editForm.description}
-                                onChange={e => setEditForm(p => ({ ...p, description: e.target.value }))}
-                                maxLength={2000}
-                                placeholder="Describe the task…"
-                            />
-                            {editErrors.description && (
-                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                    <AlertCircle size={11} />{editErrors.description}
-                                </span>
-                            )}
-                        </div>
-                    </div>
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Task Information</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <input
+                                        className="fm-input"
+                                        value={editForm.title}
+                                        onChange={e => setEditForm(p => ({ ...p, title: e.target.value }))}
+                                        maxLength={150}
+                                        placeholder="Enter task title"
+                                    />
+                                    {editErrors.title && (
+                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                            <AlertCircle size={11} />{editErrors.title}
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="fm-field">
+                                    <label className="fm-label">Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <textarea
+                                        className="fm-input"
+                                        rows={4}
+                                        value={editForm.description}
+                                        onChange={e => setEditForm(p => ({ ...p, description: e.target.value }))}
+                                        maxLength={2000}
+                                        placeholder="Describe the task…"
+                                    />
+                                    {editErrors.description && (
+                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                            <AlertCircle size={11} />{editErrors.description}
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
 
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Schedule &amp; Priority</h5>
-                        <div className="fm-field-grid">
-                            <div className="fm-field">
-                                <label className="fm-label">Priority <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                <select
-                                    className="fm-select"
-                                    value={editForm.priority}
-                                    onChange={e => {
-                                        const val = e.target.value;
-                                        const range = getPriorityDeadlineRange(val);
-                                        let newDl = editForm.deadline;
-                                        if (val === 'Urgent') {
-                                            newDl = range.min;
-                                        } else if (range.max && editForm.deadline && new Date(editForm.deadline) > new Date(range.max)) {
-                                            newDl = range.max;
-                                        }
-                                        setEditForm(p => ({ ...p, priority: val, deadline: newDl }));
-                                    }}
-                                >
-                                    <option value="">Select priority</option>
-                                    <option value="Low">🟢 Low</option>
-                                    <option value="Medium">🟡 Medium</option>
-                                    <option value="High">🟠 High</option>
-                                    <option value="Urgent">🔴 Urgent</option>
-                                </select>
-                                {editErrors.priority && (
-                                    <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                        <AlertCircle size={11} />{editErrors.priority}
-                                    </span>
-                                )}
-                                {!editErrors.priority && editForm.priority === 'Urgent' && (
-                                    <span style={{ fontSize: 11, color: '#7c1d1d', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                        <Lock size={11} /> Urgent — deadline auto-set to 24h (SLA enforced)
-                                    </span>
-                                )}
-                            </div>
-                            <div className="fm-field">
-                                {(() => {
-                                    const range = getPriorityDeadlineRange(editForm.priority);
-                                    const quickPicks = getQuickPickOptions(editForm.priority);
-                                    const locked = editForm.priority === 'Urgent' || (tmEditingTask?.isSLALocked ?? false);
-                                    return (
-                                        <>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                <label className="fm-label" style={{ marginBottom: 0 }}>
-                                                    Deadline <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span>
-                                                    {locked && (
-                                                        <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c1d1d', background: '#fef2f2', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
-                                                            <Lock size={10} /> SLA LOCKED
-                                                        </span>
-                                                    )}
-                                                </label>
-                                                {range.maxLabel && (
-                                                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--primary, #0284c7)', background: 'rgba(2,132,199,0.08)', padding: '1px 6px', borderRadius: 4 }}>
-                                                        Max: {range.maxLabel}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <input
-                                                type="datetime-local"
-                                                className="fm-input"
-                                                value={editForm.deadline}
-                                                onChange={e => setEditForm(p => ({ ...p, deadline: e.target.value }))}
-                                                disabled={locked}
-                                                min={range.min}
-                                                max={range.max}
-                                                style={locked ? { background: '#f1f5f9', cursor: 'not-allowed', opacity: 0.7, marginTop: 4 } : { marginTop: 4 }}
-                                            />
-                                            {quickPicks.length > 0 && !locked && (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                                                    <span style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>Quick Pick:</span>
-                                                    {quickPicks.map(qp => (
-                                                        <button
-                                                            key={qp.label}
-                                                            type="button"
-                                                            onClick={() => setEditForm(p => ({ ...p, deadline: qp.value }))}
-                                                            style={{
-                                                                fontSize: 10,
-                                                                fontWeight: 600,
-                                                                padding: '2px 6px',
-                                                                borderRadius: 4,
-                                                                border: '1px solid var(--border, #e2e8f0)',
-                                                                background: editForm.deadline === qp.value ? 'var(--primary, #0284c7)' : 'var(--bg-surface, #fff)',
-                                                                color: editForm.deadline === qp.value ? '#fff' : 'var(--text-secondary, #64748b)',
-                                                                cursor: 'pointer'
-                                                            }}
-                                                        >
-                                                            {qp.label}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            )}
-                                            {editErrors.deadline && (
-                                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                    <AlertCircle size={11} />{editErrors.deadline}
-                                                </span>
-                                            )}
-                                        </>
-                                    );
-                                })()}
-                            </div>
-                        </div>
-                    </div>
-                    </div>
-                    <div className="fm-col">
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Assignment Scope</h5>
-                        <div className="fm-field">
-                            <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                                {['SingleEmployee', 'Department'].map(scope => (
-                                    <label key={scope} onClick={() => setEditForm(p => ({
-                                        ...p, assignmentScope: scope, assignedDepartmentId: '',
-                                        assignedTo: '', assignedUserIds: [],
-                                    }))}
-                                        className={`mgr-scope-option${editForm.assignmentScope === scope ? ' active' : ''}`}
-                                    >
-                                        <input type="radio" name="editScope" value={scope}
-                                            checked={editForm.assignmentScope === scope}
-                                            onChange={() => { }} style={{ display: 'none' }} />
-                                        {scope === 'SingleEmployee' ? 'Single' : 'Department'}
-                                    </label>
-                                ))}
-                            </div>
-                        </div>
-                        {editForm.assignmentScope === 'Department' && (
-                            <div className="fm-field">
-                                <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                <select className="fm-input"
-                                    value={editForm.assignedDepartmentId}
-                                    onChange={e => setEditForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
-                                >
-                                    <option value="">Select department</option>
-                                    {departments.map(d => (
-                                        <option key={d.id} value={d.id}>{d.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
-
-                        {editForm.assignmentScope === 'SingleEmployee' && (
-                            <div className="fm-field" style={{ marginTop: 10 }}>
-                                <label className="fm-label">Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                {editTaskRecommendation && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
-                                        <Lightbulb size={12} />
-                                        <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{editTaskRecommendation.employeeName}</strong> — {editTaskRecommendation.reason}</span>
-                                    </div>
-                                )}
-
-                                {/* Cascading Filters for Edit Task Single Employee */}
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                                    <div>
-                                        <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                            Filter by Department
-                                        </label>
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                <div className="fm-field-grid">
+                                    <div className="fm-field">
+                                        <label className="fm-label">Priority <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
                                         <select
                                             className="fm-select"
-                                            style={{ fontSize: 12, padding: '5px 8px' }}
-                                            value={editTaskFilterDeptId}
+                                            value={editForm.priority}
                                             onChange={e => {
-                                                const dId = e.target.value;
-                                                setEditTaskFilterDeptId(dId);
-                                                setEditTaskFilterTeamId('');
-                                                if (editForm.assignedTo) {
-                                                    const emp = editEligibleEmployees.find(x => x.accountId === editForm.assignedTo);
-                                                    if (dId && emp && emp.departmentId !== dId) {
-                                                        setEditForm(p => ({ ...p, assignedTo: '' }));
-                                                    }
+                                                const val = e.target.value;
+                                                const range = getPriorityDeadlineRange(val);
+                                                let newDl = editForm.deadline;
+                                                if (val === 'Urgent') {
+                                                    newDl = range.min;
+                                                } else if (range.max && editForm.deadline && new Date(editForm.deadline) > new Date(range.max)) {
+                                                    newDl = range.max;
                                                 }
+                                                setEditForm(p => ({ ...p, priority: val, deadline: newDl }));
                                             }}
                                         >
-                                            <option value="">All Departments ({departments.length})</option>
+                                            <option value="">Select priority</option>
+                                            <option value="Low">🟢 Low</option>
+                                            <option value="Medium">🟡 Medium</option>
+                                            <option value="High">🟠 High</option>
+                                            <option value="Urgent">🔴 Urgent</option>
+                                        </select>
+                                        {editErrors.priority && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{editErrors.priority}
+                                            </span>
+                                        )}
+                                        {!editErrors.priority && editForm.priority === 'Urgent' && (
+                                            <span style={{ fontSize: 11, color: '#7c1d1d', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                <Lock size={11} /> Urgent — deadline auto-set to 24h (SLA enforced)
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="fm-field">
+                                        {(() => {
+                                            const range = getPriorityDeadlineRange(editForm.priority);
+                                            const quickPicks = getQuickPickOptions(editForm.priority);
+                                            const locked = editForm.priority === 'Urgent' || (tmEditingTask?.isSLALocked ?? false);
+                                            return (
+                                                <>
+                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                        <label className="fm-label" style={{ marginBottom: 0 }}>
+                                                            Deadline <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span>
+                                                            {locked && (
+                                                                <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c1d1d', background: '#fef2f2', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
+                                                                    <Lock size={10} /> SLA LOCKED
+                                                                </span>
+                                                            )}
+                                                        </label>
+                                                        {range.maxLabel && (
+                                                            <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--primary, #0284c7)', background: 'rgba(2,132,199,0.08)', padding: '1px 6px', borderRadius: 4 }}>
+                                                                Max: {range.maxLabel}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <input
+                                                        type="datetime-local"
+                                                        className="fm-input"
+                                                        value={editForm.deadline}
+                                                        onChange={e => setEditForm(p => ({ ...p, deadline: e.target.value }))}
+                                                        disabled={locked}
+                                                        min={range.min}
+                                                        max={range.max}
+                                                        style={locked ? { background: '#f1f5f9', cursor: 'not-allowed', opacity: 0.7, marginTop: 4 } : { marginTop: 4 }}
+                                                    />
+                                                    {quickPicks.length > 0 && !locked && (
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                                                            <span style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>Quick Pick:</span>
+                                                            {quickPicks.map(qp => (
+                                                                <button
+                                                                    key={qp.label}
+                                                                    type="button"
+                                                                    onClick={() => setEditForm(p => ({ ...p, deadline: qp.value }))}
+                                                                    style={{
+                                                                        fontSize: 10,
+                                                                        fontWeight: 600,
+                                                                        padding: '2px 6px',
+                                                                        borderRadius: 4,
+                                                                        border: '1px solid var(--border, #e2e8f0)',
+                                                                        background: editForm.deadline === qp.value ? 'var(--primary, #0284c7)' : 'var(--bg-surface, #fff)',
+                                                                        color: editForm.deadline === qp.value ? '#fff' : 'var(--text-secondary, #64748b)',
+                                                                        cursor: 'pointer'
+                                                                    }}
+                                                                >
+                                                                    {qp.label}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                    {editErrors.deadline && (
+                                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                            <AlertCircle size={11} />{editErrors.deadline}
+                                                        </span>
+                                                    )}
+                                                </>
+                                            );
+                                        })()}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Assignment Scope</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                                        {['SingleEmployee', 'Department'].map(scope => (
+                                            <label key={scope} onClick={() => setEditForm(p => ({
+                                                ...p, assignmentScope: scope, assignedDepartmentId: '',
+                                                assignedTo: '', assignedUserIds: [],
+                                            }))}
+                                                className={`mgr-scope-option${editForm.assignmentScope === scope ? ' active' : ''}`}
+                                            >
+                                                <input type="radio" name="editScope" value={scope}
+                                                    checked={editForm.assignmentScope === scope}
+                                                    onChange={() => { }} style={{ display: 'none' }} />
+                                                {scope === 'SingleEmployee' ? 'Single' : 'Department'}
+                                            </label>
+                                        ))}
+                                    </div>
+                                </div>
+                                {editForm.assignmentScope === 'Department' && (
+                                    <div className="fm-field">
+                                        <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <select className="fm-input"
+                                            value={editForm.assignedDepartmentId}
+                                            onChange={e => setEditForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
+                                        >
+                                            <option value="">Select department</option>
                                             {departments.map(d => (
                                                 <option key={d.id} value={d.id}>{d.name}</option>
                                             ))}
                                         </select>
                                     </div>
-                                    <div>
-                                        <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                            Filter by Team
-                                        </label>
-                                        <select
-                                            className="fm-select"
-                                            style={{ fontSize: 12, padding: '5px 8px' }}
-                                            value={editTaskFilterTeamId}
-                                            onChange={e => {
-                                                const tId = e.target.value;
-                                                setEditTaskFilterTeamId(tId);
-                                                if (editForm.assignedTo && tId) {
-                                                    const emp = editEligibleEmployees.find(x => x.accountId === editForm.assignedTo);
-                                                    const teamObj = managerTeams.find(t => t.id === tId);
-                                                    if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
-                                                        setEditForm(p => ({ ...p, assignedTo: '' }));
-                                                    }
-                                                }
-                                            }}
-                                        >
-                                            <option value="">All Teams</option>
-                                            {managerTeams
-                                                .filter(t => !editTaskFilterDeptId || t.departmentId === editTaskFilterDeptId)
-                                                .map(t => (
-                                                    <option key={t.id} value={t.id}>{t.name}</option>
-                                                ))}
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <input type="text" className="emp-picker-search" placeholder="Search employees…" value={editTaskSingleSearch}
-                                    onChange={e => setEditTaskSingleSearch(e.target.value)} />
-                                {(() => {
-                                    const filtered = editEligibleEmployees.filter(e => {
-                                        if (editTaskFilterDeptId && e.departmentId !== editTaskFilterDeptId) return false;
-                                        if (editTaskFilterTeamId) {
-                                            const teamObj = managerTeams.find(t => t.id === editTaskFilterTeamId);
-                                            const matchTeam = e.teamId === editTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
-                                            if (!matchTeam) return false;
-                                        }
-                                        if (editTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(editTaskSingleSearch.toLowerCase())) return false;
-                                        return true;
-                                    });
-
-                                    return filtered.length > 0 ? (
-                                        <div className="emp-picker-list">
-                                            {filtered.map(e => {
-                                                const isSelected = editForm.assignedTo === e.accountId;
-                                                const disabled = !e.isAvailable;
-                                                const isRecommended = editTaskRecommendation?.accountId === e.accountId;
-                                                const status = e.availabilityStatus || 'Unknown';
-                                                const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
-                                                return (
-                                                    <div key={e.accountId}
-                                                        className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
-                                                        onClick={() => { if (disabled) return; setEditForm(p => ({ ...p, assignedTo: e.accountId })); }}
-                                                    >
-                                                        <input type="radio" name="editTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
-                                                        <div className="emp-picker-info">
-                                                            <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
-                                                            <div className="emp-picker-meta">
-                                                                <span className={`emp-picker-dot ${statusDot}`} />
-                                                                <span>{status}</span>
-                                                                <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
-                                                                {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
-                                                            </div>
-                                                        </div>
-                                                        {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
-                                                        {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    ) : (
-                                        <div className="emp-picker-empty">No eligible employees found matching filters.</div>
-                                    );
-                                })()}
-                            </div>
-                        )}
-
-                        {newTaskForm.assignmentScope === 'Team' && (
-                            <div className="fm-field" style={{ marginTop: 10 }}>
-                                <label className="fm-label">Select Team Members <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                {editTaskRecommendation && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
-                                        <Lightbulb size={12} />
-                                        <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{editTaskRecommendation.employeeName}</strong> — {editTaskRecommendation.reason}</span>
-                                    </div>
                                 )}
-                                <input type="text" className="emp-picker-search" placeholder="Search employees…" value={editTaskTeamSearch}
-                                    onChange={e => setEditTaskTeamSearch(e.target.value)} />
-                                {editEligibleEmployees.length > 0 ? (
-                                    <div className="emp-picker-list">
-                                        {(editTaskTeamSearch ? editEligibleEmployees.filter(e => (e.employeeName || '').toLowerCase().includes(editTaskTeamSearch.toLowerCase())) : editEligibleEmployees).map(e => {
-                                            const selected = editForm.assignedUserIds.includes(e.accountId);
-                                            const disabled = !e.isAvailable;
-                                            const status = e.availabilityStatus || 'Unknown';
-                                            const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
-                                            return (
-                                                <div key={e.accountId}
-                                                    className={`emp-picker-row${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}`}
-                                                    onClick={() => {
-                                                        if (disabled) return;
-                                                        setEditForm(p => ({
-                                                            ...p,
-                                                            assignedUserIds: selected ? p.assignedUserIds.filter(id => id !== e.accountId) : [...p.assignedUserIds, e.accountId],
-                                                        }));
+
+                                {editForm.assignmentScope === 'SingleEmployee' && (
+                                    <div className="fm-field" style={{ marginTop: 10 }}>
+                                        <label className="fm-label">Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        {editTaskRecommendation && (
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
+                                                <Lightbulb size={12} />
+                                                <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{editTaskRecommendation.employeeName}</strong> — {editTaskRecommendation.reason}</span>
+                                            </div>
+                                        )}
+
+                                        {/* Cascading Filters for Edit Task Single Employee */}
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                                            <div>
+                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                    Filter by Department
+                                                </label>
+                                                <select
+                                                    className="fm-select"
+                                                    style={{ fontSize: 12, padding: '5px 8px' }}
+                                                    value={editTaskFilterDeptId}
+                                                    onChange={e => {
+                                                        const dId = e.target.value;
+                                                        setEditTaskFilterDeptId(dId);
+                                                        setEditTaskFilterTeamId('');
+                                                        if (editForm.assignedTo) {
+                                                            const emp = editEligibleEmployees.find(x => x.accountId === editForm.assignedTo);
+                                                            if (dId && emp && emp.departmentId !== dId) {
+                                                                setEditForm(p => ({ ...p, assignedTo: '' }));
+                                                            }
+                                                        }
                                                     }}
                                                 >
-                                                    <input type="checkbox" className="emp-picker-checkbox" checked={selected} disabled={disabled} onChange={() => { }} />
-                                                    <div className="emp-picker-info">
-                                                        <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
-                                                        <div className="emp-picker-meta">
-                                                            <span className={`emp-picker-dot ${statusDot}`} />
-                                                            <span>{status}</span>
-                                                            <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                ) : (
-                                    <div className="emp-picker-empty">No eligible employees found.</div>
-                                )}
-                                {editForm.assignedUserIds.length > 0 && (
-                                    <span className="emp-picker-confirm"><CheckCircle2 size={12} /> {editForm.assignedUserIds.length} team member(s) selected</span>
-                                )}
-                            </div>
-                        )}
-                    </div>
+                                                    <option value="">All Departments ({departments.length})</option>
+                                                    {departments.map(d => (
+                                                        <option key={d.id} value={d.id}>{d.name}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                    Filter by Team
+                                                </label>
+                                                <select
+                                                    className="fm-select"
+                                                    style={{ fontSize: 12, padding: '5px 8px' }}
+                                                    value={editTaskFilterTeamId}
+                                                    onChange={e => {
+                                                        const tId = e.target.value;
+                                                        setEditTaskFilterTeamId(tId);
+                                                        if (editForm.assignedTo && tId) {
+                                                            const emp = editEligibleEmployees.find(x => x.accountId === editForm.assignedTo);
+                                                            const teamObj = managerTeams.find(t => t.id === tId);
+                                                            if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
+                                                                setEditForm(p => ({ ...p, assignedTo: '' }));
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    <option value="">All Teams</option>
+                                                    {managerTeams
+                                                        .filter(t => !editTaskFilterDeptId || t.departmentId === editTaskFilterDeptId)
+                                                        .map(t => (
+                                                            <option key={t.id} value={t.id}>{t.name}</option>
+                                                        ))}
+                                                </select>
+                                            </div>
+                                        </div>
 
-                    {/* ── Supporting Document (Edit) ── */}
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Attachment</h5>
-                        <div className="fm-field">
-                            <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
-                            {editForm.supportingEvidenceUrl && editTaskSupportingEvidence.length === 0 && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
-                                    <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                        {(editForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
-                                    </span>
-                                </div>
-                            )}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                                <input ref={editTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
-                                    onChange={e => {
-                                        const files = Array.from(e.target.files ?? []);
-                                        if (editTaskFileRef.current) editTaskFileRef.current.value = '';
-                                        if (files.length === 0) return;
-                                        const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
-                                        for (const file of files) {
-                                            const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-                                            if (!allowed.includes(ext)) { setEditApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
-                                            if (file.size > 20 * 1024 * 1024) { setEditApiError('File size must not exceed 20MB.'); return; }
-                                        }
-                                        setEditApiError('');
-                                        setEditTaskSupportingEvidence(files);
-                                    }}
-                                    style={{ flex: 1, fontSize: 13 }} />
-                                {editTaskSupportingEvidence.length > 0 && (
-                                    <button type="button" onClick={() => { setEditTaskSupportingEvidence([]); if (editTaskFileRef.current) editTaskFileRef.current.value = ''; }}
-                                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4 }}>
-                                        <X size={14} />
-                                    </button>
+                                        <input type="text" className="emp-picker-search" placeholder="Search employees…" value={editTaskSingleSearch}
+                                            onChange={e => setEditTaskSingleSearch(e.target.value)} />
+                                        {(() => {
+                                            const filtered = editEligibleEmployees.filter(e => {
+                                                if (editTaskFilterDeptId && e.departmentId !== editTaskFilterDeptId) return false;
+                                                if (editTaskFilterTeamId) {
+                                                    const teamObj = managerTeams.find(t => t.id === editTaskFilterTeamId);
+                                                    const matchTeam = e.teamId === editTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
+                                                    if (!matchTeam) return false;
+                                                }
+                                                if (editTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(editTaskSingleSearch.toLowerCase())) return false;
+                                                return true;
+                                            });
+
+                                            return filtered.length > 0 ? (
+                                                <div className="emp-picker-list">
+                                                    {filtered.map(e => {
+                                                        const isSelected = editForm.assignedTo === e.accountId;
+                                                        const disabled = !e.isAvailable;
+                                                        const isRecommended = editTaskRecommendation?.accountId === e.accountId;
+                                                        const status = e.availabilityStatus || 'Unknown';
+                                                        const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
+                                                        return (
+                                                            <div key={e.accountId}
+                                                                className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
+                                                                onClick={() => { if (disabled) return; setEditForm(p => ({ ...p, assignedTo: e.accountId })); }}
+                                                            >
+                                                                <input type="radio" name="editTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
+                                                                <div className="emp-picker-info">
+                                                                    <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
+                                                                    <div className="emp-picker-meta">
+                                                                        <span className={`emp-picker-dot ${statusDot}`} />
+                                                                        <span>{status}</span>
+                                                                        <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
+                                                                        {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
+                                                                    </div>
+                                                                </div>
+                                                                {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
+                                                                {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            ) : (
+                                                <div className="emp-picker-empty">No eligible employees found matching filters.</div>
+                                            );
+                                        })()}
+                                    </div>
+                                )}
+
+                                {newTaskForm.assignmentScope === 'Team' && (
+                                    <div className="fm-field" style={{ marginTop: 10 }}>
+                                        <label className="fm-label">Select Team Members <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        {editTaskRecommendation && (
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
+                                                <Lightbulb size={12} />
+                                                <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{editTaskRecommendation.employeeName}</strong> — {editTaskRecommendation.reason}</span>
+                                            </div>
+                                        )}
+                                        <input type="text" className="emp-picker-search" placeholder="Search employees…" value={editTaskTeamSearch}
+                                            onChange={e => setEditTaskTeamSearch(e.target.value)} />
+                                        {editEligibleEmployees.length > 0 ? (
+                                            <div className="emp-picker-list">
+                                                {(editTaskTeamSearch ? editEligibleEmployees.filter(e => (e.employeeName || '').toLowerCase().includes(editTaskTeamSearch.toLowerCase())) : editEligibleEmployees).map(e => {
+                                                    const selected = editForm.assignedUserIds.includes(e.accountId);
+                                                    const disabled = !e.isAvailable;
+                                                    const status = e.availabilityStatus || 'Unknown';
+                                                    const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
+                                                    return (
+                                                        <div key={e.accountId}
+                                                            className={`emp-picker-row${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}`}
+                                                            onClick={() => {
+                                                                if (disabled) return;
+                                                                setEditForm(p => ({
+                                                                    ...p,
+                                                                    assignedUserIds: selected ? p.assignedUserIds.filter(id => id !== e.accountId) : [...p.assignedUserIds, e.accountId],
+                                                                }));
+                                                            }}
+                                                        >
+                                                            <input type="checkbox" className="emp-picker-checkbox" checked={selected} disabled={disabled} onChange={() => { }} />
+                                                            <div className="emp-picker-info">
+                                                                <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
+                                                                <div className="emp-picker-meta">
+                                                                    <span className={`emp-picker-dot ${statusDot}`} />
+                                                                    <span>{status}</span>
+                                                                    <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        ) : (
+                                            <div className="emp-picker-empty">No eligible employees found.</div>
+                                        )}
+                                        {editForm.assignedUserIds.length > 0 && (
+                                            <span className="emp-picker-confirm"><CheckCircle2 size={12} /> {editForm.assignedUserIds.length} team member(s) selected</span>
+                                        )}
+                                    </div>
                                 )}
                             </div>
-                            {editTaskSupportingEvidence.length > 0 && (
-                                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                    {editTaskSupportingEvidence.map((file, idx) => (
-                                        <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
-                                            <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
+
+                            {/* ── Supporting Document (Edit) ── */}
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Attachment</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
+                                    {editForm.supportingEvidenceUrl && editTaskSupportingEvidence.length === 0 && (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
+                                            <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {(editForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
                                             </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    const next = editTaskSupportingEvidence.filter((_, i) => i !== idx);
-                                                    setEditTaskSupportingEvidence(next);
-                                                }}
-                                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
-                                                aria-label={`Remove ${file.name}`}
-                                            >
+                                        </div>
+                                    )}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                                        <input ref={editTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
+                                            onChange={e => {
+                                                const files = Array.from(e.target.files ?? []);
+                                                if (editTaskFileRef.current) editTaskFileRef.current.value = '';
+                                                if (files.length === 0) return;
+                                                const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
+                                                for (const file of files) {
+                                                    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+                                                    if (!allowed.includes(ext)) { setEditApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
+                                                    if (file.size > 20 * 1024 * 1024) { setEditApiError('File size must not exceed 20MB.'); return; }
+                                                }
+                                                setEditApiError('');
+                                                setEditTaskSupportingEvidence(files);
+                                            }}
+                                            style={{ flex: 1, fontSize: 13 }} />
+                                        {editTaskSupportingEvidence.length > 0 && (
+                                            <button type="button" onClick={() => { setEditTaskSupportingEvidence([]); if (editTaskFileRef.current) editTaskFileRef.current.value = ''; }}
+                                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4 }}>
                                                 <X size={14} />
                                             </button>
+                                        )}
+                                    </div>
+                                    {editTaskSupportingEvidence.length > 0 && (
+                                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                            {editTaskSupportingEvidence.map((file, idx) => (
+                                                <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
+                                                    <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                        ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const next = editTaskSupportingEvidence.filter((_, i) => i !== idx);
+                                                            setEditTaskSupportingEvidence(next);
+                                                        }}
+                                                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
+                                                        aria-label={`Remove ${file.name}`}
+                                                    >
+                                                        <X size={14} />
+                                                    </button>
+                                                </div>
+                                            ))}
+                                            <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                                                {editTaskSupportingEvidence.length} file{editTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
+                                            </span>
                                         </div>
-                                    ))}
-                                    <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                                        {editTaskSupportingEvidence.length} file{editTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="fm-section fm-section-card">
-                        <h5 className="fm-section-title">Visibility</h5>
-                        <label className={`conf-card${editForm.isConfidential ? ' active' : ''}`}>
-                            <input type="checkbox" checked={editForm.isConfidential}
-                                onChange={e => setEditForm(p => ({ ...p, isConfidential: e.target.checked }))} />
-                            <div className="conf-card-body">
-                                <div className="conf-label-row">
-                                    <span className="conf-icon">
-                                        <Lock size={14} color={editForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
-                                    </span>
-                                    <span className="conf-title">Confidential Task</span>
-                                    {editForm.isConfidential && <span className="conf-badge">Restricted</span>}
-                                </div>
-                                <span className="conf-desc">
-                                    {editForm.isConfidential ? (
-                                        <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
-                                    ) : (
-                                        'Restrict visibility to Coordinators and Manager only'
                                     )}
-                                </span>
+                                </div>
                             </div>
-                        </label>
-                    </div>
-                    </div>
+
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Visibility</h5>
+                                <label className={`conf-card${editForm.isConfidential ? ' active' : ''}`}>
+                                    <input type="checkbox" checked={editForm.isConfidential}
+                                        onChange={e => setEditForm(p => ({ ...p, isConfidential: e.target.checked }))} />
+                                    <div className="conf-card-body">
+                                        <div className="conf-label-row">
+                                            <span className="conf-icon">
+                                                <Lock size={14} color={editForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
+                                            </span>
+                                            <span className="conf-title">Confidential Task</span>
+                                            {editForm.isConfidential && <span className="conf-badge">Restricted</span>}
+                                        </div>
+                                        <span className="conf-desc">
+                                            {editForm.isConfidential ? (
+                                                <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
+                                            ) : (
+                                                'Restrict visibility to Coordinators and Manager only'
+                                            )}
+                                        </span>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
                     </div>
                 </FormModal>
             )}

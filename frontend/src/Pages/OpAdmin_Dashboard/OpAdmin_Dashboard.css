@@ -2109,11 +2109,9 @@ input.input-sla-locked {
 }
 
 .reports-dashboard-content {
-    padding: 24px 28px !important;
-    padding: 14px 18px !important;
+    padding: var(--content-padding, 24px) !important;
     display: flex;
     flex-direction: column;
-    gap: 18px;
     gap: 10px;
 }
 
@@ -3010,7 +3008,7 @@ input.emp-picker-checkbox {
     padding: 12px 14px;
 }
 
-.report-two-col-grid > .report-full-width-span {
+.report-two-col-grid>.report-full-width-span {
     grid-column: 1 / -1;
     margin-top: 0 !important;
     padding: 12px 14px;

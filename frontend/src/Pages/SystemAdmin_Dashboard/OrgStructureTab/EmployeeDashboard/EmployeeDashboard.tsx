@@ -423,37 +423,38 @@ export default function EmployeeDashboard({
                 </div>
             )}
 
-            {/* 2. Visual Analytics Charts (Status Donut, Created vs Assigned, Priority, Trends) */}
-            <section
-                className="ed-analytics-section"
-                aria-label="Employee Task Analytics"
-                data-testid="employee-dashboard-analytics-section"
-            >
-                <div className="ed-section-header">
-                    <h3 className="ed-section-title">Performance & Workload Analytics</h3>
-                    <span className="ed-section-subtitle">
-                        Aggregated metrics based on all assigned and created task records
-                    </span>
-                </div>
-                <EmployeeCharts data={data} />
-            </section>
+            {/* 2. Two-Column Split Body: Analytics (Left) + Task Lists (Right) */}
+            <div className="ed-split-body">
+                <section
+                    className="ed-analytics-section"
+                    aria-label="Employee Task Analytics"
+                    data-testid="employee-dashboard-analytics-section"
+                >
+                    <div className="ed-section-header">
+                        <h3 className="ed-section-title">Performance & Workload Analytics</h3>
+                        <span className="ed-section-subtitle">
+                            Aggregated metrics based on assigned & created tasks
+                        </span>
+                    </div>
+                    <EmployeeCharts data={data} />
+                </section>
 
-            {/* 3. Tabbed Task Lists ("Assigned Tasks" & "Tasks Created") */}
-            <section
-                className="ed-tasks-section"
-                aria-label="Employee Task Registry"
-                data-testid="employee-dashboard-tasks-section"
-            >
-                <EmployeeTaskLists
-                    employeeId={data.employeeId}
-                    employeeName={data.fullName}
-                    employeeRole={data.role}
-                    activeTab={activeTab}
-                    onTabChange={setActiveTab}
-                    onTaskClick={onTaskClick}
-                    onRefresh={handleRefresh}
-                />
-            </section>
+                <section
+                    className="ed-tasks-section"
+                    aria-label="Employee Task Registry"
+                    data-testid="employee-dashboard-tasks-section"
+                >
+                    <EmployeeTaskLists
+                        employeeId={data.employeeId}
+                        employeeName={data.fullName}
+                        employeeRole={data.role}
+                        activeTab={activeTab}
+                        onTabChange={setActiveTab}
+                        onTaskClick={onTaskClick}
+                        onRefresh={handleRefresh}
+                    />
+                </section>
+            </div>
         </div>
     );
 }

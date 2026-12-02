@@ -220,26 +220,49 @@ export function mapPaginatedTasksResponse(
  * priority distribution, and completion trends).
  * Calls GET /api/Hierarchy/employee/{id}/dashboard
  */
+const isLocalMockOrgDashEnabled = (): boolean =>
+    Boolean(
+        import.meta.env.DEV &&
+        import.meta.env.MODE !== 'test' &&
+        import.meta.env.VITE_LOCAL_MOCK_ORG_STRUCTURE === 'true'
+    );
+
+const getLocalMockOrgDashModule = () => {
+    if (!isLocalMockOrgDashEnabled()) return null;
+    const mods = (import.meta as any).glob(
+        '../Pages/SystemAdmin_Dashboard/OrgStructureTab/orgStructureLocalMockData.ts',
+        { eager: true }
+    ) as Record<string, any>;
+    return mods['../Pages/SystemAdmin_Dashboard/OrgStructureTab/orgStructureLocalMockData.ts'] ?? null;
+};
+
 export async function getEmployeeDashboard(employeeId: string): Promise<EmployeeDashboardData> {
     if (!employeeId || !employeeId.trim()) {
         throw new Error('Employee ID is required');
     }
 
     const trimmedId = employeeId.trim();
-    const response = await api.get<ApiResponse<EmployeeDashboardData> | EmployeeDashboardData>(
-        `/api/Hierarchy/employee/${encodeURIComponent(trimmedId)}/dashboard`
-    );
+    try {
+        const response = await api.get<ApiResponse<EmployeeDashboardData> | EmployeeDashboardData>(
+            `/api/Hierarchy/employee/${encodeURIComponent(trimmedId)}/dashboard`
+        );
 
-    const raw = response.data;
-    if (raw && typeof raw === 'object' && 'isSuccess' in raw) {
-        const apiResp = raw as ApiResponse<EmployeeDashboardData>;
-        if (!apiResp.isSuccess) {
-            throw new Error(apiResp.message || 'Failed to fetch employee dashboard');
+        const raw = response.data;
+        if (raw && typeof raw === 'object' && 'isSuccess' in raw) {
+            const apiResp = raw as ApiResponse<EmployeeDashboardData>;
+            if (!apiResp.isSuccess) {
+                throw new Error(apiResp.message || 'Failed to fetch employee dashboard');
+            }
+            return apiResp.data;
         }
-        return apiResp.data;
-    }
 
-    return raw as EmployeeDashboardData;
+        return raw as EmployeeDashboardData;
+    } catch (err) {
+        const mockMod = getLocalMockOrgDashModule();
+        const mockData = mockMod?.buildMockEmployeeDashboard?.(trimmedId);
+        if (mockData) return mockData;
+        throw err;
+    }
 }
 
 /**
@@ -265,11 +288,18 @@ export async function getEmployeeAssignedTasks(
         status
     );
 
-    const response = await api.get<ApiResponse<PaginatedTasksResponse> | PaginatedTasksResponse>(
-        `/api/Task?${query}`
-    );
+    try {
+        const response = await api.get<ApiResponse<PaginatedTasksResponse> | PaginatedTasksResponse>(
+            `/api/Task?${query}`
+        );
 
-    return mapPaginatedTasksResponse(response.data, page, pageSize);
+        return mapPaginatedTasksResponse(response.data, page, pageSize);
+    } catch (err) {
+        const mockMod = getLocalMockOrgDashModule();
+        const mockTasks = mockMod?.buildMockEmployeeTasks?.(employeeId.trim(), page, pageSize, search, status);
+        if (mockTasks) return mockTasks;
+        throw err;
+    }
 }
 
 /**
@@ -295,11 +325,18 @@ export async function getEmployeeCreatedTasks(
         status
     );
 
-    const response = await api.get<ApiResponse<PaginatedTasksResponse> | PaginatedTasksResponse>(
-        `/api/Task?${query}`
-    );
+    try {
+        const response = await api.get<ApiResponse<PaginatedTasksResponse> | PaginatedTasksResponse>(
+            `/api/Task?${query}`
+        );
 
-    return mapPaginatedTasksResponse(response.data, page, pageSize);
+        return mapPaginatedTasksResponse(response.data, page, pageSize);
+    } catch (err) {
+        const mockMod = getLocalMockOrgDashModule();
+        const mockTasks = mockMod?.buildMockEmployeeTasks?.(employeeId.trim(), page, pageSize, search, status);
+        if (mockTasks) return mockTasks;
+        throw err;
+    }
 }
 
 export const employeeDashboardService = {

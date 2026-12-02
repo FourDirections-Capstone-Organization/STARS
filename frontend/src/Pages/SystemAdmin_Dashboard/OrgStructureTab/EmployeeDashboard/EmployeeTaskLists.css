@@ -3,7 +3,7 @@
 .employee-task-lists-wrapper {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 10px;
     width: 100%;
 }
 
@@ -13,7 +13,7 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 8px;
 }
 
 .task-lists-tab-nav {
@@ -48,10 +48,15 @@
 }
 
 .task-tab-btn.active {
-    background: var(--bg-card, #FFFFFF);
-    color: var(--primary, #00A99D);
+    background: var(--primary, #00A99D);
+    color: #FFFFFF;
     font-weight: 600;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+    box-shadow: 0 2px 8px rgba(0, 169, 157, 0.28);
+}
+
+.task-tab-btn.active .task-tab-badge {
+    background: rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
 }
 
 .task-tab-badge {
