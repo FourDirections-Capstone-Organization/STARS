@@ -671,7 +671,19 @@ const TaskView: React.FC<TaskViewProps> = ({
     const token = localStorage.getItem('authToken');
 
     // ─── DMS Delivery Order & Tracking ──────────────────────────────────────────
-    const [deliveryDetail, setDeliveryDetail] = useState<TaskDeliveryDetailData | null>((task as any)?.deliveryDetails || null);
+    const sanitizeCourierField = (val?: string | null): string => {
+        const trimmed = (val || '').trim();
+        return trimmed.toLowerCase() === 'unassigned' ? '' : trimmed;
+    };
+    const [deliveryDetail, setDeliveryDetail] = useState<TaskDeliveryDetailData | null>(() => {
+        const initial = (task as any)?.deliveryDetails;
+        if (!initial) return null;
+        return {
+            ...initial,
+            courierEmployeeId: sanitizeCourierField(initial.courierEmployeeId),
+            courierFullName: sanitizeCourierField(initial.courierFullName),
+        };
+    });
     const [deliveryLoading, setDeliveryLoading] = useState(false);
     const [showEditDeliveryModal, setShowEditDeliveryModal] = useState(false);
     const [editingDelivery, setEditingDelivery] = useState<UpsertDeliveryDetailPayload>({
@@ -1513,19 +1525,14 @@ const TaskView: React.FC<TaskViewProps> = ({
                 const matchedPending: any = null;
 
                 const taskDel = (task as any).deliveryDetails;
-                let resolvedCourierName = data.courierFullName;
-                const cleanEmpId = (data.courierEmployeeId || '').trim();
-                if (!resolvedCourierName || resolvedCourierName.trim() === cleanEmpId || resolvedCourierName.trim().toLowerCase() === 'unassigned') {
-                    if (taskDel?.courierFullName && taskDel.courierFullName !== cleanEmpId) {
-                        resolvedCourierName = taskDel.courierFullName;
-                    } else if (task.assignees?.length) {
-                        const matchedAssignee = task.assignees.find(a => (a as any).employeeNumber === cleanEmpId || a.fullName);
-                        if (matchedAssignee?.fullName) {
-                            resolvedCourierName = matchedAssignee.fullName;
-                        }
-                    }
-                    if (!resolvedCourierName && task.assignedEmployee && task.assignedEmployee.trim() !== cleanEmpId && task.assignedEmployee.trim().toLowerCase() !== 'unassigned') {
-                        resolvedCourierName = task.assignedEmployee;
+                const cleanEmpId = sanitizeCourierField(data.courierEmployeeId);
+                let resolvedCourierName = sanitizeCourierField(data.courierFullName);
+                if (!resolvedCourierName || resolvedCourierName === cleanEmpId) {
+                    const fallbackName = sanitizeCourierField(taskDel?.courierFullName);
+                    if (fallbackName && fallbackName !== cleanEmpId) {
+                        resolvedCourierName = fallbackName;
+                    } else {
+                        resolvedCourierName = '';
                     }
                 }
 
@@ -1576,7 +1583,8 @@ const TaskView: React.FC<TaskViewProps> = ({
 
                 const enriched: TaskDeliveryDetailData = {
                     ...data,
-                    courierFullName: resolvedCourierName || data.courierFullName,
+                    courierEmployeeId: cleanEmpId,
+                    courierFullName: resolvedCourierName,
                     dmsFailureReason: resolvedFailureReason || data.dmsFailureReason,
                     clientName: matchedPending?.clientName || (data as any).clientName,
                     clientType: matchedPending?.clientType || (data as any).clientType,
