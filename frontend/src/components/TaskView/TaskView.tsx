@@ -940,6 +940,13 @@ const TaskView: React.FC<TaskViewProps> = ({
         return events;
     }, [dmsFollowUp, followUpComments, effectiveAttemptCount]);
 
+    const isFollowUpApproved = useMemo(
+        () =>
+            timelineEvents.some(e => e.type === 'decision' && e.badge?.toLowerCase() === 'approved') ||
+            (decisionSuccess != null && decisionSuccess.includes("'Approved'")),
+        [timelineEvents, decisionSuccess]
+    );
+
     // ─── FOMS Collection Follow-up (Integration 3) ──────────────────────────────
     const fomsCollection = parseFomsCollection(task.taskTitle, task.taskDescription);
     const [copiedFomsKey, setCopiedFomsKey] = useState<string | null>(null);
@@ -2433,6 +2440,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                 </div>
 
                                                 {/* ── Resolve Follow-up Action Card (Section A) ── */}
+                                                {!isFollowUpApproved && (
                                                 <div className="tv-dms-resolve-card" data-testid="tv-dms-resolve-card">
                                                     <div className="tv-dms-resolve-header">
                                                         <div className="tv-dms-resolve-title">
@@ -2582,6 +2590,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         </div>
                                                     </div>
                                                 </div>
+                                                )}
                                             </div>
                                         </div>
                                     </div>
