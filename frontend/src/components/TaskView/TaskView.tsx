@@ -1345,18 +1345,7 @@ const TaskView: React.FC<TaskViewProps> = ({
             const res = await api.get<any>(`/api/dms-integration/tasks/${task.taskId}/delivery-details`);
             const data = res?.data?.data ?? res?.data;
             if (data && (data.recipientName || data.dmsWaybillNo || data.syncStatus)) {
-                let matchedPending: any = null;
-                const needsLogistics = !data.itemCount || !data.taskType || !data.packageType || !data.weight;
-                if (!silent && needsLogistics) {
-                    const pendingRes = await api.get<any>('/api/dms-integration/pending-orders').catch(() => null);
-                    const pList = pendingRes?.data?.data ?? pendingRes?.data;
-                    if (Array.isArray(pList)) {
-                        matchedPending = pList.find((p: any) =>
-                            (data.dmsWaybillNo && p.waybillNo && String(p.waybillNo).toLowerCase() === String(data.dmsWaybillNo).toLowerCase()) ||
-                            (data.dmsOrderId && p.orderId && p.orderId === data.dmsOrderId)
-                        );
-                    }
-                }
+                const matchedPending: any = null;
 
                 const taskDel = (task as any).deliveryDetails;
                 let resolvedCourierName = data.courierFullName;
