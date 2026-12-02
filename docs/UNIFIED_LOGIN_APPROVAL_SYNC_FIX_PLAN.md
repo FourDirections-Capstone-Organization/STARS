@@ -319,7 +319,7 @@ sequenceDiagram
 ---
 
 ### Phase 5: Full Regression, Security Audit & Performance Verification
-- [ ] **Step 6: Run Full Regression Suites, Security Audit (`scripts/generate-security-audit-pdf.mjs`) & Performance Benchmarks (`scripts/perf-test-runner.mjs`)**
+- [x] **Step 6: Run Full Regression Suites, Security Audit (`scripts/generate-security-audit-pdf.mjs`) & Performance Benchmarks (`scripts/perf-test-runner.mjs`)**
   - **Repo & Branch:** STARS → `step-5-regression-security-and-perf-verification` (from `fix/unified-login-approval-sync`)
   - **Actions:**
     1. **STARS Backend Regression & Release Build:**
