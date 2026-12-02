@@ -1,6 +1,6 @@
 # Implementation Plan: Multi-Session Support, Device Login Approval Flow & Active Sessions Management
 
-**Status:** IN PROGRESS (Phase 1, Phase 2 & Phase 3 Complete)  
+**Status:** IN PROGRESS (Phase 1, Phase 2, Phase 3 & Phase 4 Complete)  
 **Target Architecture:** Multi-Session `UserSessions` + Cache-First `ISessionStateCache` Snapshot + Real-Time Cache-Backed Device Login Approval Flow + Speedex OneUI **Sessions** Tab across all 3 Dashboards  
 **Scope:** Fullstack (`backend/**`, `backend/Tests/**`, `frontend/src/**`, `docs/**`)
 
@@ -264,7 +264,7 @@ flowchart LR
 ---
 
 ### Phase 4: Frontend Login Approval Flow & Instant Revocation Handling
-- [ ] **Step 6: Implement Device 2 Waiting-for-Approval UI (`login.tsx`) & Device 1 Approval / Revocation Modals (`SessionTimeoutWatcher.tsx`, `main.tsx`, `useSessionTimeout.ts`)**
+- [x] **Step 6: Implement Device 2 Waiting-for-Approval UI (`login.tsx`) & Device 1 Approval / Revocation Modals (`SessionTimeoutWatcher.tsx`, `main.tsx`, `useSessionTimeout.ts`)**
   - **Branch:** `step-5-frontend-login-approval-flow` (from `feature/multi-session-login-approval`)
   - **Target Files:**
     - `[MODIFY] frontend/src/main.tsx` — Short-circuit Axios 401 interceptor on `code === 'SESSION_REVOKED'` and `code === 'SESSION_TIMEOUT'` (explicitly revoked or expired session) without wasting `/api/Auth/refresh-token`, invoking the countdown logout modal handler **only if the device is currently logged in** (`!!localStorage.getItem('authToken')` and not on a public/logged-out route). Do **not** trigger the countdown modal when the device is already logged out.
