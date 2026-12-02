@@ -90,6 +90,9 @@ namespace Backend.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("AttachmentContentType")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -121,6 +124,9 @@ namespace Backend.Migrations
 
                     b.Property<DateTime?>("ExpiryDate")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsPublic")
                         .HasColumnType("boolean");
@@ -1946,6 +1952,9 @@ namespace Backend.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("AvailabilityStatus")
                         .HasColumnType("integer");
 
@@ -2003,6 +2012,9 @@ namespace Backend.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsArchived")
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeactivated")
@@ -2080,6 +2092,9 @@ namespace Backend.Migrations
                     b.HasIndex("Username")
                         .IsUnique()
                         .HasFilter("\"Username\" IS NOT NULL");
+
+                    b.HasIndex("IsArchived", "IsDeactivated", "IsActive")
+                        .HasDatabaseName("IX_Users_StatusFlags");
 
                     b.ToTable("Users");
                 });

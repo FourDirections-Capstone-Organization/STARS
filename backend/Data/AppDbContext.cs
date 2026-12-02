@@ -95,6 +95,10 @@ public class AppDbContext : DbContext
            entity.HasIndex(e => e.EmployeeNumber).IsUnique();
            entity.HasIndex(e => e.Email).IsUnique();
            entity.HasIndex(e => e.Username).IsUnique().HasFilter("\"Username\" IS NOT NULL");
+
+           // Composite Status Index for directory & lifecycle queries
+           entity.HasIndex(e => new { e.IsArchived, e.IsDeactivated, e.IsActive })
+               .HasDatabaseName("IX_Users_StatusFlags");
         });
 
         // Task Configuration
