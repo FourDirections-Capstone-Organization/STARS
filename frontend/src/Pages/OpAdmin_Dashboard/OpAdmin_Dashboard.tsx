@@ -984,8 +984,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         packageDescription: (initial as any)?.deliveryDetails?.packageDescription ?? (initial.taskTitle ?? ''),
         senderAddress: (initial as any)?.deliveryDetails?.senderAddress ?? 'STARS Operations Office',
         specialInstructions: (initial as any)?.deliveryDetails?.specialInstructions ?? '',
-        courierEmployeeId: (initial as any)?.deliveryDetails?.courierEmployeeId ?? '',
-        courierFullName: (initial as any)?.deliveryDetails?.courierFullName ?? (initial as any)?.driverName ?? '',
+        courierEmployeeId: /^unassigned$/i.test(((initial as any)?.deliveryDetails?.courierEmployeeId ?? '').trim()) ? '' : ((initial as any)?.deliveryDetails?.courierEmployeeId ?? ''),
+        courierFullName: /^unassigned$/i.test(((initial as any)?.deliveryDetails?.courierFullName ?? (initial as any)?.driverName ?? '').trim()) ? '' : ((initial as any)?.deliveryDetails?.courierFullName ?? (initial as any)?.driverName ?? ''),
         dmsOrderId: (initial as any)?.deliveryDetails?.dmsOrderId ?? undefined,
         dmsWaybillNo: (initial as any)?.deliveryDetails?.dmsWaybillNo ?? '',
         dmsStatus: (initial as any)?.deliveryDetails?.dmsStatus ?? '',
@@ -2000,17 +2000,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                                 <button
                                                     type="button"
                                                     onClick={() => {
-                                                        const recEmp = eligibleEmployees.find(e => e.accountId === recommendation.accountId);
                                                         setForm(prev => ({ ...prev, assignedTo: recommendation.accountId }));
-                                                        if (isPreDelivery) {
-                                                            setDeliveryForm(prev => ({
-                                                                ...prev,
-                                                                courierEmployeeId: recEmp?.employeeNumber || recommendation.employeeNumber || recommendation.employeeName || recommendation.accountId,
-                                                                courierFullName: isCourierUnmapped
-                                                                    ? (recEmp?.employeeName || recommendation.employeeName)
-                                                                    : (prev.courierFullName || recEmp?.employeeName || recommendation.employeeName),
-                                                            }));
-                                                        }
                                                         setErrors(prev => ({ ...prev, assignedTo: '' }));
                                                     }}
                                                     style={{
@@ -2079,15 +2069,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                                             onClick={() => {
                                                                 if (disabled) return;
                                                                 setForm(prev => ({ ...prev, assignedTo: e.accountId }));
-                                                                if (isPreDelivery) {
-                                                                    setDeliveryForm(prev => ({
-                                                                        ...prev,
-                                                                        courierEmployeeId: e.employeeNumber || e.employeeName || e.accountId,
-                                                                        courierFullName: isCourierUnmapped
-                                                                            ? e.employeeName
-                                                                            : (prev.courierFullName || e.employeeName),
-                                                                    }));
-                                                                }
                                                                 setErrors(prev => ({ ...prev, assignedTo: '' }));
                                                             }}
                                                         >
@@ -10278,8 +10259,8 @@ export const buildPreDeliveryTaskInitialData = (order: DmsPendingOrder) => {
             packageDescription: order.packageDescription,
             senderAddress: order.senderAddress || 'STARS Operations Office',
             specialInstructions: order.specialInstructions || '',
-            courierEmployeeId: order.driverEmployeeId || '',
-            courierFullName: (order as any).driverName || (order as any).courierFullName || '',
+            courierEmployeeId: /^unassigned$/i.test((order.driverEmployeeId || '').trim()) ? '' : (order.driverEmployeeId || ''),
+            courierFullName: /^unassigned$/i.test(((order as any).driverName || (order as any).courierFullName || '').trim()) ? '' : ((order as any).driverName || (order as any).courierFullName || ''),
             dmsOrderId: order.orderId,
             dmsWaybillNo: order.waybillNo,
             dmsStatus: order.status,

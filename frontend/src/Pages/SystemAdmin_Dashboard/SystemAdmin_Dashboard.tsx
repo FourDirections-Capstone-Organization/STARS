@@ -4642,14 +4642,18 @@ export default function Dashboard() {
                 }
             } catch { }
         }
-        const courierIdVal = (order.driverEmployeeId || '').trim();
+        const sanitizeCourier = (val?: string | null) => {
+            const trimmed = (val || '').trim();
+            return /^unassigned$/i.test(trimmed) ? '' : trimmed;
+        };
+        const courierIdVal = sanitizeCourier(order.driverEmployeeId);
         const matchedCourierEmp = courierIdVal
             ? employees.find(e =>
                 (e.employeeNumber && e.employeeNumber.toLowerCase() === courierIdVal.toLowerCase()) ||
                 (e.id && e.id.toLowerCase() === courierIdVal.toLowerCase())
             )
             : undefined;
-        const resolvedCourierName = (order as any).driverName || (order as any).courierFullName || matchedCourierEmp?.employeeName || '';
+        const resolvedCourierName = sanitizeCourier((order as any).driverName) || sanitizeCourier((order as any).courierFullName) || (courierIdVal ? (matchedCourierEmp?.employeeName || '') : '');
 
         setNewTaskForm(prev => ({
             ...prev,
