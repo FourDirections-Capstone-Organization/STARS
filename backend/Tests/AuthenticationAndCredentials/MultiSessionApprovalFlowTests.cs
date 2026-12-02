@@ -1,5 +1,8 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text.Json;
 using Backend.Data;
+using Backend.Middleware;
 using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Modules.AuthenticationAndCredentials;
@@ -9,10 +12,12 @@ using Backend.Modules.Email;
 using Backend.Modules.FomsIntegration;
 using Backend.Modules.TaskManagement;
 using Backend.Modules.UserAccountManagement;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -305,5 +310,131 @@ public class MultiSessionApprovalFlowTests
         Assert.True(deactivate.IsSuccess);
         Assert.Null(sessionCache.Get(user.Id));
         Assert.All(await db.UserSessions.Where(s => s.UserId == user.Id).ToListAsync(), s => Assert.NotNull(s.RevokedAt));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Middleware_ConcurrentSidsAllowed_AndRevokedSidImmediatelyReturnsSessionRevoked()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1");
+        var sid1 = d1.Data!.SessionId!.Value;
+
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2");
+        await authService.RespondToLoginApprovalAsync(user.Id, d2.Data!.ApprovalRequestId!.Value, true, sid1);
+        var redeem2 = await authService.CheckLoginApprovalStatusAsync(d2.Data.ApprovalRequestId.Value, d2.Data.ApprovalToken!);
+        var sid2 = redeem2.Data!.Auth!.SessionId!.Value;
+
+        var services = new ServiceCollection()
+            .AddSingleton<ISessionStateCache>(sessionCache)
+            .BuildServiceProvider();
+
+        var nextCount = 0;
+        var middleware = new SessionTimeoutMiddleware(
+            _ => { nextCount++; return System.Threading.Tasks.Task.CompletedTask; },
+            new SessionSettings { InactivityTimeoutInMinutes = 15 });
+
+        static DefaultHttpContext CreateContext(IServiceProvider sp, Guid uid, Guid sid)
+        {
+            var ctx = new DefaultHttpContext
+            {
+                RequestServices = sp,
+                Response = { Body = new MemoryStream() }
+            };
+            ctx.Request.Path = "/api/tasks";
+            ctx.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, uid.ToString()),
+                new Claim(JwtRegisteredClaimNames.Sid, sid.ToString())
+            }, "TestAuth"));
+            return ctx;
+        }
+
+        // Both sid1 and sid2 succeed concurrently
+        await middleware.InvokeAsync(CreateContext(services, user.Id, sid1), db);
+        await middleware.InvokeAsync(CreateContext(services, user.Id, sid2), db);
+        Assert.Equal(2, nextCount);
+
+        // Revoke sid2 -> sid2 immediately returns 401 SESSION_REVOKED while sid1 continues succeeding
+        await authService.RevokeSessionAsync(user.Id, sid2, sid1);
+
+        var revokedCtx = CreateContext(services, user.Id, sid2);
+        await middleware.InvokeAsync(revokedCtx, db);
+        Assert.Equal(401, revokedCtx.Response.StatusCode);
+        revokedCtx.Response.Body.Seek(0, SeekOrigin.Begin);
+        var body = await JsonDocument.ParseAsync(revokedCtx.Response.Body);
+        Assert.Equal("SESSION_REVOKED", body.RootElement.GetProperty("code").GetString());
+
+        await middleware.InvokeAsync(CreateContext(services, user.Id, sid1), db);
+        Assert.Equal(3, nextCount);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Middleware_PerSessionInactivityTimeout_ExpiresOnlyIdleSession()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1");
+        var sid1 = d1.Data!.SessionId!.Value;
+
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2");
+        await authService.RespondToLoginApprovalAsync(user.Id, d2.Data!.ApprovalRequestId!.Value, true, sid1);
+        var redeem2 = await authService.CheckLoginApprovalStatusAsync(d2.Data.ApprovalRequestId.Value, d2.Data.ApprovalToken!);
+        var sid2 = redeem2.Data!.Auth!.SessionId!.Value;
+
+        // Age sid2 past 15-minute inactivity timeout in cache & DB
+        var staleTime = DateTime.UtcNow.AddMinutes(-20);
+        sessionCache.AddOrUpdateSession(user.Id, sid2, staleTime);
+
+        var services = new ServiceCollection()
+            .AddSingleton<ISessionStateCache>(sessionCache)
+            .BuildServiceProvider();
+
+        var nextCount = 0;
+        var middleware = new SessionTimeoutMiddleware(
+            _ => { nextCount++; return System.Threading.Tasks.Task.CompletedTask; },
+            new SessionSettings { InactivityTimeoutInMinutes = 15 });
+
+        var ctx2 = new DefaultHttpContext
+        {
+            RequestServices = services,
+            Response = { Body = new MemoryStream() }
+        };
+        ctx2.Request.Path = "/api/tasks";
+        ctx2.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(JwtRegisteredClaimNames.Sid, sid2.ToString())
+        }, "TestAuth"));
+
+        await middleware.InvokeAsync(ctx2, db);
+        Assert.Equal(401, ctx2.Response.StatusCode);
+        ctx2.Response.Body.Seek(0, SeekOrigin.Begin);
+        var body2 = await JsonDocument.ParseAsync(ctx2.Response.Body);
+        Assert.Equal("SESSION_TIMEOUT", body2.RootElement.GetProperty("code").GetString());
+
+        // sid1 remains active
+        var ctx1 = new DefaultHttpContext { RequestServices = services };
+        ctx1.Request.Path = "/api/tasks";
+        ctx1.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(JwtRegisteredClaimNames.Sid, sid1.ToString())
+        }, "TestAuth"));
+
+        await middleware.InvokeAsync(ctx1, db);
+        Assert.Equal(1, nextCount);
     }
 }
