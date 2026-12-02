@@ -66,6 +66,7 @@ import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
 import TaskCharts from '../../components/TaskCharts/TaskCharts';
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
+import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import { EmployeeScorecardView } from '../../components/EmployeeScorecard/EmployeeScorecardView';
 import { BarChart2 } from 'lucide-react';
 
@@ -88,7 +89,7 @@ const getAccountIdFromToken = (): string => {
 
 export type Priority = 'urgent' | 'high' | 'medium' | 'low';
 type TaskStatus = 'pending' | 'assigned' | 'in-progress' | 'pending-review' | 'done' | 'completed' | 'on-hold' | 'overdue' | 'cancelled';
-type NavTab = 'dashboard' | 'my-tasks' | 'task-progress-review' | 'scorecard' | 'profile' | 'activity_logs' | 'announcements' | 'notifications';
+type NavTab = 'dashboard' | 'my-tasks' | 'task-progress-review' | 'scorecard' | 'profile' | 'activity_logs' | 'announcements' | 'notifications' | 'sessions';
 
 export interface Task {
     id: string;
@@ -2323,6 +2324,7 @@ export default function EmployeeDashboard() {
         icon: 'ti ti-settings',
         subItems: [
         { label: 'Profile', onClick: () => setActiveTab('profile'), active: activeTab === 'profile' },
+        { label: 'Sessions', onClick: () => setActiveTab('sessions'), active: activeTab === 'sessions' },
         ],
         },
         ],
@@ -2728,6 +2730,7 @@ export default function EmployeeDashboard() {
         activity_logs: 'Activity Logs',
         announcements: 'Announcements',
         notifications: 'Notifications',
+        sessions: 'Sessions',
     };
 
     const today = new Date().toLocaleDateString('en-US', {
@@ -2887,6 +2890,11 @@ export default function EmployeeDashboard() {
                                 else setViewingId(taskId);
                             }}
                         />
+                    </div>
+                )}
+                {activeTab === 'sessions' && (
+                    <div className="dashboard-content" style={{ padding: '0 28px 28px' }}>
+                        <SessionsTab />
                     </div>
                 )}
             </main>
