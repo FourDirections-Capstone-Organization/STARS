@@ -10,6 +10,8 @@ public class AppDbContext : DbContext
     public DbSet<Department> Departments => Set<Department>();
     public DbSet<JobPosition> JobPositions => Set<JobPosition>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<UserSession> UserSessions => Set<UserSession>();
+    public DbSet<LoginApprovalRequest> LoginApprovalRequests => Set<LoginApprovalRequest>();
     public DbSet<Models.Task> Tasks => Set<Models.Task>();
     public DbSet<TaskAssignment> TaskAssignments => Set<TaskAssignment>();
     public DbSet<Team> Teams => Set<Team>();
@@ -745,6 +747,52 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => e.ReviewId);
             entity.HasIndex(e => e.EmployeeId);
             entity.HasIndex(e => e.IsCompleted);
+        });
+
+        // UserSession Configuration
+        modelBuilder.Entity<UserSession>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.RefreshTokenHash).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.DeviceName).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.DeviceType).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Browser).HasMaxLength(60);
+            entity.Property(e => e.OperatingSystem).HasMaxLength(60);
+            entity.Property(e => e.IpAddress).HasMaxLength(64);
+            entity.Property(e => e.Location).HasMaxLength(160);
+            entity.Property(e => e.RevokedReason).HasMaxLength(60);
+
+            entity.HasOne(s => s.User)
+                .WithMany()
+                .HasForeignKey(s => s.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(e => new { e.UserId, e.RevokedAt })
+                .HasDatabaseName("IX_UserSessions_UserId_RevokedAt");
+            entity.HasIndex(e => e.RefreshTokenHash)
+                .HasDatabaseName("IX_UserSessions_RefreshTokenHash");
+        });
+
+        // LoginApprovalRequest Configuration
+        modelBuilder.Entity<LoginApprovalRequest>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ApprovalTokenHash).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.DeviceName).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.DeviceType).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Browser).HasMaxLength(60);
+            entity.Property(e => e.OperatingSystem).HasMaxLength(60);
+            entity.Property(e => e.IpAddress).HasMaxLength(64);
+            entity.Property(e => e.Location).HasMaxLength(160);
+
+            entity.HasOne(r => r.User)
+                .WithMany()
+                .HasForeignKey(r => r.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(e => new { e.UserId, e.Status, e.ExpiresAt })
+                .HasDatabaseName("IX_LoginApprovalRequests_UserId_Status_ExpiresAt");
         });
     }
 }

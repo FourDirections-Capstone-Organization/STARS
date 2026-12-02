@@ -1,4 +1,5 @@
 import api from '../../api';
+import { markVoluntaryLogout } from './sessionSuperseded';
 
 /**
  * Utility to manage redirection and token handoff between STARS and external portals (e.g. speedex-system.vercel.app / Speedex Central Portal).
@@ -162,6 +163,7 @@ export function navigateToSystemPortal(): void {
  * Performs a complete logout across STARS and initiates Single Logout (SLO) with Speedex Central Portal.
  */
 export async function performLogout(options?: { redirectToPortal?: boolean; fallbackUrl?: string; reason?: string }): Promise<void> {
+    markVoluntaryLogout();
     const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
 
     if (token) {

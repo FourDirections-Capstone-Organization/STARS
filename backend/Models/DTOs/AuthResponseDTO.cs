@@ -23,4 +23,11 @@ public class AuthResponseDTO
     public DateTime ExpiresAt { get; set; }
     public DateTime RefreshTokenExpiresAt { get; set; }
     public string AllowedSystems { get; set; } = "STARS";
+
+    // Multi-Session & Device Login Approval (backward-compatible optional fields)
+    public bool RequiresApproval { get; set; }
+    public Guid? ApprovalRequestId { get; set; }
+    public string? ApprovalToken { get; set; }
+    public DateTime? ApprovalExpiresAt { get; set; }
+    public Guid? SessionId { get; set; }
 }

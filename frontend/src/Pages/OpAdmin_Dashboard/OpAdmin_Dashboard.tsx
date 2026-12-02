@@ -96,6 +96,7 @@ import { EvaluationTemplateTab, PerformanceReviewTab } from './PerformanceEvalua
 import DmsDeliveryTab from '../../components/DmsDeliveryTab/DmsDeliveryTab';
 import PreDeliveryTab, { DmsPendingOrder } from '../../components/PreDeliveryTab/PreDeliveryTab';
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
+import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import { FomsFinancialMetricsView, FomsEndorsementItem } from '../../components/FomsFinancialMetrics';
 import { aiService, SuitabilityResponseDTO } from '../../services/aiService';
 import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
@@ -220,6 +221,7 @@ type NavTab =
     | 'activity_logs'
     | 'announcements'
     | 'notifications'
+    | 'sessions'
     | 'notification_settings'
     | 'evaluation_templates'
     | 'performance_reviews'
@@ -10333,6 +10335,7 @@ export default function OpsAdminDashboard() {
                     icon: 'ti ti-settings',
                     subItems: [
                         { label: 'Profile', onClick: () => handleNavChange('profile'), active: activeTab === 'profile' },
+                        { label: 'Sessions', onClick: () => handleNavChange('sessions'), active: activeTab === 'sessions' },
                         { label: 'Notification Settings', onClick: () => handleNavChange('notification_settings'), active: activeTab === 'notification_settings' },
                         { label: 'Evaluation Templates', onClick: () => handleNavChange('evaluation_templates'), active: activeTab === 'evaluation_templates' },
                         { label: 'KPI Configuration', onClick: () => handleNavChange('kpi_configuration'), active: activeTab === 'kpi_configuration' },
@@ -11793,6 +11796,7 @@ export default function OpsAdminDashboard() {
         activity_logs: 'Activity Logs',
         announcements: 'Announcements',
         notifications: 'Notifications',
+        sessions: 'Sessions',
         notification_settings: 'Notification Settings',
         evaluation_templates: 'Evaluation Templates',
         performance_reviews: 'Performance Reviews',
@@ -12260,6 +12264,12 @@ export default function OpsAdminDashboard() {
                                 openCoordinatorTaskById(taskId);
                             }}
                         />
+                    </div>
+                )}
+
+                {activeTab === 'sessions' && (
+                    <div className="dashboard-content">
+                        <SessionsTab />
                     </div>
                 )}
                 {activeTab === 'finance' && (

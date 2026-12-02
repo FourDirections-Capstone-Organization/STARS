@@ -1,15 +1,39 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import axios from 'axios';
+import api from '../api';
 import { useSessionTimeout } from '../components/Auth/useSessionTimeout';
 import SessionTimeoutWatcher from '../components/Auth/SessionTimeoutWatcher';
-import { SESSION_SUPERSEDED_COUNTDOWN_SECONDS } from '../components/Auth/sessionSuperseded';
+import Login from '../Pages/login_page/login';
+import {
+    SESSION_SUPERSEDED_COUNTDOWN_SECONDS,
+    clearVoluntaryLogout,
+    markVoluntaryLogout,
+    notifySessionSuperseded,
+} from '../components/Auth/sessionSuperseded';
 
 vi.mock('../components/Auth/authRedirect', () => ({
     performLogout: vi.fn(),
-    bootstrapIncomingAuth: vi.fn(),
+    bootstrapIncomingAuth: vi.fn(() => ({ authenticated: false })),
     getCentralLoginUrl: () => 'https://login.example.com',
+    captureRedirectUriFromQuery: vi.fn(() => null),
+    getStoredRedirectUri: vi.fn(() => null),
+    redirectToExternalPortal: vi.fn(),
+    normalizeRole: (r: string) => r,
+    dashboardRoutes: {},
+    getDashboardRoute: (r: string) => `/${r.toLowerCase()}-dashboard`,
+    getPublicWebsiteUrl: () => 'https://speedex.example.com',
 }));
+
+const mockNavigate = vi.fn();
+vi.mock('react-router-dom', async () => {
+    const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+    return {
+        ...actual,
+        useNavigate: () => mockNavigate,
+    };
+});
 
 vi.mock('../components/Auth/useAppNavigate', () => ({
     useAppNavigate: vi.fn(),
@@ -32,13 +56,19 @@ describe('ConcurrentSessionHandling', () => {
     beforeEach(() => {
         vi.useFakeTimers();
         localStorage.clear();
+        clearVoluntaryLogout();
+        mockNavigate.mockReset();
         localStorage.setItem('authToken', 'test-access-token');
         localStorage.setItem('refreshToken', 'test-refresh-token');
 
         Object.defineProperty(window, 'location', {
             configurable: true,
             writable: true,
-            value: { href: 'http://localhost/' },
+            value: { href: 'http://localhost/system-admin', pathname: '/system-admin' },
+        });
+        Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            value: 'visible',
         });
     });
 
@@ -202,5 +232,256 @@ describe('ConcurrentSessionHandling', () => {
         expect(window.location.href).toBe(
             'https://login.example.com?action=logout&reason=session_superseded&system=stars'
         );
+    }, 15000);
+
+    it('Axios 401 interceptor short-circuits SESSION_REVOKED and SESSION_TIMEOUT without calling /api/Auth/refresh-token', async () => {
+        await import('../main');
+
+        const postSpy = vi.spyOn(axios, 'post');
+        const handlers = (axios.interceptors.response as any).handlers as Array<{
+            rejected?: (err: any) => Promise<any>;
+        }>;
+        const rejectedHandler = handlers[handlers.length - 1]?.rejected;
+        expect(rejectedHandler).toBeDefined();
+
+        render(<SessionTimeoutWatcher />);
+
+        await expect(
+            rejectedHandler!({
+                config: { headers: {} },
+                response: { status: 401, data: { code: 'SESSION_REVOKED', message: 'Revoked from Sessions tab.' } },
+            })
+        ).rejects.toBeDefined();
+
+        expect(postSpy).not.toHaveBeenCalled();
+        expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
+        expect(screen.getByText('Session Revoked')).toBeInTheDocument();
+    }, 15000);
+
+    it('does NOT show countdown logout modal when device is already logged out, on public route, or during voluntary logout', async () => {
+        render(<SessionTimeoutWatcher />);
+
+        // Case 1: No authToken
+        localStorage.removeItem('authToken');
+        act(() => {
+            notifySessionSuperseded('Revoked', 'SESSION_REVOKED');
+        });
+        expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
+
+        // Case 2: Public login route
+        localStorage.setItem('authToken', 'test-access-token');
+        Object.defineProperty(window, 'location', {
+            configurable: true,
+            writable: true,
+            value: { href: 'http://localhost/login', pathname: '/login' },
+        });
+        act(() => {
+            notifySessionSuperseded('Revoked', 'SESSION_REVOKED');
+        });
+        expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
+
+        // Case 3: Voluntary logout
+        Object.defineProperty(window, 'location', {
+            configurable: true,
+            writable: true,
+            value: { href: 'http://localhost/system-admin', pathname: '/system-admin' },
+        });
+        markVoluntaryLogout();
+        act(() => {
+            notifySessionSuperseded('Revoked', 'SESSION_REVOKED');
+        });
+        expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
+    });
+
+    it('Device 1 SessionTimeoutWatcher displays LoginApprovalModal on pending approval and calls approve/deny endpoints', async () => {
+        const pendingItem = {
+            requestId: 'req-123',
+            deviceName: 'Chrome on Android',
+            deviceType: 'Mobile',
+            browser: 'Chrome',
+            operatingSystem: 'Android 14',
+            ipAddress: '203.0.113.42',
+            location: 'Manila, Philippines',
+            createdAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 90_000).toISOString(),
+        };
+
+        const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({
+            data: { isSuccess: true, data: [pendingItem] },
+        });
+        const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
+            data: { isSuccess: true },
+        });
+
+        render(<SessionTimeoutWatcher />);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+        });
+
+        expect(getSpy).toHaveBeenCalledWith('/api/Auth/pending-login-approvals', {
+            headers: { 'X-Heartbeat': 'true' },
+        });
+        expect(screen.getByTestId('login-approval-modal')).toBeInTheDocument();
+        expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
+        expect(screen.getByText('Chrome on Android')).toBeInTheDocument();
+        expect(screen.getByText('Manila, Philippines')).toBeInTheDocument();
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /Approve Login/i }));
+            await Promise.resolve();
+        });
+
+        expect(postSpy).toHaveBeenCalledWith(
+            '/api/Auth/login-approval/req-123/approve',
+            {},
+            { headers: { 'X-Heartbeat': 'true' } }
+        );
+        expect(screen.queryByTestId('login-approval-modal')).not.toBeInTheDocument();
+
+        // Now test Deny flow
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+        });
+        expect(screen.getByTestId('login-approval-modal')).toBeInTheDocument();
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /Deny/i }));
+            await Promise.resolve();
+        });
+
+        expect(postSpy).toHaveBeenCalledWith(
+            '/api/Auth/login-approval/req-123/deny',
+            {},
+            { headers: { 'X-Heartbeat': 'true' } }
+        );
+    }, 15000);
+
+    it('Device 2 Login shows waiting-for-approval screen and completes login when Approved', async () => {
+        localStorage.clear();
+        const postSpy = vi
+            .spyOn(api, 'post')
+            .mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: {
+                        requiresApproval: true,
+                        approvalRequestId: 'req-456',
+                        approvalToken: 'tok-789',
+                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
+                    },
+                },
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: {
+                        status: 'Approved',
+                        auth: {
+                            accessToken: 'new-jwt-token',
+                            refreshToken: 'new-refresh-token',
+                            employeeNumber: '0001',
+                            role: 'Manager',
+                            isPasswordChanged: true,
+                            hasAcceptedTerms: true,
+                            termsVersionAccepted: 'v1.0',
+                            fullName: 'Juan Dela Cruz',
+                        },
+                    },
+                },
+            });
+
+        vi.spyOn(api, 'get').mockResolvedValueOnce({
+            data: {
+                isSuccess: true,
+                data: {
+                    id: 'user-1',
+                    firstName: 'Juan',
+                    lastName: 'Dela Cruz',
+                },
+            },
+        });
+
+        render(
+            <MemoryRouter>
+                <Login />
+            </MemoryRouter>
+        );
+
+        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+            target: { value: 'Secret123!' },
+        });
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
+            await Promise.resolve();
+        });
+
+        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
+        expect(screen.getByText(/Waiting for Confirmation/i)).toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(2500);
+            await Promise.resolve();
+        });
+
+        expect(postSpy).toHaveBeenCalledWith('/api/Auth/login-approval/status', {
+            requestId: 'req-456',
+            approvalToken: 'tok-789',
+        });
+        expect(localStorage.getItem('authToken')).toBe('new-jwt-token');
+        expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
+    }, 15000);
+
+    it('Device 2 Login shows error message when approval request is Denied', async () => {
+        localStorage.clear();
+        vi.spyOn(api, 'post')
+            .mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: {
+                        requiresApproval: true,
+                        approvalRequestId: 'req-999',
+                        approvalToken: 'tok-999',
+                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
+                    },
+                },
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: {
+                        status: 'Denied',
+                        message: 'Login request was denied on your active device.',
+                    },
+                },
+            });
+
+        render(
+            <MemoryRouter>
+                <Login />
+            </MemoryRouter>
+        );
+
+        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+            target: { value: 'Secret123!' },
+        });
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
+            await Promise.resolve();
+        });
+
+        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(2500);
+            await Promise.resolve();
+        });
+
+        expect(screen.queryByTestId('waiting-for-approval-view')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Login request was denied on your active device.');
     }, 15000);
 });

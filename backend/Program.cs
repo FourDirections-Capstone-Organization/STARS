@@ -167,6 +167,12 @@ builder.Services.AddScoped<IHierarchyService, HierarchyService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddSingleton<ISessionStateCache, MemorySessionStateCache>();
+builder.Services.AddSingleton<ILoginApprovalCache, MemoryLoginApprovalCache>();
+builder.Services.AddSingleton<IIpLocationResolver, IpLocationResolver>();
+builder.Services.AddHttpClient(IpLocationResolver.HttpClientName, c =>
+{
+    c.Timeout = TimeSpan.FromMilliseconds(800);
+});
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IRoleService, RoleService>();
 builder.Services.AddScoped<ITaskService, TaskService>();

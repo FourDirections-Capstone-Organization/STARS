@@ -1,16 +1,22 @@
 import { useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { performLogout, getCentralLoginUrl } from './authRedirect';
-import { notifySessionSuperseded } from './sessionSuperseded';
+import { isDeviceLoggedIn, notifySessionSuperseded } from './sessionSuperseded';
 
 function handleHeartbeat401(err: unknown): void {
     const status = (err as any)?.response?.status;
     if (status !== 401) return;
+    if (!isDeviceLoggedIn()) return;
 
     const code = (err as any)?.response?.data?.code ?? '';
     const message = (err as any)?.response?.data?.message ?? '';
-    if (code === 'SESSION_SUPERSEDED') {
-        notifySessionSuperseded(message);
+    if (
+        code === 'SESSION_REVOKED' ||
+        code === 'SESSION_SUPERSEDED' ||
+        code === 'SESSION_TIMEOUT' ||
+        code === 'SESSION_EXPIRED'
+    ) {
+        notifySessionSuperseded(message, code);
         return;
     }
 

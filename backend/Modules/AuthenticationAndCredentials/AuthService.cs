@@ -29,6 +29,9 @@ public class AuthService : IAuthService
     private readonly IDmsIntegrationService? _dmsService;
     private readonly IFomsIntegrationService? _fomsService;
     private readonly ISessionStateCache? _sessionStateCache;
+    private readonly ILoginApprovalCache? _loginApprovalCache;
+    private readonly IIpLocationResolver? _ipLocationResolver;
+    private readonly SessionSettings _sessionSettings;
     private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthService(
@@ -39,7 +42,10 @@ public class AuthService : IAuthService
         ILogger<AuthService> logger,
         IDmsIntegrationService? dmsService = null,
         IFomsIntegrationService? fomsService = null,
-        ISessionStateCache? sessionStateCache = null)
+        ISessionStateCache? sessionStateCache = null,
+        ILoginApprovalCache? loginApprovalCache = null,
+        IIpLocationResolver? ipLocationResolver = null,
+        IOptions<SessionSettings>? sessionSettings = null)
     {
         _db = db;
         _jwtSettings = jwtSettings.Value;
@@ -49,9 +55,15 @@ public class AuthService : IAuthService
         _dmsService = dmsService;
         _fomsService = fomsService;
         _sessionStateCache = sessionStateCache;
+        _loginApprovalCache = loginApprovalCache;
+        _ipLocationResolver = ipLocationResolver;
+        _sessionSettings = sessionSettings?.Value ?? new SessionSettings();
     }
 
-    public async Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(LoginDTO dto, string? ipAddress = null)
+    private int InactivityTimeoutInMinutes =>
+        _sessionSettings.InactivityTimeoutInMinutes > 0 ? _sessionSettings.InactivityTimeoutInMinutes : 15;
+
+    public async Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(LoginDTO dto, string? ipAddress = null, string? userAgent = null)
     {     
         var user = await FindUserByIdentifier(dto.Identifier);
 
@@ -88,25 +100,129 @@ public class AuthService : IAuthService
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
             return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid credentials");
 
-        // Rotate single-active-session ID (latest login wins)
-        var hadPriorActiveSession = user.ActiveSessionId.HasValue && user.LastActivityAt.HasValue;
-        user.ActiveSessionId = Guid.NewGuid();
-
-        // Generate tokens
-        var accessToken = GenerateJwtToken(user);
-        var refreshToken = GenerateRefreshToken();
-
-        // Adding Refresh Tokens
-        user.RefreshToken = TokenHasher.HashToken(refreshToken);
-        user.RefreshTokenExpiry = DateTime.UtcNow.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
-
-        // Update last activity
-        user.LastActivityAt = DateTime.UtcNow;
-
+        var now = DateTime.UtcNow;
+        var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
+        var deviceInfo = DeviceInfoParser.Parse(userAgent);
+        var location = await ResolveLocationSafeAsync(ipAddress);
         var fullName = GetFullName(user);
-        var auditDescription = hadPriorActiveSession
-            ? $"User {fullName} logged in (prior active session superseded)"
-            : $"User {fullName} logged in";
+
+        // Check if user already has >= 1 active, non-revoked, non-expired session
+        var activeSessions = await _db.UserSessions
+            .Where(s => s.UserId == user.Id &&
+                        s.RevokedAt == null &&
+                        s.RefreshTokenExpiry > now &&
+                        s.LastActivityAt >= inactivityCutoff)
+            .ToListAsync();
+
+        if (activeSessions.Count > 0)
+        {
+            // Device 2+ login: require approval from an already signed-in device without kicking existing sessions
+            var approvalToken = GenerateSecureToken();
+            var approvalTokenHash = TokenHasher.HashToken(approvalToken);
+            var expiresAt = now.AddSeconds(120);
+
+            var approvalRequest = new LoginApprovalRequest
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                ApprovalTokenHash = approvalTokenHash,
+                Status = "Pending",
+                DeviceName = deviceInfo.DeviceName,
+                DeviceType = deviceInfo.DeviceType,
+                Browser = deviceInfo.Browser,
+                OperatingSystem = deviceInfo.OperatingSystem,
+                IpAddress = ipAddress,
+                Location = location,
+                CreatedAt = now,
+                ExpiresAt = expiresAt
+            };
+
+            _db.LoginApprovalRequests.Add(approvalRequest);
+            _auditLogService.StageLog(
+                user.Id,
+                AuditActionType.Login,
+                "LoginApprovalRequest",
+                approvalRequest.Id,
+                ipAddress,
+                $"Login approval requested for {fullName} from {deviceInfo.DeviceName}",
+                "Authentication");
+
+            await _db.SaveChangesAsync();
+
+            _loginApprovalCache?.AddPendingForUser(user.Id, new PendingLoginApprovalDTO
+            {
+                RequestId = approvalRequest.Id,
+                DeviceName = approvalRequest.DeviceName,
+                DeviceType = approvalRequest.DeviceType,
+                Browser = approvalRequest.Browser,
+                OperatingSystem = approvalRequest.OperatingSystem,
+                IpAddress = approvalRequest.IpAddress,
+                Location = approvalRequest.Location,
+                CreatedAt = approvalRequest.CreatedAt,
+                ExpiresAt = approvalRequest.ExpiresAt
+            });
+            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+                approvalRequest.Id,
+                user.Id,
+                approvalTokenHash,
+                "Pending",
+                expiresAt));
+
+            _logger.LogInformation("Login approval requested for user {EmployeeNumber} from {DeviceName}", user.EmployeeNumber, deviceInfo.DeviceName);
+
+            return ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO
+            {
+                UserId = user.Id,
+                EmployeeNumber = user.EmployeeNumber,
+                Email = user.Email,
+                FirstName = user.FirstName,
+                MiddleName = user.MiddleName,
+                LastName = user.LastName,
+                Suffix = user.Suffix,
+                ContactNumber = user.ContactNumber,
+                FullName = fullName,
+                Role = user.Role,
+                IsPasswordChanged = user.IsPasswordChanged,
+                IsEmailVerified = user.IsEmailVerified,
+                HasAcceptedTerms = user.HasAcceptedTerms,
+                TermsVersionAccepted = user.TermsVersionAccepted,
+                AllowedSystems = user.AllowedSystems ?? "STARS",
+                RequiresApproval = true,
+                ApprovalRequestId = approvalRequest.Id,
+                ApprovalToken = approvalToken,
+                ApprovalExpiresAt = expiresAt
+            }, "Login approval required");
+        }
+
+        // First active session: create UserSession and issue tokens immediately
+        var refreshToken = GenerateRefreshToken();
+        var refreshTokenHash = TokenHasher.HashToken(refreshToken);
+        var refreshExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
+
+        var session = new UserSession
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            RefreshTokenHash = refreshTokenHash,
+            RefreshTokenExpiry = refreshExpiry,
+            DeviceName = deviceInfo.DeviceName,
+            DeviceType = deviceInfo.DeviceType,
+            Browser = deviceInfo.Browser,
+            OperatingSystem = deviceInfo.OperatingSystem,
+            IpAddress = ipAddress,
+            Location = location,
+            CreatedAt = now,
+            LastActivityAt = now
+        };
+        _db.UserSessions.Add(session);
+
+        // Keep User columns synchronized for backward compatibility (SEC-08 / presence)
+        user.ActiveSessionId = session.Id;
+        user.RefreshToken = refreshTokenHash;
+        user.RefreshTokenExpiry = refreshExpiry;
+        user.LastActivityAt = now;
+
+        var accessToken = GenerateJwtToken(user, session.Id);
 
         _auditLogService.StageLog(
             user.Id,
@@ -114,18 +230,20 @@ public class AuthService : IAuthService
             "User",
             user.Id,
             ipAddress,
-            auditDescription,
+            $"User {fullName} logged in from {deviceInfo.DeviceName}",
             "Authentication");
 
         await _db.SaveChangesAsync();
 
+        var activeMap = new Dictionary<Guid, DateTime> { [session.Id] = now };
         _sessionStateCache?.Set(
             user.Id,
-            new SessionCacheEntry(user.IsActive, user.IsDeactivated, user.ActiveSessionId, user.LastActivityAt));
+            new SessionCacheEntry(user.IsActive, user.IsDeactivated, session.Id, now, activeMap));
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
 
-        var response = BuildAuthResponse(user, accessToken, refreshToken, fullName);
+        var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
 
-        _logger.LogInformation("User logged in: {EmployeeNumber}", user.EmployeeNumber);
+        _logger.LogInformation("User logged in: {EmployeeNumber} ({DeviceName})", user.EmployeeNumber, deviceInfo.DeviceName);
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
     }
@@ -212,14 +330,17 @@ public class AuthService : IAuthService
         user.PasswordResetTokenExpiry = null;
         user.IsPasswordChanged = true;
         // Invalidate all active sessions upon password reset (SEC-17)
+        var now = DateTime.UtcNow;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
+        await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "PasswordReset", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -299,14 +420,17 @@ public class AuthService : IAuthService
         user.PasswordHash = _passwordHasher.HashPassword(user, dto.NewPassword);
         user.IsPasswordChanged = true;
         // Invalidate all active sessions upon password change (SEC-17)
+        var now = DateTime.UtcNow;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
+        await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "PasswordChanged", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -367,22 +491,72 @@ public class AuthService : IAuthService
     }
 
 
-    public async Task<ApiResponseDTO<bool>> LogoutAsync(Guid userId)
+    public async Task<ApiResponseDTO<bool>> LogoutAsync(Guid userId, Guid? sessionId = null)
     {
         var user = await _db.Users.FindAsync(userId);
         if (user is null)
             return ApiResponseDTO<bool>.Failure("User not found");
 
-        // End the session and mark the user Offline (presence is derived from
-        // LastActivityAt).
+        var now = DateTime.UtcNow;
+
+        if (sessionId.HasValue)
+        {
+            var session = await _db.UserSessions
+                .FirstOrDefaultAsync(s => s.Id == sessionId.Value && s.UserId == userId);
+
+            if (session != null && !session.RevokedAt.HasValue)
+            {
+                session.RevokedAt = now;
+                session.RevokedReason = "SignedOut";
+            }
+
+            var remainingActive = await _db.UserSessions
+                .Where(s => s.UserId == userId &&
+                            s.Id != sessionId.Value &&
+                            s.RevokedAt == null &&
+                            s.RefreshTokenExpiry > now)
+                .OrderByDescending(s => s.LastActivityAt)
+                .ToListAsync();
+
+            if (remainingActive.Count == 0)
+            {
+                // End the session and mark the user Offline (SEC-08)
+                user.RefreshToken = null;
+                user.RefreshTokenExpiry = null;
+                user.LastActivityAt = null;
+                user.ActiveSessionId = null;
+                user.UpdatedAt = now;
+
+                await _db.SaveChangesAsync();
+                _sessionStateCache?.Invalidate(user.Id);
+            }
+            else
+            {
+                if (user.ActiveSessionId == sessionId.Value)
+                {
+                    user.ActiveSessionId = remainingActive[0].Id;
+                }
+                user.UpdatedAt = now;
+
+                await _db.SaveChangesAsync();
+                _sessionStateCache?.RemoveSession(user.Id, sessionId.Value);
+            }
+
+            _sessionStateCache?.BumpSessionsVersion(user.Id);
+            return ApiResponseDTO<bool>.Success(true, "Logged out successfully");
+        }
+
+        // Legacy/full logout when no specific sessionId is provided
+        await RevokeAllSessionsAndPendingApprovalsAsync(userId, "SignedOut", now);
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         return ApiResponseDTO<bool>.Success(true, "Logged out successfully");
     }
@@ -390,13 +564,57 @@ public class AuthService : IAuthService
     public async Task<ApiResponseDTO<AuthResponseDTO>> RefreshTokenAsync(string refreshToken)
     {
         var tokenHash = TokenHasher.HashToken(refreshToken);
+        var now = DateTime.UtcNow;
+
+        // 1. Multi-session UserSessions lookup first
+        var session = await _db.UserSessions
+            .Include(s => s.User)
+            .FirstOrDefaultAsync(s => s.RefreshTokenHash == tokenHash);
+
+        if (session is not null)
+        {
+            if (session.RevokedAt.HasValue)
+                return ApiResponseDTO<AuthResponseDTO>.Failure("Session has been revoked");
+
+            if (session.RefreshTokenExpiry < now)
+                return ApiResponseDTO<AuthResponseDTO>.Failure("Refresh token has expired");
+
+            var sessionUser = session.User;
+            if (sessionUser.IsArchived || sessionUser.IsDeactivated || !sessionUser.IsActive)
+                return ApiResponseDTO<AuthResponseDTO>.Failure("Account is inactive");
+
+            var newSessionRefreshToken = GenerateRefreshToken();
+            var newSessionRefreshHash = TokenHasher.HashToken(newSessionRefreshToken);
+            var newSessionExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
+
+            session.RefreshTokenHash = newSessionRefreshHash;
+            session.RefreshTokenExpiry = newSessionExpiry;
+            session.LastActivityAt = now;
+
+            sessionUser.LastActivityAt = now;
+            sessionUser.ActiveSessionId ??= session.Id;
+            sessionUser.RefreshToken = newSessionRefreshHash;
+            sessionUser.RefreshTokenExpiry = newSessionExpiry;
+
+            var sessionAccessToken = GenerateJwtToken(sessionUser, session.Id);
+            await _db.SaveChangesAsync();
+
+            _sessionStateCache?.AddOrUpdateSession(sessionUser.Id, session.Id, now);
+
+            var sessionFullName = GetFullName(sessionUser);
+            return ApiResponseDTO<AuthResponseDTO>.Success(
+                BuildAuthResponse(sessionUser, sessionAccessToken, newSessionRefreshToken, sessionFullName, session.Id),
+                "Token refreshed successfully");
+        }
+
+        // 2. Legacy fallback to Users.RefreshToken
         var user = await _db.Users
             .FirstOrDefaultAsync(u => u.RefreshToken == tokenHash || u.RefreshToken == refreshToken);
 
         if (user is null)
             return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid refresh token");
 
-        if (user.RefreshTokenExpiry < DateTime.UtcNow)
+        if (user.RefreshTokenExpiry < now)
             return ApiResponseDTO<AuthResponseDTO>.Failure("Refresh token has expired");
 
         if (user.IsArchived || user.IsDeactivated || !user.IsActive)
@@ -405,13 +623,13 @@ public class AuthService : IAuthService
         user.ActiveSessionId ??= Guid.NewGuid();
 
         // Generate new tokens
-        var accessToken = GenerateJwtToken(user);
+        var accessToken = GenerateJwtToken(user, user.ActiveSessionId);
         var newRefreshToken = GenerateRefreshToken();
 
         // Store new refresh token
         user.RefreshToken = TokenHasher.HashToken(newRefreshToken);
-        user.RefreshTokenExpiry = DateTime.UtcNow.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
-        user.LastActivityAt = DateTime.UtcNow;
+        user.RefreshTokenExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
+        user.LastActivityAt = now;
         await _db.SaveChangesAsync();
 
         _sessionStateCache?.Set(
@@ -420,7 +638,7 @@ public class AuthService : IAuthService
 
         var fullName = GetFullName(user);
 
-        var response = BuildAuthResponse(user, accessToken, newRefreshToken, fullName);
+        var response = BuildAuthResponse(user, accessToken, newRefreshToken, fullName, user.ActiveSessionId);
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Token refreshed successfully");
     }
@@ -518,7 +736,7 @@ public class AuthService : IAuthService
         return ApiResponseDTO<bool>.Success(true, "Terms accepted successfully");
     }
 
-    private string GenerateJwtToken(User user)
+    private string GenerateJwtToken(User user, Guid? sessionIdOverride = null)
     {
         var tokenHandler = new JwtSecurityTokenHandler();
         var key = Encoding.ASCII.GetBytes(_jwtSettings.SecretKey);
@@ -532,9 +750,10 @@ public class AuthService : IAuthService
             new Claim("FullName", GetFullName(user))
         };
 
-        if (user.ActiveSessionId.HasValue)
+        var sid = sessionIdOverride ?? user.ActiveSessionId;
+        if (sid.HasValue)
         {
-            claims.Add(new Claim(JwtRegisteredClaimNames.Sid, user.ActiveSessionId.Value.ToString()));
+            claims.Add(new Claim(JwtRegisteredClaimNames.Sid, sid.Value.ToString()));
         }
 
         var tokenDescriptor = new SecurityTokenDescriptor
@@ -655,14 +874,17 @@ public class AuthService : IAuthService
         user.PasswordHash = _passwordHasher.HashPassword(user, dto.NewPassword);
         user.IsPasswordChanged = true;
         // Invalidate active sessions upon forced password change (SEC-17 / CWE-613)
+        var now = DateTime.UtcNow;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
+        await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "OnboardingCompleted", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -759,7 +981,7 @@ public class AuthService : IAuthService
         return true;
     }
 
-    private AuthResponseDTO BuildAuthResponse(User user, string accessToken, string refreshToken, string fullName) => new()
+    private AuthResponseDTO BuildAuthResponse(User user, string accessToken, string refreshToken, string fullName, Guid? sessionId = null) => new()
     {
         AccessToken = accessToken,
         RefreshToken = refreshToken,
@@ -779,6 +1001,479 @@ public class AuthService : IAuthService
         TermsVersionAccepted = user.TermsVersionAccepted,
         AllowedSystems = user.AllowedSystems ?? "STARS",
         ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtSettings.ExpirationInMinutes),
-        RefreshTokenExpiresAt = user.RefreshTokenExpiry!.Value
+        RefreshTokenExpiresAt = user.RefreshTokenExpiry!.Value,
+        SessionId = sessionId ?? user.ActiveSessionId
     };
+
+    public async Task<ApiResponseDTO<SessionsListResponseDTO>> GetSessionsAsync(Guid userId, Guid? currentSessionId, long? sinceVersion = null)
+    {
+        var currentVersion = _sessionStateCache?.GetSessionsVersion(userId) ?? 1L;
+        if (sinceVersion.HasValue && sinceVersion.Value == currentVersion && _sessionStateCache != null)
+        {
+            return ApiResponseDTO<SessionsListResponseDTO>.Success(new SessionsListResponseDTO
+            {
+                Version = currentVersion,
+                Unchanged = true
+            });
+        }
+
+        var now = DateTime.UtcNow;
+        var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
+
+        var rawSessions = await _db.UserSessions
+            .AsNoTracking()
+            .Where(s => s.UserId == userId)
+            .OrderByDescending(s => s.RevokedAt == null)
+            .ThenByDescending(s => s.LastActivityAt)
+            .Take(25)
+            .ToListAsync();
+
+        var items = rawSessions.Select(s =>
+        {
+            var isExpired = s.RevokedAt == null && (s.RefreshTokenExpiry <= now || s.LastActivityAt < inactivityCutoff);
+            var isLoggedIn = s.RevokedAt == null && !isExpired;
+            var status = isLoggedIn ? "Logged In" : "Logged Out";
+            var revokedReason = s.RevokedReason ?? (isExpired ? "Expired" : null);
+
+            return new SessionItemDTO
+            {
+                Id = s.Id,
+                DeviceName = s.DeviceName,
+                DeviceType = s.DeviceType,
+                Browser = s.Browser,
+                OperatingSystem = s.OperatingSystem,
+                IpAddress = s.IpAddress,
+                Location = s.Location,
+                Status = status,
+                IsCurrent = isLoggedIn && currentSessionId.HasValue && s.Id == currentSessionId.Value,
+                CreatedAt = s.CreatedAt,
+                LastActivityAt = s.LastActivityAt,
+                RevokedAt = s.RevokedAt,
+                RevokedReason = revokedReason
+            };
+        }).ToList();
+
+        return ApiResponseDTO<SessionsListResponseDTO>.Success(new SessionsListResponseDTO
+        {
+            Version = currentVersion,
+            Unchanged = false,
+            Sessions = items
+        });
+    }
+
+    public async Task<ApiResponseDTO<bool>> RevokeSessionAsync(Guid userId, Guid targetSessionId, Guid? actorSessionId)
+    {
+        var session = await _db.UserSessions
+            .FirstOrDefaultAsync(s => s.Id == targetSessionId && s.UserId == userId);
+
+        if (session is null)
+            return ApiResponseDTO<bool>.Failure("Session not found");
+
+        if (session.RevokedAt.HasValue)
+            return ApiResponseDTO<bool>.Success(true, "Session already revoked");
+
+        var now = DateTime.UtcNow;
+        session.RevokedAt = now;
+        session.RevokedReason = "UserRevoked";
+
+        var remainingActive = await _db.UserSessions
+            .Where(s => s.UserId == userId &&
+                        s.Id != targetSessionId &&
+                        s.RevokedAt == null &&
+                        s.RefreshTokenExpiry > now)
+            .OrderByDescending(s => s.LastActivityAt)
+            .ToListAsync();
+
+        var user = await _db.Users.FindAsync(userId);
+        if (user != null)
+        {
+            if (remainingActive.Count == 0)
+            {
+                user.RefreshToken = null;
+                user.RefreshTokenExpiry = null;
+                user.LastActivityAt = null;
+                user.ActiveSessionId = null;
+            }
+            else if (user.ActiveSessionId == targetSessionId)
+            {
+                user.ActiveSessionId = remainingActive[0].Id;
+            }
+            user.UpdatedAt = now;
+        }
+
+        _auditLogService.StageLog(
+            userId,
+            AuditActionType.Update,
+            "UserSession",
+            targetSessionId,
+            null,
+            $"Revoked session on {session.DeviceName}",
+            "Authentication");
+
+        await _db.SaveChangesAsync();
+
+        if (remainingActive.Count == 0)
+        {
+            _sessionStateCache?.Invalidate(userId);
+        }
+        else
+        {
+            _sessionStateCache?.RemoveSession(userId, targetSessionId);
+        }
+        _sessionStateCache?.BumpSessionsVersion(userId);
+
+        return ApiResponseDTO<bool>.Success(true, "Session revoked successfully");
+    }
+
+    public async Task<ApiResponseDTO<int>> RevokeOtherSessionsAsync(Guid userId, Guid? currentSessionId)
+    {
+        var now = DateTime.UtcNow;
+        var otherSessions = await _db.UserSessions
+            .Where(s => s.UserId == userId &&
+                        s.RevokedAt == null &&
+                        (!currentSessionId.HasValue || s.Id != currentSessionId.Value))
+            .ToListAsync();
+
+        if (otherSessions.Count == 0)
+            return ApiResponseDTO<int>.Success(0, "No other active sessions to revoke");
+
+        foreach (var session in otherSessions)
+        {
+            session.RevokedAt = now;
+            session.RevokedReason = "UserRevokedOthers";
+        }
+
+        if (!currentSessionId.HasValue)
+        {
+            var user = await _db.Users.FindAsync(userId);
+            if (user != null)
+            {
+                user.RefreshToken = null;
+                user.RefreshTokenExpiry = null;
+                user.LastActivityAt = null;
+                user.ActiveSessionId = null;
+                user.UpdatedAt = now;
+            }
+        }
+
+        _auditLogService.StageLog(
+            userId,
+            AuditActionType.Update,
+            "UserSession",
+            userId,
+            null,
+            $"Revoked {otherSessions.Count} other active session(s)",
+            "Authentication");
+
+        await _db.SaveChangesAsync();
+
+        if (!currentSessionId.HasValue)
+        {
+            _sessionStateCache?.Invalidate(userId);
+        }
+        else
+        {
+            foreach (var session in otherSessions)
+            {
+                _sessionStateCache?.RemoveSession(userId, session.Id);
+            }
+        }
+        _sessionStateCache?.BumpSessionsVersion(userId);
+
+        return ApiResponseDTO<int>.Success(otherSessions.Count, $"Revoked {otherSessions.Count} other session(s)");
+    }
+
+    public async Task<ApiResponseDTO<List<PendingLoginApprovalDTO>>> GetPendingLoginApprovalsAsync(Guid userId)
+    {
+        var cached = _loginApprovalCache?.GetPendingForUser(userId);
+        if (cached != null)
+        {
+            return ApiResponseDTO<List<PendingLoginApprovalDTO>>.Success(cached.ToList());
+        }
+
+        var now = DateTime.UtcNow;
+        var pending = await _db.LoginApprovalRequests
+            .AsNoTracking()
+            .Where(r => r.UserId == userId && r.Status == "Pending" && r.ExpiresAt > now)
+            .OrderByDescending(r => r.CreatedAt)
+            .Select(r => new PendingLoginApprovalDTO
+            {
+                RequestId = r.Id,
+                DeviceName = r.DeviceName,
+                DeviceType = r.DeviceType,
+                Browser = r.Browser,
+                OperatingSystem = r.OperatingSystem,
+                IpAddress = r.IpAddress,
+                Location = r.Location,
+                CreatedAt = r.CreatedAt,
+                ExpiresAt = r.ExpiresAt
+            })
+            .ToListAsync();
+
+        _loginApprovalCache?.SetPendingForUser(userId, pending);
+
+        return ApiResponseDTO<List<PendingLoginApprovalDTO>>.Success(pending);
+    }
+
+    public async Task<ApiResponseDTO<bool>> RespondToLoginApprovalAsync(Guid userId, Guid requestId, bool approve, Guid? responderSessionId)
+    {
+        var request = await _db.LoginApprovalRequests
+            .FirstOrDefaultAsync(r => r.Id == requestId && r.UserId == userId);
+
+        if (request is null)
+            return ApiResponseDTO<bool>.Failure("Login approval request not found");
+
+        var now = DateTime.UtcNow;
+
+        if (request.Status != "Pending")
+            return ApiResponseDTO<bool>.Failure($"Login request has already been {request.Status.ToLowerInvariant()}.");
+
+        if (request.ExpiresAt <= now)
+        {
+            request.Status = "Expired";
+            await _db.SaveChangesAsync();
+            _loginApprovalCache?.RemovePendingForUser(userId, requestId);
+            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+                request.Id, userId, request.ApprovalTokenHash, "Expired", request.ExpiresAt));
+            return ApiResponseDTO<bool>.Failure("Login approval request has expired.");
+        }
+
+        request.Status = approve ? "Approved" : "Denied";
+        request.RespondedAt = now;
+        request.RespondedBySessionId = responderSessionId;
+
+        _auditLogService.StageLog(
+            userId,
+            AuditActionType.Update,
+            "LoginApprovalRequest",
+            request.Id,
+            request.IpAddress,
+            $"{(approve ? "Approved" : "Denied")} login request from {request.DeviceName}",
+            "Authentication");
+
+        await _db.SaveChangesAsync();
+
+        _loginApprovalCache?.RemovePendingForUser(userId, requestId);
+        _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+            request.Id, userId, request.ApprovalTokenHash, request.Status, request.ExpiresAt));
+
+        return ApiResponseDTO<bool>.Success(true, approve ? "Login request approved" : "Login request denied");
+    }
+
+    public async Task<ApiResponseDTO<LoginApprovalStatusResponseDTO>> CheckLoginApprovalStatusAsync(Guid requestId, string approvalToken)
+    {
+        if (string.IsNullOrWhiteSpace(approvalToken))
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Approval token is required");
+
+        var providedHash = TokenHasher.HashToken(approvalToken.Trim());
+        var now = DateTime.UtcNow;
+
+        // Fast-path cache check while Pending/Denied/Expired/Redeemed
+        var cached = _loginApprovalCache?.GetRequestStatus(requestId);
+        if (cached != null)
+        {
+            if (!ConstantTimeEquals(cached.ApprovalTokenHash, providedHash))
+                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Invalid approval token");
+
+            if (cached.Status == "Pending" && cached.ExpiresAt > now)
+            {
+                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+                {
+                    Status = "Pending"
+                });
+            }
+
+            if (cached.Status == "Denied")
+            {
+                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+                {
+                    Status = "Denied",
+                    Message = "Login request was denied."
+                });
+            }
+
+            if (cached.Status == "Expired")
+            {
+                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+                {
+                    Status = "Expired",
+                    Message = "Login request has expired."
+                });
+            }
+
+            if (cached.Status == "Redeemed")
+            {
+                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Login approval has already been redeemed.");
+            }
+        }
+
+        // DB path (on cache miss, Approved, or expired Pending)
+        var request = await _db.LoginApprovalRequests
+            .Include(r => r.User)
+            .FirstOrDefaultAsync(r => r.Id == requestId);
+
+        if (request is null)
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Login approval request not found");
+
+        if (!ConstantTimeEquals(request.ApprovalTokenHash, providedHash))
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Invalid approval token");
+
+        if (request.Status == "Pending")
+        {
+            if (request.ExpiresAt <= now)
+            {
+                request.Status = "Expired";
+                await _db.SaveChangesAsync();
+                _loginApprovalCache?.RemovePendingForUser(request.UserId, request.Id);
+                _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+                    request.Id, request.UserId, request.ApprovalTokenHash, "Expired", request.ExpiresAt));
+
+                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+                {
+                    Status = "Expired",
+                    Message = "Login request has expired."
+                });
+            }
+
+            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+                request.Id, request.UserId, request.ApprovalTokenHash, "Pending", request.ExpiresAt));
+
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+            {
+                Status = "Pending"
+            });
+        }
+
+        if (request.Status == "Denied")
+        {
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+            {
+                Status = "Denied",
+                Message = "Login request was denied."
+            });
+        }
+
+        if (request.Status == "Expired")
+        {
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+            {
+                Status = "Expired",
+                Message = "Login request has expired."
+            });
+        }
+
+        if (request.Status == "Redeemed")
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Login approval has already been redeemed.");
+
+        // Status == "Approved" -> atomically redeem into a new active UserSession
+        var user = request.User;
+        if (user is null || user.IsArchived || user.IsDeactivated || !user.IsActive)
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Account is inactive");
+
+        var refreshToken = GenerateRefreshToken();
+        var refreshTokenHash = TokenHasher.HashToken(refreshToken);
+        var refreshExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
+
+        var newSession = new UserSession
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            RefreshTokenHash = refreshTokenHash,
+            RefreshTokenExpiry = refreshExpiry,
+            DeviceName = request.DeviceName,
+            DeviceType = request.DeviceType,
+            Browser = request.Browser,
+            OperatingSystem = request.OperatingSystem,
+            IpAddress = request.IpAddress,
+            Location = request.Location,
+            CreatedAt = now,
+            LastActivityAt = now
+        };
+        _db.UserSessions.Add(newSession);
+
+        request.Status = "Redeemed";
+        request.ApprovedSessionId = newSession.Id;
+
+        user.LastActivityAt = now;
+        user.ActiveSessionId ??= newSession.Id;
+        user.RefreshTokenExpiry = refreshExpiry;
+
+        var accessToken = GenerateJwtToken(user, newSession.Id);
+        var fullName = GetFullName(user);
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Login,
+            "UserSession",
+            newSession.Id,
+            request.IpAddress,
+            $"User {fullName} logged in from {request.DeviceName} via device approval",
+            "Authentication");
+
+        await _db.SaveChangesAsync();
+
+        _sessionStateCache?.AddOrUpdateSession(user.Id, newSession.Id, now);
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
+        _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+            request.Id, request.UserId, request.ApprovalTokenHash, "Redeemed", request.ExpiresAt));
+
+        return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+        {
+            Status = "Approved",
+            Auth = BuildAuthResponse(user, accessToken, refreshToken, fullName, newSession.Id)
+        });
+    }
+
+    private async System.Threading.Tasks.Task RevokeAllSessionsAndPendingApprovalsAsync(Guid userId, string reason, DateTime now)
+    {
+        var activeSessions = await _db.UserSessions
+            .Where(s => s.UserId == userId && s.RevokedAt == null)
+            .ToListAsync();
+
+        foreach (var session in activeSessions)
+        {
+            session.RevokedAt = now;
+            session.RevokedReason = reason;
+        }
+
+        var pendingApprovals = await _db.LoginApprovalRequests
+            .Where(r => r.UserId == userId && (r.Status == "Pending" || r.Status == "Approved"))
+            .ToListAsync();
+
+        foreach (var req in pendingApprovals)
+        {
+            req.Status = "Denied";
+            req.RespondedAt = now;
+            _loginApprovalCache?.InvalidateRequestStatus(req.Id);
+        }
+
+        _loginApprovalCache?.InvalidatePendingForUser(userId);
+    }
+
+    private async Task<string> ResolveLocationSafeAsync(string? ipAddress)
+    {
+        if (_ipLocationResolver != null)
+        {
+            try
+            {
+                return await _ipLocationResolver.ResolveLocationAsync(ipAddress);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "IP location resolution failed for {IpAddress}", ipAddress);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(ipAddress))
+            return "Approximate location unavailable";
+
+        return "Local Network";
+    }
+
+    private static bool ConstantTimeEquals(string a, string b)
+    {
+        var aBytes = Encoding.UTF8.GetBytes(a);
+        var bBytes = Encoding.UTF8.GetBytes(b);
+        return CryptographicOperations.FixedTimeEquals(aBytes, bBytes);
+    }
 }
