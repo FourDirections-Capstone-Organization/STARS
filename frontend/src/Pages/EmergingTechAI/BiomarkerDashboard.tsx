@@ -297,12 +297,12 @@ export default function BiomarkerDashboard() {
         {
             header: 'Violation & Employee',
             accessor: v => (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, textAlign: 'left' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 6, flexWrap: 'wrap' }}>
                         <ViolationBadge type={v.type} />
                         <span className="bd-dept-badge">{v.department}</span>
                     </div>
-                    <span className="bd-employee-cell" style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <span className="bd-employee-cell" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', gap: 2, textAlign: 'left' }}>
                         <span className="bd-employee-name">{v.employeeName}</span>
                         <span className="bd-employee-num">{v.employeeNumber}</span>
                     </span>
