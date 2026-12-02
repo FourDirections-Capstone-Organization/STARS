@@ -195,7 +195,7 @@ The following 4 targeted frontend improvements are **approved for inclusion** in
     3. Re-run full backend (`dotnet test`) and frontend (`npm test -- --run`) regression suites.
 
 ### Phase 7: Final QA Sign-Off, Plan Archival, Report & Production Promotion
-- [ ] **Step 7: Archive Plan, Write Final Report & Promote to `origin/refactoring/bug-fix`**
+- [x] **Step 7: Archive Plan, Write Final Report & Promote to `origin/refactoring/bug-fix`**
   - **Actions:**
     1. Confirm all checkboxes above are `[x]` and QA defect is verified fixed.
     2. Move/archive this plan to `docs/archive/plans/account-deactivation-archive-separation.md`.
