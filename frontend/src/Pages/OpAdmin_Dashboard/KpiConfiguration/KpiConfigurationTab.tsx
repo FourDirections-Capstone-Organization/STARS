@@ -499,9 +499,21 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
 
                         return (
                             <div key={cfg.id} className="kpi-card" data-testid={`kpi-card-${cfg.id}`}>
-                                <div>
+                                <div className="kpi-card-body">
                                     <div className="kpi-card-header">
                                         <h4 className="kpi-card-title">{cfg.title}</h4>
+                                        <span className={`kpi-badge ${cfg.isActive ? 'kpi-badge-active' : 'kpi-badge-inactive'}`} style={{ flexShrink: 0 }}>
+                                            {cfg.isActive ? 'Active' : 'Inactive'}
+                                        </span>
+                                    </div>
+
+                                    {cfg.description && (
+                                        <p className="kpi-card-desc">
+                                            {cfg.description}
+                                        </p>
+                                    )}
+
+                                    {(isDefault || cfg.targetRole || hasCustomFormula) && (
                                         <div className="kpi-card-badges">
                                             {isDefault && (
                                                 <span className="kpi-badge kpi-badge-default" title="System default fallback">
@@ -518,53 +530,48 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                                                     📐 Custom Formula
                                                 </span>
                                             )}
-                                            <span className={`kpi-badge ${cfg.isActive ? 'kpi-badge-active' : 'kpi-badge-inactive'}`}>
-                                                {cfg.isActive ? 'Active' : 'Inactive'}
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    {cfg.description && (
-                                        <p className="kpi-card-desc" style={{ marginTop: 4 }}>
-                                            {cfg.description}
-                                        </p>
-                                    )}
-
-                                    <div className="kpi-card-dates" style={{ marginTop: 6 }}>
-                                        <Calendar size={12} />
-                                        <span>Effective: <strong>{startDateStr}</strong> → <strong>{endDateStr}</strong></span>
-                                    </div>
-
-                                    {cfg.departmentName && (
-                                        <div className="kpi-card-dates" style={{ marginTop: 3 }}>
-                                            <Building size={12} />
-                                            <span>Department: <strong>{cfg.departmentName}</strong></span>
                                         </div>
                                     )}
 
-                                    {/* Overall Thresholds */}
-                                    <div className="kpi-card-thresholds" style={{ marginTop: 6 }}>
-                                        <span style={{ fontWeight: 700, color: 'var(--ts)', marginRight: 4 }}>Tiers:</span>
-                                        <span className="kpi-threshold-chip green">🟢 ≥{cfg.overallGreenThreshold}%</span>
-                                        <span className="kpi-threshold-chip amber">🟡 ≥{cfg.overallAmberThreshold}%</span>
-                                        <span className="kpi-threshold-chip red">🔴 &lt;{cfg.overallAmberThreshold}%</span>
+                                    <div className="kpi-card-meta-group">
+                                        <div className="kpi-card-dates">
+                                            <Calendar size={12} />
+                                            <span>Effective: <strong>{startDateStr}</strong> → <strong>{endDateStr}</strong></span>
+                                        </div>
+
+                                        {cfg.departmentName && (
+                                            <div className="kpi-card-dates">
+                                                <Building size={12} />
+                                                <span>Department: <strong>{cfg.departmentName}</strong></span>
+                                            </div>
+                                        )}
                                     </div>
 
-                                    {/* Metrics weights chips */}
-                                    <div style={{ marginTop: 6 }}>
-                                        <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--ts)', marginBottom: 4 }}>
-                                            Weighted Metrics ({cfg.items?.length || 0}):
+                                    <div className="kpi-card-bottom-stack">
+                                        {/* Overall Thresholds */}
+                                        <div className="kpi-card-thresholds">
+                                            <span style={{ fontWeight: 700, color: 'var(--ts)', marginRight: 4 }}>Tiers:</span>
+                                            <span className="kpi-threshold-chip green">🟢 ≥{cfg.overallGreenThreshold}%</span>
+                                            <span className="kpi-threshold-chip amber">🟡 ≥{cfg.overallAmberThreshold}%</span>
+                                            <span className="kpi-threshold-chip red">🔴 &lt;{cfg.overallAmberThreshold}%</span>
                                         </div>
-                                        <div className="kpi-card-items-list">
-                                            {(cfg.items || []).map((item, idx) => (
-                                                <span
-                                                    key={idx}
-                                                    className="kpi-metric-tag"
-                                                    title={item.isCustomFormula ? `${item.name}: ${item.customFormula || 'No formula'}` : item.name}
-                                                >
-                                                    {item.metricCode} ({item.weight}%){item.isCustomFormula ? ' 📐' : ''}
-                                                </span>
-                                            ))}
+
+                                        {/* Metrics weights chips */}
+                                        <div>
+                                            <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--ts)', marginBottom: 4 }}>
+                                                Weighted Metrics ({cfg.items?.length || 0}):
+                                            </div>
+                                            <div className="kpi-card-items-list">
+                                                {(cfg.items || []).map((item, idx) => (
+                                                    <span
+                                                        key={idx}
+                                                        className="kpi-metric-tag"
+                                                        title={item.isCustomFormula ? `${item.name}: ${item.customFormula || 'No formula'}` : item.name}
+                                                    >
+                                                        {item.metricCode} ({item.weight}%){item.isCustomFormula ? ' 📐' : ''}
+                                                    </span>
+                                                ))}
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
