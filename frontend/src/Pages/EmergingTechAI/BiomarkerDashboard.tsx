@@ -295,28 +295,24 @@ export default function BiomarkerDashboard() {
             width: '24px',
         },
         {
-            header: 'Type',
-            accessor: v => <ViolationBadge type={v.type} />,
-            width: '105px',
+            header: 'Violation & Employee',
+            accessor: v => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <ViolationBadge type={v.type} />
+                        <span className="bd-dept-badge">{v.department}</span>
+                    </div>
+                    <span className="bd-employee-cell" style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <span className="bd-employee-name">{v.employeeName}</span>
+                        <span className="bd-employee-num">{v.employeeNumber}</span>
+                    </span>
+                </div>
+            ),
+            width: '215px',
         },
         {
             header: 'Description',
             accessor: v => <span className="bd-desc-text">{v.description}</span>,
-        },
-        {
-            header: 'Employee',
-            accessor: v => (
-                <span className="bd-employee-cell">
-                    <span className="bd-employee-name">{v.employeeName}</span>
-                    <span className="bd-employee-num">{v.employeeNumber}</span>
-                </span>
-            ),
-            width: '130px',
-        },
-        {
-            header: 'Department',
-            accessor: v => <span className="bd-dept-badge">{v.department}</span>,
-            width: '80px',
         },
         {
             header: 'Task Ref',
