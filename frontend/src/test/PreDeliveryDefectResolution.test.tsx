@@ -76,9 +76,7 @@ describe('Defect Resolution: Pre-Delivery Validation & Delivery Tracker Sync', (
             expect(screen.getByText('WB-2026-001001')).toBeInTheDocument();
         });
 
-        fireEvent.click(screen.getByTitle('Order actions'));
-        const createBtn = screen.getByText(/Create STARS Task/i);
-        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
+        const createBtn = screen.getByRole('button', { name: /Create Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreate).toHaveBeenCalledTimes(1);
