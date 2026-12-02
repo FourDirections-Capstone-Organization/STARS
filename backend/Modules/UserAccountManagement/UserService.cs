@@ -25,6 +25,7 @@ public class UserService : IUserService
     private readonly string _frontendUrl;
     private readonly ILogger<UserService> _logger;
     private readonly Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? _sessionStateCache;
+    private readonly Backend.Modules.AuthenticationAndCredentials.ILoginApprovalCache? _loginApprovalCache;
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _resendCredentialsCooldowns = new();
 
@@ -38,7 +39,8 @@ public class UserService : IUserService
         IConfiguration configuration,
         ILogger<UserService> logger,
         Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null,
-        IEmailBackgroundQueue? emailBackgroundQueue = null)
+        IEmailBackgroundQueue? emailBackgroundQueue = null,
+        Backend.Modules.AuthenticationAndCredentials.ILoginApprovalCache? loginApprovalCache = null)
     {
         _db = db;
         _emailService = emailService;
@@ -53,6 +55,7 @@ public class UserService : IUserService
         _logger = logger;
         _sessionStateCache = sessionStateCache;
         _emailBackgroundQueue = emailBackgroundQueue;
+        _loginApprovalCache = loginApprovalCache;
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto, string? frontendBaseUrl = null)
@@ -651,14 +654,17 @@ public class UserService : IUserService
         user.IsDeactivated = true;
         user.IsActive = false;
         // Invalidate active session and refresh token (SEC-20)
+        var now = DateTime.UtcNow;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
+        await RevokeUserSessionsAndPendingApprovalsAsync(user.Id, "AccountDeactivated", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
@@ -770,14 +776,17 @@ public class UserService : IUserService
         user.IsDeactivated = true;
         user.IsActive = false;
         // Invalidate active session and refresh token (SEC-20)
+        var now = DateTime.UtcNow;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
+        await RevokeUserSessionsAndPendingApprovalsAsync(user.Id, "AccountDeactivated", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
@@ -1319,5 +1328,31 @@ public class UserService : IUserService
 
         await _db.SaveChangesAsync();
         _logger.LogInformation("Test accounts seeding completed");
+    }
+
+    private async System.Threading.Tasks.Task RevokeUserSessionsAndPendingApprovalsAsync(Guid userId, string reason, DateTime now)
+    {
+        var activeSessions = await _db.UserSessions
+            .Where(s => s.UserId == userId && s.RevokedAt == null)
+            .ToListAsync();
+
+        foreach (var session in activeSessions)
+        {
+            session.RevokedAt = now;
+            session.RevokedReason = reason;
+        }
+
+        var pendingApprovals = await _db.LoginApprovalRequests
+            .Where(r => r.UserId == userId && (r.Status == "Pending" || r.Status == "Approved"))
+            .ToListAsync();
+
+        foreach (var req in pendingApprovals)
+        {
+            req.Status = "Denied";
+            req.RespondedAt = now;
+            _loginApprovalCache?.InvalidateRequestStatus(req.Id);
+        }
+
+        _loginApprovalCache?.InvalidatePendingForUser(userId);
     }
 }

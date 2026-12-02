@@ -1,0 +1,309 @@
+using System.IdentityModel.Tokens.Jwt;
+using Backend.Data;
+using Backend.Models;
+using Backend.Models.DTOs;
+using Backend.Modules.AuthenticationAndCredentials;
+using Backend.Modules.AuthenticationAndCredentials.Jwt;
+using Backend.Modules.DmsIntegration;
+using Backend.Modules.Email;
+using Backend.Modules.FomsIntegration;
+using Backend.Modules.TaskManagement;
+using Backend.Modules.UserAccountManagement;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Moq;
+
+namespace Backend.Tests.AuthenticationAndCredentials;
+
+public class MultiSessionApprovalFlowTests
+{
+    private static AppDbContext CreateDbContext()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        return new AppDbContext(options);
+    }
+
+    private static (AuthService Service, MemorySessionStateCache SessionCache, MemoryLoginApprovalCache ApprovalCache) CreateAuthService(
+        AppDbContext db,
+        IMemoryCache memoryCache)
+    {
+        var jwtSettings = Options.Create(new JwtSettings
+        {
+            SecretKey = "super-secret-key-for-multi-session-approval-tests-123456",
+            Issuer = "STARS",
+            Audience = "STARS",
+            ExpirationInMinutes = 15,
+            RefreshTokenExpirationInDays = 7
+        });
+        var sessionCache = new MemorySessionStateCache(memoryCache);
+        var approvalCache = new MemoryLoginApprovalCache(memoryCache);
+        var auditMock = new Mock<IAuditLogService>();
+        var emailMock = new Mock<IEmailService>();
+
+        var service = new AuthService(
+            db,
+            jwtSettings,
+            emailMock.Object,
+            auditMock.Object,
+            NullLogger<AuthService>.Instance,
+            sessionStateCache: sessionCache,
+            loginApprovalCache: approvalCache);
+
+        return (service, sessionCache, approvalCache);
+    }
+
+    private static User CreateVerifiedUser(string password = "Password123!")
+    {
+        var user = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-MS-001",
+            Username = "msuser",
+            Email = "msuser@example.com",
+            FirstName = "Multi",
+            LastName = "Session",
+            Role = default,
+            IsActive = true,
+            IsDeactivated = false,
+            IsEmailVerified = true,
+            IsPasswordChanged = true,
+            AllowedSystems = "STARS"
+        };
+        user.PasswordHash = new PasswordHasher<User>().HashPassword(user, password);
+        return user;
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ApproveFlow_RedeemOnce_CreatesSecondSession_AndRejectsReplay()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+
+        // Device 1 logs in
+        var d1 = await authService.LoginAsync(
+            new LoginDTO { Identifier = "msuser", Password = "Password123!" },
+            "127.0.0.1",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/120.0.0.0");
+        Assert.True(d1.IsSuccess);
+        Assert.False(d1.Data!.RequiresApproval);
+        var sid1 = d1.Data.SessionId!.Value;
+
+        // Device 2 attempts login -> RequiresApproval
+        var d2 = await authService.LoginAsync(
+            new LoginDTO { Identifier = "msuser", Password = "Password123!" },
+            "192.168.1.50",
+            "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/120.0.0.0 Mobile Safari/537.36");
+        Assert.True(d2.IsSuccess);
+        Assert.True(d2.Data!.RequiresApproval);
+        var reqId = d2.Data.ApprovalRequestId!.Value;
+        var token = d2.Data.ApprovalToken!;
+
+        // Device 1 sees pending approval
+        var pending = await authService.GetPendingLoginApprovalsAsync(user.Id);
+        Assert.True(pending.IsSuccess);
+        Assert.Single(pending.Data!);
+        Assert.Equal("Chrome on Android", pending.Data![0].DeviceName);
+
+        // Device 2 polls while Pending
+        var pollPending = await authService.CheckLoginApprovalStatusAsync(reqId, token);
+        Assert.True(pollPending.IsSuccess);
+        Assert.Equal("Pending", pollPending.Data!.Status);
+
+        // Device 1 approves
+        var approve = await authService.RespondToLoginApprovalAsync(user.Id, reqId, approve: true, responderSessionId: sid1);
+        Assert.True(approve.IsSuccess);
+
+        // Pending list is now empty
+        var pendingAfter = await authService.GetPendingLoginApprovalsAsync(user.Id);
+        Assert.Empty(pendingAfter.Data!);
+
+        // Device 2 redeems approval -> gets tokens with distinct sid2
+        var redeem = await authService.CheckLoginApprovalStatusAsync(reqId, token);
+        Assert.True(redeem.IsSuccess);
+        Assert.Equal("Approved", redeem.Data!.Status);
+        Assert.NotNull(redeem.Data.Auth);
+        var sid2 = redeem.Data.Auth!.SessionId!.Value;
+        Assert.NotEqual(sid1, sid2);
+
+        // Cache snapshot contains both sid1 and sid2
+        var snapshot = sessionCache.Get(user.Id);
+        Assert.NotNull(snapshot);
+        Assert.NotNull(snapshot!.ActiveSessions);
+        Assert.True(snapshot.ActiveSessions!.ContainsKey(sid1));
+        Assert.True(snapshot.ActiveSessions!.ContainsKey(sid2));
+
+        // Replay redemption fails
+        var replay = await authService.CheckLoginApprovalStatusAsync(reqId, token);
+        Assert.False(replay.IsSuccess);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task DenyFlow_ReturnsDenied_AndCreatesNoUserSession()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1");
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.5");
+        Assert.True(d2.Data!.RequiresApproval);
+
+        var deny = await authService.RespondToLoginApprovalAsync(
+            user.Id,
+            d2.Data.ApprovalRequestId!.Value,
+            approve: false,
+            responderSessionId: d1.Data!.SessionId);
+        Assert.True(deny.IsSuccess);
+
+        var status = await authService.CheckLoginApprovalStatusAsync(d2.Data.ApprovalRequestId.Value, d2.Data.ApprovalToken!);
+        Assert.True(status.IsSuccess);
+        Assert.Equal("Denied", status.Data!.Status);
+        Assert.Null(status.Data.Auth);
+
+        Assert.Equal(1, await db.UserSessions.CountAsync(s => s.UserId == user.Id));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ExpiryFlow_After120Seconds_ReturnsExpired()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, approvalCache) = CreateAuthService(db, memoryCache);
+
+        await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1");
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.5");
+
+        var req = await db.LoginApprovalRequests.FindAsync(d2.Data!.ApprovalRequestId!.Value);
+        Assert.NotNull(req);
+        req!.ExpiresAt = DateTime.UtcNow.AddSeconds(-5);
+        await db.SaveChangesAsync();
+        approvalCache.InvalidateRequestStatus(req.Id);
+
+        var status = await authService.CheckLoginApprovalStatusAsync(req.Id, d2.Data.ApprovalToken!);
+        Assert.True(status.IsSuccess);
+        Assert.Equal("Expired", status.Data!.Status);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task RevokeSession_AndRevokeOthers_EvictCacheAndBumpVersion()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1");
+        var sid1 = d1.Data!.SessionId!.Value;
+
+        // Approve Device 2
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2");
+        await authService.RespondToLoginApprovalAsync(user.Id, d2.Data!.ApprovalRequestId!.Value, true, sid1);
+        var redeem2 = await authService.CheckLoginApprovalStatusAsync(d2.Data.ApprovalRequestId.Value, d2.Data.ApprovalToken!);
+        var sid2 = redeem2.Data!.Auth!.SessionId!.Value;
+
+        // Approve Device 3
+        var d3 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.3");
+        await authService.RespondToLoginApprovalAsync(user.Id, d3.Data!.ApprovalRequestId!.Value, true, sid1);
+        var redeem3 = await authService.CheckLoginApprovalStatusAsync(d3.Data.ApprovalRequestId.Value, d3.Data.ApprovalToken!);
+        var sid3 = redeem3.Data!.Auth!.SessionId!.Value;
+
+        // Check sinceVersion short-circuit
+        var list1 = await authService.GetSessionsAsync(user.Id, sid1);
+        Assert.False(list1.Data!.Unchanged);
+        var listUnchanged = await authService.GetSessionsAsync(user.Id, sid1, sinceVersion: list1.Data.Version);
+        Assert.True(listUnchanged.Data!.Unchanged);
+        Assert.Empty(listUnchanged.Data.Sessions);
+
+        // Revoke sid2
+        var revoke2 = await authService.RevokeSessionAsync(user.Id, sid2, sid1);
+        Assert.True(revoke2.IsSuccess);
+        var snapAfterRevoke2 = sessionCache.Get(user.Id);
+        Assert.NotNull(snapAfterRevoke2);
+        Assert.False(snapAfterRevoke2!.ActiveSessions!.ContainsKey(sid2));
+        Assert.True(snapAfterRevoke2.ActiveSessions.ContainsKey(sid1));
+        Assert.True(snapAfterRevoke2.ActiveSessions.ContainsKey(sid3));
+
+        // Revoke others from sid1 -> revokes sid3, keeps sid1
+        var revokeOthers = await authService.RevokeOtherSessionsAsync(user.Id, sid1);
+        Assert.True(revokeOthers.IsSuccess);
+        Assert.Equal(1, revokeOthers.Data);
+        var snapAfterOthers = sessionCache.Get(user.Id);
+        Assert.False(snapAfterOthers!.ActiveSessions!.ContainsKey(sid3));
+        Assert.True(snapAfterOthers.ActiveSessions.ContainsKey(sid1));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ChangePassword_AndDeactivate_RevokeAllSessionsAndPendingApprovals()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, approvalCache) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1");
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2");
+        Assert.True(d1.IsSuccess);
+        Assert.True(d2.Data!.RequiresApproval);
+
+        // ChangePassword revokes all sessions and denies pending approvals (SEC-17)
+        var changePwd = await authService.ChangePasswordAsync(user.Id, new ChangePasswordDTO
+        {
+            CurrentPassword = "Password123!",
+            NewPassword = "NewPassword123!"
+        });
+        Assert.True(changePwd.IsSuccess);
+        Assert.Null(sessionCache.Get(user.Id));
+        Assert.Null(user.LastActivityAt);
+        Assert.All(await db.UserSessions.Where(s => s.UserId == user.Id).ToListAsync(), s => Assert.NotNull(s.RevokedAt));
+        Assert.All(await db.LoginApprovalRequests.Where(r => r.UserId == user.Id).ToListAsync(), r => Assert.Equal("Denied", r.Status));
+
+        // Log in again and test UserService.DeactivateAsync (SEC-20)
+        var d1Again = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "NewPassword123!" }, "127.0.0.1");
+        Assert.True(d1Again.IsSuccess);
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["AppSettings:FrontendUrl"] = "http://localhost:5173" })
+            .Build();
+        var userService = new UserService(
+            db,
+            new Mock<IEmailService>().Object,
+            new Mock<IEmailVerificationService>().Object,
+            new Mock<IAuditLogService>().Object,
+            new Mock<IDmsIntegrationService>().Object,
+            new Mock<IFomsIntegrationService>().Object,
+            config,
+            NullLogger<UserService>.Instance,
+            sessionCache,
+            loginApprovalCache: approvalCache);
+
+        var deactivate = await userService.DeactivateAsync(user.Id, Guid.NewGuid());
+        Assert.True(deactivate.IsSuccess);
+        Assert.Null(sessionCache.Get(user.Id));
+        Assert.All(await db.UserSessions.Where(s => s.UserId == user.Id).ToListAsync(), s => Assert.NotNull(s.RevokedAt));
+    }
+}

@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
@@ -27,7 +28,8 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Login(LoginDTO dto)
     {
         var ipAddress = GetIpAddress();
-        var result = await _authService.LoginAsync(dto, ipAddress);
+        var userAgent = Request.Headers.UserAgent.ToString();
+        var result = await _authService.LoginAsync(dto, ipAddress, userAgent);
         return Ok(result);
     }
 
@@ -62,7 +64,8 @@ public class AuthController : ControllerBase
         var userId = GetUserIdFromClaims();
         if (userId.HasValue)
         {
-            await _authService.LogoutAsync(userId.Value);
+            var sessionId = GetSessionIdFromClaims();
+            await _authService.LogoutAsync(userId.Value, sessionId);
         }
         return Ok(new { message = "Logged out successfully" });
     }
@@ -159,12 +162,118 @@ public class AuthController : ControllerBase
         return Ok(result);
     }
 
+    [Authorize]
+    [HttpGet("sessions")]
+    public async Task<IActionResult> GetSessions([FromQuery] long? sinceVersion = null)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var sessionId = GetSessionIdFromClaims();
+        var result = await _authService.GetSessionsAsync(userId.Value, sessionId, sinceVersion);
+        return Ok(result);
+    }
+
+    [Authorize]
+    [HttpDelete("sessions/{sessionId:guid}")]
+    public async Task<IActionResult> RevokeSession(Guid sessionId)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var actorSessionId = GetSessionIdFromClaims();
+        var result = await _authService.RevokeSessionAsync(userId.Value, sessionId, actorSessionId);
+        if (!result.IsSuccess)
+            return NotFound(result);
+
+        return Ok(result);
+    }
+
+    [Authorize]
+    [HttpPost("sessions/revoke-others")]
+    public async Task<IActionResult> RevokeOtherSessions()
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var currentSessionId = GetSessionIdFromClaims();
+        var result = await _authService.RevokeOtherSessionsAsync(userId.Value, currentSessionId);
+        return Ok(result);
+    }
+
+    [Authorize]
+    [HttpGet("pending-login-approvals")]
+    public async Task<IActionResult> GetPendingLoginApprovals()
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.GetPendingLoginApprovalsAsync(userId.Value);
+        return Ok(result);
+    }
+
+    [Authorize]
+    [HttpPost("login-approval/{requestId:guid}/approve")]
+    public async Task<IActionResult> ApproveLoginRequest(Guid requestId)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var responderSessionId = GetSessionIdFromClaims();
+        var result = await _authService.RespondToLoginApprovalAsync(userId.Value, requestId, true, responderSessionId);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
+    }
+
+    [Authorize]
+    [HttpPost("login-approval/{requestId:guid}/deny")]
+    public async Task<IActionResult> DenyLoginRequest(Guid requestId)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var responderSessionId = GetSessionIdFromClaims();
+        var result = await _authService.RespondToLoginApprovalAsync(userId.Value, requestId, false, responderSessionId);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("login-approval/status")]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> CheckLoginApprovalStatus([FromBody] LoginApprovalStatusRequestDTO dto)
+    {
+        var result = await _authService.CheckLoginApprovalStatusAsync(dto.RequestId, dto.ApprovalToken);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
+    }
+
     private Guid? GetUserIdFromClaims()
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var userIdGuid))
             return null;
         return userIdGuid;
+    }
+
+    private Guid? GetSessionIdFromClaims()
+    {
+        var sid = User.FindFirst(JwtRegisteredClaimNames.Sid)?.Value;
+        if (string.IsNullOrEmpty(sid) || !Guid.TryParse(sid, out var sidGuid))
+            return null;
+        return sidGuid;
     }
 
     private string? GetIpAddress()
