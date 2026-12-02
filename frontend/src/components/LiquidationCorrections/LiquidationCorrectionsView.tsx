@@ -63,7 +63,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                 console.warn('[LiquidationCorrectionsView] Primary query endpoint returned error, checking /api/Task fallback...', primaryErr?.message);
                 try {
                     const fallbackRes = await api.get('/api/Task');
-                    const taskList = fallbackRes.data?.data || fallbackRes.data || [];
+                    const taskList = fallbackRes.data?.data?.items || fallbackRes.data?.data || fallbackRes.data || [];
                     if (Array.isArray(taskList)) {
                         const liqTasks = taskList.filter((t: any) =>
                             (t.title || '').includes('[Liquidation Correction]') ||

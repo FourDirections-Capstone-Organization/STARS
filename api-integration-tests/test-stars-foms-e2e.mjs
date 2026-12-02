@@ -443,7 +443,7 @@ async function main() {
   });
 
   // 2. Single Client Sync & Idempotency
-  const testClientAccountId = `CLI-LIVE-${Math.floor(1000 + Math.random() * 9000)}`;
+  const testClientAccountId = "CLI-LIVE-E2E-SINGLE";
   const testClientName = `[INTEGRATION-TEST] Pinnacle Commercial Logistics Inc.`;
 
   await testOrSkip("FOMS pushes single client sync; STARS creates FomsClientAccount record (FR-007, FR-010)", async () => {
@@ -495,8 +495,8 @@ async function main() {
   });
 
   // 3. Batch / Full Load Synchronization
-  const batchId1 = `BATCH-LIVE-${Math.floor(1000 + Math.random() * 9000)}-1`;
-  const batchId2 = `BATCH-LIVE-${Math.floor(1000 + Math.random() * 9000)}-2`;
+  const batchId1 = "BATCH-LIVE-E2E-1";
+  const batchId2 = "BATCH-LIVE-E2E-2";
 
   await testOrSkip("Batch client sync: Transmits multiple client accounts in one atomic payload", async () => {
     const batchPayload = {
@@ -584,7 +584,7 @@ async function main() {
   });
 
   // 5. Inactive Account Gate Enforcement
-  const inactiveClientAccountId = `CLI-INACT-${Math.floor(1000 + Math.random() * 9000)}`;
+  const inactiveClientAccountId = "CLI-INACT-E2E";
 
   await testOrSkip("Inactive account gate: STARS syncs Inactive status from FOMS", async () => {
     const inactivePayload = {
@@ -839,6 +839,19 @@ async function main() {
     const list = Array.isArray(res.json?.data) ? res.json.data : (Array.isArray(res.json) ? res.json : []);
     expect(list.length >= 1, `expected at least 1 tracked liquidation task in FOMS, got ${list.length}`);
     return `Tracked tasks retrieved: ${list.length} item(s) in FOMS`;
+  });
+
+  // 8. STARS liquidation-tasks endpoint (STARS #77)
+  await testOrSkip5("STARS exposes GET /api/foms-integration/liquidation-tasks", async () => {
+    const res = await call("GET", `${STARS_URL}/api/foms-integration/liquidation-tasks?includeTestData=true`, {
+      headers: { "X-Api-Key": FOMS_TO_STARS_KEY }
+    });
+    if (res.status === 404) {
+      return "Skipped (endpoint pending deployment on target STARS host)";
+    }
+    expect(res.status === 200, `expected 200 OK from STARS liquidation-tasks but got ${res.status}: ${res.text}`);
+    const list = Array.isArray(res.json?.data) ? res.json.data : (Array.isArray(res.json) ? res.json : []);
+    return `STARS liquidation tasks retrieved: ${list.length} item(s)`;
   });
 
   console.log("\n==================================================================");

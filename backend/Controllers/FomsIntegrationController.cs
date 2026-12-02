@@ -137,51 +137,78 @@ public class FomsIntegrationController : ControllerBase
     /// </summary>
     [HttpGet("api/foms-integration/endorsements")]
     [Authorize]
-    public async Task<IActionResult> GetAllEndorsements()
+    public async Task<IActionResult> GetAllEndorsements([FromQuery] bool includeTestData = false)
     {
-        var items = await _db.TaskFomsInvoiceDetails
-            .Include(d => d.Task)
-                .ThenInclude(t => t!.Assignments)
-                    .ThenInclude(a => a.AssignedUser)
+        var showTest = includeTestData || Request.Headers.ContainsKey("X-Api-Key");
+
+        var result = await _db.TaskFomsInvoiceDetails
+            .AsNoTracking()
+            .Where(d => showTest ||
+                        (!d.ClientName.Contains("[INTEGRATION-TEST]") &&
+                         !d.InvoiceNumber.StartsWith("INV-2026-LIVE-") &&
+                         !d.InvoiceNumber.StartsWith("INV-DISP-LIVE-") &&
+                         !d.InvoiceNumber.StartsWith("INV-INACT-") &&
+                         !d.InvoiceNumber.StartsWith("PROBE-")))
             .OrderByDescending(d => d.CreatedAt)
+            .Select(d => new
+            {
+                id = $"live-endorse-{d.TaskId}",
+                taskId = d.TaskId,
+                taskNumber = d.Task != null ? d.Task.TaskNumber : "TK-LIVE",
+                invoiceNumber = d.InvoiceNumber,
+                clientName = d.ClientName,
+                clientAddress = d.ClientAddress,
+                clientContactPerson = d.ClientContactPerson,
+                clientContactNumber = d.ClientContactNumber,
+                clientEmail = d.ClientEmail,
+                invoiceAmount = d.InvoiceAmount,
+                billingDate = d.BillingDate ?? d.CreatedAt,
+                dueDate = d.DueDate ?? (d.BillingDate.HasValue ? d.BillingDate.Value.AddDays(30) : d.CreatedAt.AddDays(30)),
+                invoiceDocumentUrl = d.InvoiceDocumentUrl,
+                signedReceivingCopyUrl = d.SignedReceivingCopyUrl,
+                actualReceivedDate = d.ActualReceivedDate,
+                deliveryRemarks = d.DeliveryRemarks,
+                endorsementStatus = d.EndorsementStatus,
+                fomsSyncStatus = d.FomsSyncStatus,
+                lastSyncedAt = d.LastSyncedAt,
+                calculatedPaymentDueDate = d.ActualReceivedDate.HasValue ? (DateTime?)d.ActualReceivedDate.Value.AddDays(30) : null,
+                assignedCoordinatorName = d.Task != null
+                    ? d.Task.Assignments
+                        .Select(a => a.AssignedUser != null
+                            ? (a.AssignedUser.FirstName + " " + a.AssignedUser.LastName).Trim()
+                            : null)
+                        .FirstOrDefault() ?? "Optimal Coordinator"
+                    : "Optimal Coordinator",
+                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted"
+            })
             .ToListAsync();
 
-        var result = items.Select(d => new
-        {
-            id = $"live-endorse-{d.TaskId}",
-            taskId = d.TaskId,
-            taskNumber = d.Task?.TaskNumber ?? "TK-LIVE",
-            invoiceNumber = d.InvoiceNumber,
-            clientName = d.ClientName,
-            clientAddress = d.ClientAddress,
-            clientContactPerson = d.ClientContactPerson,
-            clientContactNumber = d.ClientContactNumber,
-            clientEmail = d.ClientEmail,
-            invoiceAmount = d.InvoiceAmount,
-            billingDate = d.BillingDate ?? d.CreatedAt,
-            dueDate = d.DueDate ?? (d.BillingDate.HasValue ? d.BillingDate.Value.AddDays(30) : d.CreatedAt.AddDays(30)),
-            invoiceDocumentUrl = d.InvoiceDocumentUrl,
-            signedReceivingCopyUrl = d.SignedReceivingCopyUrl,
-            actualReceivedDate = d.ActualReceivedDate,
-            deliveryRemarks = d.DeliveryRemarks,
-            endorsementStatus = d.EndorsementStatus,
-            fomsSyncStatus = d.FomsSyncStatus,
-            lastSyncedAt = d.LastSyncedAt,
-            calculatedPaymentDueDate = d.ActualReceivedDate.HasValue ? (DateTime?)d.ActualReceivedDate.Value.AddDays(30) : null,
-            assignedCoordinatorName = d.Task?.Assignments.FirstOrDefault()?.AssignedUser != null
-                ? $"{d.Task.Assignments.First().AssignedUser!.FirstName} {d.Task.Assignments.First().AssignedUser!.LastName}".Trim()
-                : "Optimal Coordinator",
-            taskStatus = d.Task?.Status.ToString() ?? "NotStarted"
-        }).ToList();
-
         // Also include any tasks with Endorsement in title that don't yet have a TaskFomsInvoiceDetail
-        var existingTaskIds = items.Select(i => i.TaskId).ToHashSet();
+        var existingTaskIds = result.Select(i => i.taskId).ToHashSet();
         var extraEndorseTasks = await _db.Tasks
-            .Include(t => t.Assignments)
-                .ThenInclude(a => a.AssignedUser)
+            .AsNoTracking()
             .Where(t => !existingTaskIds.Contains(t.Id) &&
-                        (t.Title.Contains("Endorsement") || t.Title.Contains("[FOMS")))
+                        !t.Title.Contains("[Collection Follow-up]") &&
+                        !t.Title.Contains("[Liquidation Correction]") &&
+                        (t.Title.Contains("Endorsement") || t.Title.Contains("[FOMS")) &&
+                        (showTest || (!t.Title.Contains("[INTEGRATION-TEST]") && !t.Title.Contains("INV-2026-LIVE-"))))
             .OrderByDescending(t => t.CreatedAt)
+            .Select(t => new
+            {
+                t.Id,
+                t.TaskNumber,
+                t.Title,
+                t.Description,
+                t.Status,
+                t.CreatedAt,
+                t.UpdatedAt,
+                t.Deadline,
+                AssignedCoordinatorName = t.Assignments
+                    .Select(a => a.AssignedUser != null
+                        ? (a.AssignedUser.FirstName + " " + a.AssignedUser.LastName).Trim()
+                        : null)
+                    .FirstOrDefault() ?? "Optimal Coordinator"
+            })
             .ToListAsync();
 
         foreach (var t in extraEndorseTasks)
@@ -190,6 +217,16 @@ public class FomsIntegrationController : ControllerBase
             var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
             var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(t.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
             if (string.IsNullOrEmpty(invoiceNo)) invoiceNo = $"INV-{t.TaskNumber}";
+
+            var amountMatch = System.Text.RegularExpressions.Regex.Match(desc, @"Amount:\s*[₱$]?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            decimal parsedAmount = 0m;
+            if (amountMatch.Success)
+            {
+                decimal.TryParse(amountMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out parsedAmount);
+            }
+
+            var contactMatch = System.Text.RegularExpressions.Regex.Match(desc, @"Contact:\s*([^\r\n]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var parsedContact = contactMatch.Success ? contactMatch.Groups[1].Value.Trim() : null;
 
             var titleParts = t.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
             var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
@@ -204,10 +241,10 @@ public class FomsIntegrationController : ControllerBase
                 invoiceNumber = invoiceNo,
                 clientName = clientName,
                 clientAddress = (string?)null,
-                clientContactPerson = (string?)null,
+                clientContactPerson = parsedContact,
                 clientContactNumber = (string?)null,
                 clientEmail = (string?)null,
-                invoiceAmount = 89500m,
+                invoiceAmount = parsedAmount,
                 billingDate = t.CreatedAt,
                 dueDate = t.Deadline,
                 invoiceDocumentUrl = (string?)null,
@@ -218,9 +255,7 @@ public class FomsIntegrationController : ControllerBase
                 fomsSyncStatus = isCompleted ? "Synced" : "Pending",
                 lastSyncedAt = (DateTime?)t.UpdatedAt,
                 calculatedPaymentDueDate = isCompleted && t.UpdatedAt.HasValue ? (DateTime?)t.UpdatedAt.Value.AddDays(30) : null,
-                assignedCoordinatorName = t.Assignments.FirstOrDefault()?.AssignedUser != null
-                    ? $"{t.Assignments.First().AssignedUser!.FirstName} {t.Assignments.First().AssignedUser!.LastName}".Trim()
-                    : "Optimal Coordinator",
+                assignedCoordinatorName = t.AssignedCoordinatorName,
                 taskStatus = t.Status.ToString()
             });
         }
@@ -343,7 +378,7 @@ public class FomsIntegrationController : ControllerBase
     /// </summary>
     [HttpGet("api/foms-integration/clients")]
     [AllowAnonymous]
-    public async Task<IActionResult> GetClientAccounts([FromQuery] string? role = null, [FromQuery] Guid? coordinatorId = null)
+    public async Task<IActionResult> GetClientAccounts([FromQuery] string? role = null, [FromQuery] Guid? coordinatorId = null, [FromQuery] bool includeTestData = false)
     {
         var apiKey = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
         bool hasApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
@@ -377,7 +412,8 @@ public class FomsIntegrationController : ControllerBase
             userId = GetUserId();
         }
 
-        var result = await _fomsService.GetClientAccountsAsync(userRole, userId);
+        var showTest = includeTestData || Request.Headers.ContainsKey("X-Api-Key");
+        var result = await _fomsService.GetClientAccountsAsync(userRole, userId, showTest);
         return Ok(result);
     }
 
@@ -468,6 +504,18 @@ public class FomsIntegrationController : ControllerBase
 
         var result = await _fomsService.AssignClientCoordinatorAsync(clientAccountId, dto.CoordinatorId, managerUserId);
         return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Retrieve all liquidation correction tasks.
+    /// </summary>
+    [HttpGet("api/foms-integration/liquidation-tasks")]
+    [Authorize]
+    public async Task<IActionResult> GetLiquidationTasks([FromQuery] bool includeTestData = false)
+    {
+        var isApiKeyCall = Request.Headers.ContainsKey("X-Api-Key");
+        var result = await _fomsService.GetLiquidationTasksAsync(includeTestData || isApiKeyCall);
+        return Ok(result);
     }
 
     /// <summary>

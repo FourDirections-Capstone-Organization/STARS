@@ -167,17 +167,13 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
             const createTaskBtns = screen.getAllByRole('button', { name: /create stars task/i });
             expect(createTaskBtns.length).toBeGreaterThanOrEqual(1);
 
-            // Click Create STARS Task
+            // Click Create STARS Task -> opens Task Creation modal (STARS #75)
             fireEvent.click(createTaskBtns[0]);
 
-            // Callback triggered with endorsement details
             await waitFor(() => {
-                expect(mockCreateTask).toHaveBeenCalledWith(
-                    expect.objectContaining({
-                        invoiceNumber: expect.stringMatching(/INV-2026-8811|INV-2026-8821/),
-                    })
-                );
+                expect(screen.getByText(/Create STARS Task — INV-2026-8811/i)).toBeInTheDocument();
             });
+            expect(screen.getByLabelText(/Assign to STARS Employee/i)).toBeInTheDocument();
         });
 
         it('filters active endorsement items using status chips and search input', async () => {
@@ -746,10 +742,19 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
             const createBtn = screen.getByRole('button', { name: /create stars task/i });
             expect(createBtn).toBeInTheDocument();
 
-            // Click Create STARS Task
+            // Click Create STARS Task -> opens Task Creation modal
             fireEvent.click(createBtn);
 
-            // Verify task was automatically posted to /api/Task with Test Coordinator assigned
+            const assigneeSelect = await screen.findByLabelText(/Assign to STARS Employee/i);
+            await waitFor(() => {
+                expect(screen.getByRole('option', { name: /Test Coordinator/i })).toBeInTheDocument();
+            });
+            fireEvent.change(assigneeSelect, { target: { value: 'crd-test-001' } });
+
+            const submitBtn = screen.getByRole('button', { name: /Create & Link Task/i });
+            fireEvent.click(submitBtn);
+
+            // Verify task was posted to /api/Task with selected employee assigned
             await waitFor(() => {
                 expect(api.post).toHaveBeenCalledWith(
                     '/api/Task',
