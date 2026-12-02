@@ -1609,7 +1609,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                         suffix: uData.suffix ?? employee.suffix ?? '',
                         contactNumber: uData.contactNumber ?? employee.contactNumber ?? '',
                         role: toDisplayRole(uData.role) || toDisplayRole(employee.role),
-                        accountStatus: uData.accountStatus ?? (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive')),
+                        accountStatus: uData.accountStatus ?? (uData.isArchived ? 'Archived' : (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive'))),
                         email: uData.email ?? employee.email ?? '',
                         targetSystems: loadedSystems,
                         departmentId: uData.departmentId ?? employee.departmentId ?? '',
@@ -1721,7 +1721,11 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
             await api.put(`/api/User/${userId}`, payload);
 
             if (statusChanged && form.accountStatus !== 'Active') {
-                await api.patch(`/api/User/${userId}/deactivate`);
+                if (form.accountStatus === 'Archived') {
+                    await api.patch(`/api/User/${userId}/archive`);
+                } else {
+                    await api.patch(`/api/User/${userId}/deactivate`);
+                }
             }
 
             const deptObj = departments.find(d => (d.departmentId ?? d.id) === form.departmentId);
@@ -1814,13 +1818,16 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                 setSubmitting(true);
                 setApiError('');
                 try {
-                    const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(employee.employeeNumber)}`);
-                    const lookupData = lookupRes.data;
-                    const userId = lookupData?.data?.id ?? lookupData?.id;
+                    let userId = employee.id;
+                    if (!userId) {
+                        const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(employee.employeeNumber)}`);
+                        const lookupData = lookupRes.data;
+                        userId = lookupData?.data?.id ?? lookupData?.id;
+                    }
                     if (!userId) throw new Error('Employee not found.');
-                    await api.patch(`/api/User/${userId}/deactivate`);
+                    await api.patch(`/api/User/${userId}/archive`);
                     success(`${displayName} has been archived.`);
-                    onUpdated({ ...employee, accountStatus: 'Archived', isActive: false, isDeactivated: true });
+                    onUpdated({ ...employee, accountStatus: 'Archived', isActive: false, isDeactivated: true, isArchived: true });
                     onClose();
                 } catch (err: any) {
                     setApiError(err.response?.data?.message || err.response?.data?.Message || err.message || 'Something went wrong. Please try again.');
@@ -5374,7 +5381,7 @@ export default function Dashboard() {
         const params: Record<string, any> = { PageNumber: String(page), PageSize: String(PAGE_SIZE) };
         if (filters.search) params.search = filters.search;
         if (filters.role) params.role = toBackendRole(filters.role);
-        if (filters.status) params.status = filters.status === 'Archived' ? 'Deactivated' : filters.status;
+        if (filters.status) params.status = filters.status;
         api.get('/api/User', params)
             .then(res => {
                 const result = res.data;
@@ -5391,7 +5398,7 @@ export default function Dashboard() {
                     employeeName: e.employeeName ?? buildDisplayName(e.firstName ?? '', e.middleName ?? '', e.lastName ?? '', e.suffix ?? ''),
                     contactNumber: e.contactNumber,
                     role: e.role,
-                    accountStatus: e.accountStatus || (e.isDeactivated ? 'Archived' : (e.isActive ? 'Active' : 'Inactive')),
+                    accountStatus: e.accountStatus || (e.isArchived ? 'Archived' : (e.isDeactivated ? 'Deactivated' : (e.isActive ? 'Active' : 'Inactive'))),
                     presenceStatus: e.presenceStatus ?? 'Offline',
                     email: e.email ?? '',
                     departmentName: e.departmentName ?? e.DepartmentName ?? '',
@@ -5411,9 +5418,7 @@ export default function Dashboard() {
                     if (filters.status) {
                         const filterLower = filters.status.toLowerCase();
                         const statusLower = (e.accountStatus || '').toLowerCase();
-                        if (filterLower === 'archived' || filterLower === 'deactivated') {
-                            if (statusLower !== 'archived' && statusLower !== 'deactivated') return false;
-                        } else if (statusLower !== filterLower) {
+                        if (statusLower !== filterLower) {
                             return false;
                         }
                     }
@@ -6107,13 +6112,16 @@ export default function Dashboard() {
                     if (!archiveConfirmEmp) return;
                     setarchiveSubmitting(true);
                     try {
-                        const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(archiveConfirmEmp.employeeNumber)}`);
-                        const lookupData = lookupRes.data;
-                        const userId = lookupData?.data?.id ?? lookupData?.id;
+                        let userId = archiveConfirmEmp.id;
+                        if (!userId) {
+                            const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(archiveConfirmEmp.employeeNumber)}`);
+                            const lookupData = lookupRes.data;
+                            userId = lookupData?.data?.id ?? lookupData?.id;
+                        }
                         if (!userId) throw new Error('Employee not found.');
-                        await api.patch(`/api/User/${userId}/deactivate`);
+                        await api.patch(`/api/User/${userId}/archive`);
                         success(`${getEmployeeDisplayName(archiveConfirmEmp)} has been archived.`);
-                        const updatedEmp = { ...archiveConfirmEmp, accountStatus: 'Archived', isActive: false, isDeactivated: true };
+                        const updatedEmp = { ...archiveConfirmEmp, accountStatus: 'Archived', isActive: false, isDeactivated: true, isArchived: true };
                         setEmployees(prev => prev.map(e => e.employeeNumber === archiveConfirmEmp.employeeNumber ? updatedEmp : e));
                         setRecentEmployees(prev => prev.map(e => e.employeeNumber === archiveConfirmEmp.employeeNumber ? updatedEmp : e));
                     } catch (err: any) {

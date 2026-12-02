@@ -270,8 +270,6 @@ public class UserService : IUserService
 
         var query = _db.Users
             .AsNoTracking()
-            .Include(u => u.Department)
-            .Include(u => u.JobPosition)
             .AsQueryable();
 
         // Apply filters
@@ -299,28 +297,32 @@ public class UserService : IUserService
         {
             if (status.Equals("Active", StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(u => u.IsActive && !u.IsDeactivated);
+                query = query.Where(u => u.IsActive && !u.IsDeactivated && !u.IsArchived);
             }
             else if (status.Equals("Inactive", StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(u => !u.IsActive && !u.IsDeactivated);
+                query = query.Where(u => !u.IsActive && !u.IsDeactivated && !u.IsArchived);
             }
             else if (status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(u => u.IsDeactivated);
+                query = query.Where(u => u.IsDeactivated && !u.IsArchived);
+            }
+            else if (status.Equals("Archived", StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(u => u.IsArchived);
             }
         }
 
         var totalCount = await query.CountAsync();
 
-        var users = await query
-            .OrderBy(u => u.LastName)
-            .ThenBy(u => u.FirstName)
-            .Skip((pageNumber - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync();
+        var projectedUsers = await ProjectToScalarAsync(
+            query
+                .OrderBy(u => u.LastName)
+                .ThenBy(u => u.FirstName)
+                .Skip((pageNumber - 1) * pageSize)
+                .Take(pageSize));
 
-        var response = users.Select(MapToResponseDTO).ToList();
+        var response = projectedUsers.Select(MapProjectionToResponseDTO).ToList();
 
         var paginatedResult = new PaginatedResponseDTO<UserResponseDTO>
         {
@@ -335,30 +337,24 @@ public class UserService : IUserService
 
     public async Task<ApiResponseDTO<UserResponseDTO>> GetByIdAsync(Guid id)
     {
-        var user = await _db.Users
-            .Include(u => u.Department)
-            .Include(u => u.JobPosition)
-            .FirstOrDefaultAsync(u => u.Id == id);
+        var projected = (await ProjectToScalarAsync(
+            _db.Users.AsNoTracking().Where(u => u.Id == id))).FirstOrDefault();
 
-        if (user is null)
+        if (projected is null)
             return ApiResponseDTO<UserResponseDTO>.Failure("User not found");
 
-        var response = MapToResponseDTO(user);
-        return ApiResponseDTO<UserResponseDTO>.Success(response);
+        return ApiResponseDTO<UserResponseDTO>.Success(MapProjectionToResponseDTO(projected));
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> GetByEmployeeNumberAsync(string employeeNumber)
     {
-        var user = await _db.Users
-            .Include(u => u.Department)
-            .Include(u => u.JobPosition)
-            .FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNumber);
+        var projected = (await ProjectToScalarAsync(
+            _db.Users.AsNoTracking().Where(u => u.EmployeeNumber == employeeNumber))).FirstOrDefault();
 
-        if (user is null)
+        if (projected is null)
             return ApiResponseDTO<UserResponseDTO>.Failure("User not found");
 
-        var response = MapToResponseDTO(user);
-        return ApiResponseDTO<UserResponseDTO>.Success(response);
+        return ApiResponseDTO<UserResponseDTO>.Success(MapProjectionToResponseDTO(projected));
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> UpdateAsync(Guid id, UpdateUserDTO dto, Guid? requestUserId = null)
@@ -371,7 +367,10 @@ public class UserService : IUserService
         if (user is null)
             return ApiResponseDTO<UserResponseDTO>.Failure("User not found");
 
-        // Check if user is deactivated
+        // Check if user is archived or deactivated
+        if (user.IsArchived)
+            return ApiResponseDTO<UserResponseDTO>.Failure("Cannot update an archived user");
+
         if (user.IsDeactivated)
             return ApiResponseDTO<UserResponseDTO>.Failure("Cannot update a deactivated user");
 
@@ -638,13 +637,17 @@ public class UserService : IUserService
         if (user is null)
             return ApiResponseDTO<bool>.Failure("User not found");
 
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("Cannot deactivate an archived user");
+
         if (user.IsDeactivated)
             return ApiResponseDTO<bool>.Failure("User is already deactivated");
 
         if (requestUserId.HasValue && requestUserId.Value == id)
             return ApiResponseDTO<bool>.Failure("You cannot deactivate your own account");
 
-        // Soft deactivate
+        // Soft deactivate (reversible; keep IsArchived = false)
+        user.IsArchived = false;
         user.IsDeactivated = true;
         user.IsActive = false;
         // Invalidate active session and refresh token (SEC-20)
@@ -661,49 +664,15 @@ public class UserService : IUserService
 
         _logger.LogInformation("User deactivated: {EmployeeNumber}", user.EmployeeNumber);
 
-        // Sync Deactivated status to companion systems if configured
-        if (_dmsService != null && _dmsService.IsConfigured)
-        {
-            try
-            {
-                await _dmsService.ProvisionEmployeeAsync(
-                    user.EmployeeNumber,
-                    fullName,
-                    user.DmsRole ?? "Encoder",
-                    null,
-                    null,
-                    null,
-                    status: "Deactivated");
-                _logger.LogInformation("Synchronized Deactivated status to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to sync Deactivated status to DMS for user {EmployeeNumber}", user.EmployeeNumber);
-            }
-        }
-
-        if (_fomsService != null && _fomsService.IsConfigured)
-        {
-            try
-            {
-                await _fomsService.ProvisionUserAsync(
-                    user.EmployeeNumber,
-                    user.EmployeeNumber,
-                    fullName,
-                    user.Email,
-                    null,
-                    user.FomsRole ?? "Accountant",
-                    user.ContactNumber,
-                    null,
-                    user.HireDate,
-                    status: "Inactive");
-                _logger.LogInformation("Synchronized Inactive status to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to sync Inactive status to FOMS for user {EmployeeNumber}", user.EmployeeNumber);
-            }
-        }
+        // Sync Deactivated status to companion systems in parallel if configured
+        await SyncCompanionSystemsStatusAsync(
+            user,
+            fullName,
+            dmsStatus: "Deactivated",
+            fomsStatus: "Inactive",
+            dmsAreasList: null,
+            checkAllowedSystems: false,
+            logSuffix: string.Empty);
 
         await _auditLogService.LogAsync(
             requestUserId,
@@ -726,6 +695,9 @@ public class UserService : IUserService
 
         if (user is null)
             return ApiResponseDTO<bool>.Failure("User not found");
+
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("Cannot activate an archived user");
         
         if (user.IsActive && !user.IsDeactivated)
             return ApiResponseDTO<bool>.Failure("User is already active");
@@ -739,6 +711,7 @@ public class UserService : IUserService
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
@@ -750,52 +723,18 @@ public class UserService : IUserService
             .ToList();
 
         // Sync Active status to companion systems if the user is authorized for them
-        if (allowedSystems.Contains("DMS") && _dmsService != null && _dmsService.IsConfigured)
-        {
-            try
-            {
-                var dmsAreasList = !string.IsNullOrWhiteSpace(user.DmsAreas)
-                    ? user.DmsAreas.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-                    : new List<string> { "Manila" };
+        var dmsAreasList = !string.IsNullOrWhiteSpace(user.DmsAreas)
+            ? user.DmsAreas.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+            : new List<string> { "Manila" };
 
-                await _dmsService.ProvisionEmployeeAsync(
-                    user.EmployeeNumber,
-                    fullName,
-                    user.DmsRole ?? "Encoder",
-                    null,
-                    null,
-                    dmsAreasList,
-                    status: "Active");
-                _logger.LogInformation("Synchronized Active status to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to sync Active status to DMS for user {EmployeeNumber}", user.EmployeeNumber);
-            }
-        }
-
-        if (allowedSystems.Contains("FOMS") && _fomsService != null && _fomsService.IsConfigured)
-        {
-            try
-            {
-                await _fomsService.ProvisionUserAsync(
-                    user.EmployeeNumber,
-                    user.EmployeeNumber,
-                    fullName,
-                    user.Email,
-                    null,
-                    user.FomsRole ?? "Accountant",
-                    user.ContactNumber,
-                    null,
-                    user.HireDate,
-                    status: "Active");
-                _logger.LogInformation("Synchronized Active status to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to sync Active status to FOMS for user {EmployeeNumber}", user.EmployeeNumber);
-            }
-        }
+        await SyncCompanionSystemsStatusAsync(
+            user,
+            fullName,
+            dmsStatus: "Active",
+            fomsStatus: "Active",
+            dmsAreasList: dmsAreasList,
+            checkAllowedSystems: true,
+            logSuffix: string.Empty);
 
         await _auditLogService.LogAsync(
             requestUserId,
@@ -812,11 +751,67 @@ public class UserService : IUserService
 
     }
 
+    public async Task<ApiResponseDTO<bool>> ArchiveAsync(Guid id, Guid? requestUserId = null)
+    {
+        var user = await _db.Users.FindAsync(id);
+
+        if (user is null)
+            return ApiResponseDTO<bool>.Failure("User not found");
+
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("User is already archived");
+
+        if (requestUserId.HasValue && requestUserId.Value == id)
+            return ApiResponseDTO<bool>.Failure("You cannot archive your own account");
+
+        // Read-only terminal archive state
+        user.IsArchived = true;
+        user.ArchivedAt = DateTime.UtcNow;
+        user.IsDeactivated = true;
+        user.IsActive = false;
+        // Invalidate active session and refresh token (SEC-20)
+        user.RefreshToken = null;
+        user.RefreshTokenExpiry = null;
+        user.LastActivityAt = null;
+        user.ActiveSessionId = null;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
+
+        var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
+
+        _logger.LogInformation("User archived: {EmployeeNumber}", user.EmployeeNumber);
+
+        // Sync Deactivated/Inactive status to companion systems if configured
+        await SyncCompanionSystemsStatusAsync(
+            user,
+            fullName,
+            dmsStatus: "Deactivated",
+            fomsStatus: "Inactive",
+            dmsAreasList: null,
+            checkAllowedSystems: false,
+            logSuffix: "archived ");
+
+        await _auditLogService.LogAsync(
+            requestUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            null,
+            $"User {fullName} ({user.EmployeeNumber}) archived",
+            "UserManagement",
+            oldValue: "{\"IsArchived\":\"false\"}",
+            newValue: "{\"IsArchived\":\"true\",\"IsDeactivated\":\"true\",\"IsActive\":\"false\"}");
+
+        return ApiResponseDTO<bool>.Success(true, "User archived successfully. Historical data preserved in read-only state.");
+    }
+
     public async Task<ApiResponseDTO<bool>> ResendLoginCredentialsAsync(Guid userId, Guid? requestUserId = null)
     {
         var user = await _db.Users.FindAsync(userId);
-        if (user is null || user.IsDeactivated)
-            return ApiResponseDTO<bool>.Failure("User not found or deactivated.");
+        if (user is null || user.IsArchived || user.IsDeactivated)
+            return ApiResponseDTO<bool>.Failure("User not found, deactivated, or archived.");
 
         if (string.IsNullOrWhiteSpace(user.Email))
             return ApiResponseDTO<bool>.Failure("User does not have an email address.");
@@ -890,8 +885,8 @@ public class UserService : IUserService
             .Include(u => u.JobPosition)
             .FirstOrDefaultAsync(u => u.Id == id);
 
-        if (user is null || user.IsDeactivated)
-            return ApiResponseDTO<UserResponseDTO>.Failure("User not found or deactivated.");
+        if (user is null || user.IsArchived || user.IsDeactivated)
+            return ApiResponseDTO<UserResponseDTO>.Failure("User not found, deactivated, or archived.");
 
         if (!user.IsEmailVerified)
             return ApiResponseDTO<UserResponseDTO>.Failure("Only verified accounts can use temporary email change.");
@@ -989,6 +984,190 @@ public class UserService : IUserService
         return new string(shuffledPassword); 
     }
 
+    private async System.Threading.Tasks.Task SyncCompanionSystemsStatusAsync(
+        User user,
+        string fullName,
+        string dmsStatus,
+        string fomsStatus,
+        List<string>? dmsAreasList,
+        bool checkAllowedSystems,
+        string logSuffix)
+    {
+        var allowedSystems = checkAllowedSystems
+            ? (user.AllowedSystems ?? "STARS")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        var tasks = new List<System.Threading.Tasks.Task>(2);
+
+        if ((!checkAllowedSystems || allowedSystems!.Contains("DMS")) && _dmsService != null && _dmsService.IsConfigured)
+        {
+            tasks.Add(System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await _dmsService.ProvisionEmployeeAsync(
+                        user.EmployeeNumber,
+                        fullName,
+                        user.DmsRole ?? "Encoder",
+                        null,
+                        null,
+                        dmsAreasList,
+                        status: dmsStatus);
+                    _logger.LogInformation("Synchronized {Status} status to DMS for {LogSuffix}employee {EmployeeNumber}", dmsStatus, logSuffix, user.EmployeeNumber);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to sync {Status} status to DMS for {LogSuffix}user {EmployeeNumber}", dmsStatus, logSuffix, user.EmployeeNumber);
+                }
+            }));
+        }
+
+        if ((!checkAllowedSystems || allowedSystems!.Contains("FOMS")) && _fomsService != null && _fomsService.IsConfigured)
+        {
+            tasks.Add(System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await _fomsService.ProvisionUserAsync(
+                        user.EmployeeNumber,
+                        user.EmployeeNumber,
+                        fullName,
+                        user.Email,
+                        null,
+                        user.FomsRole ?? "Accountant",
+                        user.ContactNumber,
+                        null,
+                        user.HireDate,
+                        status: fomsStatus);
+                    _logger.LogInformation("Synchronized {Status} status to FOMS for {LogSuffix}employee {EmployeeNumber}", fomsStatus, logSuffix, user.EmployeeNumber);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to sync {Status} status to FOMS for {LogSuffix}user {EmployeeNumber}", fomsStatus, logSuffix, user.EmployeeNumber);
+                }
+            }));
+        }
+
+        if (tasks.Count > 0)
+        {
+            await System.Threading.Tasks.Task.WhenAll(tasks);
+        }
+    }
+
+    private sealed class UserScalarProjection
+    {
+        public Guid Id { get; init; }
+        public string EmployeeNumber { get; init; } = string.Empty;
+        public string Username { get; init; } = string.Empty;
+        public string Email { get; init; } = string.Empty;
+        public string FirstName { get; init; } = string.Empty;
+        public string? MiddleName { get; init; }
+        public string LastName { get; init; } = string.Empty;
+        public string? Suffix { get; init; }
+        public string? ContactNumber { get; init; }
+        public UserRole Role { get; init; }
+        public Guid? DepartmentId { get; init; }
+        public string? DepartmentName { get; init; }
+        public Guid? JobPositionId { get; init; }
+        public string? JobPositionName { get; init; }
+        public bool IsActive { get; init; }
+        public bool IsDeactivated { get; init; }
+        public bool IsArchived { get; init; }
+        public DateTime? ArchivedAt { get; init; }
+        public bool IsEmailVerified { get; init; }
+        public bool IsPasswordChanged { get; init; }
+        public DateTime? HireDate { get; init; }
+        public string? EmploymentStatus { get; init; }
+        public DateTime CreatedAt { get; init; }
+        public DateTime? LastActivityAt { get; init; }
+        public string? AllowedSystems { get; init; }
+        public string? DmsRole { get; init; }
+        public string? DmsAreas { get; init; }
+        public string? FomsRole { get; init; }
+    }
+
+    private static Task<List<UserScalarProjection>> ProjectToScalarAsync(IQueryable<User> query)
+    {
+        return query.Select(u => new UserScalarProjection
+        {
+            Id = u.Id,
+            EmployeeNumber = u.EmployeeNumber,
+            Username = u.Username,
+            Email = u.Email,
+            FirstName = u.FirstName,
+            MiddleName = u.MiddleName,
+            LastName = u.LastName,
+            Suffix = u.Suffix,
+            ContactNumber = u.ContactNumber,
+            Role = u.Role,
+            DepartmentId = u.DepartmentId,
+            DepartmentName = u.Department != null ? u.Department.Name : null,
+            JobPositionId = u.JobPositionId,
+            JobPositionName = u.JobPosition != null ? u.JobPosition.Name : null,
+            IsActive = u.IsActive,
+            IsDeactivated = u.IsDeactivated,
+            IsArchived = u.IsArchived,
+            ArchivedAt = u.ArchivedAt,
+            IsEmailVerified = u.IsEmailVerified,
+            IsPasswordChanged = u.IsPasswordChanged,
+            HireDate = u.HireDate,
+            EmploymentStatus = u.EmploymentStatus,
+            CreatedAt = u.CreatedAt,
+            LastActivityAt = u.LastActivityAt,
+            AllowedSystems = u.AllowedSystems,
+            DmsRole = u.DmsRole,
+            DmsAreas = u.DmsAreas,
+            FomsRole = u.FomsRole
+        }).ToListAsync();
+    }
+
+    private static UserResponseDTO MapProjectionToResponseDTO(UserScalarProjection u)
+    {
+        return new UserResponseDTO
+        {
+            Id = u.Id,
+            EmployeeNumber = u.EmployeeNumber,
+            Username = u.Username,
+            Email = u.Email,
+            FirstName = u.FirstName,
+            MiddleName = u.MiddleName,
+            LastName = u.LastName,
+            Suffix = u.Suffix,
+            ContactNumber = u.ContactNumber,
+            Role = u.Role,
+            DepartmentId = u.DepartmentId,
+            DepartmentName = u.DepartmentName,
+            JobPositionId = u.JobPositionId,
+            JobPositionName = u.JobPositionName,
+            IsActive = u.IsActive,
+            IsDeactivated = u.IsDeactivated,
+            IsArchived = u.IsArchived,
+            ArchivedAt = u.ArchivedAt,
+            AccountStatus = u.IsArchived
+                ? "Archived"
+                : (u.IsDeactivated ? "Deactivated" : (u.IsActive ? "Active" : "Inactive")),
+            IsEmailVerified = u.IsEmailVerified,
+            IsPasswordChanged = u.IsPasswordChanged,
+            HireDate = u.HireDate,
+            EmploymentStatus = u.EmploymentStatus,
+            CreatedAt = u.CreatedAt,
+            FullName = $"{u.FirstName} {u.MiddleName} {u.LastName} {u.Suffix}"
+                .Replace("  ", " ").Trim(),
+            PresenceStatus = u.LastActivityAt.HasValue
+                && (DateTime.UtcNow - u.LastActivityAt.Value).TotalMinutes <= 15
+                ? "Online"
+                : "Offline",
+            AllowedSystems = u.AllowedSystems ?? "STARS",
+            DmsRole = u.DmsRole ?? ((u.AllowedSystems != null && u.AllowedSystems.Contains("DMS")) ? "Encoder" : null),
+            DmsAreas = !string.IsNullOrWhiteSpace(u.DmsAreas)
+                ? u.DmsAreas.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+                : ((u.AllowedSystems != null && u.AllowedSystems.Contains("DMS")) ? new List<string> { "Manila" } : null),
+            FomsRole = u.FomsRole ?? ((u.AllowedSystems != null && u.AllowedSystems.Contains("FOMS")) ? "Accountant" : null)
+        };
+    }
+
     private UserResponseDTO MapToResponseDTO(User user)
     {
         return new UserResponseDTO
@@ -1009,6 +1188,11 @@ public class UserService : IUserService
             JobPositionName = user.JobPosition?.Name,
             IsActive = user.IsActive,
             IsDeactivated = user.IsDeactivated,
+            IsArchived = user.IsArchived,
+            ArchivedAt = user.ArchivedAt,
+            AccountStatus = user.IsArchived
+                ? "Archived"
+                : (user.IsDeactivated ? "Deactivated" : (user.IsActive ? "Active" : "Inactive")),
             IsEmailVerified = user.IsEmailVerified,
             IsPasswordChanged = user.IsPasswordChanged,
             HireDate = user.HireDate,

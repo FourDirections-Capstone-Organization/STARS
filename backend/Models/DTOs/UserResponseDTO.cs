@@ -20,6 +20,9 @@ public class UserResponseDTO
     public string? JobPositionName { get; set; }
     public bool IsActive { get; set; }
     public bool IsDeactivated { get; set; }
+    public bool IsArchived { get; set; }
+    public DateTime? ArchivedAt { get; set; }
+    public string AccountStatus { get; set; } = string.Empty;
     public bool IsEmailVerified { get; set; }
     public bool IsPasswordChanged { get; set; }
     public DateTime? HireDate { get; set; }

@@ -173,6 +173,8 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""DmsAreas"" character varying(250) NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FomsRole"" character varying(50) NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""ActiveSessionId"" uuid NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""IsArchived"" boolean NOT NULL DEFAULT false;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""ArchivedAt"" timestamp with time zone NULL;
         ALTER TABLE ""Teams"" ADD COLUMN IF NOT EXISTS ""TeamLeaderId"" uuid NULL;
 
         CREATE TABLE IF NOT EXISTS ""KpiConfigurations"" (
@@ -386,6 +388,7 @@ public static class DatabaseStartupDdl
         CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_Email"" ON ""Users"" (LOWER(""Email""));
         CREATE INDEX IF NOT EXISTS ""IX_Users_Lower_Username"" ON ""Users"" (LOWER(""Username"")) WHERE ""Username"" IS NOT NULL;
         CREATE INDEX IF NOT EXISTS ""IX_Users_RefreshToken"" ON ""Users"" (""RefreshToken"") WHERE ""RefreshToken"" IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS ""IX_Users_StatusFlags"" ON ""Users"" (""IsArchived"", ""IsDeactivated"", ""IsActive"");
 
         -- Dashboard performance composite & partial indexes
         CREATE INDEX IF NOT EXISTS ""IX_TaskAssignments_AssignedUserId_TaskId"" ON ""TaskAssignments"" (""AssignedUserId"", ""TaskId"");
