@@ -437,4 +437,140 @@ public class MultiSessionApprovalFlowTests
         await middleware.InvokeAsync(ctx1, db);
         Assert.Equal(1, nextCount);
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task CancelLoginApproval_ValidToken_CancelsEvictsCacheAndSyncsStatus()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, _) = CreateAuthService(db, memoryCache);
+
+        await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Device1");
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Device2");
+        Assert.True(d2.Data!.RequiresApproval);
+        var reqId = d2.Data.ApprovalRequestId!.Value;
+        var token = d2.Data.ApprovalToken!;
+
+        // Warm Device 1 pending list
+        var pendingBefore = await authService.GetPendingLoginApprovalsAsync(user.Id);
+        Assert.Single(pendingBefore.Data!);
+
+        // Cancel from Device 2
+        var cancelResult = await authService.CancelLoginApprovalAsync(reqId, token);
+        Assert.True(cancelResult.IsSuccess);
+
+        // Device 1 pending list is immediately empty (cache evicted)
+        var pendingAfter = await authService.GetPendingLoginApprovalsAsync(user.Id);
+        Assert.Empty(pendingAfter.Data!);
+
+        // Status check returns Cancelled
+        var status = await authService.CheckLoginApprovalStatusAsync(reqId, token);
+        Assert.True(status.IsSuccess);
+        Assert.Equal("Cancelled", status.Data!.Status);
+
+        // Idempotent second cancel
+        var cancelAgain = await authService.CancelLoginApprovalAsync(reqId, token);
+        Assert.True(cancelAgain.IsSuccess);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task CancelLoginApproval_InvalidToken_FailsAndLeavesPendingUntouched()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, _) = CreateAuthService(db, memoryCache);
+
+        await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Device1");
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Device2");
+        var reqId = d2.Data!.ApprovalRequestId!.Value;
+
+        var badCancel = await authService.CancelLoginApprovalAsync(reqId, "wrong-token-value");
+        Assert.False(badCancel.IsSuccess);
+
+        var pending = await authService.GetPendingLoginApprovalsAsync(user.Id);
+        Assert.Single(pending.Data!);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task RepeatedLoginFromSameDevice_AutoExpiresPriorPendingRequest()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, _) = CreateAuthService(db, memoryCache);
+
+        await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Mozilla/5.0 Chrome/120");
+        var attempt1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Mozilla/5.0 Edge/120");
+        var attempt2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Mozilla/5.0 Edge/120");
+
+        Assert.NotEqual(attempt1.Data!.ApprovalRequestId, attempt2.Data!.ApprovalRequestId);
+
+        // Device 1 should only see 1 active pending modal (attempt2)
+        var pending = await authService.GetPendingLoginApprovalsAsync(user.Id);
+        Assert.Single(pending.Data!);
+        Assert.Equal(attempt2.Data.ApprovalRequestId, pending.Data[0].RequestId);
+
+        // Attempt 1 should report Expired
+        var status1 = await authService.CheckLoginApprovalStatusAsync(attempt1.Data.ApprovalRequestId!.Value, attempt1.Data.ApprovalToken!);
+        Assert.Equal("Expired", status1.Data!.Status);
+    }
+
+    [Theory]
+    [InlineData("DMS")]
+    [InlineData("FOMS")]
+    public async System.Threading.Tasks.Task NonStarsAccounts_BypassStarsDeviceApprovalGate(string allowedSystems)
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        user.AllowedSystems = allowedSystems;
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Device1");
+        Assert.True(d1.IsSuccess);
+        Assert.False(d1.Data!.RequiresApproval);
+
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Device2");
+        Assert.True(d2.IsSuccess);
+        Assert.False(d2.Data!.RequiresApproval);
+        Assert.False(string.IsNullOrEmpty(d2.Data.AccessToken));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task PendingAndStatusResponses_ComputeRemainingSecondsDynamically()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, _) = CreateAuthService(db, memoryCache);
+
+        await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Device1");
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Device2");
+
+        var pending = await authService.GetPendingLoginApprovalsAsync(user.Id);
+        Assert.Single(pending.Data!);
+        Assert.InRange(pending.Data[0].RemainingSeconds, 110, 120);
+
+        var status = await authService.CheckLoginApprovalStatusAsync(d2.Data!.ApprovalRequestId!.Value, d2.Data.ApprovalToken!);
+        Assert.Equal("Pending", status.Data!.Status);
+        Assert.NotNull(status.Data.RemainingSeconds);
+        Assert.InRange(status.Data.RemainingSeconds!.Value, 110, 120);
+    }
 }

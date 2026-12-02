@@ -24,4 +24,5 @@ public interface IAuthService
     Task<ApiResponseDTO<List<PendingLoginApprovalDTO>>> GetPendingLoginApprovalsAsync(Guid userId);
     Task<ApiResponseDTO<bool>> RespondToLoginApprovalAsync(Guid userId, Guid requestId, bool approve, Guid? responderSessionId);
     Task<ApiResponseDTO<LoginApprovalStatusResponseDTO>> CheckLoginApprovalStatusAsync(Guid requestId, string approvalToken);
+    Task<ApiResponseDTO<bool>> CancelLoginApprovalAsync(Guid requestId, string approvalToken);
 }

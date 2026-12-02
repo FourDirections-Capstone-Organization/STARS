@@ -114,8 +114,28 @@ public class AuthService : IAuthService
                         s.LastActivityAt >= inactivityCutoff)
             .ToListAsync();
 
-        if (activeSessions.Count > 0)
+        var allowedSystemsList = (user.AllowedSystems ?? "STARS")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var requiresStarsApproval = allowedSystemsList.Contains("STARS", StringComparer.OrdinalIgnoreCase);
+
+        if (activeSessions.Count > 0 && requiresStarsApproval)
         {
+            // Auto-expire any superseded Pending requests from the same device so repeated attempts never stack modals
+            var stalePending = await _db.LoginApprovalRequests
+                .Where(r => r.UserId == user.Id &&
+                            r.Status == "Pending" &&
+                            r.DeviceName == deviceInfo.DeviceName)
+                .ToListAsync();
+
+            foreach (var stale in stalePending)
+            {
+                stale.Status = "Expired";
+                stale.RespondedAt = now;
+                _loginApprovalCache?.RemovePendingForUser(user.Id, stale.Id);
+                _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+                    stale.Id, user.Id, stale.ApprovalTokenHash, "Expired", stale.ExpiresAt));
+            }
+
             // Device 2+ login: require approval from an already signed-in device without kicking existing sessions
             var approvalToken = GenerateSecureToken();
             var approvalTokenHash = TokenHasher.HashToken(approvalToken);
@@ -159,7 +179,8 @@ public class AuthService : IAuthService
                 IpAddress = approvalRequest.IpAddress,
                 Location = approvalRequest.Location,
                 CreatedAt = approvalRequest.CreatedAt,
-                ExpiresAt = approvalRequest.ExpiresAt
+                ExpiresAt = approvalRequest.ExpiresAt,
+                RemainingSeconds = 120
             });
             _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
                 approvalRequest.Id,
@@ -1206,7 +1227,8 @@ public class AuthService : IAuthService
                 IpAddress = r.IpAddress,
                 Location = r.Location,
                 CreatedAt = r.CreatedAt,
-                ExpiresAt = r.ExpiresAt
+                ExpiresAt = r.ExpiresAt,
+                RemainingSeconds = (int)Math.Max(0, Math.Ceiling((r.ExpiresAt - now).TotalSeconds))
             })
             .ToListAsync();
 
@@ -1260,6 +1282,54 @@ public class AuthService : IAuthService
         return ApiResponseDTO<bool>.Success(true, approve ? "Login request approved" : "Login request denied");
     }
 
+    public async Task<ApiResponseDTO<bool>> CancelLoginApprovalAsync(Guid requestId, string approvalToken)
+    {
+        if (string.IsNullOrWhiteSpace(approvalToken))
+            return ApiResponseDTO<bool>.Failure("Approval token is required");
+
+        var providedHash = TokenHasher.HashToken(approvalToken.Trim());
+        var request = await _db.LoginApprovalRequests
+            .FirstOrDefaultAsync(r => r.Id == requestId);
+
+        if (request is null)
+            return ApiResponseDTO<bool>.Failure("Login approval request not found");
+
+        if (!ConstantTimeEquals(request.ApprovalTokenHash, providedHash))
+            return ApiResponseDTO<bool>.Failure("Invalid approval token");
+
+        if (request.Status == "Cancelled" || request.Status == "Expired" || request.Status == "Denied")
+        {
+            _loginApprovalCache?.RemovePendingForUser(request.UserId, request.Id);
+            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+                request.Id, request.UserId, request.ApprovalTokenHash, request.Status, request.ExpiresAt));
+            return ApiResponseDTO<bool>.Success(true, $"Login request already {request.Status.ToLowerInvariant()}");
+        }
+
+        if (request.Status != "Pending")
+            return ApiResponseDTO<bool>.Failure($"Login request has already been {request.Status.ToLowerInvariant()}.");
+
+        var now = DateTime.UtcNow;
+        request.Status = "Cancelled";
+        request.RespondedAt = now;
+
+        _auditLogService.StageLog(
+            request.UserId,
+            AuditActionType.Update,
+            "LoginApprovalRequest",
+            request.Id,
+            request.IpAddress,
+            $"Cancelled login request from {request.DeviceName}",
+            "Authentication");
+
+        await _db.SaveChangesAsync();
+
+        _loginApprovalCache?.RemovePendingForUser(request.UserId, request.Id);
+        _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+            request.Id, request.UserId, request.ApprovalTokenHash, "Cancelled", request.ExpiresAt));
+
+        return ApiResponseDTO<bool>.Success(true, "Login request cancelled");
+    }
+
     public async Task<ApiResponseDTO<LoginApprovalStatusResponseDTO>> CheckLoginApprovalStatusAsync(Guid requestId, string approvalToken)
     {
         if (string.IsNullOrWhiteSpace(approvalToken))
@@ -1279,7 +1349,17 @@ public class AuthService : IAuthService
             {
                 return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
                 {
-                    Status = "Pending"
+                    Status = "Pending",
+                    RemainingSeconds = (int)Math.Max(0, Math.Ceiling((cached.ExpiresAt - now).TotalSeconds))
+                });
+            }
+
+            if (cached.Status == "Cancelled")
+            {
+                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+                {
+                    Status = "Cancelled",
+                    Message = "Login request was cancelled."
                 });
             }
 
@@ -1340,7 +1420,20 @@ public class AuthService : IAuthService
 
             return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
             {
-                Status = "Pending"
+                Status = "Pending",
+                RemainingSeconds = (int)Math.Max(0, Math.Ceiling((request.ExpiresAt - now).TotalSeconds))
+            });
+        }
+
+        if (request.Status == "Cancelled")
+        {
+            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
+                request.Id, request.UserId, request.ApprovalTokenHash, "Cancelled", request.ExpiresAt));
+
+            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
+            {
+                Status = "Cancelled",
+                Message = "Login request was cancelled."
             });
         }
 

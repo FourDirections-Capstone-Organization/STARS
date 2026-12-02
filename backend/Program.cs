@@ -296,6 +296,20 @@ builder.Services.AddRateLimiter(options =>
         });
     });
 
+    options.AddPolicy("ApprovalPollRateLimit", httpContext =>
+    {
+        var clientIp = ResolveClientIp(httpContext);
+
+        return RateLimitPartition.GetSlidingWindowLimiter(clientIp, _ => new SlidingWindowRateLimiterOptions
+        {
+            PermitLimit = 90,
+            Window = TimeSpan.FromMinutes(1),
+            SegmentsPerWindow = 6,
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 10
+        });
+    });
+
     static string ResolveClientIp(HttpContext httpContext)
     {
         var forwarded = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
