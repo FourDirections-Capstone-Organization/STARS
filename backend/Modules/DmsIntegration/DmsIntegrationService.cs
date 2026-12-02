@@ -32,7 +32,7 @@ public class DmsIntegrationService : IDmsIntegrationService
 
     private const string DmsPendingOrdersCacheKey = "dms_pending_orders_cache";
     private const string DmsPerformanceSummaryCacheKey = "dms_performance_summary_cache";
-    private static readonly TimeSpan DmsPendingOrdersTtl = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan DmsPendingOrdersTtl = TimeSpan.FromSeconds(15);
 
     public DmsIntegrationService(
         AppDbContext db,
@@ -305,6 +305,7 @@ public class DmsIntegrationService : IDmsIntegrationService
         }
 
         await _db.SaveChangesAsync();
+        _cache?.Remove(DmsPendingOrdersCacheKey);
 
         await _auditLogService.LogAsync(
             userId,
@@ -1946,7 +1947,8 @@ public class DmsIntegrationService : IDmsIntegrationService
                 HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/pending-orders");
             request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
 
-            var response = await client.SendAsync(request);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var response = await client.SendAsync(request, cts.Token);
             if (!response.IsSuccessStatusCode)
             {
                 return ApiResponseDTO<List<DmsPendingOrderDTO>>.Success(new List<DmsPendingOrderDTO>());
@@ -1954,28 +1956,53 @@ public class DmsIntegrationService : IDmsIntegrationService
 
             var orders = await response.Content.ReadFromJsonAsync<List<DmsPendingOrderDTO>>() ?? new List<DmsPendingOrderDTO>();
 
+            var candidateOrders = orders
+                .Where(o => o != null && !IsMockOrder(o))
+                .ToList();
+
+            if (candidateOrders.Count == 0)
+            {
+                return ApiResponseDTO<List<DmsPendingOrderDTO>>.Success(new List<DmsPendingOrderDTO>());
+            }
+
             // Exclude orders that already have an operational task created in STARS
-            var linkedDetails = await _db.TaskDeliveryDetails
-                .AsNoTracking()
-                .Where(d => d.DmsOrderId.HasValue || !string.IsNullOrWhiteSpace(d.DmsWaybillNo))
-                .Select(d => new { d.DmsOrderId, d.DmsWaybillNo })
-                .ToListAsync();
+            var incomingOrderIds = candidateOrders
+                .Where(o => o.OrderId > 0)
+                .Select(o => o.OrderId)
+                .Distinct()
+                .ToList();
 
-            var linkedDmsOrderIds = linkedDetails
-                .Where(d => d.DmsOrderId.HasValue)
-                .Select(d => d.DmsOrderId!.Value)
-                .ToHashSet();
+            var incomingWaybillsLower = candidateOrders
+                .Where(o => !string.IsNullOrWhiteSpace(o.WaybillNo))
+                .Select(o => o.WaybillNo!.Trim().ToLowerInvariant())
+                .Distinct()
+                .ToList();
 
-            var linkedWaybills = linkedDetails
-                .Where(d => !string.IsNullOrWhiteSpace(d.DmsWaybillNo))
-                .Select(d => d.DmsWaybillNo!.Trim())
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var linkedDmsOrderIds = new HashSet<int>();
+            var linkedWaybills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            var pending = orders
-                .Where(o => o != null
-                         && !linkedDmsOrderIds.Contains(o.OrderId)
+            if (incomingOrderIds.Count > 0 || incomingWaybillsLower.Count > 0)
+            {
+                var linkedDetails = await _db.TaskDeliveryDetails
+                    .AsNoTracking()
+                    .Where(d =>
+                        (d.DmsOrderId.HasValue && incomingOrderIds.Contains(d.DmsOrderId.Value)) ||
+                        (!string.IsNullOrWhiteSpace(d.DmsWaybillNo) && incomingWaybillsLower.Contains(d.DmsWaybillNo.Trim().ToLower())))
+                    .Select(d => new { d.DmsOrderId, d.DmsWaybillNo })
+                    .ToListAsync();
+
+                foreach (var d in linkedDetails)
+                {
+                    if (d.DmsOrderId.HasValue)
+                        linkedDmsOrderIds.Add(d.DmsOrderId.Value);
+                    if (!string.IsNullOrWhiteSpace(d.DmsWaybillNo))
+                        linkedWaybills.Add(d.DmsWaybillNo.Trim());
+                }
+            }
+
+            var pending = candidateOrders
+                .Where(o => !linkedDmsOrderIds.Contains(o.OrderId)
                          && (string.IsNullOrWhiteSpace(o.WaybillNo) || !linkedWaybills.Contains(o.WaybillNo.Trim())))
-                .Where(o => !IsMockOrder(o))
                 .ToList();
 
             var allHaveCreatedAt = pending.Count > 0 && pending.All(o => o.CreatedAt.HasValue && o.CreatedAt.Value != default);
@@ -1994,21 +2021,38 @@ public class DmsIntegrationService : IDmsIntegrationService
                 .ToList();
 
             // Normalize driver identification and date-only deadlines
-            var driverIds = pending
+            var driverIdsLower = pending
                 .Select(o => o.DriverEmployeeId ?? o.DriverId)
                 .Where(id => !string.IsNullOrWhiteSpace(id))
-                .Select(id => id!.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(id => id!.Trim().ToLowerInvariant())
+                .Distinct()
                 .ToList();
 
-            Dictionary<string, User> driverDict = new(StringComparer.OrdinalIgnoreCase);
-            if (driverIds.Count > 0)
+            var driverDict = new Dictionary<string, (string FullName, bool IsActive)>(StringComparer.OrdinalIgnoreCase);
+            if (driverIdsLower.Count > 0)
             {
                 var driverUsers = await _db.Users
                     .AsNoTracking()
-                    .Where(u => driverIds.Contains(u.EmployeeNumber))
+                    .Where(u => u.EmployeeNumber != null && driverIdsLower.Contains(u.EmployeeNumber.ToLower()))
+                    .Select(u => new
+                    {
+                        u.EmployeeNumber,
+                        u.FirstName,
+                        u.LastName,
+                        u.IsActive,
+                        u.IsDeactivated
+                    })
                     .ToListAsync();
-                driverDict = driverUsers.ToDictionary(u => u.EmployeeNumber, StringComparer.OrdinalIgnoreCase);
+
+                foreach (var u in driverUsers)
+                {
+                    if (!string.IsNullOrWhiteSpace(u.EmployeeNumber))
+                    {
+                        driverDict.TryAdd(
+                            u.EmployeeNumber.Trim(),
+                            ($"{u.FirstName} {u.LastName}".Trim(), u.IsActive && !u.IsDeactivated));
+                    }
+                }
             }
 
             foreach (var order in pending)
@@ -2043,8 +2087,8 @@ public class DmsIntegrationService : IDmsIntegrationService
 
                     if (driverDict.TryGetValue(driverEmpId, out var u))
                     {
-                        order.DriverName = $"{u.FirstName} {u.LastName}".Trim();
-                        order.DriverIsActive = u.IsActive && !u.IsDeactivated;
+                        order.DriverName = u.FullName;
+                        order.DriverIsActive = u.IsActive;
                     }
                     else if (!string.IsNullOrWhiteSpace(order.DriverName) && !string.Equals(order.DriverName.Trim(), driverEmpId, StringComparison.OrdinalIgnoreCase))
                     {
