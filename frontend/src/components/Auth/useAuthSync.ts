@@ -6,8 +6,11 @@ export function useAuthSync() {
 
     useEffect(() => {
         const handleStorageChange = (e: StorageEvent) => {
-            // Token was removed (logout from another tab)
-            if (e.key === 'authToken' && e.newValue === null) {
+            // Token was removed (logout from another tab) or localStorage.clear() was called
+            if (
+                (e.key === 'authToken' && e.newValue === null) ||
+                (e.key === null && !localStorage.getItem('authToken'))
+            ) {
                 navigate('/', { replace: true });
             }
         };

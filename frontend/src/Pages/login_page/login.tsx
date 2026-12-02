@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, ShieldCheck, Clock, ArrowLeft } from 'lucide-react';
 import { useToast } from '../../components/Toast/Toast';
@@ -35,9 +35,21 @@ interface PendingApprovalState {
     requestId: string;
     approvalToken: string;
     expiresAt: string;
+    deadlineMs: number;
 }
 
-const APPROVAL_STATUS_POLL_MS = 2500;
+const APPROVAL_STATUS_POLL_MS = 2000;
+
+function computeApprovalDeadlineMs(remainingSeconds?: number | null, expiresAt?: string | null): number {
+    if (typeof remainingSeconds === 'number' && Number.isFinite(remainingSeconds) && remainingSeconds >= 0) {
+        return Date.now() + remainingSeconds * 1000;
+    }
+    if (expiresAt) {
+        const parsed = new Date(expiresAt).getTime();
+        if (Number.isFinite(parsed)) return parsed;
+    }
+    return Date.now() + 120_000;
+}
 
 /* ══════════════════════════════════════════
    LOGIN PAGE
@@ -60,6 +72,7 @@ export default function Login() {
     const [resendCooldown, setResendCooldown] = useState(0);
     const [approvalState, setApprovalState] = useState<PendingApprovalState | null>(null);
     const [approvalSecondsLeft, setApprovalSecondsLeft] = useState(0);
+    const approvalDeadlineRef = useRef<number>(0);
 
     useEffect(() => {
         if (resendCooldown <= 0) return;
@@ -86,7 +99,23 @@ export default function Login() {
         // 2. Check if a redirect_uri is specified in query parameters
         const redirectParam = captureRedirectUriFromQuery();
 
-        const params = new URLSearchParams(window.location.search);
+        const params = new URLSearchParams(window.location.search || '');
+        const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+        const urlApprovalRequestId = params.get('approvalRequestId') || hashParams.get('approvalRequestId');
+        const urlApprovalToken = params.get('approvalToken') || hashParams.get('approvalToken');
+        const urlApprovalExpiresAt = params.get('approvalExpiresAt') || hashParams.get('approvalExpiresAt');
+        if (urlApprovalRequestId && urlApprovalToken) {
+            const deadlineMs = computeApprovalDeadlineMs(null, urlApprovalExpiresAt);
+            approvalDeadlineRef.current = deadlineMs;
+            setApprovalState({
+                requestId: urlApprovalRequestId,
+                approvalToken: urlApprovalToken,
+                expiresAt: urlApprovalExpiresAt || new Date(deadlineMs).toISOString(),
+                deadlineMs,
+            });
+            return;
+        }
+
         if (params.get('reason') === 'inactivity') {
             updateStatus('You were logged out due to 15 minutes of inactivity.', 'info');
         }
@@ -222,13 +251,45 @@ export default function Login() {
         }
     }, [employeeId, navigate, success, updateStatus]);
 
+    const sendCancelBeacon = useCallback((requestId: string, approvalToken: string) => {
+        const payload = JSON.stringify({ requestId, approvalToken });
+        const baseUrl = (api.defaults.baseURL || '').replace(/\/$/, '');
+        const url = `${baseUrl}/api/Auth/login-approval/cancel`;
+        if (typeof fetch === 'function') {
+            void fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: payload,
+                keepalive: true,
+            }).catch(() => {});
+        }
+    }, []);
+
+    const handleCancelApproval = useCallback(async () => {
+        const current = approvalState;
+        setApprovalState(null);
+        updateStatus('', '');
+        setIsLoading(false);
+        if (current) {
+            try {
+                await api.post('/api/Auth/login-approval/cancel', {
+                    requestId: current.requestId,
+                    approvalToken: current.approvalToken,
+                });
+            } catch {
+                // Best-effort cancellation sync
+            }
+        }
+    }, [approvalState, updateStatus]);
+
     useEffect(() => {
         if (!approvalState) return;
+        approvalDeadlineRef.current = approvalState.deadlineMs;
 
         const updateCountdown = () => {
             const remaining = Math.max(
                 0,
-                Math.ceil((new Date(approvalState.expiresAt).getTime() - Date.now()) / 1000)
+                Math.ceil((approvalDeadlineRef.current - Date.now()) / 1000)
             );
             setApprovalSecondsLeft(remaining);
             if (remaining <= 0) {
@@ -253,6 +314,10 @@ export default function Login() {
                 const payload = outer?.data ?? outer;
                 const status = payload?.status;
 
+                if (typeof payload?.remainingSeconds === 'number') {
+                    approvalDeadlineRef.current = Date.now() + payload.remainingSeconds * 1000;
+                }
+
                 if (status === 'Approved' && payload?.auth) {
                     cancelled = true;
                     setApprovalState(null);
@@ -260,15 +325,17 @@ export default function Login() {
                     return;
                 }
 
-                if (status === 'Denied' || status === 'Expired') {
+                if (status === 'Denied' || status === 'Expired' || status === 'Cancelled') {
                     cancelled = true;
                     setApprovalState(null);
                     updateStatus(
                         payload?.message ||
                             (status === 'Denied'
                                 ? 'Login request was denied on your active device.'
-                                : 'Login approval request expired. Please try signing in again.'),
-                        'error'
+                                : status === 'Cancelled'
+                                    ? 'Login approval request was cancelled.'
+                                    : 'Login approval request expired. Please try signing in again.'),
+                        status === 'Cancelled' ? 'info' : 'error'
                     );
                 }
             } catch {
@@ -280,12 +347,21 @@ export default function Login() {
             void pollStatus();
         }, APPROVAL_STATUS_POLL_MS);
 
+        const handlePageHide = () => {
+            if (!cancelled) {
+                sendCancelBeacon(approvalState.requestId, approvalState.approvalToken);
+            }
+        };
+
+        window.addEventListener('pagehide', handlePageHide);
+
         return () => {
             cancelled = true;
             clearInterval(countdownTimer);
             clearInterval(pollTimer);
+            window.removeEventListener('pagehide', handlePageHide);
         };
-    }, [approvalState, completeLogin, updateStatus]);
+    }, [approvalState, completeLogin, sendCancelBeacon, updateStatus]);
 
     const validateEmployeeId = (value: string): string => {
         if (!value.trim()) return 'Employee ID or Email is required.';
@@ -363,10 +439,13 @@ export default function Login() {
 
             if (d.requiresApproval && d.approvalRequestId && d.approvalToken) {
                 updateStatus('', '');
+                const deadlineMs = computeApprovalDeadlineMs(d.remainingSeconds, d.approvalExpiresAt);
+                approvalDeadlineRef.current = deadlineMs;
                 setApprovalState({
                     requestId: d.approvalRequestId,
                     approvalToken: d.approvalToken,
-                    expiresAt: d.approvalExpiresAt || new Date(Date.now() + 120_000).toISOString(),
+                    expiresAt: d.approvalExpiresAt || new Date(deadlineMs).toISOString(),
+                    deadlineMs,
                 });
                 return;
             }
@@ -506,11 +585,7 @@ export default function Login() {
                                 <button
                                     type="button"
                                     className="approval-cancel-btn"
-                                    onClick={() => {
-                                        setApprovalState(null);
-                                        updateStatus('', '');
-                                        setIsLoading(false);
-                                    }}
+                                    onClick={() => void handleCancelApproval()}
                                 >
                                     <ArrowLeft size={15} />
                                     Cancel &amp; Back to Login

@@ -367,3 +367,9 @@
         width: 100%;
     }
 }
+
+.sessions-log-desc {
+    font-size: 0.84rem;
+    color: var(--tp, #0F172A);
+    line-height: 1.4;
+}

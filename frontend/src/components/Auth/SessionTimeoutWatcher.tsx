@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import {
     AlertTriangle,
@@ -18,6 +18,7 @@ import { useAppNavigate } from './useAppNavigate';
 import {
     SESSION_SUPERSEDED_COUNTDOWN_SECONDS,
     isDeviceLoggedIn,
+    notifySessionSuperseded,
     redirectForSessionSuperseded,
     registerSessionSupersededHandler,
 } from './sessionSuperseded';
@@ -33,9 +34,20 @@ interface PendingLoginApproval {
     location: string;
     createdAt: string;
     expiresAt: string;
+    remainingSeconds?: number;
+    deadlineMs?: number;
 }
 
-const APPROVAL_POLL_INTERVAL_MS = 5000;
+const APPROVAL_IDLE_POLL_INTERVAL_MS = 5000;
+const APPROVAL_ACTIVE_POLL_INTERVAL_MS = 2000;
+
+function resolveApprovalDeadlineMs(item: PendingLoginApproval, receivedAtMs: number): number {
+    if (typeof item.remainingSeconds === 'number' && Number.isFinite(item.remainingSeconds) && item.remainingSeconds >= 0) {
+        return receivedAtMs + item.remainingSeconds * 1000;
+    }
+    const parsed = new Date(item.expiresAt).getTime();
+    return Number.isFinite(parsed) ? parsed : receivedAtMs + 120_000;
+}
 
 function getSessionEndedTitle(code?: string): string {
     if (code === 'SESSION_TIMEOUT' || code === 'SESSION_EXPIRED') {
@@ -75,6 +87,7 @@ export default function SessionTimeoutWatcher() {
     const [pendingApprovals, setPendingApprovals] = useState<PendingLoginApproval[]>([]);
     const [respondingId, setRespondingId] = useState<string | null>(null);
     const [approvalNow, setApprovalNow] = useState<number>(() => Date.now());
+    const previousPendingIdsRef = useRef<string[]>([]);
 
     useEffect(() => {
         registerSessionSupersededHandler((msg, code) => {
@@ -113,22 +126,53 @@ export default function SessionTimeoutWatcher() {
 
         try {
             const res = await axios.get<any>('/api/Auth/pending-login-approvals', {
-                headers: { 'X-Heartbeat': 'true' } as any,
+                headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } as any,
             });
             const payload = res?.data?.data ?? res?.data;
             if (Array.isArray(payload)) {
-                setPendingApprovals(payload);
-                setApprovalNow(Date.now());
+                const receivedAt = Date.now();
+                const normalized: PendingLoginApproval[] = payload.map((item: PendingLoginApproval) => ({
+                    ...item,
+                    deadlineMs: resolveApprovalDeadlineMs(item, receivedAt),
+                }));
+                const nextIds = new Set(normalized.map((item) => item.requestId));
+                const hadDisappeared = previousPendingIdsRef.current.some((id) => !nextIds.has(id));
+                previousPendingIdsRef.current = normalized.map((item) => item.requestId);
+
+                setPendingApprovals(normalized);
+                setApprovalNow(receivedAt);
+
+                if (hadDisappeared) {
+                    window.dispatchEvent(
+                        new CustomEvent('stars:session-approval-responded', {
+                            detail: { synced: true },
+                        })
+                    );
+                }
             }
-        } catch {
-            // Best-effort polling; 401s are handled by heartbeat/interceptors when applicable
+        } catch (err: any) {
+            if (err?.response?.status === 401 && isDeviceLoggedIn()) {
+                const code = err?.response?.data?.code ?? '';
+                const message = err?.response?.data?.message ?? '';
+                if (
+                    code === 'SESSION_REVOKED' ||
+                    code === 'SESSION_SUPERSEDED' ||
+                    code === 'SESSION_TIMEOUT' ||
+                    code === 'SESSION_EXPIRED'
+                ) {
+                    notifySessionSuperseded(message, code);
+                }
+            }
         }
     }, [endedState]);
+
+    const pollIntervalMs =
+        pendingApprovals.length > 0 ? APPROVAL_ACTIVE_POLL_INTERVAL_MS : APPROVAL_IDLE_POLL_INTERVAL_MS;
 
     useEffect(() => {
         const interval = setInterval(() => {
             void pollPendingApprovals();
-        }, APPROVAL_POLL_INTERVAL_MS);
+        }, pollIntervalMs);
 
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
@@ -141,23 +185,31 @@ export default function SessionTimeoutWatcher() {
             clearInterval(interval);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
-    }, [pollPendingApprovals]);
+    }, [pollPendingApprovals, pollIntervalMs]);
 
     useEffect(() => {
         if (pendingApprovals.length === 0) return;
         const timer = setInterval(() => {
             const now = Date.now();
             setApprovalNow(now);
-            setPendingApprovals((prev) =>
-                prev.filter((item) => new Date(item.expiresAt).getTime() > now)
-            );
+            setPendingApprovals((prev) => {
+                const next = prev.filter((item) => (item.deadlineMs ?? new Date(item.expiresAt).getTime()) > now);
+                if (next.length !== prev.length) {
+                    previousPendingIdsRef.current = next.map((item) => item.requestId);
+                }
+                return next;
+            });
         }, 1000);
         return () => clearInterval(timer);
     }, [pendingApprovals.length]);
 
     const activeApproval = useMemo(() => {
         if (pendingApprovals.length === 0) return null;
-        return pendingApprovals.find((item) => new Date(item.expiresAt).getTime() > approvalNow) ?? null;
+        return (
+            pendingApprovals.find(
+                (item) => (item.deadlineMs ?? new Date(item.expiresAt).getTime()) > approvalNow
+            ) ?? null
+        );
     }, [pendingApprovals, approvalNow]);
 
     const handleRespondApproval = async (requestId: string, approve: boolean) => {
@@ -232,7 +284,9 @@ export default function SessionTimeoutWatcher() {
     if (activeApproval && isDeviceLoggedIn()) {
         const approvalSecondsLeft = Math.max(
             0,
-            Math.ceil((new Date(activeApproval.expiresAt).getTime() - approvalNow) / 1000)
+            Math.ceil(
+                ((activeApproval.deadlineMs ?? new Date(activeApproval.expiresAt).getTime()) - approvalNow) / 1000
+            )
         );
         const isBusy = respondingId === activeApproval.requestId;
 
