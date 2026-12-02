@@ -187,7 +187,7 @@ The following 4 targeted frontend improvements are **approved for inclusion** in
   - **Verification:** Full backend regression suite (`dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`) and frontend regression suite (`npm --prefix frontend test -- --run`) pass 100% with 0 failures.
 
 ### Phase 6: Security Audit Scripts & Performance Benchmark Verification
-- [ ] **Step 6: Run Security Audit & Performance Benchmark Scripts**
+- [x] **Step 6: Run Security Audit & Performance Benchmark Scripts**
   - **Branch:** `step-6-security-and-perf-audit`
   - **Actions:**
     1. Run security audit script: `node scripts/generate-security-audit-pdf.mjs` — verify 21/21 security domains remain compliant against `docs/SECURITY_AUDIT_REPORT.md` and `docs/STARS_Security_Audit_Report.pdf`.
