@@ -320,7 +320,7 @@ describe('ConcurrentSessionHandling', () => {
         });
 
         expect(getSpy).toHaveBeenCalledWith('/api/Auth/pending-login-approvals', {
-            headers: { 'X-Heartbeat': 'true' },
+            headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' },
         });
         expect(screen.getByTestId('login-approval-modal')).toBeInTheDocument();
         expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
@@ -483,5 +483,200 @@ describe('ConcurrentSessionHandling', () => {
 
         expect(screen.queryByTestId('waiting-for-approval-view')).not.toBeInTheDocument();
         expect(screen.getByRole('alert')).toHaveTextContent('Login request was denied on your active device.');
+    }, 15000);
+
+    it('Device 2 Login Cancel & Back to Login calls POST /api/Auth/login-approval/cancel and returns to login form', async () => {
+        localStorage.clear();
+        const postSpy = vi.spyOn(api, 'post')
+            .mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: {
+                        requiresApproval: true,
+                        approvalRequestId: 'req-cancel-1',
+                        approvalToken: 'tok-cancel-1',
+                        remainingSeconds: 120,
+                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
+                    },
+                },
+            })
+            .mockResolvedValueOnce({ data: { isSuccess: true, data: true } });
+
+        render(
+            <MemoryRouter>
+                <Login />
+            </MemoryRouter>
+        );
+
+        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+            target: { value: 'Secret123!' },
+        });
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
+            await Promise.resolve();
+        });
+
+        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /Cancel & Back to Login/i }));
+            await Promise.resolve();
+        });
+
+        expect(postSpy).toHaveBeenCalledWith('/api/Auth/login-approval/cancel', {
+            requestId: 'req-cancel-1',
+            approvalToken: 'tok-cancel-1',
+        });
+        expect(screen.queryByTestId('waiting-for-approval-view')).not.toBeInTheDocument();
+    }, 15000);
+
+    it('Device 2 Login returns to login form when status poll returns Cancelled', async () => {
+        localStorage.clear();
+        vi.spyOn(api, 'post')
+            .mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: {
+                        requiresApproval: true,
+                        approvalRequestId: 'req-cancel-2',
+                        approvalToken: 'tok-cancel-2',
+                        remainingSeconds: 120,
+                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
+                    },
+                },
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: {
+                        status: 'Cancelled',
+                        message: 'Login approval request was cancelled.',
+                    },
+                },
+            });
+
+        render(
+            <MemoryRouter>
+                <Login />
+            </MemoryRouter>
+        );
+
+        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+            target: { value: 'Secret123!' },
+        });
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
+            await Promise.resolve();
+        });
+
+        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(2000);
+            await Promise.resolve();
+        });
+
+        expect(screen.queryByTestId('waiting-for-approval-view')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Login approval request was cancelled.');
+    }, 15000);
+
+    it('SessionTimeoutWatcher sends X-Passive-Poll: true, auto-dismisses modal when poll returns [], and handles 401 SESSION_TIMEOUT', async () => {
+        let approvalPollCount = 0;
+        const getSpy = vi.spyOn(axios, 'get').mockImplementation((url: string) => {
+            if (url === '/api/Auth/ping') {
+                return Promise.resolve({ data: {} });
+            }
+            if (url === '/api/Auth/pending-login-approvals') {
+                approvalPollCount += 1;
+                if (approvalPollCount === 1) {
+                    return Promise.resolve({
+                        data: [
+                            {
+                                requestId: 'req-watch-1',
+                                deviceName: 'Chrome on macOS',
+                                deviceType: 'Desktop',
+                                browser: 'Chrome',
+                                operatingSystem: 'macOS',
+                                location: 'Manila, PH',
+                                createdAt: new Date().toISOString(),
+                                expiresAt: new Date(Date.now() + 120_000).toISOString(),
+                                remainingSeconds: 120,
+                            },
+                        ],
+                    });
+                }
+                if (approvalPollCount === 2) {
+                    return Promise.resolve({ data: [] });
+                }
+                return Promise.reject({
+                    response: {
+                        status: 401,
+                        data: { code: 'SESSION_TIMEOUT', message: 'Session expired due to inactivity.' },
+                    },
+                });
+            }
+            return Promise.resolve({ data: {} });
+        });
+
+        render(<SessionTimeoutWatcher />);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+            await Promise.resolve();
+        });
+
+        expect(getSpy).toHaveBeenCalledWith('/api/Auth/pending-login-approvals', {
+            headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' },
+        });
+        expect(screen.getByTestId('login-approval-modal')).toBeInTheDocument();
+
+        // Adaptive 2s poll returns [] -> modal auto-dismisses
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(2000);
+            await Promise.resolve();
+        });
+
+        expect(screen.queryByTestId('login-approval-modal')).not.toBeInTheDocument();
+
+        // Next 5s poll returns 401 SESSION_TIMEOUT -> Session Expired modal
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+            await Promise.resolve();
+        });
+
+        expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
+        expect(screen.getByText('Session Expired')).toBeInTheDocument();
+    }, 15000);
+
+    it('useSessionTimeout skips refreshToken when idle past INACTIVITY_TIMEOUT and does not fire timers when logged out', async () => {
+        const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+        const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+
+        // Logged-out case: no pings or refreshes
+        localStorage.clear();
+        const { unmount } = render(<TestHarness />);
+        await act(async () => {
+            window.dispatchEvent(new Event('click'));
+            await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+        });
+        expect(getSpy).not.toHaveBeenCalled();
+        expect(postSpy).not.toHaveBeenCalled();
+        unmount();
+
+        // Logged-in case: advance past 15 minutes without any activity events
+        localStorage.setItem('authToken', 'test-access-token');
+        localStorage.setItem('refreshToken', 'test-refresh-token');
+        render(<TestHarness />);
+
+        // Advance 16 minutes without dispatching activity events
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(16 * 60 * 1000);
+        });
+        // Only the 5m and 10m refreshes (at 15m it is >= INACTIVITY_TIMEOUT and skipped)
+        expect(postSpy).toHaveBeenCalledTimes(2);
     }, 15000);
 });

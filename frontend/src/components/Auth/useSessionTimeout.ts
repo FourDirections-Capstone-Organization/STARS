@@ -48,15 +48,21 @@ export function useSessionTimeout() {
     const heartbeatTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
     const lastReset = useRef(0);
     const lastActivityPing = useRef(0);
+    const lastActivityTimestamp = useRef(Date.now());
     const logoutRef = useRef<(() => void) | undefined>(undefined);
 
     const logout = useCallback(async () => {
+        if (!isDeviceLoggedIn()) return;
         await performLogout({ reason: 'inactivity' });
     }, []);
 
     logoutRef.current = logout;
 
     const refreshToken = useCallback(async () => {
+        if (!isDeviceLoggedIn()) return;
+        if (Date.now() - lastActivityTimestamp.current >= INACTIVITY_TIMEOUT) {
+            return;
+        }
         const token = localStorage.getItem('refreshToken');
         if (!token) return;
 
@@ -79,6 +85,7 @@ export function useSessionTimeout() {
     // session timeout check is satisfied by real user activity. Uses a
     // zero-payload authenticated endpoint (no token rotation, no body).
     const pingBackend = useCallback(() => {
+        if (!isDeviceLoggedIn()) return;
         axios.get('/api/Auth/ping', {
             headers: { 'X-Heartbeat': 'true' } as any,
         }).catch((err) => {
@@ -87,7 +94,15 @@ export function useSessionTimeout() {
     }, []);
 
     const resetTimer = useCallback(() => {
+        if (!isDeviceLoggedIn()) {
+            if (inactivityTimer.current) {
+                clearTimeout(inactivityTimer.current);
+                inactivityTimer.current = undefined;
+            }
+            return;
+        }
         const now = Date.now();
+        lastActivityTimestamp.current = now;
         if (now - lastReset.current < RESET_THROTTLE) return;
         lastReset.current = now;
 
