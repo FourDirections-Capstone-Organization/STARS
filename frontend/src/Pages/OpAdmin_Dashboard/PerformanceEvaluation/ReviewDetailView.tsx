@@ -19,7 +19,9 @@ import {
     Check,
     Sparkles,
     Target,
-    BarChart3
+    BarChart3,
+    Search,
+    Users
 } from 'lucide-react';
 import {
     ReviewResultDTO,
@@ -41,6 +43,7 @@ import { RatingDistributionChart } from './charts/RatingDistributionChart';
 import { SectionBreakdownChart } from './charts/SectionBreakdownChart';
 import ConfirmationModal from '../../../components/ConfirmationModal/ConfirmationModal';
 import { useToast } from '../../../components/Toast/Toast';
+import SubTabNav from '../../../components/ui/SubTabNav';
 import { PerformanceErrorBoundary } from './PerformanceErrorBoundary';
 
 export interface ReviewDetailViewProps {
@@ -96,6 +99,7 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
     const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
     const [isHeaderExporting, setIsHeaderExporting] = useState<boolean>(false);
     const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
+    const [employeeSearchQuery, setEmployeeSearchQuery] = useState<string>('');
     const [activeDetailTab, setActiveDetailTab] = useState<'ratings' | 'ai' | 'plan' | 'charts'>('ratings');
 
     // Chart filter state (Step 11: re-render on date/scope filter change)
@@ -127,7 +131,22 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
         setLoading(true);
         setApiError('');
         try {
-            const data = await fetchReviewById(reviewId);
+            let data: ReviewResultDTO | null = null;
+            const isLocalMockEnabled =
+                import.meta.env.DEV &&
+                import.meta.env.VITE_LOCAL_MOCK_PERFORMANCE_REVIEWS === 'true';
+
+            if (isLocalMockEnabled && reviewId.startsWith('mock-rev-')) {
+                const mockModulePath = './performanceReviewLocalMockData.ts';
+                const mod = await import(/* @vite-ignore */ mockModulePath);
+                data = mod.getMockReviewDetail?.(reviewId) ?? null;
+            } else {
+                data = await fetchReviewById(reviewId);
+            }
+
+            if (!data) {
+                throw new Error('Performance review not found.');
+            }
             setReview(data);
             if (data?.employees && data.employees.length > 0 && !selectedEmployeeId) {
                 setSelectedEmployeeId(data.employees[0].employeeId);
@@ -155,6 +174,26 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
     const currentEmployee = useMemo(() => {
         return review?.employees?.find(e => e.employeeId === selectedEmployeeId) || review?.employees?.[0];
     }, [review?.employees, selectedEmployeeId]);
+
+    const filteredSidebarEmployees = useMemo(() => {
+        const list = review?.employees || [];
+        if (!employeeSearchQuery.trim()) return list;
+        const q = employeeSearchQuery.toLowerCase();
+        return list.filter(
+            e =>
+                e.employeeName?.toLowerCase().includes(q) ||
+                e.jobPositionTitle?.toLowerCase().includes(q) ||
+                e.role?.toLowerCase().includes(q) ||
+                e.employeeNumber?.toLowerCase().includes(q)
+        );
+    }, [review?.employees, employeeSearchQuery]);
+
+    const getInitials = (name?: string | null) => {
+        if (!name) return 'ST';
+        const parts = name.trim().split(/\s+/);
+        if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+        return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    };
 
     // Reset chart filters back to original review dates and all scopes
     const handleResetChartFilters = useCallback(() => {
@@ -315,7 +354,7 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
 
     return (
         <PerformanceErrorBoundary onReset={onBack}>
-            <div className="pe-review-detail-container">
+            <div className="pe-review-detail-container pe-detail-compact">
                 {/* Top Navigation & Action Header */}
                 <div className="pe-detail-nav-bar">
                     <button type="button" className="pe-back-button" onClick={onBack}>
@@ -381,152 +420,178 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
                     </div>
                 </div>
 
-                {/* Review Title & Header Card */}
-                <div className="pe-detail-header-card">
-                    <div className="pe-detail-header-main">
-                        <div className="pe-title-status-line">
-                            <h2 className="pe-detail-review-title">{review.title}</h2>
-                            <span className={`pe-workflow-badge pe-stage-${(review.status || 'Draft').toLowerCase()}`}>
-                                {review.status || 'Draft'}
-                            </span>
-                            {review.isFinalized && (
-                                <span className="pe-badge pe-badge-finalized">
-                                    <Shield size={12} /> Frozen Snapshot
-                                </span>
-                            )}
-                        </div>
-                        {review.description && (
-                            <p className="pe-detail-review-desc">{review.description}</p>
-                        )}
-
-                        {/* Metadata Chips */}
-                        <div className="pe-detail-meta-chips">
-                            <span className="pe-meta-chip">
-                                <Layers size={14} /> Template: <strong>{review.templateTitle}</strong>
-                            </span>
-                            <span className="pe-meta-chip">
-                                <Shield size={14} /> Scope: <strong>{review.scope}</strong>
-                            </span>
-                            <span className="pe-meta-chip">
-                                <Calendar size={14} /> Period: <strong>{typeof review.periodStart === 'string' ? review.periodStart.slice(0, 10) : ''}</strong> to <strong>{typeof review.periodEnd === 'string' ? review.periodEnd.slice(0, 10) : ''}</strong>
-                            </span>
-                            {review.departmentName && (
-                                <span className="pe-meta-chip">
-                                    <Building size={14} /> Dept: <strong>{review.departmentName}</strong>
-                                </span>
-                            )}
-                            {review.reviewerName && (
-                                <span className="pe-meta-chip">
-                                    <User size={14} /> Reviewer: <strong>{review.reviewerName}</strong>
-                                </span>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Score and Rating Summary */}
-                    <div className="pe-detail-header-score">
-                        <div className="pe-overall-score-box">
-                            <span className="pe-overall-score-label">Overall Review Score</span>
-                            <div className="pe-overall-score-row">
-                                <span className="pe-overall-score-value">{review.overallScore != null && !isNaN(Number(review.overallScore)) ? Number(review.overallScore).toFixed(1) : '0.0'}</span>
-                                <span className="pe-overall-score-max">/ 100</span>
+                {/* Two-Column Workspace: Left Employee & Overview Sidebar + Right Main Column */}
+                <div className="pe-detail-workspace">
+                    {/* Left Column: Select Employee + Review Overview */}
+                    <aside className="pe-detail-emp-sidebar" aria-label="Employee Selection and Review Overview">
+                        {/* Select Employee Card */}
+                        <div className="pe-emp-sidebar-card">
+                            <div className="pe-emp-sidebar-header">
+                                <Users size={14} color="var(--teal, #00A99D)" />
+                                <span>Select Employee</span>
                             </div>
-                            <div className="pe-overall-rating-tag">
-                                <Award size={15} />
-                                <span>{review.overallRating || 'Unassigned'}</span>
+
+                            <div className="pe-emp-search-box">
+                                <Search size={13} className="pe-emp-search-icon" />
+                                <input
+                                    type="text"
+                                    placeholder="Search employee..."
+                                    value={employeeSearchQuery}
+                                    onChange={e => setEmployeeSearchQuery(e.target.value)}
+                                />
+                            </div>
+
+                            <div className="pe-emp-list">
+                                {filteredSidebarEmployees.length === 0 ? (
+                                    <div className="pe-emp-list-empty">No matching employees</div>
+                                ) : (
+                                    filteredSidebarEmployees.map(emp => {
+                                        const isSelected = (currentEmployee?.employeeId || '') === emp.employeeId;
+                                        return (
+                                            <button
+                                                key={emp.employeeId}
+                                                type="button"
+                                                className={`pe-emp-list-item ${isSelected ? 'is-selected' : ''}`}
+                                                onClick={() => setSelectedEmployeeId(emp.employeeId)}
+                                            >
+                                                <span className="pe-emp-avatar">{getInitials(emp.employeeName)}</span>
+                                                <div className="pe-emp-item-info">
+                                                    <span className="pe-emp-item-name">{emp.employeeName}</span>
+                                                    <span className="pe-emp-item-role">
+                                                        {emp.jobPositionTitle || emp.role || 'Staff'}
+                                                    </span>
+                                                </div>
+                                                <span className="pe-emp-item-score">
+                                                    {Number(emp.finalScore ?? 0).toFixed(1)}
+                                                </span>
+                                                <ChevronRight size={13} className="pe-emp-item-arrow" />
+                                            </button>
+                                        );
+                                    })
+                                )}
                             </div>
                         </div>
-                    </div>
-                </div>
+                    </aside>
 
-                {/* Workflow Status Bar (Stepper) */}
-                <div className="pe-workflow-stepper-card">
-                    <div className="pe-stepper-title-row">
-                        <span className="pe-stepper-header-title">
-                            <Clock size={16} /> Workflow Progression
-                        </span>
-                        <span className="pe-current-stage-indicator">
-                            Stage {currentStageIndex >= 0 ? currentStageIndex + 1 : 1} of {WORKFLOW_STAGES.length}: <strong>{review.status}</strong>
-                        </span>
-                    </div>
-
-                    <div className="pe-stepper-stages-bar">
-                        {WORKFLOW_STAGES.map((stage, idx) => {
-                            const isPast = idx < currentStageIndex;
-                            const isCurrent = idx === currentStageIndex;
-                            const isUpcoming = idx > currentStageIndex;
-
-                            return (
-                                <div
-                                    key={stage.status}
-                                    className={`pe-step-node ${isPast ? 'pe-step-completed' : ''} ${isCurrent ? 'pe-step-active' : ''} ${isUpcoming ? 'pe-step-upcoming' : ''}`}
-                                >
-                                    <div className="pe-step-circle">
-                                        {isPast ? <Check size={14} /> : (idx + 1)}
+                    {/* Right Column: Banner + Overall Score + Workflow Progress */}
+                    <div className="pe-detail-main-col">
+                        {/* Selected Employee / Review Banner Card */}
+                        <div className="pe-detail-header-card">
+                            <div className="pe-banner-left">
+                                <div className="pe-banner-identity-row">
+                                    <span className="pe-emp-avatar pe-emp-avatar-xl">
+                                        {getInitials(currentEmployee?.employeeName || review.title)}
+                                    </span>
+                                    <div className="pe-detail-header-main">
+                                        <h2 className="pe-detail-review-title">
+                                            {currentEmployee?.employeeName || review.title}
+                                        </h2>
+                                        <p className="pe-detail-review-desc">
+                                            <span>{review.title}</span>
+                                            {currentEmployee?.jobPositionTitle && (
+                                                <span>{` • ${currentEmployee.jobPositionTitle}`}</span>
+                                            )}
+                                        </p>
                                     </div>
-                                    <div className="pe-step-label-wrap">
-                                        <span className="pe-step-label">{stage.label}</span>
-                                        <span className="pe-step-desc">{stage.description}</span>
-                                    </div>
-                                    {idx < WORKFLOW_STAGES.length - 1 && (
-                                        <div className={`pe-step-connector ${isPast ? 'pe-connector-completed' : ''}`} />
-                                    )}
                                 </div>
-                            );
-                        })}
+
+                                <div className="pe-detail-meta-chips">
+                                    {review.departmentName && (
+                                        <span className="pe-meta-chip">
+                                            <Building size={12} /> Dept: <strong>{review.departmentName}</strong>
+                                        </span>
+                                    )}
+                                    {review.reviewerName && (
+                                        <span className="pe-meta-chip">
+                                            <User size={12} /> Reviewer: <strong>{review.reviewerName}</strong>
+                                        </span>
+                                    )}
+                                    <span className="pe-meta-chip">
+                                        <Calendar size={12} /> Period: <strong>{typeof review.periodStart === 'string' ? review.periodStart.slice(0, 10) : ''}</strong> to <strong>{typeof review.periodEnd === 'string' ? review.periodEnd.slice(0, 10) : ''}</strong>
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="pe-banner-right">
+                                <div className="pe-overall-score-box">
+                                    <span className="pe-overall-score-label">Overall Score</span>
+                                    <div className="pe-overall-score-row">
+                                        <span className="pe-overall-score-value">
+                                            {Number(currentEmployee?.finalScore ?? review.overallScore ?? 0).toFixed(1)}
+                                        </span>
+                                        <span className="pe-overall-score-max">/ 100</span>
+                                    </div>
+                                    <div className="pe-overall-rating-tag">
+                                        <Award size={12} />
+                                        <span>{currentEmployee?.ratingLabel || review.overallRating || 'Unassigned'}</span>
+                                    </div>
+                                </div>
+                                <span className={`pe-workflow-badge pe-stage-${(review.status || 'Draft').toLowerCase()}`}>
+                                    {review.status || 'Draft'}
+                                </span>
+                                {review.isFinalized && (
+                                    <span className="pe-badge pe-badge-finalized">
+                                        <Shield size={11} /> Frozen Snapshot
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Horizontal Workflow Progression Bar */}
+                        <div className="pe-workflow-stepper-card">
+                            <div className="pe-stepper-title-row">
+                                <span className="pe-stepper-header-title">
+                                    <Clock size={14} /> Workflow Progression
+                                </span>
+                                <span className="pe-current-stage-indicator">
+                                    Stage {currentStageIndex >= 0 ? currentStageIndex + 1 : 1} of {WORKFLOW_STAGES.length}: <strong>{review.status}</strong>
+                                </span>
+                            </div>
+
+                            <div className="pe-stepper-stages-bar">
+                                {WORKFLOW_STAGES.map((stage, idx) => {
+                                    const isPast = idx < currentStageIndex;
+                                    const isCurrent = idx === currentStageIndex;
+                                    const isUpcoming = idx > currentStageIndex;
+
+                                    return (
+                                        <div
+                                            key={stage.status}
+                                            className={`pe-step-node ${isPast ? 'pe-step-completed' : ''} ${isCurrent ? 'pe-step-active' : ''} ${isUpcoming ? 'pe-step-upcoming' : ''}`}
+                                        >
+                                            <div className="pe-step-circle">
+                                                {isPast ? <Check size={12} /> : (idx + 1)}
+                                            </div>
+                                            <div className="pe-step-label-wrap">
+                                                <span className="pe-step-label">{stage.label}</span>
+                                                <span className="pe-step-desc">{stage.description}</span>
+                                            </div>
+                                            {idx < WORKFLOW_STAGES.length - 1 && (
+                                                <div className={`pe-step-connector ${isPast ? 'pe-connector-completed' : ''}`} />
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                {/* Detail Navigation Tabs */}
-                <div className="pe-detail-tab-nav" role="tablist">
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeDetailTab === 'ratings'}
-                        className={`pe-detail-tab-btn ${activeDetailTab === 'ratings' ? 'active' : ''}`}
-                        onClick={() => setActiveDetailTab('ratings')}
-                        data-testid="detail-tab-ratings"
-                    >
-                        <FileSpreadsheet size={15} />
-                        <span>Evaluation Ratings</span>
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeDetailTab === 'ai'}
-                        className={`pe-detail-tab-btn ${activeDetailTab === 'ai' ? 'active' : ''}`}
-                        onClick={() => setActiveDetailTab('ai')}
-                        data-testid="detail-tab-ai"
-                    >
-                        <Sparkles size={15} />
-                        <span>AI Recommendations</span>
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeDetailTab === 'plan'}
-                        className={`pe-detail-tab-btn ${activeDetailTab === 'plan' ? 'active' : ''}`}
-                        onClick={() => setActiveDetailTab('plan')}
-                        data-testid="detail-tab-plan"
-                    >
-                        <Target size={15} />
-                        <span>Development Plan</span>
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeDetailTab === 'charts'}
-                        className={`pe-detail-tab-btn ${activeDetailTab === 'charts' ? 'active' : ''}`}
-                        onClick={() => setActiveDetailTab('charts')}
-                        data-testid="detail-tab-charts"
-                    >
-                        <BarChart3 size={15} />
-                        <span>Charts & Analytics</span>
-                    </button>
-                </div>
+                {/* Detail Navigation Sub-Tabs */}
+                        <SubTabNav
+                            className="tasks-subtab-nav pe-subtab-nav"
+                            tabs={[
+                                { key: 'ratings', label: 'Evaluation Ratings', icon: <FileSpreadsheet size={14} />, testId: 'detail-tab-ratings' },
+                                { key: 'ai', label: 'AI Recommendations', icon: <Sparkles size={14} />, testId: 'detail-tab-ai' },
+                                { key: 'plan', label: 'Development Plan', icon: <Target size={14} />, testId: 'detail-tab-plan' },
+                                { key: 'charts', label: 'Charts & Analytics', icon: <BarChart3 size={14} />, testId: 'detail-tab-charts' },
+                            ]}
+                            activeTab={activeDetailTab}
+                            onTabChange={key => setActiveDetailTab(key as 'ratings' | 'ai' | 'plan' | 'charts')}
+                        />
 
-                {/* Tab Body Section */}
-                <div className="pe-detail-body-section">
+                        {/* Full-Width Active Subtab Content */}
+                        <div className="pe-detail-body-section">
                     {activeDetailTab === 'ratings' && (
                         <RatingGrid
                             review={review}
