@@ -120,6 +120,13 @@ export const STATUS_BADGE_CLASSES: Record<string, string> = {
     Rejected: 'badge badge-red',
     'Logged In': 'badge badge-green',
     'Logged Out': 'badge badge-gray',
+    Login: 'badge badge-green',
+    'Approval Requested': 'badge badge-amber',
+    Denied: 'badge badge-red',
+    Revoked: 'badge badge-red',
+    'Signed Out': 'badge badge-gray',
+    Expired: 'badge badge-amber',
+    Security: 'badge badge-purple',
 
     // Employment / Role Statuses
     'Interview Scheduled': 'badge badge-purple',

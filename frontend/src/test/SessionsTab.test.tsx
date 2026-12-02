@@ -332,4 +332,137 @@ describe('SessionsTab', () => {
         });
         expect(await screen.findByText('Login request approved.')).toBeInTheDocument();
     });
+
+    it('switches to Session Logs tab, fetches paginated logs, renders badges/IPs/timestamps, and supports pagination', async () => {
+        const page1Logs = [
+            {
+                id: 'log-1',
+                eventType: 'Login',
+                description: 'Signed in on Chrome on Windows',
+                ipAddress: '192.168.1.10',
+                timestamp: '2026-12-02T10:00:00Z',
+            },
+            {
+                id: 'log-2',
+                eventType: 'Expired',
+                description: 'Session expired due to inactivity on Safari on iPhone',
+                ipAddress: '203.0.113.45',
+                timestamp: '2026-12-02T09:45:00Z',
+            },
+        ];
+        const page2Logs = [
+            {
+                id: 'log-3',
+                eventType: 'Cancelled',
+                description: 'Login approval request cancelled on Edge on Android',
+                ipAddress: null,
+                timestamp: '2026-12-02T09:00:00Z',
+            },
+        ];
+
+        mockedAxios.get.mockImplementation((url: string) => {
+            if (url.startsWith('/api/Auth/sessions/logs')) {
+                const isPage2 = url.includes('page=2');
+                return Promise.resolve({
+                    data: {
+                        version: 3,
+                        unchanged: false,
+                        page: isPage2 ? 2 : 1,
+                        pageSize: 10,
+                        totalCount: 11,
+                        totalPages: 2,
+                        logs: isPage2 ? page2Logs : page1Logs,
+                    },
+                });
+            }
+            if (url.startsWith('/api/Auth/sessions')) {
+                return Promise.resolve({
+                    data: { version: 1, unchanged: false, sessions: sampleSessions },
+                });
+            }
+            if (url === '/api/Auth/pending-login-approvals') {
+                return Promise.resolve({ data: [] });
+            }
+            return Promise.resolve({ data: {} });
+        });
+
+        renderSessionsTab();
+
+        expect(await screen.findByText('Chrome on Windows')).toBeInTheDocument();
+        // Should not fetch logs on initial load
+        expect(mockedAxios.get).not.toHaveBeenCalledWith(
+            expect.stringContaining('/api/Auth/sessions/logs'),
+            expect.anything()
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: /Session Logs/i }));
+
+        await waitFor(() => {
+            expect(mockedAxios.get).toHaveBeenCalledWith(
+                '/api/Auth/sessions/logs?page=1&pageSize=10',
+                expect.anything()
+            );
+        });
+
+        expect(await screen.findByText('Signed in on Chrome on Windows')).toBeInTheDocument();
+        expect(screen.getByText('Login')).toBeInTheDocument();
+        expect(screen.getByText('Expired')).toBeInTheDocument();
+        expect(screen.getByText('203.0.113.45')).toBeInTheDocument();
+
+        // Click page 2
+        const page2Btn = screen.getByRole('button', { name: 'Page 2' });
+        fireEvent.click(page2Btn);
+
+        await waitFor(() => {
+            expect(mockedAxios.get).toHaveBeenCalledWith(
+                '/api/Auth/sessions/logs?page=2&pageSize=10',
+                expect.anything()
+            );
+        });
+        expect(await screen.findByText('Login approval request cancelled on Edge on Android')).toBeInTheDocument();
+        expect(screen.getByText('Cancelled')).toBeInTheDocument();
+    });
+
+    it('paginates the Sessions list and sends X-Passive-Poll: true on silent background polls', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const manySessions = Array.from({ length: 12 }, (_, idx) => ({
+            ...sampleSessions[0],
+            id: `sess-${idx + 1}`,
+            deviceName: `Device-${idx + 1}`,
+            isCurrent: idx === 0,
+        }));
+
+        mockedAxios.get.mockImplementation((url: string) => {
+            if (url.startsWith('/api/Auth/sessions')) {
+                return Promise.resolve({
+                    data: { version: 1, unchanged: false, sessions: manySessions },
+                });
+            }
+            if (url === '/api/Auth/pending-login-approvals') {
+                return Promise.resolve({ data: [] });
+            }
+            return Promise.resolve({ data: {} });
+        });
+
+        renderSessionsTab();
+
+        expect(await screen.findByText('Device-1')).toBeInTheDocument();
+        expect(screen.queryByText('Device-11')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+        expect(await screen.findByText('Device-11')).toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(3000);
+        });
+
+        expect(mockedAxios.get).toHaveBeenCalledWith(
+            '/api/Auth/sessions?sinceVersion=1',
+            { headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } }
+        );
+        expect(mockedAxios.get).toHaveBeenCalledWith(
+            '/api/Auth/pending-login-approvals',
+            { headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } }
+        );
+    });
 });

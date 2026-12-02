@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Backend.Data;
+using Backend.Models.Enums;
 using Backend.Modules.AuthenticationAndCredentials;
 using Backend.Modules.AuthenticationAndCredentials.Jwt;
 
@@ -32,6 +33,7 @@ public class SessionTimeoutMiddleware
         var path = context.Request.Path.Value?.ToLower() ?? "";
         if (path.StartsWith("/api/auth/login") ||
             path.StartsWith("/api/auth/login-approval/status") ||
+            path.StartsWith("/api/auth/login-approval/cancel") ||
             path.StartsWith("/api/auth/refresh") ||
             path.StartsWith("/api/auth/logout") ||
             path.StartsWith("/api/auth/forgot-password") ||
@@ -53,6 +55,11 @@ public class SessionTimeoutMiddleware
         var sessionStateCache = context.RequestServices?.GetService<ISessionStateCache>();
         var sessionState = sessionStateCache?.Get(userId);
         var now = DateTime.UtcNow;
+        var inactivityCutoff = now.AddMinutes(-_sessionSettings.InactivityTimeoutInMinutes);
+        var isPassivePoll =
+            string.Equals(context.Request.Headers["X-Passive-Poll"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/auth/pending-login-approvals") ||
+            (path.StartsWith("/api/auth/sessions") && context.Request.Query.ContainsKey("sinceVersion"));
 
         if (sessionState is null)
         {
@@ -145,10 +152,25 @@ public class SessionTimeoutMiddleware
                 {
                     timedOutSession.RevokedAt = now;
                     timedOutSession.RevokedReason = "InactivityTimeout";
+                    db.AuditLogs.Add(new Backend.Models.AuditLog
+                    {
+                        UserId = userId,
+                        ActionType = AuditActionType.Logout,
+                        TargetEntity = "UserSession",
+                        TargetEntityId = tokenSid,
+                        IpAddress = timedOutSession.IpAddress,
+                        Description = $"Session expired due to inactivity on {timedOutSession.DeviceName}",
+                        Module = "Authentication",
+                        Timestamp = now
+                    });
                 }
 
                 var hasOtherActive = await db.UserSessions
-                    .AnyAsync(s => s.UserId == userId && s.Id != tokenSid && s.RevokedAt == null && s.RefreshTokenExpiry > now);
+                    .AnyAsync(s => s.UserId == userId &&
+                                   s.Id != tokenSid &&
+                                   s.RevokedAt == null &&
+                                   s.RefreshTokenExpiry > now &&
+                                   s.LastActivityAt >= inactivityCutoff);
 
                 if (!hasOtherActive)
                 {
@@ -175,8 +197,8 @@ public class SessionTimeoutMiddleware
                 return;
             }
 
-            // Throttled 1-minute activity refresh for this session
-            if (sessionInactiveMinutes >= 1)
+            // Throttled 1-minute activity refresh for this session (skipped for passive background polls)
+            if (!isPassivePoll && sessionInactiveMinutes >= 1)
             {
                 var sessionEntity = await db.UserSessions.FindAsync(tokenSid);
                 if (sessionEntity is not null)
@@ -239,8 +261,8 @@ public class SessionTimeoutMiddleware
             return;
         }
 
-        // Update last activity time (throttled to at most once per minute)
-        if (inactiveMinutes >= 1)
+        // Update last activity time (throttled to at most once per minute, skipped for passive polls)
+        if (!isPassivePoll && inactiveMinutes >= 1)
         {
             var user = await db.Users.FindAsync(userId);
             if (user is not null)

@@ -347,6 +347,7 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => e.Module);
             entity.HasIndex(e => new { e.TargetEntity, e.TargetEntityId });
             entity.HasIndex(e => new { e.TargetEntity, e.TargetEntityId, e.ActionType, e.Timestamp });
+            entity.HasIndex(e => new { e.UserId, e.Module, e.Timestamp });
         });
 
         // TaskDeliveryDetail Configuration

@@ -38,6 +38,7 @@ public class PendingLoginApprovalDTO
     public string Location { get; set; } = "Approximate location unavailable";
     public DateTime CreatedAt { get; set; }
     public DateTime ExpiresAt { get; set; }
+    public int RemainingSeconds { get; set; }
 }
 
 public class LoginApprovalStatusRequestDTO
@@ -49,9 +50,30 @@ public class LoginApprovalStatusRequestDTO
 public class LoginApprovalStatusResponseDTO
 {
     /// <summary>
-    /// Pending | Approved | Denied | Expired | Redeemed
+    /// Pending | Approved | Denied | Expired | Cancelled | Redeemed
     /// </summary>
     public string Status { get; set; } = "Pending";
     public string? Message { get; set; }
+    public int? RemainingSeconds { get; set; }
     public AuthResponseDTO? Auth { get; set; }
+}
+
+public class SessionLogItemDTO
+{
+    public Guid Id { get; set; }
+    public string EventType { get; set; } = "Security";
+    public string Description { get; set; } = string.Empty;
+    public string? IpAddress { get; set; }
+    public DateTime Timestamp { get; set; }
+}
+
+public class SessionLogsResponseDTO
+{
+    public long Version { get; set; }
+    public bool Unchanged { get; set; }
+    public int Page { get; set; }
+    public int PageSize { get; set; }
+    public int TotalCount { get; set; }
+    public int TotalPages { get; set; }
+    public List<SessionLogItemDTO> Logs { get; set; } = new();
 }

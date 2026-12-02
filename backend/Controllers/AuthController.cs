@@ -59,13 +59,13 @@ public class AuthController : ControllerBase
 
     [Authorize]
     [HttpPost("logout")]
-    public async Task<IActionResult> Logout()
+    public async Task<IActionResult> Logout([FromQuery] string? reason = null)
     {
         var userId = GetUserIdFromClaims();
         if (userId.HasValue)
         {
             var sessionId = GetSessionIdFromClaims();
-            await _authService.LogoutAsync(userId.Value, sessionId);
+            await _authService.LogoutAsync(userId.Value, sessionId, reason);
         }
         return Ok(new { message = "Logged out successfully" });
     }
@@ -90,7 +90,19 @@ public class AuthController : ControllerBase
     {
         var result = await _authService.RefreshTokenAsync(dto.RefreshToken);
         if (!result.IsSuccess)
+        {
+            if (result.Message?.Contains("inactivity", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return Unauthorized(new
+                {
+                    isSuccess = false,
+                    message = result.Message,
+                    code = "SESSION_TIMEOUT"
+                });
+            }
+
             return Unauthorized(result);
+        }
 
         return Ok(result);
     }
@@ -176,6 +188,22 @@ public class AuthController : ControllerBase
     }
 
     [Authorize]
+    [HttpGet("sessions/logs")]
+    public async Task<IActionResult> GetSessionLogs(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? search = null,
+        [FromQuery] long? sinceVersion = null)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.GetSessionLogsAsync(userId.Value, page, pageSize, search, sinceVersion);
+        return Ok(result);
+    }
+
+    [Authorize]
     [HttpDelete("sessions/{sessionId:guid}")]
     public async Task<IActionResult> RevokeSession(Guid sessionId)
     {
@@ -250,10 +278,22 @@ public class AuthController : ControllerBase
 
     [AllowAnonymous]
     [HttpPost("login-approval/status")]
-    [EnableRateLimiting("AuthRateLimit")]
+    [EnableRateLimiting("ApprovalPollRateLimit")]
     public async Task<IActionResult> CheckLoginApprovalStatus([FromBody] LoginApprovalStatusRequestDTO dto)
     {
         var result = await _authService.CheckLoginApprovalStatusAsync(dto.RequestId, dto.ApprovalToken);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("login-approval/cancel")]
+    [EnableRateLimiting("ApprovalPollRateLimit")]
+    public async Task<IActionResult> CancelLoginApproval([FromBody] LoginApprovalStatusRequestDTO dto)
+    {
+        var result = await _authService.CancelLoginApprovalAsync(dto.RequestId, dto.ApprovalToken);
         if (!result.IsSuccess)
             return BadRequest(result);
 

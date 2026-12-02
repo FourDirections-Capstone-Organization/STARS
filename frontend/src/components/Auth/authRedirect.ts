@@ -168,7 +168,10 @@ export async function performLogout(options?: { redirectToPortal?: boolean; fall
 
     if (token) {
         try {
-            await api.post('/api/Auth/logout', {}).catch(() => {});
+            const logoutUrl = options?.reason
+                ? `/api/Auth/logout?reason=${encodeURIComponent(options.reason)}`
+                : '/api/Auth/logout';
+            await api.post(logoutUrl, {}).catch(() => {});
         } catch {
             // non-fatal
         }
