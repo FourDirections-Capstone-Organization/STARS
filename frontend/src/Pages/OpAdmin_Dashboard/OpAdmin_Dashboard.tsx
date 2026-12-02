@@ -11310,8 +11310,13 @@ export default function OpsAdminDashboard() {
             if (taskId && (data as any).deliveryDetails) {
                 try {
                     await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, (data as any).deliveryDetails);
-                } catch (delErr) {
-                    console.error('Failed to attach DMS delivery details to task:', delErr);
+                } catch {
+                    try {
+                        await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, (data as any).deliveryDetails);
+                    } catch (delErr) {
+                        console.error('Failed to attach DMS delivery details to task after retry:', delErr);
+                        toastError('Task created, but failed to attach DMS delivery details. Please sync manually.');
+                    }
                 }
                 const delObj = (data as any).deliveryDetails;
                 if (delObj?.dmsOrderId || delObj?.dmsWaybillNo) {

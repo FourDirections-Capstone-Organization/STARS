@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -354,8 +355,12 @@ public class DmsIntegrationService : IDmsIntegrationService
         return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(MapToDTO(detail, driverUser, podAttachment));
     }
 
+    private static readonly Regex PreDeliveryWaybillRegex = new(
+        @"\b((?:PN|WB)-\d{4}-\d+)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     public async Task<ApiResponseDTO<TaskDeliveryDetailResponseDTO>> CreateDeliveryOrderForTaskAsync(
-        Guid taskId, Guid? reviewerId = null)
+        Guid taskId, Guid? reviewerId = null, bool forceApproved = false)
     {
         var task = await _db.Tasks
             .Include(t => t.Assignments).ThenInclude(a => a.AssignedUser)
@@ -364,6 +369,12 @@ public class DmsIntegrationService : IDmsIntegrationService
 
         if (task == null)
             return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure("Task not found");
+
+        if (!(task.Status == Backend.Models.Enums.TaskStatus.Completed || task.IsApproved == true || forceApproved))
+        {
+            return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(
+                "Task must be approved or completed before dispatching to DMS.");
+        }
 
         var detail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == taskId);
         if (detail == null)
@@ -382,6 +393,17 @@ public class DmsIntegrationService : IDmsIntegrationService
             };
             _db.TaskDeliveryDetails.Add(detail);
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
+        }
+
+        if (string.IsNullOrWhiteSpace(detail.DmsWaybillNo))
+        {
+            var sourceText = $"{task.Title} {task.Description}";
+            var wbMatch = PreDeliveryWaybillRegex.Match(sourceText);
+            if (wbMatch.Success)
+            {
+                detail.DmsWaybillNo = wbMatch.Groups[1].Value.ToUpperInvariant();
+            }
         }
 
         if (!IsConfigured)
@@ -390,6 +412,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             detail.SyncError = "DMS integration is not configured (DmsIntegration:BaseUrl or OutboundApiKey is empty).";
             detail.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
             return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(detail.SyncError);
         }
 
@@ -471,7 +494,9 @@ public class DmsIntegrationService : IDmsIntegrationService
             assigneeReference = assigneeRef,
             taskCompletedAt = DateTime.UtcNow,
             coordinatorId = reviewerId?.ToString() ?? task.CreatedById.ToString(),
-            existingOrderId = detail.DmsOrderId
+            existingOrderId = detail.DmsOrderId,
+            existingWaybillNo = detail.DmsWaybillNo,
+            waybillNo = detail.DmsWaybillNo
         };
 
         try
@@ -493,6 +518,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 detail.SyncError = $"DMS responded with {(int)response.StatusCode}: {Truncate(responseBody)}";
                 detail.UpdatedAt = DateTime.UtcNow;
                 await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
                 _logger.LogWarning("DMS delivery order creation failed for task {TaskId}: {Error}", taskId, detail.SyncError);
                 return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(detail.SyncError);
@@ -504,7 +530,11 @@ public class DmsIntegrationService : IDmsIntegrationService
             var orderId = root.TryGetProperty("orderId", out var oid) ? oid.GetInt32() : (int?)null;
             var status = root.TryGetProperty("status", out var st) ? st.GetString() : "Pending";
 
-            detail.DmsWaybillNo = waybillNo;
+            if (!string.IsNullOrWhiteSpace(waybillNo) && string.IsNullOrWhiteSpace(detail.DmsWaybillNo))
+                detail.DmsWaybillNo = waybillNo;
+            else if (!string.IsNullOrWhiteSpace(waybillNo) && !string.Equals(detail.DmsWaybillNo, waybillNo, StringComparison.OrdinalIgnoreCase))
+                _logger.LogWarning("DMS returned waybill {ReturnedWaybill} for task {TaskId}, preserving existing {ExistingWaybill}", waybillNo, taskId, detail.DmsWaybillNo);
+
             detail.DmsOrderId = orderId;
             detail.DmsStatus = status;
             detail.DmsRawStatus = status;
@@ -604,6 +634,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
 
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             await _auditLogService.LogAsync(
                 reviewerId ?? task.CreatedById,
@@ -624,6 +655,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             detail.SyncError = $"Error communicating with DMS: {ex.Message}";
             detail.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             _logger.LogError(ex, "Failed to call DMS for task {TaskId}", taskId);
             return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(detail.SyncError);
@@ -666,6 +698,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 detail.SyncError = null;
                 detail.UpdatedAt = DateTime.UtcNow;
                 await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
             }
 
             localPod = await _db.TaskAttachments
@@ -675,10 +708,17 @@ public class DmsIntegrationService : IDmsIntegrationService
 
             if (!string.IsNullOrWhiteSpace(detail.CourierEmployeeId))
             {
-                var empLower = detail.CourierEmployeeId.Trim().ToLowerInvariant();
+                var trimmedEmp = detail.CourierEmployeeId.Trim();
                 existingDriverUser = await _db.Users
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower);
+                    .FirstOrDefaultAsync(u => u.EmployeeNumber == trimmedEmp);
+                if (existingDriverUser == null)
+                {
+                    var empLower = trimmedEmp.ToLowerInvariant();
+                    existingDriverUser = await _db.Users
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(u => u.EmployeeNumber != null && u.EmployeeNumber.ToLower() == empLower);
+                }
             }
 
             var hasCourierName = !IsPlaceholderDriverValue(detail.CourierFullName, detail.CourierEmployeeId) || existingDriverUser != null;
@@ -697,15 +737,30 @@ public class DmsIntegrationService : IDmsIntegrationService
         try
         {
             var client = _http.CreateClient(HttpClientName);
+            var queryParams = new List<string>();
+            if (detail.DmsOrderId is > 0)
+                queryParams.Add($"orderId={detail.DmsOrderId.Value}");
+            if (!string.IsNullOrWhiteSpace(detail.DmsWaybillNo))
+                queryParams.Add($"waybillNo={Uri.EscapeDataString(detail.DmsWaybillNo.Trim())}");
+            var queryString = queryParams.Count > 0 ? "?" + string.Join("&", queryParams) : "";
+
             using var request = new HttpRequestMessage(
-                HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/delivery-orders/{taskId}");
+                HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/delivery-orders/{taskId}{queryString}");
             request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
 
             var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                // Order hasn't been created yet in DMS, dispatch/create it
-                return await CreateDeliveryOrderForTaskAsync(taskId, triggeredByUserId);
+                if (task.Status == Backend.Models.Enums.TaskStatus.Completed || task.IsApproved == true)
+                {
+                    // Approved/completed order hasn't been created yet in DMS, dispatch/create it
+                    return await CreateDeliveryOrderForTaskAsync(taskId, triggeredByUserId);
+                }
+
+                // Read-only for unapproved/pre-delivery tasks: never create a duplicate order while viewing Waybill Tracking
+                return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(
+                    MapToDTO(detail, existingDriverUser, localPod),
+                    "Delivery order is awaiting approval in STARS");
             }
 
             var responseBody = await response.Content.ReadAsStringAsync();
@@ -722,6 +777,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 detail.SyncError = $"DMS responded with {(int)response.StatusCode}: {Truncate(responseBody)}";
                 detail.UpdatedAt = DateTime.UtcNow;
                 await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
                 return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(detail.SyncError);
             }
@@ -732,7 +788,11 @@ public class DmsIntegrationService : IDmsIntegrationService
             var orderId = root.TryGetProperty("orderId", out var oid) ? oid.GetInt32() : detail.DmsOrderId;
             var status = root.TryGetProperty("status", out var st) ? st.GetString() : (detail.DmsRawStatus ?? detail.DmsStatus ?? "Pending");
 
-            detail.DmsWaybillNo = waybillNo;
+            if (!string.IsNullOrWhiteSpace(waybillNo) && string.IsNullOrWhiteSpace(detail.DmsWaybillNo))
+                detail.DmsWaybillNo = waybillNo;
+            else if (!string.IsNullOrWhiteSpace(waybillNo) && !string.Equals(detail.DmsWaybillNo, waybillNo, StringComparison.OrdinalIgnoreCase))
+                _logger.LogWarning("DMS returned waybill {ReturnedWaybill} for task {TaskId}, preserving existing {ExistingWaybill}", waybillNo, taskId, detail.DmsWaybillNo);
+
             detail.DmsOrderId = orderId;
             detail.DmsStatus = status;
             detail.DmsRawStatus = status;
@@ -812,15 +872,17 @@ public class DmsIntegrationService : IDmsIntegrationService
             else if (root.TryGetProperty("potImage", out var potP) && potP.ValueKind == JsonValueKind.String)
                 podCandidate = potP.GetString();
 
+            TaskAttachment? podAttachment = localPod;
             if (!string.IsNullOrWhiteSpace(podCandidate))
             {
                 var existingPod = await _db.TaskAttachments
+                    .OrderByDescending(a => a.CreatedAt)
                     .FirstOrDefaultAsync(a => a.TaskId == taskId && a.Description != null && a.Description.Contains("Proof of Delivery"));
                 if (existingPod == null)
                 {
-                    var fn = ExtractFileName(podCandidate, $"POD_{waybillNo ?? taskId.ToString()[..8]}.jpg");
+                    var fn = ExtractFileName(podCandidate, $"POD_{detail.DmsWaybillNo ?? waybillNo ?? taskId.ToString()[..8]}.jpg");
                     var ext = Path.GetExtension(fn);
-                    _db.TaskAttachments.Add(new TaskAttachment
+                    existingPod = new TaskAttachment
                     {
                         Id = Guid.NewGuid(),
                         TaskId = taskId,
@@ -831,11 +893,22 @@ public class DmsIntegrationService : IDmsIntegrationService
                         Description = "Proof of Delivery (POD) from DMS",
                         UploadedById = task.CreatedById,
                         CreatedAt = DateTime.UtcNow
-                    });
+                    };
+                    _db.TaskAttachments.Add(existingPod);
                 }
+                podAttachment = existingPod;
+            }
+            else if (podAttachment == null)
+            {
+                podAttachment = await _db.TaskAttachments
+                    .AsNoTracking()
+                    .Where(a => a.TaskId == taskId && a.Description != null && a.Description.Contains("Proof of Delivery"))
+                    .OrderByDescending(a => a.CreatedAt)
+                    .FirstOrDefaultAsync();
             }
 
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             await _auditLogService.LogAsync(
                 triggeredByUserId ?? task.CreatedById,
@@ -843,14 +916,8 @@ public class DmsIntegrationService : IDmsIntegrationService
                 "DeliveryOrder",
                 taskId,
                 null,
-                $"DMS Delivery Order status synchronized: {status} (Waybill: {waybillNo})",
+                $"DMS Delivery Order status synchronized: {status} (Waybill: {detail.DmsWaybillNo ?? waybillNo})",
                 "DmsIntegration");
-
-            var podAttachment = await _db.TaskAttachments
-                .AsNoTracking()
-                .Where(a => a.TaskId == taskId && a.Description != null && a.Description.Contains("Proof of Delivery"))
-                .OrderByDescending(a => a.CreatedAt)
-                .FirstOrDefaultAsync();
 
             return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(
                 MapToDTO(detail, driverUser, podAttachment), "Delivery status synchronized successfully from DMS");
@@ -867,6 +934,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             detail.SyncError = $"Error communicating with DMS: {ex.Message}";
             detail.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             _logger.LogError(ex, "Failed to sync DMS status for task {TaskId}", taskId);
             return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(detail.SyncError);
@@ -910,6 +978,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 };
                 _db.Tasks.Add(targetTask);
                 await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
             }
 
             var initRecipientName = !string.IsNullOrWhiteSpace(dto.RecipientName)
@@ -954,6 +1023,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             };
             _db.TaskDeliveryDetails.Add(detail);
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
             detail.Task = targetTask;
         }
 
@@ -1885,13 +1955,25 @@ public class DmsIntegrationService : IDmsIntegrationService
             var orders = await response.Content.ReadFromJsonAsync<List<DmsPendingOrderDTO>>() ?? new List<DmsPendingOrderDTO>();
 
             // Exclude orders that already have an operational task created in STARS
-            var linkedDmsOrderIds = await _db.TaskDeliveryDetails
-                .Where(d => d.DmsOrderId.HasValue)
-                .Select(d => d.DmsOrderId!.Value)
+            var linkedDetails = await _db.TaskDeliveryDetails
+                .AsNoTracking()
+                .Where(d => d.DmsOrderId.HasValue || !string.IsNullOrWhiteSpace(d.DmsWaybillNo))
+                .Select(d => new { d.DmsOrderId, d.DmsWaybillNo })
                 .ToListAsync();
 
+            var linkedDmsOrderIds = linkedDetails
+                .Where(d => d.DmsOrderId.HasValue)
+                .Select(d => d.DmsOrderId!.Value)
+                .ToHashSet();
+
+            var linkedWaybills = linkedDetails
+                .Where(d => !string.IsNullOrWhiteSpace(d.DmsWaybillNo))
+                .Select(d => d.DmsWaybillNo!.Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             var pending = orders
-                .Where(o => !linkedDmsOrderIds.Contains(o.OrderId))
+                .Where(o => !linkedDmsOrderIds.Contains(o.OrderId)
+                         && (string.IsNullOrWhiteSpace(o.WaybillNo) || !linkedWaybills.Contains(o.WaybillNo.Trim())))
                 .Where(o => !IsMockOrder(o))
                 .OrderByDescending(o => o.OrderDate)
                 .ThenByDescending(o => o.OrderId)
@@ -1981,16 +2063,18 @@ public class DmsIntegrationService : IDmsIntegrationService
         }
     }
 
+    private static readonly Regex MockOrderRegex = new(
+        @"\b(mock|sample|dummy|test\s*order|test\s*recipient|dummy\s*data)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static bool IsMockOrder(DmsPendingOrderDTO o)
     {
         if (o == null) return false;
-        var pattern = @"\b(mock|sample|dummy|test\s*order|test\s*recipient|dummy\s*data)\b";
-        var regex = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return regex.IsMatch(o.RecipientName ?? "") ||
-               regex.IsMatch(o.ClientName ?? "") ||
-               regex.IsMatch(o.WaybillNo ?? "") ||
-               regex.IsMatch(o.PackageDescription ?? "") ||
-               regex.IsMatch(o.SpecialInstructions ?? "");
+        return MockOrderRegex.IsMatch(o.RecipientName ?? "") ||
+               MockOrderRegex.IsMatch(o.ClientName ?? "") ||
+               MockOrderRegex.IsMatch(o.WaybillNo ?? "") ||
+               MockOrderRegex.IsMatch(o.PackageDescription ?? "") ||
+               MockOrderRegex.IsMatch(o.SpecialInstructions ?? "");
     }
 
     private static TaskDeliveryDetailResponseDTO MapToDTO(
@@ -2499,6 +2583,7 @@ public class DmsIntegrationService : IDmsIntegrationService
 
             var newAttachment = await UpsertPodAttachmentAsync(taskId, podImage, waybillNo, preferredUploaderId, task?.CreatedById);
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             return newAttachment;
         }
@@ -2677,6 +2762,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
 
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             // Transmit "Return to Sender" to DMS
             await SendRedeliveryDecisionToDmsAsync(
@@ -2739,6 +2825,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             openFollowUpTask.UpdatedAt = DateTime.UtcNow;
 
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             await _auditLogService.LogAsync(
                 null,
@@ -2976,6 +3063,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             _db.TaskComments.Add(comment);
             openFollowUpTask.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
 
             return ApiResponseDTO<StarsRedeliveryRequestResponseDTO>.Success(new StarsRedeliveryRequestResponseDTO
             {
@@ -3081,6 +3169,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
             task.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
         }
 
         // Step 9 of LOGISTICS-1.pdf: STARS sends result to DMS
@@ -3327,6 +3416,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             };
             _db.Tasks.Add(task);
             await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
         }
 
         // 2. Preserve FSM (CRITICAL RULE):

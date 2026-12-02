@@ -1342,16 +1342,14 @@ const TaskView: React.FC<TaskViewProps> = ({
         if (!task.taskId) return;
         if (!silent) setDeliveryLoading(true);
         try {
-            const [res, pendingRes] = await Promise.allSettled([
-                api.get<any>(`/api/dms-integration/tasks/${task.taskId}/delivery-details`),
-                api.get<any>('/api/dms-integration/pending-orders'),
-            ]);
-            const json = res.status === 'fulfilled' ? res.value?.data : null;
-            const data = json?.data ?? json;
+            const res = await api.get<any>(`/api/dms-integration/tasks/${task.taskId}/delivery-details`);
+            const data = res?.data?.data ?? res?.data;
             if (data && (data.recipientName || data.dmsWaybillNo || data.syncStatus)) {
                 let matchedPending: any = null;
-                if (pendingRes.status === 'fulfilled') {
-                    const pList = pendingRes.value?.data?.data ?? pendingRes.value?.data;
+                const needsLogistics = !data.itemCount || !data.taskType || !data.packageType || !data.weight;
+                if (!silent && needsLogistics) {
+                    const pendingRes = await api.get<any>('/api/dms-integration/pending-orders').catch(() => null);
+                    const pList = pendingRes?.data?.data ?? pendingRes?.data;
                     if (Array.isArray(pList)) {
                         matchedPending = pList.find((p: any) =>
                             (data.dmsWaybillNo && p.waybillNo && String(p.waybillNo).toLowerCase() === String(data.dmsWaybillNo).toLowerCase()) ||
@@ -1487,9 +1485,33 @@ const TaskView: React.FC<TaskViewProps> = ({
         }
 
         const interval = setInterval(async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             try {
                 // Silently pull latest telemetry/milestones from DMS
-                await api.post(`/api/dms-integration/tasks/${task.taskId}/sync`, {}).catch(() => { });
+                const syncRes = await api.post<any>(`/api/dms-integration/tasks/${task.taskId}/sync`, {}).catch(() => null);
+                const syncData = syncRes?.data?.data ?? syncRes?.data ?? null;
+                if (syncData && (syncData.recipientName || syncData.dmsWaybillNo || syncData.syncStatus)) {
+                    setDeliveryDetail(prev => ({
+                        ...(prev || {}),
+                        ...syncData,
+                        dmsWaybillNo: (prev?.dmsWaybillNo && prev.dmsWaybillNo.trim()) ? prev.dmsWaybillNo : syncData.dmsWaybillNo,
+                        taskType: syncData.taskType || prev?.taskType || 'Standard Delivery',
+                        packageType: syncData.packageType || prev?.packageType || 'Parcel',
+                        weight: syncData.weight || prev?.weight || '1.0 kg',
+                        itemCount: syncData.itemCount ?? prev?.itemCount ?? 1,
+                    }));
+                    const dStatus = String(syncData.dmsStatus || syncData.dmsRawStatus || '').toLowerCase();
+                    if (!dStatus.includes('pending') && (dStatus.includes('delivered') || dStatus.includes('completed'))) {
+                        setLocalStatus(prev => {
+                            if (prev !== 'Completed') {
+                                onUpdate?.({ ...task, taskStatus: 'Completed' });
+                                return 'Completed';
+                            }
+                            return prev;
+                        });
+                    }
+                    return;
+                }
             } catch { }
             fetchDeliveryDetail(true);
         }, 6000);

@@ -121,6 +121,28 @@ public class TaskWorkflowService : ITaskWorkflowService
         {
             try
             {
+                var dmsService = _serviceProvider.GetService<Backend.Modules.DmsIntegration.IDmsIntegrationService>();
+                if (dmsService != null && dmsService.IsConfigured)
+                {
+                    var isDeliveryTask = await _db.TaskDeliveryDetails.AsNoTracking().AnyAsync(d => d.TaskId == taskId)
+                        || (task.Title != null && task.Title.StartsWith("[Pre-Delivery]", StringComparison.OrdinalIgnoreCase));
+                    if (isDeliveryTask)
+                    {
+                        var syncResult = await dmsService.CreateDeliveryOrderForTaskAsync(taskId, userId);
+                        if (!syncResult.IsSuccess)
+                        {
+                            _logger?.LogWarning("DMS sync warning for Task {TaskId} on direct completion: {Warning}", taskId, syncResult.Message);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Unexpected error dispatching Task {TaskId} to DMS during direct completion", taskId);
+            }
+
+            try
+            {
                 var fomsService = _serviceProvider.GetService<Backend.Modules.FomsIntegration.IFomsIntegrationService>();
                 if (fomsService != null)
                 {
@@ -251,11 +273,16 @@ public class TaskWorkflowService : ITaskWorkflowService
                 var dmsService = _serviceProvider.GetService<Backend.Modules.DmsIntegration.IDmsIntegrationService>();
                 if (dmsService != null && dmsService.IsConfigured)
                 {
-                    var syncResult = await dmsService.CreateDeliveryOrderForTaskAsync(taskId, reviewerId);
-                    if (!syncResult.IsSuccess)
+                    var isDeliveryTask = await _db.TaskDeliveryDetails.AsNoTracking().AnyAsync(d => d.TaskId == taskId)
+                        || (task.Title != null && task.Title.StartsWith("[Pre-Delivery]", StringComparison.OrdinalIgnoreCase));
+                    if (isDeliveryTask)
                     {
-                        dmsSyncWarning = $"Task approved internally, but DMS sync failed: {syncResult.Message}";
-                        _logger?.LogWarning("DMS sync warning for Task {TaskId}: {Warning}", taskId, dmsSyncWarning);
+                        var syncResult = await dmsService.CreateDeliveryOrderForTaskAsync(taskId, reviewerId);
+                        if (!syncResult.IsSuccess)
+                        {
+                            dmsSyncWarning = $"Task approved internally, but DMS sync failed: {syncResult.Message}";
+                            _logger?.LogWarning("DMS sync warning for Task {TaskId}: {Warning}", taskId, dmsSyncWarning);
+                        }
                     }
                 }
             }

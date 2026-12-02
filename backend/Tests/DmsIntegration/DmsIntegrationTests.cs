@@ -339,7 +339,7 @@ public class DmsIntegrationTests : IDisposable
         var client = new HttpClient(mockHandler.Object);
         var service = CreateService(client);
 
-        var result = await service.CreateDeliveryOrderForTaskAsync(taskId);
+        var result = await service.CreateDeliveryOrderForTaskAsync(taskId, forceApproved: true);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal("WB-2026-000789", result.Data!.DmsWaybillNo);
@@ -1008,7 +1008,7 @@ public class DmsIntegrationTests : IDisposable
         var client = new HttpClient(mockHandler.Object);
         var service = CreateService(client);
 
-        var result = await service.CreateDeliveryOrderForTaskAsync(taskId);
+        var result = await service.CreateDeliveryOrderForTaskAsync(taskId, forceApproved: true);
 
         Assert.True(result.IsSuccess);
         Assert.NotEmpty(capturedPayload);
@@ -2863,5 +2863,211 @@ public class DmsIntegrationTests : IDisposable
         var allowed = await service.GetTaskPodAsync(taskId, coordId, UserRole.Coordinator);
         Assert.True(allowed.IsSuccess);
         Assert.Equal("Apolinario Mabini", allowed.Data!.UploadedByName);
+    }
+
+    [Fact]
+    public async Task SyncDeliveryStatusForTaskAsync_UnapprovedPreDeliveryTask_On404_DoesNotPostAndPreservesWaybill()
+    {
+        var taskId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = userId,
+            Email = "coord-sync@test.local",
+            FirstName = "Coord",
+            LastName = "Sync",
+            PasswordHash = "hash",
+            Role = UserRole.Coordinator,
+            IsActive = true
+        });
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            Title = "[Pre-Delivery] PN-2026-500101",
+            Description = "Pre-delivery task",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            IsApproved = false,
+            CreatedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client X",
+            RecipientContact = "09170001111",
+            DeliveryAddress = "Manila",
+            DmsWaybillNo = "PN-2026-500101",
+            DmsStatus = "Pending Approval",
+            SyncStatus = "Pending"
+        });
+        await _db.SaveChangesAsync();
+
+        var methodsCalled = new List<HttpMethod>();
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>((req, _) => methodsCalled.Add(req.Method))
+            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        var service = CreateService(new HttpClient(handlerMock.Object));
+        var result = await service.SyncDeliveryStatusForTaskAsync(taskId);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("PN-2026-500101", result.Data!.DmsWaybillNo);
+        Assert.DoesNotContain(HttpMethod.Post, methodsCalled);
+    }
+
+    [Fact]
+    public async Task CreateDeliveryOrderForTaskAsync_RecoversWaybillFromTitle_SendsExistingWaybillNoAndPreservesWaybill()
+    {
+        var taskId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = userId,
+            Email = "coord-create@test.local",
+            FirstName = "Coord",
+            LastName = "Create",
+            PasswordHash = "hash",
+            Role = UserRole.Coordinator,
+            IsActive = true
+        });
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            Title = "[Pre-Delivery] PN-2026-600202",
+            Description = "Pre-delivery task",
+            Status = Backend.Models.Enums.TaskStatus.Completed,
+            IsApproved = true,
+            CreatedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Client Y",
+            RecipientContact = "09172223333",
+            DeliveryAddress = "Makati",
+            DmsOrderId = null,
+            DmsWaybillNo = null,
+            DmsStatus = "Pending Approval",
+            SyncStatus = "Pending"
+        });
+        await _db.SaveChangesAsync();
+
+        string? capturedBody = null;
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>(async (req, ct) =>
+            {
+                if (req.Content != null)
+                    capturedBody = await req.Content.ReadAsStringAsync(ct);
+            })
+            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = JsonContent.Create(new
+                {
+                    orderId = 777,
+                    waybillNo = "PN-2026-600202",
+                    status = "Pending"
+                })
+            });
+
+        var service = CreateService(new HttpClient(handlerMock.Object));
+        var result = await service.CreateDeliveryOrderForTaskAsync(taskId, userId);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(capturedBody);
+        Assert.Contains("PN-2026-600202", capturedBody);
+        Assert.Contains("existingWaybillNo", capturedBody);
+        var updatedDetail = await _db.TaskDeliveryDetails.FirstAsync(d => d.TaskId == taskId);
+        Assert.Equal("PN-2026-600202", updatedDetail.DmsWaybillNo);
+        Assert.Equal(777, updatedDetail.DmsOrderId);
+    }
+
+    [Fact]
+    public async Task TaskWorkflowService_UpdateStatusCompleted_TriggersDmsSyncForDeliveryTask_AndReviewTaskSkipsNonDeliveryTask()
+    {
+        var userId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = userId,
+            Email = "wf@test.local",
+            FirstName = "Workflow",
+            LastName = "Coord",
+            PasswordHash = "hash",
+            Role = UserRole.Coordinator,
+            IsActive = true
+        });
+
+        var deliveryTaskId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = deliveryTaskId,
+            Title = "[Pre-Delivery] PN-2026-700303",
+            Description = "Delivery task",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            CreatedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = deliveryTaskId,
+            RecipientName = "Client Z",
+            RecipientContact = "09174445555",
+            DeliveryAddress = "Taguig",
+            DmsWaybillNo = "PN-2026-700303"
+        });
+
+        var nonDeliveryTaskId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = nonDeliveryTaskId,
+            Title = "Internal Inventory Audit",
+            Description = "Non-delivery task",
+            Status = Backend.Models.Enums.TaskStatus.Completed,
+            CreatedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var mockDms = new Mock<IDmsIntegrationService>();
+        mockDms.SetupGet(s => s.IsConfigured).Returns(true);
+        mockDms.Setup(s => s.CreateDeliveryOrderForTaskAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<bool>()))
+            .ReturnsAsync(ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(new TaskDeliveryDetailResponseDTO()));
+
+        var mockSp = new Mock<IServiceProvider>();
+        mockSp.Setup(sp => sp.GetService(typeof(IDmsIntegrationService))).Returns(mockDms.Object);
+
+        var workflow = new TaskWorkflowService(
+            _db,
+            _mockNotification.Object,
+            _mockAudit.Object,
+            mockSp.Object,
+            new Mock<ILogger<TaskWorkflowService>>().Object);
+
+        await workflow.UpdateStatusAsync(deliveryTaskId, new TaskStatusUpdateDTO
+        {
+            NewStatus = Backend.Models.Enums.TaskStatus.Completed
+        }, userId);
+
+        mockDms.Verify(s => s.CreateDeliveryOrderForTaskAsync(deliveryTaskId, userId, false), Times.Once);
+
+        await workflow.ReviewTaskAsync(nonDeliveryTaskId, new ReviewTaskDTO
+        {
+            IsApproved = true
+        }, userId);
+
+        mockDms.Verify(s => s.CreateDeliveryOrderForTaskAsync(nonDeliveryTaskId, It.IsAny<Guid>(), It.IsAny<bool>()), Times.Never);
     }
 }

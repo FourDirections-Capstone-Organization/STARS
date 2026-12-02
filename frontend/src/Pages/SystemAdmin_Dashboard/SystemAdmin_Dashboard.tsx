@@ -4838,27 +4838,33 @@ export default function Dashboard() {
 
             // Save DMS Delivery Details if enabled
             if (taskId && newEnableDelivery) {
+                const deliveryPayload = {
+                    recipientName: newDeliveryForm.recipientName.trim(),
+                    recipientContact: newDeliveryForm.recipientContact.trim(),
+                    deliveryAddress: newDeliveryForm.deliveryAddress.trim(),
+                    area: newDeliveryForm.area?.trim() || '',
+                    senderAddress: newDeliveryForm.senderAddress?.trim() || null,
+                    packageDescription: newDeliveryForm.packageDescription?.trim() || t,
+                    specialInstructions: newDeliveryForm.specialInstructions?.trim() || null,
+                    courierEmployeeId: newDeliveryForm.courierEmployeeId?.trim() || null,
+                    courierFullName: (newDeliveryForm as any).courierFullName?.trim() || null,
+                    dmsOrderId: (newDeliveryForm as any).dmsOrderId,
+                    dmsWaybillNo: (newDeliveryForm as any).dmsWaybillNo || null,
+                    dmsStatus: (newDeliveryForm as any).dmsStatus || null,
+                    taskType: (newDeliveryForm as any).taskType || null,
+                    packageType: (newDeliveryForm as any).packageType || null,
+                    weight: (newDeliveryForm as any).weight || null,
+                    itemCount: (newDeliveryForm as any).itemCount != null ? Number((newDeliveryForm as any).itemCount) : null,
+                };
                 try {
-                    await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, {
-                        recipientName: newDeliveryForm.recipientName.trim(),
-                        recipientContact: newDeliveryForm.recipientContact.trim(),
-                        deliveryAddress: newDeliveryForm.deliveryAddress.trim(),
-                        area: newDeliveryForm.area?.trim() || '',
-                        senderAddress: newDeliveryForm.senderAddress?.trim() || null,
-                        packageDescription: newDeliveryForm.packageDescription?.trim() || t,
-                        specialInstructions: newDeliveryForm.specialInstructions?.trim() || null,
-                        courierEmployeeId: newDeliveryForm.courierEmployeeId?.trim() || null,
-                        courierFullName: (newDeliveryForm as any).courierFullName?.trim() || null,
-                        dmsOrderId: (newDeliveryForm as any).dmsOrderId,
-                        dmsWaybillNo: (newDeliveryForm as any).dmsWaybillNo || null,
-                        dmsStatus: (newDeliveryForm as any).dmsStatus || null,
-                        taskType: (newDeliveryForm as any).taskType || null,
-                        packageType: (newDeliveryForm as any).packageType || null,
-                        weight: (newDeliveryForm as any).weight || null,
-                        itemCount: (newDeliveryForm as any).itemCount != null ? Number((newDeliveryForm as any).itemCount) : null,
-                    });
-                } catch (delErr) {
-                    console.error('Failed to attach DMS delivery details to task:', delErr);
+                    await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, deliveryPayload);
+                } catch {
+                    try {
+                        await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, deliveryPayload);
+                    } catch (delErr) {
+                        console.error('Failed to attach DMS delivery details to task after retry:', delErr);
+                        toastError('Task created, but failed to attach DMS delivery details. Please sync manually.');
+                    }
                 }
                 const dmsOrderIdVal = (newDeliveryForm as any).dmsOrderId;
                 const dmsWaybillVal = (newDeliveryForm as any).dmsWaybillNo;

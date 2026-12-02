@@ -25,7 +25,7 @@ public interface IDmsIntegrationService
     /// Safe to retry.
     /// </summary>
     Task<ApiResponseDTO<TaskDeliveryDetailResponseDTO>> CreateDeliveryOrderForTaskAsync(
-        Guid taskId, Guid? reviewerId = null);
+        Guid taskId, Guid? reviewerId = null, bool forceApproved = false);
 
     /// <summary>
     /// Integration 2: Synchronize current delivery order status from DMS for a task.
