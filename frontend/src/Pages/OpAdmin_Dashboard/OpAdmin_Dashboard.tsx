@@ -5944,38 +5944,40 @@ export const ReportsTab: React.FC<{
                 // Ignore
             }
 
-            // Check pending orders from DMS
-            try {
-                const pendRes = await api.get('/api/dms-integration/pending-orders');
-                const pList = pendRes?.data?.data ?? pendRes?.data;
-                if (Array.isArray(pList) && pList.length > 0) {
-                    const knownWbs = new Set(
-                        deliveryList
-                            .map((d: any) => String(d.dmsWaybillNo || d.waybillNo || '').toLowerCase().trim())
-                            .filter(Boolean)
-                    );
-                    pList.forEach((p: any) => {
-                        const wb = String(p.waybillNo || '').toLowerCase().trim();
-                        if (wb && !knownWbs.has(wb)) {
-                            deliveryList.push({
-                                taskId: '',
-                                taskTitle: `[DMS Pre-Delivery] ${p.recipientName || 'Order'}`,
-                                recipientName: p.recipientName,
-                                dmsWaybillNo: p.waybillNo,
-                                dmsOrderId: p.orderId,
-                                dmsStatus: p.status || 'Pending',
-                                courierEmployeeId: p.driverEmployeeId || p.driverId,
-                                courierFullName: p.driverName || p.courierFullName,
-                                courierIsActive: p.driverIsActive,
-                                createdAt: p.orderDate || p.createdAt,
-                                expectedDelivery: p.expectedDelivery,
-                            });
-                            knownWbs.add(wb);
-                        }
-                    });
+            // Check pending orders from DMS only if /deliveries returned no records
+            if (deliveryList.length === 0) {
+                try {
+                    const pendRes = await api.get('/api/dms-integration/pending-orders');
+                    const pList = pendRes?.data?.data ?? pendRes?.data;
+                    if (Array.isArray(pList) && pList.length > 0) {
+                        const knownWbs = new Set(
+                            deliveryList
+                                .map((d: any) => String(d.dmsWaybillNo || d.waybillNo || '').toLowerCase().trim())
+                                .filter(Boolean)
+                        );
+                        pList.forEach((p: any) => {
+                            const wb = String(p.waybillNo || '').toLowerCase().trim();
+                            if (wb && !knownWbs.has(wb)) {
+                                deliveryList.push({
+                                    taskId: '',
+                                    taskTitle: `[DMS Pre-Delivery] ${p.recipientName || 'Order'}`,
+                                    recipientName: p.recipientName,
+                                    dmsWaybillNo: p.waybillNo,
+                                    dmsOrderId: p.orderId,
+                                    dmsStatus: p.status || 'Pending',
+                                    courierEmployeeId: p.driverEmployeeId || p.driverId,
+                                    courierFullName: p.driverName || p.courierFullName,
+                                    courierIsActive: p.driverIsActive,
+                                    createdAt: p.orderDate || p.createdAt,
+                                    expectedDelivery: p.expectedDelivery,
+                                });
+                                knownWbs.add(wb);
+                            }
+                        });
+                    }
+                } catch {
+                    // Ignore
                 }
-            } catch {
-                // Ignore
             }
 
             // Also check tasks prop or /api/Task if deliveryList is still empty
