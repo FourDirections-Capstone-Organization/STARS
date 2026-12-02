@@ -53,6 +53,11 @@ public sealed class MemoryLoginApprovalCache : ILoginApprovalCache
             SetPendingForUser(userId, active);
         }
 
+        foreach (var item in active)
+        {
+            item.RemainingSeconds = (int)Math.Max(0, Math.Ceiling((item.ExpiresAt - now).TotalSeconds));
+        }
+
         return active;
     }
 

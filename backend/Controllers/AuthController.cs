@@ -250,10 +250,22 @@ public class AuthController : ControllerBase
 
     [AllowAnonymous]
     [HttpPost("login-approval/status")]
-    [EnableRateLimiting("AuthRateLimit")]
+    [EnableRateLimiting("ApprovalPollRateLimit")]
     public async Task<IActionResult> CheckLoginApprovalStatus([FromBody] LoginApprovalStatusRequestDTO dto)
     {
         var result = await _authService.CheckLoginApprovalStatusAsync(dto.RequestId, dto.ApprovalToken);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("login-approval/cancel")]
+    [EnableRateLimiting("ApprovalPollRateLimit")]
+    public async Task<IActionResult> CancelLoginApproval([FromBody] LoginApprovalStatusRequestDTO dto)
+    {
+        var result = await _authService.CancelLoginApprovalAsync(dto.RequestId, dto.ApprovalToken);
         if (!result.IsSuccess)
             return BadRequest(result);
 

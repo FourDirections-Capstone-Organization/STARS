@@ -38,6 +38,7 @@ public class PendingLoginApprovalDTO
     public string Location { get; set; } = "Approximate location unavailable";
     public DateTime CreatedAt { get; set; }
     public DateTime ExpiresAt { get; set; }
+    public int RemainingSeconds { get; set; }
 }
 
 public class LoginApprovalStatusRequestDTO
@@ -49,9 +50,10 @@ public class LoginApprovalStatusRequestDTO
 public class LoginApprovalStatusResponseDTO
 {
     /// <summary>
-    /// Pending | Approved | Denied | Expired | Redeemed
+    /// Pending | Approved | Denied | Expired | Cancelled | Redeemed
     /// </summary>
     public string Status { get; set; } = "Pending";
     public string? Message { get; set; }
+    public int? RemainingSeconds { get; set; }
     public AuthResponseDTO? Auth { get; set; }
 }

@@ -32,6 +32,7 @@ public class SessionTimeoutMiddleware
         var path = context.Request.Path.Value?.ToLower() ?? "";
         if (path.StartsWith("/api/auth/login") ||
             path.StartsWith("/api/auth/login-approval/status") ||
+            path.StartsWith("/api/auth/login-approval/cancel") ||
             path.StartsWith("/api/auth/refresh") ||
             path.StartsWith("/api/auth/logout") ||
             path.StartsWith("/api/auth/forgot-password") ||
