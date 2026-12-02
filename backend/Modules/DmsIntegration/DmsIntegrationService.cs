@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -33,6 +34,7 @@ public class DmsIntegrationService : IDmsIntegrationService
     private const string DmsPendingOrdersCacheKey = "dms_pending_orders_cache";
     private const string DmsPerformanceSummaryCacheKey = "dms_performance_summary_cache";
     private static readonly TimeSpan DmsPendingOrdersTtl = TimeSpan.FromSeconds(60);
+    private static readonly ConcurrentDictionary<Guid, Lazy<Task<ApiResponseDTO<TaskDeliveryDetailResponseDTO>>>> _inFlightSyncs = new();
 
     public DmsIntegrationService(
         AppDbContext db,
@@ -665,6 +667,25 @@ public class DmsIntegrationService : IDmsIntegrationService
     public async Task<ApiResponseDTO<TaskDeliveryDetailResponseDTO>> SyncDeliveryStatusForTaskAsync(
         Guid taskId, Guid? triggeredByUserId = null)
     {
+        var lazy = _inFlightSyncs.GetOrAdd(
+            taskId,
+            _ => new Lazy<Task<ApiResponseDTO<TaskDeliveryDetailResponseDTO>>>(
+                () => ExecuteSyncDeliveryStatusForTaskAsync(taskId, triggeredByUserId),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+        try
+        {
+            return await lazy.Value;
+        }
+        finally
+        {
+            _inFlightSyncs.TryRemove(KeyValuePair.Create(taskId, lazy));
+        }
+    }
+
+    private async Task<ApiResponseDTO<TaskDeliveryDetailResponseDTO>> ExecuteSyncDeliveryStatusForTaskAsync(
+        Guid taskId, Guid? triggeredByUserId = null)
+    {
         var task = await _db.Tasks
             .Include(t => t.Assignments)
             .FirstOrDefaultAsync(t => t.Id == taskId);
@@ -773,13 +794,17 @@ public class DmsIntegrationService : IDmsIntegrationService
                         MapToDTO(detail, existingDriverUser, localPod), "Delivery order is already delivered");
                 }
 
-                detail.SyncStatus = "Failed";
-                detail.SyncError = $"DMS responded with {(int)response.StatusCode}: {Truncate(responseBody)}";
-                detail.UpdatedAt = DateTime.UtcNow;
-                await _db.SaveChangesAsync();
-            _cache?.Remove(DmsPendingOrdersCacheKey);
+                var errorMessage = $"DMS responded with {(int)response.StatusCode}: {Truncate(responseBody)}";
+                if (!string.Equals(detail.SyncStatus, "Synced", StringComparison.OrdinalIgnoreCase))
+                {
+                    detail.SyncStatus = "Failed";
+                    detail.SyncError = errorMessage;
+                    detail.UpdatedAt = DateTime.UtcNow;
+                    await _db.SaveChangesAsync();
+                    _cache?.Remove(DmsPendingOrdersCacheKey);
+                }
 
-                return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(detail.SyncError);
+                return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(errorMessage);
             }
 
             using var doc = JsonDocument.Parse(responseBody);
@@ -930,14 +955,18 @@ public class DmsIntegrationService : IDmsIntegrationService
                     MapToDTO(detail), "Delivery order is already delivered");
             }
 
-            detail.SyncStatus = "Failed";
-            detail.SyncError = $"Error communicating with DMS: {ex.Message}";
-            detail.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync();
-            _cache?.Remove(DmsPendingOrdersCacheKey);
+            var errorMessage = $"Error communicating with DMS: {ex.Message}";
+            if (!string.Equals(detail.SyncStatus, "Synced", StringComparison.OrdinalIgnoreCase))
+            {
+                detail.SyncStatus = "Failed";
+                detail.SyncError = errorMessage;
+                detail.UpdatedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+                _cache?.Remove(DmsPendingOrdersCacheKey);
+            }
 
             _logger.LogError(ex, "Failed to sync DMS status for task {TaskId}", taskId);
-            return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(detail.SyncError);
+            return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(errorMessage);
         }
     }
 
