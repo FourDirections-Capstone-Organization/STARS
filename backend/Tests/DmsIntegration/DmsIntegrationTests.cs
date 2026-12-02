@@ -3070,4 +3070,297 @@ public class DmsIntegrationTests : IDisposable
 
         mockDms.Verify(s => s.CreateDeliveryOrderForTaskAsync(nonDeliveryTaskId, It.IsAny<Guid>(), It.IsAny<bool>()), Times.Never);
     }
+
+    [Fact]
+    public async Task GetPendingOrdersAsync_SameDayOrders_PreservesTimeOfDayAndRanksLatestFirst()
+    {
+        var pendingOrdersJson = @"[
+            {
+                ""orderId"": 201,
+                ""waybillNo"": ""WB-201"",
+                ""orderDate"": ""2026-12-01T08:15:30Z"",
+                ""status"": ""Pending""
+            },
+            {
+                ""orderId"": 202,
+                ""waybillNo"": ""WB-202"",
+                ""orderDate"": ""2026-12-01T14:45:12Z"",
+                ""status"": ""Pending""
+            }
+        ]";
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent(pendingOrdersJson, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+        var result = await service.GetPendingOrdersAsync();
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Equal(2, result.Data.Count);
+        Assert.Equal(202, result.Data[0].OrderId);
+        Assert.Equal(new DateTime(2026, 12, 1, 14, 45, 12, DateTimeKind.Utc), result.Data[0].OrderDate);
+        Assert.Equal(201, result.Data[1].OrderId);
+        Assert.Equal(new DateTime(2026, 12, 1, 8, 15, 30, DateTimeKind.Utc), result.Data[1].OrderDate);
+    }
+
+    [Fact]
+    public async Task GetPendingOrdersAsync_HighestOrderIdBeatsOlderOrderWithFutureOrderDate()
+    {
+        var pendingOrdersJson = @"[
+            {
+                ""orderId"": 100,
+                ""waybillNo"": ""WB-OLD-FUTURE"",
+                ""orderDate"": ""2026-12-25T00:00:00Z"",
+                ""status"": ""Pending""
+            },
+            {
+                ""orderId"": 505,
+                ""waybillNo"": ""WB-NEWEST"",
+                ""orderDate"": ""2026-12-01T09:00:00Z"",
+                ""status"": ""Pending""
+            }
+        ]";
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent(pendingOrdersJson, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+        var result = await service.GetPendingOrdersAsync();
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Equal(2, result.Data.Count);
+        Assert.Equal(505, result.Data[0].OrderId);
+        Assert.Equal(100, result.Data[1].OrderId);
+    }
+
+    [Fact]
+    public async Task GetPendingOrdersAsync_CreatedAtAliases_DeserializeAndRankLatestCreatedFirst()
+    {
+        var pendingOrdersJson = @"[
+            {
+                ""orderId"": 301,
+                ""waybillNo"": ""WB-301"",
+                ""orderDate"": ""2026-12-10T00:00:00Z"",
+                ""dateCreated"": ""2026-12-01T10:00:00Z"",
+                ""status"": ""Pending""
+            },
+            {
+                ""orderId"": 302,
+                ""waybillNo"": ""WB-302"",
+                ""orderDate"": ""2026-12-01T00:00:00Z"",
+                ""created_at"": ""2026-12-01T15:30:00Z"",
+                ""status"": ""Pending""
+            },
+            {
+                ""orderId"": 303,
+                ""waybillNo"": ""WB-303"",
+                ""orderDate"": ""2026-12-01T00:00:00Z"",
+                ""createdAt"": ""2026-12-01T12:00:00Z"",
+                ""status"": ""Pending""
+            }
+        ]";
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent(pendingOrdersJson, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+        var result = await service.GetPendingOrdersAsync();
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Equal(3, result.Data.Count);
+        Assert.Equal(302, result.Data[0].OrderId);
+        Assert.Equal(303, result.Data[1].OrderId);
+        Assert.Equal(301, result.Data[2].OrderId);
+        Assert.Equal(new DateTime(2026, 12, 1, 15, 30, 0, DateTimeKind.Utc), result.Data[0].CreatedAt);
+    }
+
+    [Fact]
+    public async Task GetPendingOrdersAsync_CaseInsensitiveDriverAndDuplicateEmployeeNumber_DoesNotCrash()
+    {
+        _db.Users.AddRange(
+            new User
+            {
+                Id = Guid.NewGuid(),
+                EmployeeNumber = "drv-dup-1",
+                FirstName = "First",
+                LastName = "Driver",
+                Email = "first.dup@test.local",
+                PasswordHash = "hash",
+                IsActive = true,
+                IsDeactivated = false
+            },
+            new User
+            {
+                Id = Guid.NewGuid(),
+                EmployeeNumber = "DRV-DUP-1",
+                FirstName = "Second",
+                LastName = "Driver",
+                Email = "second.dup@test.local",
+                PasswordHash = "hash",
+                IsActive = true,
+                IsDeactivated = false
+            });
+        await _db.SaveChangesAsync();
+
+        var pendingOrdersJson = @"[
+            {
+                ""orderId"": 401,
+                ""waybillNo"": ""WB-401"",
+                ""driverEmployeeId"": ""DRV-DUP-1"",
+                ""orderDate"": ""2026-12-01T11:00:00Z"",
+                ""status"": ""Pending""
+            }
+        ]";
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent(pendingOrdersJson, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+        var result = await service.GetPendingOrdersAsync();
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Single(result.Data);
+        Assert.Contains("Driver", result.Data[0].DriverName);
+    }
+
+    [Fact]
+    public async Task GetPendingOrdersAsync_EmptyDmsResponseAndDmsTimeout_ReturnCleanEmptyList()
+    {
+        var emptyHandler = new Mock<HttpMessageHandler>();
+        emptyHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent("[]", System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var emptyService = CreateService(new HttpClient(emptyHandler.Object));
+        var emptyResult = await emptyService.GetPendingOrdersAsync();
+        Assert.True(emptyResult.IsSuccess);
+        Assert.NotNull(emptyResult.Data);
+        Assert.Empty(emptyResult.Data);
+
+        var timeoutHandler = new Mock<HttpMessageHandler>();
+        timeoutHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ThrowsAsync(new TaskCanceledException("DMS timeout"));
+
+        var timeoutService = CreateService(new HttpClient(timeoutHandler.Object));
+        var timeoutResult = await timeoutService.GetPendingOrdersAsync();
+        Assert.True(timeoutResult.IsSuccess);
+        Assert.NotNull(timeoutResult.Data);
+        Assert.Empty(timeoutResult.Data);
+    }
+
+    [Fact]
+    public async Task GetPendingOrdersAsync_PerformanceBenchmark_RealisticDataset_CompletesFast()
+    {
+        var historicalDetails = Enumerable.Range(1, 5000).Select(i => new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = Guid.NewGuid(),
+            DmsOrderId = 100000 + i,
+            DmsWaybillNo = $"WB-HIST-{i}",
+            DmsStatus = "Pending",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-i),
+            UpdatedAt = DateTime.UtcNow
+        }).ToList();
+        _db.TaskDeliveryDetails.AddRange(historicalDetails);
+
+        var users = Enumerable.Range(1, 500).Select(i => new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = $"DRV-{i:D4}",
+            FirstName = $"Driver{i}",
+            LastName = "Benchmark",
+            Email = $"driver{i}@bench.local",
+            PasswordHash = "hash",
+            IsActive = true,
+            IsDeactivated = false
+        }).ToList();
+        _db.Users.AddRange(users);
+        await _db.SaveChangesAsync();
+
+        var baseTime = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var pendingOrders = Enumerable.Range(1, 100).Select(i => new
+        {
+            orderId = 200000 + i,
+            waybillNo = $"WB-NEW-{i}",
+            driverEmployeeId = $"DRV-{(i % 500) + 1:D4}",
+            orderDate = baseTime.AddMinutes(i).ToString("O"),
+            createdAt = baseTime.AddMinutes(i).ToString("O"),
+            status = "Pending"
+        });
+        var pendingOrdersJson = System.Text.Json.JsonSerializer.Serialize(pendingOrders);
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent(pendingOrdersJson, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var result = await service.GetPendingOrdersAsync();
+        sw.Stop();
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Equal(100, result.Data.Count);
+        Assert.Equal(200100, result.Data[0].OrderId);
+        Assert.True(sw.ElapsedMilliseconds < 2000, $"Expected < 2000ms, took {sw.ElapsedMilliseconds}ms");
+    }
 }
