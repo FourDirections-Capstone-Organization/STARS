@@ -102,6 +102,15 @@ public class UpsertTaskDeliveryDetailDTO
 public class DmsPendingOrderDTO
 {
     public int OrderId { get; set; }
+    public int Id
+    {
+        get => OrderId;
+        set
+        {
+            if (OrderId <= 0 && value > 0)
+                OrderId = value;
+        }
+    }
     public string WaybillNo { get; set; } = string.Empty;
     public string ClientName { get; set; } = string.Empty;
     public string ClientType { get; set; } = string.Empty;
@@ -121,6 +130,38 @@ public class DmsPendingOrderDTO
     public string Priority { get; set; } = string.Empty;
     public string? SpecialInstructions { get; set; }
     public DateTime OrderDate { get; set; }
+    public DateTime? CreatedAt { get; set; }
+
+    public DateTime? DateCreated
+    {
+        get => CreatedAt;
+        set
+        {
+            if (!CreatedAt.HasValue && value.HasValue)
+                CreatedAt = value;
+        }
+    }
+
+    public DateTime? OrderCreatedAt
+    {
+        get => CreatedAt;
+        set
+        {
+            if (!CreatedAt.HasValue && value.HasValue)
+                CreatedAt = value;
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonPropertyName("created_at")]
+    public DateTime? CreatedAtSnakeCase
+    {
+        get => CreatedAt;
+        set
+        {
+            if (!CreatedAt.HasValue && value.HasValue)
+                CreatedAt = value;
+        }
+    }
 
     private DateTime _expectedDelivery;
     public DateTime ExpectedDelivery

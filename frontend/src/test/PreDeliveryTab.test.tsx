@@ -400,7 +400,10 @@ describe('PreDeliveryTab Component', () => {
             />
         );
 
-        expect(api.get).toHaveBeenCalledTimes(1);
+        await waitFor(() => {
+            expect(api.get).toHaveBeenCalledTimes(1);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
 
         rerender(
             <PreDeliveryTab
@@ -410,6 +413,8 @@ describe('PreDeliveryTab Component', () => {
             />
         );
 
-        expect(api.get).toHaveBeenCalledTimes(2);
+        await waitFor(() => {
+            expect(api.get).toHaveBeenCalledTimes(2);
+        });
     });
 });
