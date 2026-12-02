@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import PreDeliveryTab, { DmsPendingOrder } from '../components/PreDeliveryTab/PreDeliveryTab';
 import api from '../api';
 
@@ -219,7 +219,7 @@ describe('PreDeliveryTab Component', () => {
         });
 
         const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
-        createBtn.click();
+        fireEvent.click(createBtn);
 
         expect(handleCreateTask).toHaveBeenCalledTimes(1);
         expect(handleCreateTask).toHaveBeenCalledWith(

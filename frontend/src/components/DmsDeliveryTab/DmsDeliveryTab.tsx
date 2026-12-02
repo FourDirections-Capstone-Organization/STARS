@@ -33,6 +33,7 @@ import api from '../../api';
 import { useToast } from '../Toast/Toast';
 import StatusCard from '../StatusCard/StatusCard';
 import Pagination from '../ui/Pagination';
+import { ActionsDropdown } from '../ui/DataTable';
 import { formatStatus, formatDeliveryStatus } from '../../utils/statusUtils';
 import DeliveryAnalyticsCharts from './DeliveryAnalyticsCharts';
 import {
@@ -104,6 +105,19 @@ interface DmsDeliveryTabProps {
 }
 
 const EMPTY_TASKS: any[] = [];
+
+const isLocalMockDeliveryEnabled = (): boolean =>
+    Boolean(
+        import.meta.env.DEV &&
+        import.meta.env.MODE !== 'test' &&
+        import.meta.env.VITE_LOCAL_MOCK_DELIVERY === 'true'
+    );
+
+const getLocalMockDeliveryData = () => {
+    if (!isLocalMockDeliveryEnabled()) return null;
+    const mods = (import.meta as any).glob('./dmsDeliveryLocalMockData.ts', { eager: true }) as Record<string, any>;
+    return mods['./dmsDeliveryLocalMockData.ts'] ?? null;
+};
 
 export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
     tasks = EMPTY_TASKS,
@@ -243,6 +257,19 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         if (!selectedDelivery?.taskId || selectedDelivery.taskId === '00000000-0000-0000-0000-000000000000') {
             setPodData(null);
             setPodPreviewUrl(null);
+            return;
+        }
+
+        if (isLocalMockDeliveryEnabled() && selectedDelivery.taskId.startsWith('mock-del-')) {
+            const hydratedPod = buildPodDataFromDetail(
+                selectedDelivery.taskId,
+                selectedDelivery.dmsWaybillNo,
+                selectedDelivery,
+                selectedDelivery
+            );
+            setPodData(hydratedPod || null);
+            setPodLoading(false);
+            setPodError(null);
             return;
         }
 
@@ -450,6 +477,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
     // 6-second auto-polling for active in-flight delivery (halts on terminal status)
     useEffect(() => {
         if (!selectedDelivery?.taskId || selectedDelivery.taskId === '00000000-0000-0000-0000-000000000000') return;
+        if (isLocalMockDeliveryEnabled() && selectedDelivery.taskId.startsWith('mock-del-')) return;
         const s = (selectedDelivery.dmsStatus || selectedDelivery.dmsRawStatus || '').toLowerCase();
         const isTerminal = !s.includes('pending') && (s.includes('delivered') || s.includes('completed') || s.includes('cancel'));
         if (isTerminal) return;
@@ -496,6 +524,11 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
 
     // Fetch Performance Summary from Backend
     const fetchPerformance = useCallback(async () => {
+        const localMock = getLocalMockDeliveryData();
+        if (localMock?.LOCAL_MOCK_DMS_PERFORMANCE) {
+            setPerformance(localMock.LOCAL_MOCK_DMS_PERFORMANCE);
+            return;
+        }
         try {
             const res = await api.get('/api/integration/dms/performance-summary');
             const data = res?.data?.data ?? res?.data;
@@ -516,6 +549,19 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
     const fetchDeliveries = useCallback(async (silent: boolean = false) => {
         if (!silent) setLoading(true);
         try {
+            const localMock = getLocalMockDeliveryData();
+            if (Array.isArray(localMock?.LOCAL_MOCK_DMS_DELIVERIES)) {
+                await fetchPerformance();
+                const sorted = [...localMock.LOCAL_MOCK_DMS_DELIVERIES].sort((a, b) => {
+                    const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+                    const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+                    if (dateB !== dateA) return dateB - dateA;
+                    return (b.dmsOrderId || 0) - (a.dmsOrderId || 0);
+                });
+                setDeliveries(sorted);
+                return;
+            }
+
             await fetchPerformance();
 
             const completedTaskIds = new Set<string>();
@@ -2319,14 +2365,11 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                         <table className="table-card-data-table dms-table">
                         <thead>
                             <tr>
-                                <th>Waybill No</th>
-                                <th>STARS Task</th>
-                                <th>Recipient & Address</th>
-                                <th>Courier / Driver</th>
-                                <th>DMS Status</th>
-                                <th>GPS Location</th>
-                                <th>Last Ping</th>
-                                <th style={{ textAlign: 'right' }}>Action</th>
+                                <th style={{ width: '28%' }}>STARS Task</th>
+                                <th style={{ width: '26%' }}>Recipient & Address</th>
+                                <th style={{ width: '16%' }}>Courier / Driver</th>
+                                <th style={{ width: '22%' }}>DMS Status</th>
+                                <th style={{ width: '8%', textAlign: 'right' }}>Action</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -2356,29 +2399,28 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                     style={{ cursor: 'pointer' }}
                                 >
                                     <td>
-                                        {item.dmsWaybillNo ? (
-                                            <div className="dms-waybill-cell">
-                                                <span className="dms-waybill-text">{item.dmsWaybillNo}</span>
-                                                <button
-                                                    type="button"
-                                                    className="dms-copy-icon-btn"
-                                                    onClick={(e) => { e.stopPropagation(); handleCopy(item.dmsWaybillNo!); }}
-                                                    title="Copy Waybill"
-                                                >
-                                                    {copiedWaybill === item.dmsWaybillNo ? (
-                                                        <Check size={11} color="#059669" />
-                                                    ) : (
-                                                        <Copy size={11} />
-                                                    )}
-                                                </button>
-                                            </div>
-                                        ) : (
-                                            <span className="dms-no-waybill">Pending Creation</span>
-                                        )}
-                                    </td>
-
-                                    <td>
                                         <div className="dms-task-cell">
+                                            <div className="dms-task-waybill-row">
+                                                {item.dmsWaybillNo ? (
+                                                    <div className="dms-waybill-cell">
+                                                        <span className="dms-waybill-text dms-waybill-highlight">{item.dmsWaybillNo}</span>
+                                                        <button
+                                                            type="button"
+                                                            className="dms-copy-icon-btn"
+                                                            onClick={(e) => { e.stopPropagation(); handleCopy(item.dmsWaybillNo!); }}
+                                                            title="Copy Waybill"
+                                                        >
+                                                            {copiedWaybill === item.dmsWaybillNo ? (
+                                                                <Check size={11} color="#059669" />
+                                                            ) : (
+                                                                <Copy size={11} />
+                                                            )}
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <span className="dms-no-waybill-pill">Pending Waybill</span>
+                                                )}
+                                            </div>
                                             {hasValidTask ? (
                                                 <a
                                                     href={`/OpAdmin_Dashboard?taskId=${item.taskId}`}
@@ -2392,7 +2434,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                                         }
                                                     }}
                                                     title="Open STARS Task Details (middle-click or right-click to open in new tab)"
-                                                    style={{ textDecoration: 'none', color: 'inherit', display: 'flex', flexDirection: 'column' }}
+                                                    style={{ textDecoration: 'none', color: 'inherit', display: 'flex', flexDirection: 'column', minWidth: 0 }}
                                                 >
                                                     <span className="dms-task-title" title={item.taskTitle}>{item.taskTitle}</span>
                                                     {(item.taskNumber || item.taskReferenceNumber) && (
@@ -2400,7 +2442,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                                     )}
                                                 </a>
                                             ) : (
-                                                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                                                     <span className="dms-task-title" title={item.taskTitle}>{item.taskTitle || `[DMS Pre-Delivery] ${item.recipientName}`}</span>
                                                     <span className="dms-no-waybill" style={{ fontSize: 11, color: '#d97706' }}>Pending Creation</span>
                                                 </div>
@@ -2413,8 +2455,10 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                             <span className="dms-recipient-name">{item.recipientName}</span>
                                             <span className="dms-recipient-addr" title={item.deliveryAddress}>
                                                 <MapPin size={10} style={{ flexShrink: 0 }} />
-                                                {item.deliveryAddress}
-                                                {item.area && <strong style={{ marginLeft: 2 }}>({item.area})</strong>}
+                                                <span className="dms-recipient-addr-text">
+                                                    {item.deliveryAddress}
+                                                    {item.area && <strong style={{ marginLeft: 3 }}>({item.area})</strong>}
+                                                </span>
                                             </span>
                                         </div>
                                     </td>
@@ -2428,7 +2472,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                                 return <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>Auto / Pool</span>;
                                             }
                                             return (
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                                     <span className="dms-driver-badge" data-testid="dms-courier-name">
                                                         <span className="dms-name-only-driver-text">{nameOnlyInfo.displayText}</span>
                                                         <span className="dms-paired-driver-text">{pairedInfo.displayText}</span>
@@ -2445,99 +2489,72 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                     </td>
 
                                     <td>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                        <div className="dms-status-cell">
                                             {getStatusPill(item.dmsStatus, item.syncStatus)}
                                             {item.dmsStatus?.toLowerCase().includes('cancel') && item.dmsFailureReason && (
                                                 <span
                                                     title={item.dmsFailureReason}
-                                                    style={{
-                                                        fontSize: 11,
-                                                        color: '#991b1b',
-                                                        maxWidth: 200,
-                                                        overflow: 'hidden',
-                                                        textOverflow: 'ellipsis',
-                                                        whiteSpace: 'nowrap',
-                                                    }}
+                                                    className="dms-status-reason"
                                                 >
                                                     Reason: {item.dmsFailureReason}
                                                 </span>
                                             )}
+                                            <div className="dms-status-telemetry">
+                                                {item.dmsLatitude && item.dmsLongitude ? (
+                                                    <a
+                                                        href={`https://www.google.com/maps?q=${item.dmsLatitude},${item.dmsLongitude}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="dms-gps-link"
+                                                        onClick={e => e.stopPropagation()}
+                                                        title="View live GPS location in Maps"
+                                                    >
+                                                        <Navigation size={10} />
+                                                        <span>{item.dmsLatitude.toFixed(3)}, {item.dmsLongitude.toFixed(3)}</span>
+                                                        <ExternalLink size={9} style={{ opacity: 0.7 }} />
+                                                    </a>
+                                                ) : (
+                                                    <span className="dms-no-gps">No GPS ping</span>
+                                                )}
+                                                <span className="dms-time-cell" title="Last Ping">
+                                                    <Clock size={10} />
+                                                    <span>
+                                                        {item.dmsLastSyncedAt ? new Date(item.dmsLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                                    </span>
+                                                </span>
+                                            </div>
                                         </div>
                                     </td>
 
-                                    <td>
-                                        {item.dmsLatitude && item.dmsLongitude ? (
-                                            <a
-                                                href={`https://www.google.com/maps?q=${item.dmsLatitude},${item.dmsLongitude}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="dms-gps-link"
-                                                onClick={e => e.stopPropagation()}
-                                                title="View live GPS location in Maps"
-                                            >
-                                                <Navigation size={11} />
-                                                <span>{item.dmsLatitude.toFixed(3)}, {item.dmsLongitude.toFixed(3)}</span>
-                                                <ExternalLink size={10} style={{ opacity: 0.7 }} />
-                                            </a>
-                                        ) : (
-                                            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>No GPS ping</span>
-                                        )}
-                                    </td>
-
-                                    <td>
-                                        <span className="dms-time-cell">
-                                            {item.dmsLastSyncedAt ? new Date(item.dmsLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-                                        </span>
-                                    </td>
-
-                                    <td style={{ textAlign: 'right' }}>
-                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                            <button
-                                                type="button"
-                                                className="dms-table-btn dms-table-track-btn"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setSelectedDelivery(item);
-                                                }}
-                                                title="View Live Delivery Tracker"
-                                            >
-                                                <Truck size={12} />
-                                                <span>Track</span>
-                                            </button>
-                                            {hasValidTask ? (
-                                                <a
-                                                    href={`/OpAdmin_Dashboard?taskId=${item.taskId}`}
-                                                    className="dms-table-btn"
-                                                    data-testid={`dms-tab-details-btn-${item.taskId}`}
-                                                    onClick={(e) => {
-                                                        if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0) {
-                                                            e.preventDefault();
-                                                            e.stopPropagation();
-                                                            onViewTask(item.taskId);
-                                                        }
-                                                    }}
-                                                    title="Open Task Details"
-                                                    style={{ textDecoration: 'none' }}
-                                                >
-                                                    <span>Details</span>
-                                                    <ChevronRight size={12} />
-                                                </a>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    className="dms-table-btn"
-                                                    data-testid={`dms-tab-details-btn-${item.dmsWaybillNo || item.dmsOrderId || idx}`}
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setSelectedDelivery(item);
-                                                    }}
-                                                    title="View Pre-Delivery Details"
-                                                >
-                                                    <span>View</span>
-                                                    <ChevronRight size={12} />
-                                                </button>
-                                            )}
-                                        </div>
+                                    <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                                        <ActionsDropdown
+                                            triggerTitle="Delivery actions"
+                                            actions={[
+                                                {
+                                                    label: 'Track Delivery',
+                                                    icon: <Truck size={13} />,
+                                                    onClick: () => setSelectedDelivery(item),
+                                                },
+                                                ...(hasValidTask
+                                                    ? [{
+                                                        label: 'Task Details',
+                                                        icon: <ExternalLink size={13} />,
+                                                        onClick: () => onViewTask(item.taskId),
+                                                    }]
+                                                    : [{
+                                                        label: 'View Details',
+                                                        icon: <Eye size={13} />,
+                                                        onClick: () => setSelectedDelivery(item),
+                                                    }]),
+                                                ...(item.dmsWaybillNo
+                                                    ? [{
+                                                        label: 'Copy Waybill',
+                                                        icon: <Copy size={13} />,
+                                                        onClick: () => handleCopy(item.dmsWaybillNo!),
+                                                    }]
+                                                    : []),
+                                            ]}
+                                        />
                                     </td>
                                 </tr>
                                 );

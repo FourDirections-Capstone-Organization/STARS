@@ -362,12 +362,11 @@ describe('Delivery Analytics - Click-Through Navigation & Deep Linking with RBAC
         fireEvent.click(taskLink);
         expect(handleViewTask).toHaveBeenCalledWith('11111111-1111-1111-1111-111111111111');
 
-        // Details button
-        const detailsBtn = screen.getByTestId('dms-tab-details-btn-11111111-1111-1111-1111-111111111111');
-        expect(detailsBtn.tagName).toBe('A');
-        expect(detailsBtn).toHaveAttribute('href', '/OpAdmin_Dashboard?taskId=11111111-1111-1111-1111-111111111111');
-
-        fireEvent.click(detailsBtn);
+        // Action dropdown -> Task Details
+        const actionBtn = screen.getByTitle('Delivery actions');
+        fireEvent.click(actionBtn);
+        const taskDetailsItem = screen.getByText('Task Details');
+        fireEvent.click(taskDetailsItem);
         expect(handleViewTask).toHaveBeenCalledWith('11111111-1111-1111-1111-111111111111');
     });
 });

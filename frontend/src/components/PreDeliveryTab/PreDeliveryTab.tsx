@@ -165,6 +165,19 @@ const normalizePriorityValue = (rawPriority: any): string => {
     return 'Medium';
 };
 
+const isLocalMockPreDeliveryEnabled = (): boolean =>
+    Boolean(
+        import.meta.env.DEV &&
+        import.meta.env.MODE !== 'test' &&
+        import.meta.env.VITE_LOCAL_MOCK_DELIVERY === 'true'
+    );
+
+const getLocalMockPreDeliveryData = () => {
+    if (!isLocalMockPreDeliveryEnabled()) return null;
+    const mods = (import.meta as any).glob('./preDeliveryLocalMockData.ts', { eager: true }) as Record<string, any>;
+    return mods['./preDeliveryLocalMockData.ts'] ?? null;
+};
+
 export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
     tasks = [],
     onCreateTaskForOrder,
@@ -187,6 +200,11 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
     const fetchPendingOrders = useCallback(async () => {
         setLoading(true);
         try {
+            const localMock = getLocalMockPreDeliveryData();
+            if (Array.isArray(localMock?.LOCAL_MOCK_PENDING_ORDERS)) {
+                setPendingOrders(sortPendingOrdersDesc(localMock.LOCAL_MOCK_PENDING_ORDERS));
+                return;
+            }
             const res = await api.get('/api/dms-integration/pending-orders');
             const data = res?.data?.data ?? res?.data;
             if (Array.isArray(data)) {
@@ -207,6 +225,12 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
 
     const fetchLiveOperationalTasks = useCallback(async () => {
         try {
+            const localMock = getLocalMockPreDeliveryData();
+            if (Array.isArray(localMock?.LOCAL_MOCK_VALIDATION_TASKS)) {
+                setLiveOperationalTasks(localMock.LOCAL_MOCK_VALIDATION_TASKS);
+                setLiveDeliveries([]);
+                return;
+            }
             const [taskRes, delRes] = await Promise.allSettled([
                 api.get('/api/Task?pageNumber=1&pageSize=100'),
                 api.get('/api/dms-integration/deliveries'),
@@ -340,7 +364,7 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
             d.taskId &&
             d.taskId !== '00000000-0000-0000-0000-000000000000' &&
             ((o.orderId && d.dmsOrderId === o.orderId) ||
-             (wbLower && (d.dmsWaybillNo || '').toLowerCase().trim() === wbLower))
+                (wbLower && (d.dmsWaybillNo || '').toLowerCase().trim() === wbLower))
         )) {
             return true;
         }
@@ -648,57 +672,62 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                 <table className="table-card-data-table pre-delivery-table">
                                     <thead>
                                         <tr>
-                                            <th>Waybill No</th>
-                                            <th>Recipient & Contact</th>
-                                            <th>Delivery Location</th>
-                                            <th>Package / Item</th>
-                                            <th>Priority</th>
-                                            <th>Order Date</th>
-                                            <th>Status</th>
-                                            <th>Action</th>
+                                            <th style={{ width: '29%' }}>Delivery Details</th>
+                                            <th style={{ width: '23%' }}>Delivery Location</th>
+                                            <th style={{ width: '18%' }}>Package / Item</th>
+                                            <th style={{ width: '15%' }}>Order Date</th>
+                                            <th style={{ width: '15%', textAlign: 'right' }}>Action</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {pagedPending.map(order => (
                                             <tr key={order.orderId || order.waybillNo}>
                                                 <td>
-                                                    <div className="waybill-cell">
-                                                        <span>{order.waybillNo}</span>
-                                                        <button
-                                                            className="copy-btn"
-                                                            title="Copy Waybill"
-                                                            onClick={() => handleCopy(order.waybillNo)}
-                                                        >
-                                                            {copiedWaybill === order.waybillNo ? <Check size={14} color="#16a34a" /> : <Copy size={14} />}
-                                                        </button>
-                                                    </div>
-                                                </td>
-                                                <td>
-                                                    <div style={{ fontWeight: 600 }}>{order.recipientName}</div>
-                                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{order.recipientContact}</div>
-                                                    {order.clientName && (
-                                                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }} data-testid="pre-delivery-client">
-                                                            Client: {order.clientName}{order.clientType ? ` (${order.clientType})` : ''}
+                                                    <div className="pd-details-cell">
+                                                        <div className="pd-waybill-row">
+                                                            <div className="waybill-cell pd-waybill-highlight">
+                                                                <span>{order.waybillNo}</span>
+                                                                <button
+                                                                    type="button"
+                                                                    className="copy-btn"
+                                                                    title="Copy Waybill"
+                                                                    onClick={() => handleCopy(order.waybillNo)}
+                                                                >
+                                                                    {copiedWaybill === order.waybillNo ? <Check size={12} color="#16a34a" /> : <Copy size={12} />}
+                                                                </button>
+                                                            </div>
+                                                            <span className={`priority-badge ${getPriorityClass(order.priority)}`}>
+                                                                {order.priority || 'Medium'}
+                                                            </span>
                                                         </div>
-                                                    )}
-                                                </td>
-                                                <td>
-                                                    <div>{order.recipientAddress}</div>
-                                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                        <MapPin size={12} /> {order.area || order.route || 'Unassigned Area'}
-                                                        {order.area && order.route && order.route !== order.area ? ` • Route: ${order.route}` : ''}
+                                                        <div className="pd-recipient-name">{order.recipientName}</div>
+                                                        <div className="pd-subtext">{order.recipientContact}</div>
+                                                        {order.clientName && (
+                                                            <div className="pd-subtext pd-ellipsis" title={`Client: ${order.clientName}${order.clientType ? ` (${order.clientType})` : ''}`} data-testid="pre-delivery-client">
+                                                                Client: {order.clientName}{order.clientType ? ` (${order.clientType})` : ''}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </td>
                                                 <td>
-                                                    <div>{order.packageDescription || 'Parcel'}</div>
-                                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                                                        {order.weight || '1.0 kg'} • {order.packageType || 'Standard'}{order.itemCount ? ` • ${order.itemCount} item(s)` : ''}
+                                                    <div className="pd-cell-stack">
+                                                        <div className="pd-ellipsis" title={order.recipientAddress}>{order.recipientAddress}</div>
+                                                        <div className="pd-subtext pd-location-meta">
+                                                            <MapPin size={12} style={{ flexShrink: 0 }} />
+                                                            <span className="pd-ellipsis">
+                                                                {order.area || order.route || 'Unassigned Area'}
+                                                                {order.area && order.route && order.route !== order.area ? ` • Route: ${order.route}` : ''}
+                                                            </span>
+                                                        </div>
                                                     </div>
                                                 </td>
                                                 <td>
-                                                    <span className={`priority-badge ${getPriorityClass(order.priority)}`}>
-                                                        {order.priority || 'Medium'}
-                                                    </span>
+                                                    <div className="pd-cell-stack">
+                                                        <div className="pd-ellipsis" title={order.packageDescription || 'Parcel'}>{order.packageDescription || 'Parcel'}</div>
+                                                        <div className="pd-subtext">
+                                                            {order.weight || '1.0 kg'} • {order.packageType || 'Standard'}{order.itemCount ? ` • ${order.itemCount} item(s)` : ''}
+                                                        </div>
+                                                    </div>
                                                 </td>
                                                 <td>
                                                     <div style={{ fontSize: '0.8125rem' }}>
@@ -708,23 +737,19 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                                         Due: {order.expectedDeliveryDate || order.expectedDelivery ? formatDateOnly(order.expectedDeliveryDate || order.expectedDelivery) : 'N/A'}
                                                     </div>
                                                     {(order.driverEmployeeId || order.driverName || order.courierFullName) && (
-                                                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }} data-testid="pre-delivery-driver">
+                                                        <div className="pd-subtext pd-ellipsis" style={{ marginTop: 2 }} data-testid="pre-delivery-driver">
                                                             Driver: {formatDriverDisplay(order.driverName || order.courierFullName, order.driverEmployeeId, order.driverIsActive, { layout: 'id-first' }).displayText}
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td>
-                                                    <span className="status-badge-pending">
-                                                        <Clock size={12} /> Awaiting STARS Task
-                                                    </span>
-                                                </td>
-                                                <td>
+                                                <td onClick={e => e.stopPropagation()} style={{ textAlign: 'right' }}>
                                                     <button
+                                                        type="button"
                                                         className="create-task-action-btn"
                                                         title="Create operational validation task in STARS"
                                                         onClick={() => onCreateTaskForOrder(order)}
                                                     >
-                                                        <PlusCircle size={14} /> Create STARS Task
+                                                        <PlusCircle size={14} /> Create Task
                                                     </button>
                                                 </td>
                                             </tr>
@@ -764,27 +789,27 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                 <table className="table-card-data-table pre-delivery-table">
                                     <thead>
                                         <tr>
-                                            <th>Task Number</th>
-                                            <th>Title & Details</th>
-                                            <th>Assigned Employee</th>
-                                            <th>Priority</th>
-                                            <th>Status</th>
-                                            <th>Due Date</th>
-                                            <th>Action</th>
+                                            <th style={{ width: '32%' }}>Task & Details</th>
+                                            <th style={{ width: '18%' }}>Assigned Employee</th>
+                                            <th style={{ width: '11%' }}>Priority</th>
+                                            <th style={{ width: '18%' }}>Due Date</th>
+                                            <th style={{ width: '21%', textAlign: 'right' }}>Action</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {pagedValidationTasks.map(t => (
                                             <tr key={t._id}>
                                                 <td>
-                                                    <span style={{ fontWeight: 600, color: 'var(--teal, #00A99D)', fontFamily: 'monospace' }}>
-                                                        {t._number || t._id.slice(0, 8)}
-                                                    </span>
-                                                </td>
-                                                <td>
-                                                    <div style={{ fontWeight: 600 }}>{t._title}</div>
-                                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                                                        {t._category || 'Delivery Operations'}
+                                                    <div className="pd-details-cell">
+                                                        <div className="pd-waybill-row">
+                                                            <span className="pd-task-number-pill">
+                                                                {t._number || t._id.slice(0, 8)}
+                                                            </span>
+                                                        </div>
+                                                        <div className="pd-ellipsis" style={{ fontWeight: 600 }} title={t._title}>{t._title}</div>
+                                                        <div className="pd-subtext">
+                                                            {t._category || 'Delivery Operations'}
+                                                        </div>
                                                     </div>
                                                 </td>
                                                 <td>
@@ -799,11 +824,6 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                                         {t._priority || 'Medium'}
                                                     </span>
                                                 </td>
-                                                <td>
-                                                    <span className="status-badge-active">
-                                                        {formatStatus(t._status || 'Active')}
-                                                    </span>
-                                                </td>
                                                 <td style={{ fontSize: '0.8125rem' }}>
                                                     {t._dueAt ? (
                                                         <div>
@@ -814,16 +834,24 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                                         </div>
                                                     ) : 'N/A'}
                                                 </td>
-                                                <td>
-                                                    {onViewTask && (
-                                                        <button
-                                                            className="pre-delivery-btn pre-delivery-btn-secondary"
-                                                            style={{ padding: '4px 10px', fontSize: '0.8rem' }}
-                                                            onClick={() => onViewTask(t._id)}
-                                                        >
-                                                            <ExternalLink size={13} /> View Task
-                                                        </button>
-                                                    )}
+                                                <td onClick={e => e.stopPropagation()} style={{ textAlign: 'right' }}>
+                                                    <div className="pd-action-status-cell">
+                                                        <span className="status-badge-active">
+                                                            {formatStatus(t._status || 'Active')}
+                                                        </span>
+                                                        {onViewTask && (
+                                                            <ActionsDropdown
+                                                                triggerTitle="Validation task actions"
+                                                                actions={[
+                                                                    {
+                                                                        label: 'View Task',
+                                                                        icon: <ExternalLink size={13} />,
+                                                                        onClick: () => onViewTask(t._id),
+                                                                    },
+                                                                ]}
+                                                            />
+                                                        )}
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ))}
@@ -862,27 +890,27 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                 <table className="table-card-data-table pre-delivery-table">
                                     <thead>
                                         <tr>
-                                            <th>Task Number</th>
-                                            <th>Title & Details</th>
-                                            <th>Assigned Employee</th>
-                                            <th>Priority</th>
-                                            <th>Status</th>
-                                            <th>Completed / Due Date</th>
-                                            <th>Action</th>
+                                            <th style={{ width: '32%' }}>Task & Details</th>
+                                            <th style={{ width: '18%' }}>Assigned Employee</th>
+                                            <th style={{ width: '11%' }}>Priority</th>
+                                            <th style={{ width: '18%' }}>Completed / Due Date</th>
+                                            <th style={{ width: '21%', textAlign: 'right' }}>Action</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {pagedCompletedTasks.map(t => (
                                             <tr key={t._id}>
                                                 <td>
-                                                    <span style={{ fontWeight: 600, color: 'var(--teal, #00A99D)', fontFamily: 'monospace' }}>
-                                                        {t._number || t._id.slice(0, 8)}
-                                                    </span>
-                                                </td>
-                                                <td>
-                                                    <div style={{ fontWeight: 600 }}>{t._title}</div>
-                                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                                                        {t._category || 'Delivery Operations'}
+                                                    <div className="pd-details-cell">
+                                                        <div className="pd-waybill-row">
+                                                            <span className="pd-task-number-pill">
+                                                                {t._number || t._id.slice(0, 8)}
+                                                            </span>
+                                                        </div>
+                                                        <div className="pd-ellipsis" style={{ fontWeight: 600 }} title={t._title}>{t._title}</div>
+                                                        <div className="pd-subtext">
+                                                            {t._category || 'Delivery Operations'}
+                                                        </div>
                                                     </div>
                                                 </td>
                                                 <td>
@@ -897,21 +925,6 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                                         {t._priority || 'Medium'}
                                                     </span>
                                                 </td>
-                                                <td>
-                                                    <span
-                                                        className="status-badge-active"
-                                                        style={{
-                                                            background: 'rgba(22, 163, 74, 0.12)',
-                                                            color: '#16a34a',
-                                                            border: '1px solid rgba(22, 163, 74, 0.3)',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4
-                                                        }}
-                                                    >
-                                                        <CheckCircle2 size={12} /> {String(t.deliveryDetails?.dmsStatus || t.dmsStatus || '').toLowerCase().includes('delivered') && !String(t.deliveryDetails?.dmsStatus || t.dmsStatus || '').toLowerCase().includes('pending') ? 'Delivered' : 'Completed'}
-                                                    </span>
-                                                </td>
                                                 <td style={{ fontSize: '0.8125rem' }}>
                                                     <div>
                                                         <div style={{ fontWeight: 500, color: '#16a34a' }}>Validation Completed</div>
@@ -920,22 +933,37 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
                                                         </div>
                                                     </div>
                                                 </td>
-                                                <td onClick={e => e.stopPropagation()} style={{ textAlign: 'center' }}>
-                                                    <ActionsDropdown
-                                                        triggerTitle="Select action"
-                                                        actions={[
-                                                            ...(onViewTask ? [{
-                                                                label: 'View Task',
-                                                                icon: <ExternalLink size={13} />,
-                                                                onClick: () => onViewTask(t._id),
-                                                            }] : []),
-                                                            ...(onNavigateToDeliveryTracker ? [{
-                                                                label: 'Track Delivery',
-                                                                icon: <Truck size={13} />,
-                                                                onClick: () => onNavigateToDeliveryTracker(),
-                                                            }] : []),
-                                                        ]}
-                                                    />
+                                                <td onClick={e => e.stopPropagation()} style={{ textAlign: 'right' }}>
+                                                    <div className="pd-action-status-cell">
+                                                        <span
+                                                            className="status-badge-active"
+                                                            style={{
+                                                                background: 'rgba(22, 163, 74, 0.12)',
+                                                                color: '#16a34a',
+                                                                border: '1px solid rgba(22, 163, 74, 0.3)',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: 4
+                                                            }}
+                                                        >
+                                                            <CheckCircle2 size={12} /> {String(t.deliveryDetails?.dmsStatus || t.dmsStatus || '').toLowerCase().includes('delivered') && !String(t.deliveryDetails?.dmsStatus || t.dmsStatus || '').toLowerCase().includes('pending') ? 'Delivered' : 'Completed'}
+                                                        </span>
+                                                        <ActionsDropdown
+                                                            triggerTitle="Select action"
+                                                            actions={[
+                                                                ...(onViewTask ? [{
+                                                                    label: 'View Task',
+                                                                    icon: <ExternalLink size={13} />,
+                                                                    onClick: () => onViewTask(t._id),
+                                                                }] : []),
+                                                                ...(onNavigateToDeliveryTracker ? [{
+                                                                    label: 'Track Delivery',
+                                                                    icon: <Truck size={13} />,
+                                                                    onClick: () => onNavigateToDeliveryTracker(),
+                                                                }] : []),
+                                                            ]}
+                                                        />
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ))}
