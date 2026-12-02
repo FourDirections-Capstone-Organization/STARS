@@ -122,8 +122,10 @@ describe('Defect 1 Fix: Delivered delivery status never fails or displays as FAI
         expect(screen.getByText('Delivered (1)')).toBeInTheDocument();
         expect(screen.getByText('Exceptions (0)')).toBeInTheDocument();
 
-        // Click on the row to open detail tracking view
-        const trackerBtn = screen.getByRole('button', { name: /Track/i });
+        // Open action menu and click Track Delivery to open detail tracking view
+        const actionBtn = screen.getByTitle('Delivery actions');
+        fireEvent.click(actionBtn);
+        const trackerBtn = screen.getByText('Track Delivery');
         fireEvent.click(trackerBtn);
 
         await waitFor(() => {

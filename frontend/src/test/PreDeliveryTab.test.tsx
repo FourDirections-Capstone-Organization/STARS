@@ -218,7 +218,7 @@ describe('PreDeliveryTab Component', () => {
             expect(screen.getByText('Luisa Reyes')).toBeInTheDocument();
         });
 
-        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
+        const createBtn = screen.getByRole('button', { name: /Create Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreateTask).toHaveBeenCalledTimes(1);

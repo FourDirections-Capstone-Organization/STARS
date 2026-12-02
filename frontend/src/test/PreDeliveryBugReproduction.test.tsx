@@ -160,7 +160,7 @@ describe('Pre-Delivery Task Creation Reproduction Suite (Step 1)', () => {
             expect(screen.getByText('Juan Dela Cruz')).toBeInTheDocument();
         });
 
-        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
+        const createBtn = screen.getByRole('button', { name: /Create Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreate).toHaveBeenCalledTimes(1);
@@ -181,7 +181,7 @@ describe('Pre-Delivery Task Creation Reproduction Suite (Step 1)', () => {
             expect(screen.getByText('Maria Santos')).toBeInTheDocument();
         });
 
-        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
+        const createBtn = screen.getByRole('button', { name: /Create Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreate).toHaveBeenCalledTimes(1);
@@ -202,7 +202,7 @@ describe('Pre-Delivery Task Creation Reproduction Suite (Step 1)', () => {
             expect(screen.getByText('Antonio Luna')).toBeInTheDocument();
         });
 
-        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
+        const createBtn = screen.getByRole('button', { name: /Create Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreate).toHaveBeenCalledTimes(1);
@@ -222,7 +222,7 @@ describe('Pre-Delivery Task Creation Reproduction Suite (Step 1)', () => {
             expect(screen.getByText('Clara Recto')).toBeInTheDocument();
         });
 
-        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
+        const createBtn = screen.getByRole('button', { name: /Create Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreate).toHaveBeenCalledTimes(1);
@@ -245,7 +245,7 @@ describe('Pre-Delivery Task Creation Reproduction Suite (Step 1)', () => {
             expect(screen.getByText('Felipe Buencamino')).toBeInTheDocument();
         });
 
-        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
+        const createBtn = screen.getByRole('button', { name: /Create Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreate).toHaveBeenCalledTimes(1);
