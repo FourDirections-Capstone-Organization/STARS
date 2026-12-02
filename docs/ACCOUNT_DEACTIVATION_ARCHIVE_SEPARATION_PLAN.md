@@ -147,7 +147,7 @@ The following 4 targeted frontend improvements are **approved for inclusion** in
   - **Verification:** `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`.
 
 ### Phase 3: Backend Query & Companion-Sync Performance Optimization
-- [ ] **Step 3: Optimize `UserService` Read Projections & Parallel Companion-System Sync**
+- [x] **Step 3: Optimize `UserService` Read Projections & Parallel Companion-System Sync**
   - **Branch:** `step-3-user-service-perf-optimization`
   - **Target Files:**
     - `backend/Modules/UserAccountManagement/UserService.cs`:
