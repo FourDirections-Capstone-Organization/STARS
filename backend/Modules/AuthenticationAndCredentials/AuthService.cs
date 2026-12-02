@@ -58,7 +58,10 @@ public class AuthService : IAuthService
         if (user is null)
             return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid credentials");
 
-        // Check if user is deactivated
+        // Check if user is archived or deactivated
+        if (user.IsArchived)
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Account is archived. Please contact your administrator.");
+
         if (user.IsDeactivated)
             return ApiResponseDTO<AuthResponseDTO>.Failure("Account is deactivated. Please contact your administrator.");
 
@@ -142,8 +145,8 @@ public class AuthService : IAuthService
                 u.EmployeeNumber.ToLower() == cleanEmpNum &&
                 u.Email.ToLower() == cleanEmail);
 
-        // SEC-09: Anti-Enumeration - Return uniform success message whether the user exists, is deactivated, or unverified
-        if (user is null || user.IsDeactivated || !user.IsEmailVerified)
+        // SEC-09: Anti-Enumeration - Return uniform success message whether the user exists, is archived, deactivated, or unverified
+        if (user is null || user.IsArchived || user.IsDeactivated || !user.IsEmailVerified)
         {
             _logger.LogInformation("Password reset requested for non-matching or unverified credentials: {EmployeeNumber}", dto.EmployeeNumber);
             return ApiResponseDTO<bool>.Success(true, genericMessage);
@@ -396,7 +399,7 @@ public class AuthService : IAuthService
         if (user.RefreshTokenExpiry < DateTime.UtcNow)
             return ApiResponseDTO<AuthResponseDTO>.Failure("Refresh token has expired");
 
-        if (user.IsDeactivated || !user.IsActive)
+        if (user.IsArchived || user.IsDeactivated || !user.IsActive)
             return ApiResponseDTO<AuthResponseDTO>.Failure("Account is inactive");
 
         user.ActiveSessionId ??= Guid.NewGuid();

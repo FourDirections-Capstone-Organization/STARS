@@ -299,15 +299,19 @@ public class UserService : IUserService
         {
             if (status.Equals("Active", StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(u => u.IsActive && !u.IsDeactivated);
+                query = query.Where(u => u.IsActive && !u.IsDeactivated && !u.IsArchived);
             }
             else if (status.Equals("Inactive", StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(u => !u.IsActive && !u.IsDeactivated);
+                query = query.Where(u => !u.IsActive && !u.IsDeactivated && !u.IsArchived);
             }
             else if (status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(u => u.IsDeactivated);
+                query = query.Where(u => u.IsDeactivated && !u.IsArchived);
+            }
+            else if (status.Equals("Archived", StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(u => u.IsArchived);
             }
         }
 
@@ -371,7 +375,10 @@ public class UserService : IUserService
         if (user is null)
             return ApiResponseDTO<UserResponseDTO>.Failure("User not found");
 
-        // Check if user is deactivated
+        // Check if user is archived or deactivated
+        if (user.IsArchived)
+            return ApiResponseDTO<UserResponseDTO>.Failure("Cannot update an archived user");
+
         if (user.IsDeactivated)
             return ApiResponseDTO<UserResponseDTO>.Failure("Cannot update a deactivated user");
 
@@ -638,13 +645,17 @@ public class UserService : IUserService
         if (user is null)
             return ApiResponseDTO<bool>.Failure("User not found");
 
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("Cannot deactivate an archived user");
+
         if (user.IsDeactivated)
             return ApiResponseDTO<bool>.Failure("User is already deactivated");
 
         if (requestUserId.HasValue && requestUserId.Value == id)
             return ApiResponseDTO<bool>.Failure("You cannot deactivate your own account");
 
-        // Soft deactivate
+        // Soft deactivate (reversible; keep IsArchived = false)
+        user.IsArchived = false;
         user.IsDeactivated = true;
         user.IsActive = false;
         // Invalidate active session and refresh token (SEC-20)
@@ -726,6 +737,9 @@ public class UserService : IUserService
 
         if (user is null)
             return ApiResponseDTO<bool>.Failure("User not found");
+
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("Cannot activate an archived user");
         
         if (user.IsActive && !user.IsDeactivated)
             return ApiResponseDTO<bool>.Failure("User is already active");
@@ -739,6 +753,7 @@ public class UserService : IUserService
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
@@ -812,11 +827,101 @@ public class UserService : IUserService
 
     }
 
+    public async Task<ApiResponseDTO<bool>> ArchiveAsync(Guid id, Guid? requestUserId = null)
+    {
+        var user = await _db.Users.FindAsync(id);
+
+        if (user is null)
+            return ApiResponseDTO<bool>.Failure("User not found");
+
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("User is already archived");
+
+        if (requestUserId.HasValue && requestUserId.Value == id)
+            return ApiResponseDTO<bool>.Failure("You cannot archive your own account");
+
+        // Read-only terminal archive state
+        user.IsArchived = true;
+        user.ArchivedAt = DateTime.UtcNow;
+        user.IsDeactivated = true;
+        user.IsActive = false;
+        // Invalidate active session and refresh token (SEC-20)
+        user.RefreshToken = null;
+        user.RefreshTokenExpiry = null;
+        user.LastActivityAt = null;
+        user.ActiveSessionId = null;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync();
+        _sessionStateCache?.Invalidate(user.Id);
+
+        var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
+
+        _logger.LogInformation("User archived: {EmployeeNumber}", user.EmployeeNumber);
+
+        // Sync Deactivated/Inactive status to companion systems if configured
+        if (_dmsService != null && _dmsService.IsConfigured)
+        {
+            try
+            {
+                await _dmsService.ProvisionEmployeeAsync(
+                    user.EmployeeNumber,
+                    fullName,
+                    user.DmsRole ?? "Encoder",
+                    null,
+                    null,
+                    null,
+                    status: "Deactivated");
+                _logger.LogInformation("Synchronized Deactivated status to DMS for archived employee {EmployeeNumber}", user.EmployeeNumber);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to sync Deactivated status to DMS for archived user {EmployeeNumber}", user.EmployeeNumber);
+            }
+        }
+
+        if (_fomsService != null && _fomsService.IsConfigured)
+        {
+            try
+            {
+                await _fomsService.ProvisionUserAsync(
+                    user.EmployeeNumber,
+                    user.EmployeeNumber,
+                    fullName,
+                    user.Email,
+                    null,
+                    user.FomsRole ?? "Accountant",
+                    user.ContactNumber,
+                    null,
+                    user.HireDate,
+                    status: "Inactive");
+                _logger.LogInformation("Synchronized Inactive status to FOMS for archived employee {EmployeeNumber}", user.EmployeeNumber);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to sync Inactive status to FOMS for archived user {EmployeeNumber}", user.EmployeeNumber);
+            }
+        }
+
+        await _auditLogService.LogAsync(
+            requestUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            null,
+            $"User {fullName} ({user.EmployeeNumber}) archived",
+            "UserManagement",
+            oldValue: "{\"IsArchived\":\"false\"}",
+            newValue: "{\"IsArchived\":\"true\",\"IsDeactivated\":\"true\",\"IsActive\":\"false\"}");
+
+        return ApiResponseDTO<bool>.Success(true, "User archived successfully. Historical data preserved in read-only state.");
+    }
+
     public async Task<ApiResponseDTO<bool>> ResendLoginCredentialsAsync(Guid userId, Guid? requestUserId = null)
     {
         var user = await _db.Users.FindAsync(userId);
-        if (user is null || user.IsDeactivated)
-            return ApiResponseDTO<bool>.Failure("User not found or deactivated.");
+        if (user is null || user.IsArchived || user.IsDeactivated)
+            return ApiResponseDTO<bool>.Failure("User not found, deactivated, or archived.");
 
         if (string.IsNullOrWhiteSpace(user.Email))
             return ApiResponseDTO<bool>.Failure("User does not have an email address.");
@@ -890,8 +995,8 @@ public class UserService : IUserService
             .Include(u => u.JobPosition)
             .FirstOrDefaultAsync(u => u.Id == id);
 
-        if (user is null || user.IsDeactivated)
-            return ApiResponseDTO<UserResponseDTO>.Failure("User not found or deactivated.");
+        if (user is null || user.IsArchived || user.IsDeactivated)
+            return ApiResponseDTO<UserResponseDTO>.Failure("User not found, deactivated, or archived.");
 
         if (!user.IsEmailVerified)
             return ApiResponseDTO<UserResponseDTO>.Failure("Only verified accounts can use temporary email change.");
@@ -1009,6 +1114,11 @@ public class UserService : IUserService
             JobPositionName = user.JobPosition?.Name,
             IsActive = user.IsActive,
             IsDeactivated = user.IsDeactivated,
+            IsArchived = user.IsArchived,
+            ArchivedAt = user.ArchivedAt,
+            AccountStatus = user.IsArchived
+                ? "Archived"
+                : (user.IsDeactivated ? "Deactivated" : (user.IsActive ? "Active" : "Inactive")),
             IsEmailVerified = user.IsEmailVerified,
             IsPasswordChanged = user.IsPasswordChanged,
             HireDate = user.HireDate,
