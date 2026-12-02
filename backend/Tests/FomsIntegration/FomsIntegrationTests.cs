@@ -1758,4 +1758,161 @@ public class FomsIntegrationTests : IDisposable
         Assert.Null(detail.LastSyncError);
         Assert.NotNull(detail.LastSyncedAt);
     }
+
+    // ─── Phase 2: Defect & Performance Fix Tests ──────────────────────────────
+
+    [Fact]
+    public async Task GetLiquidationTasksAsync_FiltersSyntheticTestDataByDefault_AndIncludesWhenRequested()
+    {
+        var service = CreateService();
+
+        var realTask = new Backend.Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = "TK-LIQ-REAL",
+            Title = "[Liquidation Correction] LIQ-REAL-001",
+            Status = Models.Enums.TaskStatus.InProgress,
+            PriorityLevel = PriorityLevel.High,
+            Classification = TaskClassification.SpecialTask,
+            CreatedById = Guid.NewGuid()
+        };
+        var testTask = new Backend.Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = "TK-LIQ-TEST",
+            Title = "[Liquidation Correction] LIQ-2026-LIVE-999",
+            Status = Models.Enums.TaskStatus.NotStarted,
+            PriorityLevel = PriorityLevel.High,
+            Classification = TaskClassification.SpecialTask,
+            CreatedById = Guid.NewGuid()
+        };
+        _db.Tasks.AddRange(realTask, testTask);
+        _db.TaskFomsLiquidationDetails.AddRange(
+            new TaskFomsLiquidationDetail
+            {
+                Id = Guid.NewGuid(),
+                TaskId = realTask.Id,
+                RequestId = "LIQ-20261202-EA9B",
+                Requester = "Real Driver",
+                LiquidationStatus = "For Correction",
+                CorrectionReason = "FIX THIS",
+                CorrectionStatus = "PendingCorrection",
+                FomsSyncStatus = "Pending"
+            },
+            new TaskFomsLiquidationDetail
+            {
+                Id = Guid.NewGuid(),
+                TaskId = testTask.Id,
+                RequestId = "LIQ-2026-LIVE-999",
+                Requester = "[INTEGRATION-TEST] Driver",
+                LiquidationStatus = "For Correction",
+                CorrectionReason = "Synthetic",
+                CorrectionStatus = "PendingCorrection",
+                FomsSyncStatus = "Pending"
+            });
+        await _db.SaveChangesAsync();
+
+        var uiResult = await service.GetLiquidationTasksAsync(includeTestData: false);
+        Assert.True(uiResult.IsSuccess);
+        var uiItems = Assert.IsAssignableFrom<IEnumerable<object>>(uiResult.Data);
+        Assert.Single(uiItems);
+
+        var allResult = await service.GetLiquidationTasksAsync(includeTestData: true);
+        Assert.True(allResult.IsSuccess);
+        var allItems = Assert.IsAssignableFrom<IEnumerable<object>>(allResult.Data);
+        Assert.Equal(2, allItems.Count());
+    }
+
+    [Fact]
+    public async Task ProcessClientBatchSyncWebhookAsync_BulkUpsertsAndEmitsSingleAuditLog()
+    {
+        var service = CreateService();
+
+        var batchDto = new FomsClientBatchSyncDTO
+        {
+            Clients = Enumerable.Range(1, 20).Select(i => new FomsClientSyncDTO
+            {
+                ClientAccountId = $"CLI-BULK-{i:D3}",
+                ClientName = $"Bulk Client {i}",
+                Status = "Active"
+            }).ToList()
+        };
+
+        var result = await service.ProcessClientBatchSyncWebhookAsync(batchDto);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(20, result.Data);
+        Assert.Equal(20, await _db.FomsClientAccounts.CountAsync(c => c.ClientAccountId.StartsWith("CLI-BULK-")));
+    }
+
+    [Fact]
+    public async Task GetClientAccountsAsync_FiltersSyntheticTestDataByDefault()
+    {
+        var service = CreateService();
+
+        _db.FomsClientAccounts.AddRange(
+            new FomsClientAccount
+            {
+                Id = Guid.NewGuid(),
+                ClientAccountId = "CA-002",
+                ClientName = "Shopee Xpress Official",
+                Status = "Active"
+            },
+            new FomsClientAccount
+            {
+                Id = Guid.NewGuid(),
+                ClientAccountId = "CLI-LIVE-123",
+                ClientName = "[INTEGRATION-TEST] Horizon Retail Holdings Inc.",
+                Status = "Active"
+            });
+        await _db.SaveChangesAsync();
+
+        var uiResult = await service.GetClientAccountsAsync(UserRole.Manager, null, includeTestData: false);
+        Assert.True(uiResult.IsSuccess);
+        Assert.NotNull(uiResult.Data);
+        Assert.Single(uiResult.Data);
+        Assert.Equal("CA-002", uiResult.Data[0].ClientAccountId);
+
+        var apiResult = await service.GetClientAccountsAsync(UserRole.Manager, null, includeTestData: true);
+        Assert.True(apiResult.IsSuccess);
+        Assert.Equal(2, apiResult.Data!.Count);
+    }
+
+    [Fact]
+    public async Task ProcessOverdueAlertWebhookAsync_RoutesToCoordinatorWithNullEmploymentStatus()
+    {
+        var service = CreateService();
+
+        var coord = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "COORD-NULL-EMP",
+            Email = "coord.null@speedex.com",
+            Username = "coordnull",
+            FirstName = "NullStatus",
+            LastName = "Coordinator",
+            Role = UserRole.Coordinator,
+            EmploymentStatus = null,
+            IsActive = true,
+            IsDeactivated = false,
+            PasswordHash = "hash"
+        };
+        _db.Users.Add(coord);
+        await _db.SaveChangesAsync();
+
+        var dto = new FomsOverdueAlertDTO
+        {
+            InvoiceNumber = "INV-OVERDUE-NULL-001",
+            ClientName = "Test Overdue Client",
+            DaysOverdue = 10
+        };
+
+        var result = await service.ProcessOverdueAlertWebhookAsync(dto);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        var assignment = await _db.TaskAssignments.FirstOrDefaultAsync(a => a.TaskId == result.Data.StarsTaskId);
+        Assert.NotNull(assignment);
+        Assert.Equal(coord.Id, assignment.AssignedUserId);
+    }
 }

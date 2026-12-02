@@ -629,12 +629,11 @@ public class FomsIntegrationService : IFomsIntegrationService
         }
 
         // 2. Collection Follow-up Interception & Conclusion (Workflow Step 6)
-        var openCollection = await _db.TaskFomsCollectionDetails
-            .Include(c => c.Task)
-            .FirstOrDefaultAsync(c => c.InvoiceNumber == cleanInvoiceNumber &&
-                                      c.Task != null &&
-                                      c.Task.Status != Models.Enums.TaskStatus.Completed &&
-                                      c.Task.Status != Models.Enums.TaskStatus.Cancelled);
+        var openCollection = (collectionDetail?.Task != null &&
+                              collectionDetail.Task.Status != Models.Enums.TaskStatus.Completed &&
+                              collectionDetail.Task.Status != Models.Enums.TaskStatus.Cancelled)
+            ? collectionDetail
+            : null;
 
         if (openCollection != null && isPaid)
         {
@@ -835,9 +834,16 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         // Optimal Coordinator Assignment via Graph Routing / Workload Evaluator
         var optimalCoordinator = await _db.Users
-            .Where(u => u.Role == UserRole.Coordinator && u.EmploymentStatus == "Active")
+            .Where(u => u.Role == UserRole.Coordinator &&
+                        (u.EmploymentStatus == "Active" || u.EmploymentStatus == null) &&
+                        u.IsActive &&
+                        !u.IsDeactivated)
             .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync()
+            ?? await _db.Users
+                .Where(u => u.Role == UserRole.Coordinator)
+                .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
+                .FirstOrDefaultAsync();
 
         string? assignedName = null;
         if (optimalCoordinator != null)
@@ -1824,14 +1830,102 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (dto?.Clients == null || dto.Clients.Count == 0)
             return ApiResponseDTO<int>.Failure("No client records provided in batch.");
 
+        var validClients = dto.Clients
+            .Where(c => c != null && !string.IsNullOrWhiteSpace(c.ClientAccountId) && !string.IsNullOrWhiteSpace(c.ClientName))
+            .ToList();
+
+        if (validClients.Count == 0)
+            return ApiResponseDTO<int>.Success(0, "Batch synchronization completed. 0 of 0 client accounts synchronized.");
+
+        var accountIds = validClients
+            .Select(c => c.ClientAccountId.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var existingAccounts = await _db.FomsClientAccounts
+            .Where(c => accountIds.Contains(c.ClientAccountId))
+            .ToDictionaryAsync(c => c.ClientAccountId, StringComparer.OrdinalIgnoreCase);
+
+        var empNumbers = validClients
+            .Where(c => !string.IsNullOrWhiteSpace(c.AccountHandler))
+            .Select(c => c.AccountHandler!.Trim().ToLower())
+            .Distinct()
+            .ToList();
+
+        var handlerUsers = empNumbers.Count > 0
+            ? await _db.Users
+                .AsNoTracking()
+                .Where(u => empNumbers.Contains(u.EmployeeNumber.ToLower()))
+                .Select(u => new { u.Id, EmpNo = u.EmployeeNumber.ToLower() })
+                .ToDictionaryAsync(u => u.EmpNo, u => u.Id)
+            : new Dictionary<string, Guid>();
+
+        var now = DateTime.UtcNow;
         int syncedCount = 0;
-        foreach (var clientDto in dto.Clients)
+
+        foreach (var clientDto in validClients)
         {
-            var res = await ProcessClientSyncWebhookAsync(clientDto);
-            if (res.IsSuccess)
+            var cleanAccountId = clientDto.ClientAccountId.Trim();
+            var empNo = string.IsNullOrWhiteSpace(clientDto.AccountHandler) ? null : clientDto.AccountHandler.Trim();
+            Guid? matchedUserId = empNo != null && handlerUsers.TryGetValue(empNo.ToLower(), out var uid) ? uid : null;
+            var syncTimestamp = ToUtc(clientDto.LastUpdatedTimestamp) ?? now;
+            var status = !string.IsNullOrWhiteSpace(clientDto.Status) ? clientDto.Status.Trim() : "Active";
+
+            if (!existingAccounts.TryGetValue(cleanAccountId, out var client))
             {
-                syncedCount++;
+                client = new FomsClientAccount
+                {
+                    Id = Guid.NewGuid(),
+                    ClientAccountId = cleanAccountId,
+                    ClientName = clientDto.ClientName.Trim(),
+                    ContactPerson = clientDto.ContactPerson?.Trim(),
+                    ContactNumber = clientDto.ContactNumber?.Trim(),
+                    Email = clientDto.Email?.Trim(),
+                    Address = clientDto.Address?.Trim(),
+                    AccountHandlerEmployeeNumber = empNo,
+                    AccountHandlerUserId = matchedUserId,
+                    Status = status,
+                    AssignedCoordinatorId = null,
+                    LastSyncedAt = syncTimestamp,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                _db.FomsClientAccounts.Add(client);
+                existingAccounts[cleanAccountId] = client;
             }
+            else
+            {
+                client.ClientName = clientDto.ClientName.Trim();
+                client.ContactPerson = clientDto.ContactPerson?.Trim();
+                client.ContactNumber = clientDto.ContactNumber?.Trim();
+                client.Email = clientDto.Email?.Trim();
+                client.Address = clientDto.Address?.Trim();
+                client.AccountHandlerEmployeeNumber = empNo;
+                client.AccountHandlerUserId = matchedUserId;
+                client.Status = status;
+                client.LastSyncedAt = syncTimestamp;
+                client.UpdatedAt = now;
+            }
+
+            syncedCount++;
+        }
+
+        await _db.SaveChangesAsync();
+
+        try
+        {
+            await _auditLogService.LogAsync(
+                null,
+                AuditActionType.Update,
+                "FomsClientAccount",
+                Guid.Empty,
+                null,
+                $"Batch synchronized {syncedCount} of {dto.Clients.Count} client accounts via FOMS sync.",
+                "FomsIntegration");
+        }
+        catch (Exception logEx)
+        {
+            _logger.LogWarning(logEx, "Failed to write summary audit log for batch client sync");
         }
 
         return ApiResponseDTO<int>.Success(syncedCount, $"Batch synchronization completed. {syncedCount} of {dto.Clients.Count} client accounts synchronized.");
@@ -1913,11 +2007,19 @@ public class FomsIntegrationService : IFomsIntegrationService
     /// <summary>
     /// Integration 4 (STARS Internal): Retrieves client accounts with role-based scoping (Manager sees all, Coordinator sees assigned).
     /// </summary>
-    public async Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(UserRole role, Guid? userId)
+    public async Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(UserRole role, Guid? userId, bool includeTestData = false)
     {
-        IQueryable<FomsClientAccount> query = _db.FomsClientAccounts
-            .Include(c => c.AccountHandlerUser)
-            .Include(c => c.AssignedCoordinator);
+        var query = _db.FomsClientAccounts.AsNoTracking();
+
+        if (!includeTestData)
+        {
+            query = query.Where(c =>
+                !c.ClientName.Contains("[INTEGRATION-TEST]") &&
+                !c.ClientAccountId.StartsWith("CLI-LIVE-") &&
+                !c.ClientAccountId.StartsWith("BATCH-LIVE-") &&
+                !c.ClientAccountId.StartsWith("CLI-INACT-") &&
+                !c.ClientAccountId.StartsWith("PROBE-"));
+        }
 
         // FR-011, FR-010: Coordinators see only their assigned clients
         if (role == UserRole.Coordinator && userId.HasValue && userId.Value != Guid.Empty)
@@ -1926,12 +2028,36 @@ public class FomsIntegrationService : IFomsIntegrationService
         }
         // FR-012: Managers (and Directors/Admins/SuperAdmins) see all clients
 
-        var list = await query.OrderBy(c => c.ClientName).ToListAsync();
-        var resultList = new List<FomsClientAccountResponseDTO>();
-        foreach (var client in list)
-        {
-            resultList.Add(await MapClientAccountResponseAsync(client));
-        }
+        var resultList = await query
+            .OrderBy(c => c.ClientName)
+            .Select(c => new FomsClientAccountResponseDTO
+            {
+                Id = c.Id,
+                ClientAccountId = c.ClientAccountId,
+                ClientName = c.ClientName,
+                ContactPerson = c.ContactPerson,
+                ContactNumber = c.ContactNumber,
+                Email = c.Email,
+                Address = c.Address,
+                AccountHandlerEmployeeNumber = c.AccountHandlerEmployeeNumber,
+                AccountHandlerUserId = c.AccountHandlerUserId,
+                AccountHandlerName = c.AccountHandlerUser != null
+                    ? ((!string.IsNullOrWhiteSpace(c.AccountHandlerUser.FirstName) || !string.IsNullOrWhiteSpace(c.AccountHandlerUser.LastName))
+                        ? (c.AccountHandlerUser.FirstName + " " + c.AccountHandlerUser.LastName).Trim()
+                        : c.AccountHandlerUser.Username)
+                    : null,
+                Status = c.Status,
+                AssignedCoordinatorId = c.AssignedCoordinatorId,
+                AssignedCoordinatorName = c.AssignedCoordinator != null
+                    ? ((!string.IsNullOrWhiteSpace(c.AssignedCoordinator.FirstName) || !string.IsNullOrWhiteSpace(c.AssignedCoordinator.LastName))
+                        ? (c.AssignedCoordinator.FirstName + " " + c.AssignedCoordinator.LastName).Trim()
+                        : c.AssignedCoordinator.Username)
+                    : null,
+                LastSyncedAt = c.LastSyncedAt,
+                CreatedAt = c.CreatedAt,
+                UpdatedAt = c.UpdatedAt
+            })
+            .ToListAsync();
 
         return ApiResponseDTO<List<FomsClientAccountResponseDTO>>.Success(resultList);
     }
@@ -2174,9 +2300,16 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         // Optimal Coordinator Assignment via Graph Routing / Workload Evaluator (FR-019, FR-021)
         var optimalCoordinator = await _db.Users
-            .Where(u => u.Role == UserRole.Coordinator && u.EmploymentStatus == "Active")
+            .Where(u => u.Role == UserRole.Coordinator &&
+                        (u.EmploymentStatus == "Active" || u.EmploymentStatus == null) &&
+                        u.IsActive &&
+                        !u.IsDeactivated)
             .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync()
+            ?? await _db.Users
+                .Where(u => u.Role == UserRole.Coordinator)
+                .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
+                .FirstOrDefaultAsync();
 
         string? assignedName = null;
         if (optimalCoordinator != null)
@@ -2492,6 +2625,55 @@ public class FomsIntegrationService : IFomsIntegrationService
             return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("Liquidation correction detail not found for this task");
 
         return ApiResponseDTO<TaskFomsLiquidationDetail>.Success(detail);
+    }
+
+    /// <summary>
+    /// Integration 5: Retrieves all liquidation correction tasks with SQL projection.
+    /// </summary>
+    public async Task<ApiResponseDTO<object>> GetLiquidationTasksAsync(bool includeTestData = false)
+    {
+        var items = await _db.TaskFomsLiquidationDetails
+            .AsNoTracking()
+            .Where(d => includeTestData ||
+                        (!d.RequestId.StartsWith("LIQ-2026-LIVE-") &&
+                         !d.RequestId.StartsWith("PROBE-") &&
+                         !d.Requester.Contains("[INTEGRATION-TEST]")))
+            .OrderByDescending(d => d.CreatedAt)
+            .Select(d => new
+            {
+                id = $"live-liq-{d.TaskId}",
+                taskId = d.TaskId,
+                taskNumber = d.Task != null ? d.Task.TaskNumber : "TK-LIQ",
+                requestId = d.RequestId,
+                liquidationId = d.LiquidationId,
+                requester = d.Requester,
+                requesterEmployeeId = d.RequesterEmployeeId,
+                deliveryReference = d.DeliveryReference,
+                liquidationStatus = d.LiquidationStatus,
+                correctionReason = d.CorrectionReason,
+                dueDate = d.DueDate,
+                amount = d.Amount,
+                correctionStatus = d.CorrectionStatus,
+                correctedReceiptsUrl = d.CorrectedReceiptsUrl,
+                resolutionRemarks = d.ResolutionRemarks,
+                fomsSyncStatus = d.FomsSyncStatus,
+                lastSyncedAt = d.LastSyncedAt,
+                lastSyncError = d.LastSyncError,
+                createdAt = d.CreatedAt,
+                updatedAt = d.UpdatedAt,
+                assignedCoordinatorName = d.Task != null
+                    ? d.Task.Assignments
+                        .Select(a => a.AssignedUser != null
+                            ? (a.AssignedUser.FirstName + " " + a.AssignedUser.LastName).Trim()
+                            : null)
+                        .FirstOrDefault() ?? "Unassigned"
+                    : "Unassigned",
+                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted",
+                priorityLevel = d.Task != null ? d.Task.PriorityLevel.ToString() : "High"
+            })
+            .ToListAsync();
+
+        return ApiResponseDTO<object>.Success(items);
     }
 
     private static string Truncate(string s) => s.Length <= 300 ? s : s[..300];

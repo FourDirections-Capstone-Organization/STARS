@@ -99,7 +99,7 @@ public interface IFomsIntegrationService
     /// <summary>
     /// Integration 4 (STARS Internal): Retrieves client accounts with role-based scoping (Manager sees all, Coordinator sees assigned).
     /// </summary>
-    Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(Backend.Models.Enums.UserRole role, Guid? userId);
+    Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(Backend.Models.Enums.UserRole role, Guid? userId, bool includeTestData = false);
 
     /// <summary>
     /// Integration 4 (STARS Internal): Retrieves a single client account with role-based scoping.
@@ -132,6 +132,11 @@ public interface IFomsIntegrationService
     /// Integration 5: Retrieves liquidation correction details for a specific STARS task.
     /// </summary>
     Task<ApiResponseDTO<TaskFomsLiquidationDetail>> GetLiquidationDetailAsync(Guid taskId);
+
+    /// <summary>
+    /// Integration 5: Retrieves all liquidation correction tasks with SQL projection.
+    /// </summary>
+    Task<ApiResponseDTO<object>> GetLiquidationTasksAsync(bool includeTestData = false);
 }
 
 

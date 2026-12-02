@@ -39,53 +39,6 @@ import '../ui/DataTable.css';
 import '../PreDeliveryTab/PreDeliveryTab.css';
 import './FomsFinancialMetricsView.css';
 
-const DEFAULT_PENDING_FOMS_INVOICES: FomsEndorsementItem[] = [
-    {
-        id: 'foms-pending-8821',
-        taskId: '',
-        taskNumber: 'PENDING',
-        invoiceNumber: 'INV-2026-8821',
-        clientName: 'Apex Commercial Holdings Inc.',
-        clientAddress: '15th Floor, Corporate Center, BGC, Taguig City',
-        clientContactPerson: 'Ms. Rebecca Santos',
-        clientContactNumber: '09175551234',
-        clientEmail: 'rebecca.santos@apexholdings.ph',
-        invoiceAmount: 125000,
-        billingDate: new Date(Date.now() - 2 * 86400000).toISOString(),
-        dueDate: new Date(Date.now() + 28 * 86400000).toISOString(),
-        invoiceDocumentUrl: 'https://stars.blob.core.windows.net/invoices/INV-2026-8821.pdf',
-        signedReceivingCopyUrl: null,
-        actualReceivedDate: null,
-        deliveryRemarks: null,
-        endorsementStatus: 'PendingEndorsement',
-        fomsSyncStatus: 'Pending',
-        assignedCoordinatorName: 'Unassigned',
-        taskStatus: 'NotStarted',
-    },
-    {
-        id: 'foms-pending-8822',
-        taskId: '',
-        taskNumber: 'PENDING',
-        invoiceNumber: 'INV-2026-8822',
-        clientName: 'Prime Logistics Distribution Co.',
-        clientAddress: 'Gateway Industrial Park, General Trias, Cavite',
-        clientContactPerson: 'Mr. Dennis Tan',
-        clientContactNumber: '09185559876',
-        clientEmail: 'dennis.tan@primelogistics.ph',
-        invoiceAmount: 248500,
-        billingDate: new Date(Date.now() - 1 * 86400000).toISOString(),
-        dueDate: new Date(Date.now() + 29 * 86400000).toISOString(),
-        invoiceDocumentUrl: 'https://stars.blob.core.windows.net/invoices/INV-2026-8822.pdf',
-        signedReceivingCopyUrl: null,
-        actualReceivedDate: null,
-        deliveryRemarks: null,
-        endorsementStatus: 'PendingEndorsement',
-        fomsSyncStatus: 'Pending',
-        assignedCoordinatorName: 'Unassigned',
-        taskStatus: 'NotStarted',
-    },
-];
-
 export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     onOpenTask,
     onViewClientTasks,
@@ -93,6 +46,16 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     initialSubTab = 'pending',
 }) => {
     const [endorsements, setEndorsements] = useState<FomsEndorsementItem[]>([]);
+    // Task Creation modal state (STARS #75)
+    const [taskModalItem, setTaskModalItem] = useState<FomsEndorsementItem | null>(null);
+    const [assignableUsers, setAssignableUsers] = useState<Array<{ id: string; fullName: string; role?: string; employeeNumber?: string }>>([]);
+    const [loadingUsers, setLoadingUsers] = useState(false);
+    const [selectedAssigneeId, setSelectedAssigneeId] = useState('');
+    const [taskTitle, setTaskTitle] = useState('');
+    const [taskDescription, setTaskDescription] = useState('');
+    const [taskPriority, setTaskPriority] = useState<'High' | 'Medium' | 'Low'>('High');
+    const [taskDeadline, setTaskDeadline] = useState('');
+    const [creatingTask, setCreatingTask] = useState(false);
     const [createdItemIds, setCreatedItemIds] = useState<Set<string>>(() => {
         try {
             const raw = localStorage.getItem('stars_created_endorsements');
@@ -182,12 +145,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
             }
 
             if (directItems.length > 0) {
-                const hasPending = directItems.some(m => !isItemCreatedAsTask(m));
-                if (!hasPending) {
-                    setEndorsements([...directItems, ...DEFAULT_PENDING_FOMS_INVOICES]);
-                } else {
-                    setEndorsements(directItems);
-                }
+                setEndorsements(directItems);
                 return;
             }
 
@@ -268,18 +226,12 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                     };
                 });
 
-                // Supplement with default pending FOMS invoices if fewer than 2 items
-                const hasPending = mapped.some(m => !isItemCreatedAsTask(m));
-                if (!hasPending) {
-                    setEndorsements([...mapped, ...DEFAULT_PENDING_FOMS_INVOICES]);
-                } else {
-                    setEndorsements(mapped);
-                }
+                setEndorsements(mapped);
             } else {
-                setEndorsements(DEFAULT_PENDING_FOMS_INVOICES);
+                setEndorsements([]);
             }
         } catch {
-            setEndorsements(DEFAULT_PENDING_FOMS_INVOICES);
+            setEndorsements([]);
         }
     }, [isItemCreatedAsTask]);
 
@@ -299,7 +251,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
         return `₱${val.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     };
 
-    // Handler: Create STARS Task for an Endorsement item (assigned to Test Coordinator)
+    // Handler: Open Task Creation modal pre-filled with real endorsement details (STARS #75)
     const handleCreateStarsTask = async (item: FomsEndorsementItem) => {
         // Inactive Account Gate Enforcement: Block new client-linked tasks if client is Inactive
         if (String((item as any).clientStatus).toLowerCase() === 'inactive' || (item as any).isInactive) {
@@ -307,91 +259,117 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
             return;
         }
 
+        const amountStr = item.invoiceAmount
+            ? `₱${item.invoiceAmount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : '₱0.00';
+        const rawDeadline = item.dueDate || new Date(Date.now() + 30 * 86400000).toISOString();
+        const dateOnly = rawDeadline.includes('T') ? rawDeadline.split('T')[0] : rawDeadline.substring(0, 10);
+
+        setTaskModalItem(item);
+        setTaskTitle(`[FOMS Endorsement] Invoice ${item.invoiceNumber} - ${item.clientName}`);
+        setTaskDescription(
+            `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.\nAmount: ${amountStr}\nDue Date: 30 days upon receipt\nAddress: ${item.clientAddress || 'Client Office Address'}\nContact: ${item.clientContactPerson || 'Client Finance Representative'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}\nEmail: ${item.clientEmail || 'N/A'}\nDocument: ${item.invoiceDocumentUrl || 'Attached in FOMS'}`
+        );
+        setTaskPriority('High');
+        setTaskDeadline(dateOnly);
+        setSelectedAssigneeId('');
+
+        setLoadingUsers(true);
         try {
-            // Find coordinator to assign: prioritize "Test Coordinator"
-            let coordinatorId: string | undefined;
-            let coordinatorName = 'Test Coordinator';
-            try {
-                const res = await api.get('/api/Task/assignable-users?pageNumber=1&pageSize=100');
-                const list = res.data?.data?.items || res.data?.data || (Array.isArray(res.data) ? res.data : []);
-                const found = list.find((u: any) =>
-                    (u.fullName || '').toLowerCase().includes('test coordinator') ||
-                    (u.employeeNumber || '').toUpperCase() === 'CRD001' ||
-                    ((u.firstName || '').toLowerCase() === 'test' && (u.lastName || '').toLowerCase().includes('coordinator'))
-                ) || list.find((u: any) => (u.role || '').toLowerCase().includes('coordinator'));
+            const res = await api.get('/api/Task/assignable-users?pageNumber=1&pageSize=100');
+            const list = res.data?.data?.items || res.data?.data || (Array.isArray(res.data) ? res.data : []);
+            const normalized = list
+                .map((u: any) => ({
+                    id: String(u.userId || u.id || ''),
+                    fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Unknown Employee',
+                    role: u.role,
+                    employeeNumber: u.employeeNumber,
+                }))
+                .filter((u: any) => u.id.length > 0);
+            setAssignableUsers(normalized);
+        } catch {
+            setAssignableUsers([]);
+            toastError('Failed to load assignable STARS employees.');
+        } finally {
+            setLoadingUsers(false);
+        }
+    };
 
-                if (found) {
-                    coordinatorId = found.userId || found.id;
-                    coordinatorName = found.fullName || 'Test Coordinator';
-                }
-            } catch { }
+    // Handler: Submit Task Creation modal (requires active STARS employee selection)
+    const handleSubmitCreateTask = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!taskModalItem) return;
 
-            const amountStr = item.invoiceAmount
-                ? `₱${item.invoiceAmount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                : '₱89,500.00';
+        if (!selectedAssigneeId) {
+            toastError('Please select an active STARS employee to assign this task.');
+            return;
+        }
 
-            const deadline = item.dueDate || new Date(Date.now() + 30 * 86400000).toISOString();
+        setCreatingTask(true);
+        try {
+            const priorityLevel = taskPriority === 'High' ? 2 : taskPriority === 'Medium' ? 1 : 0;
+            const deadlineIso = taskDeadline
+                ? new Date(`${taskDeadline}T23:59:59.000Z`).toISOString()
+                : (taskModalItem.dueDate || new Date(Date.now() + 30 * 86400000).toISOString());
 
             const taskPayload = {
-                title: `[FOMS Endorsement] Invoice ${item.invoiceNumber} - ${item.clientName}`,
-                description: `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.\nAmount: ${amountStr}\nDue Date: 30 days upon receipt\nAddress: ${item.clientAddress || 'Client Office Address'}\nContact: ${item.clientContactPerson || 'Client Finance Representative'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}\nEmail: ${item.clientEmail || 'N/A'}\nDocument: ${item.invoiceDocumentUrl || 'Attached in FOMS'}`,
+                title: taskTitle.trim() || `[FOMS Endorsement] Invoice ${taskModalItem.invoiceNumber} - ${taskModalItem.clientName}`,
+                description: taskDescription,
                 category: 'Financial Operations',
                 classification: 0,
                 assignmentScope: 0,
-                priority: 'High',
-                priorityLevel: 2,
-                deadline: deadline,
-                assignedUserIds: coordinatorId ? [coordinatorId] : [],
+                priority: taskPriority,
+                priorityLevel,
+                deadline: deadlineIso,
+                assignedUserIds: [selectedAssigneeId],
             };
 
-            let createdTaskId = item.taskId;
-            try {
-                const createRes = await api.post('/api/Task', taskPayload);
-                const data = createRes.data?.data || createRes.data;
-                createdTaskId = data?.id || data?.taskId || data?.Id || createdTaskId;
-            } catch (err: any) {
-                console.warn('Direct task creation API call fallback:', err?.message);
-            }
+            let createdTaskId = taskModalItem.taskId;
+            const createRes = await api.post('/api/Task', taskPayload);
+            const data = createRes.data?.data || createRes.data;
+            createdTaskId = data?.id || data?.taskId || data?.Id || createdTaskId;
 
-            // Guarantee task is linked to FOMS endorsement
             if (createdTaskId) {
                 await api.post('/api/foms-integration/tasks/link-endorsement', {
                     taskId: createdTaskId,
-                    invoiceNumber: item.invoiceNumber,
-                    clientName: item.clientName,
-                    invoiceAmount: item.invoiceAmount,
+                    invoiceNumber: taskModalItem.invoiceNumber,
+                    clientName: taskModalItem.clientName,
+                    invoiceAmount: taskModalItem.invoiceAmount,
                 }).catch(() => {});
             }
 
-            // Update local storage and created sets
             try {
                 const raw = localStorage.getItem('stars_created_endorsements');
                 const arr = raw ? JSON.parse(raw) : [];
                 const set = new Set(Array.isArray(arr) ? arr : []);
-                set.add(item.id);
-                if (item.taskId) set.add(item.taskId);
+                set.add(taskModalItem.id);
+                if (taskModalItem.taskId) set.add(taskModalItem.taskId);
                 if (createdTaskId) set.add(createdTaskId);
-                if (item.invoiceNumber) set.add(item.invoiceNumber);
+                if (taskModalItem.invoiceNumber) set.add(taskModalItem.invoiceNumber);
                 localStorage.setItem('stars_created_endorsements', JSON.stringify(Array.from(set)));
             } catch { }
 
             setCreatedItemIds(prev => {
                 const next = new Set(prev);
-                next.add(item.id);
-                if (item.taskId) next.add(item.taskId);
+                next.add(taskModalItem.id);
+                if (taskModalItem.taskId) next.add(taskModalItem.taskId);
                 if (createdTaskId) next.add(createdTaskId);
-                if (item.invoiceNumber) next.add(item.invoiceNumber);
+                if (taskModalItem.invoiceNumber) next.add(taskModalItem.invoiceNumber);
                 return next;
             });
 
             if (onCreateTaskForEndorsement) {
-                onCreateTaskForEndorsement(item);
+                onCreateTaskForEndorsement(taskModalItem);
             }
 
-            toastSuccess(`Operational task created for Invoice ${item.invoiceNumber} and assigned to ${coordinatorName}.`);
+            const assignedEmp = assignableUsers.find(u => u.id === selectedAssigneeId);
+            toastSuccess(`Operational task created for Invoice ${taskModalItem.invoiceNumber} and assigned to ${assignedEmp?.fullName || 'selected employee'}.`);
+            setTaskModalItem(null);
             await fetchLiveEndorsements();
         } catch (err: any) {
-            toastError(err?.message || 'Failed to create STARS task for endorsement.');
+            toastError(err?.response?.data?.message || err?.message || 'Failed to create STARS task for endorsement.');
+        } finally {
+            setCreatingTask(false);
         }
     };
 
@@ -1260,6 +1238,110 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             >
                                 <FileCheck size={14} />
                                 <span>{submittingSign ? 'Transmitting Endorsement...' : 'Confirm Endorsement & Sync to FOMS'}</span>
+                            </button>
+                        </div>
+                    </form>
+                </FormModal>
+            )}
+
+            {/* Create STARS Task Modal (STARS #75) */}
+            {taskModalItem && (
+                <FormModal
+                    isOpen={!!taskModalItem}
+                    onClose={() => !creatingTask && setTaskModalItem(null)}
+                    title={`Create STARS Task — ${taskModalItem.invoiceNumber}`}
+                >
+                    <form onSubmit={handleSubmitCreateTask} className="fm-endorse-form" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                        <div className="fm-form-group">
+                            <label htmlFor="endorse-task-title" className="fm-form-label">Task Title</label>
+                            <input
+                                id="endorse-task-title"
+                                type="text"
+                                className="fm-form-input"
+                                value={taskTitle}
+                                onChange={(e) => setTaskTitle(e.target.value)}
+                                required
+                            />
+                        </div>
+
+                        <div className="fm-form-group">
+                            <label htmlFor="endorse-task-assignee" className="fm-form-label">
+                                Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
+                            </label>
+                            <select
+                                id="endorse-task-assignee"
+                                className="fm-form-input"
+                                value={selectedAssigneeId}
+                                onChange={(e) => setSelectedAssigneeId(e.target.value)}
+                                required
+                                disabled={loadingUsers}
+                            >
+                                <option value="">
+                                    {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
+                                </option>
+                                {assignableUsers.map((u) => (
+                                    <option key={u.id} value={u.id}>
+                                        {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                            <div className="fm-form-group">
+                                <label htmlFor="endorse-task-priority" className="fm-form-label">Priority</label>
+                                <select
+                                    id="endorse-task-priority"
+                                    className="fm-form-input"
+                                    value={taskPriority}
+                                    onChange={(e) => setTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                                >
+                                    <option value="High">High</option>
+                                    <option value="Medium">Medium</option>
+                                    <option value="Low">Low</option>
+                                </select>
+                            </div>
+                            <div className="fm-form-group">
+                                <label htmlFor="endorse-task-deadline" className="fm-form-label">Deadline</label>
+                                <input
+                                    id="endorse-task-deadline"
+                                    type="date"
+                                    className="fm-form-input"
+                                    value={taskDeadline}
+                                    onChange={(e) => setTaskDeadline(e.target.value)}
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div className="fm-form-group">
+                            <label htmlFor="endorse-task-description" className="fm-form-label">Description &amp; Endorsement Details</label>
+                            <textarea
+                                id="endorse-task-description"
+                                className="fm-form-input"
+                                rows={5}
+                                value={taskDescription}
+                                onChange={(e) => setTaskDescription(e.target.value)}
+                                required
+                            />
+                        </div>
+
+                        <div className="fm-modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
+                            <button
+                                type="button"
+                                className="fm-btn fm-btn-secondary"
+                                onClick={() => setTaskModalItem(null)}
+                                disabled={creatingTask}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                className="fm-btn fm-btn-primary"
+                                disabled={creatingTask || !selectedAssigneeId}
+                            >
+                                <PlusCircle size={14} />
+                                <span>{creatingTask ? 'Creating Task...' : 'Create & Link Task'}</span>
                             </button>
                         </div>
                     </form>
