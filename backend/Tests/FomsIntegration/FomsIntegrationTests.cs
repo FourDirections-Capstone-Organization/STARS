@@ -1636,6 +1636,8 @@ public class FomsIntegrationTests : IDisposable
         Assert.Equal(HttpMethod.Post, capturedRequest.Method);
         Assert.EndsWith("/api/integration/stars/liquidation-correction-callback", capturedRequest.RequestUri!.AbsolutePath);
         Assert.True(capturedRequest.Headers.Contains("X-Api-Key"));
+        Assert.True(capturedRequest.Headers.Contains("Idempotency-Key"));
+        Assert.Equal($"STARS-LIQ-LIQ-CB-001-{task.Id}", capturedRequest.Headers.GetValues("Idempotency-Key").Single());
 
         Assert.NotNull(capturedBody);
         Assert.Contains("LIQ-CB-001", capturedBody);
