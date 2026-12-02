@@ -5,7 +5,10 @@ import {
     Trash2,
     AlertCircle,
     Calculator,
-    Info
+    Info,
+    Check,
+    ChevronLeft,
+    ChevronRight
 } from 'lucide-react';
 import api from '../../../api';
 import {
@@ -88,6 +91,8 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
     const [touched, setTouched] = useState<Record<string, boolean>>({});
     const [editingFormulaIndex, setEditingFormulaIndex] = useState<number | null>(null);
     const [backendRolesByDept, setBackendRolesByDept] = useState<Record<string, string[]>>({});
+    const isCreateMode = !initialData?.id;
+    const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
 
     useEffect(() => {
         const deptId = formData.departmentId;
@@ -140,50 +145,50 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
         return Math.abs(totalWeight - 100.0) < 0.01;
     }, [totalWeight]);
 
-    // Validation checks
-    const validationErrors = useMemo(() => {
+    // Step-level & full validation checks
+    const step1Errors = useMemo(() => {
         const errors: string[] = [];
-
         if (!formData.title.trim()) {
             errors.push('Configuration title is required.');
         }
-
         if (!formData.departmentId) {
             errors.push('Department is required.');
         }
-
         if (!formData.targetRole) {
             errors.push('Target role is required.');
         } else if (formData.departmentId && availableRoles.length > 0 && !availableRoles.includes(formData.targetRole)) {
             errors.push(`Target role '${getRoleDisplayLabel(formData.targetRole)}' is not applicable to the selected department.`);
         }
-
         if (!formData.effectiveStartDate) {
             errors.push('Effective start date is required.');
         }
-
         if (formData.effectiveEndDate && formData.effectiveStartDate) {
             if (new Date(formData.effectiveEndDate) <= new Date(formData.effectiveStartDate)) {
                 errors.push('Effective end date must be strictly after the start date.');
             }
         }
+        return errors;
+    }, [formData.title, formData.departmentId, formData.targetRole, formData.effectiveStartDate, formData.effectiveEndDate, availableRoles]);
 
+    const step2Errors = useMemo(() => {
+        const errors: string[] = [];
         if (formData.overallGreenThreshold < formData.overallAmberThreshold ||
             formData.overallAmberThreshold < formData.overallRedThreshold) {
             errors.push(`Overall thresholds invalid: Green (${formData.overallGreenThreshold}) must be >= Amber (${formData.overallAmberThreshold}), and Amber must be >= Red (${formData.overallRedThreshold}).`);
         }
+        return errors;
+    }, [formData.overallGreenThreshold, formData.overallAmberThreshold, formData.overallRedThreshold]);
 
+    const step3Errors = useMemo(() => {
+        const errors: string[] = [];
         if (formData.items.length === 0) {
             errors.push('Please select one KPI metric for the target role.');
         } else if (formData.items.length > 1) {
             errors.push('Only one KPI metric can be selected per role.');
         }
-
         if (formData.items.length > 0 && !isWeightValid) {
             errors.push(`Total weights must sum to exactly 100.0% (current sum is ${totalWeight}%).`);
         }
-
-        // Validate individual items
         formData.items.forEach((item, idx) => {
             if (!item.name.trim()) {
                 errors.push(`Metric #${idx + 1} name is required.`);
@@ -194,10 +199,8 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
             if (item.targetValue < 0) {
                 errors.push(`Target value for '${item.name}' cannot be negative.`);
             }
-            if (item.isCustomFormula) {
-                if (!item.customFormula || !item.customFormula.trim()) {
-                    errors.push(`Custom metric '${item.name || `#${idx + 1}`}' requires a custom formula.`);
-                }
+            if (item.isCustomFormula && (!item.customFormula || !item.customFormula.trim())) {
+                errors.push(`Custom metric '${item.name || `#${idx + 1}`}' requires a custom formula.`);
             }
             if (item.isLowerBetter) {
                 if (item.greenThreshold > item.amberThreshold || item.amberThreshold > item.redThreshold) {
@@ -209,9 +212,30 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                 }
             }
         });
-
         return errors;
-    }, [formData, availableRoles, totalWeight, isWeightValid]);
+    }, [formData.items, totalWeight, isWeightValid]);
+
+    const validationErrors = useMemo(
+        () => [...step1Errors, ...step2Errors, ...step3Errors],
+        [step1Errors, step2Errors, step3Errors]
+    );
+
+    const displayedErrors = useMemo(() => {
+        if (!isCreateMode) return validationErrors;
+        if (currentStep === 1) return step1Errors;
+        if (currentStep === 2) return step2Errors;
+        return step3Errors;
+    }, [isCreateMode, currentStep, validationErrors, step1Errors, step2Errors, step3Errors]);
+
+    const goToStep = (targetStep: 1 | 2 | 3) => {
+        if (targetStep <= currentStep) {
+            setCurrentStep(targetStep);
+            return;
+        }
+        if (targetStep >= 2 && step1Errors.length > 0) return;
+        if (targetStep === 3 && step2Errors.length > 0) return;
+        setCurrentStep(targetStep);
+    };
 
     const canSubmit = validationErrors.length === 0 && !isSaving;
 
@@ -318,7 +342,7 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     <h2 className="kpi-editor-title">
                         {formData.id ? '✏️ Edit KPI Configuration' : '✨ New Prospective KPI Configuration'}
                     </h2>
-                    <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
+                    <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '2px 0 0' }}>
                         Assign a department, target role, and single role-specific KPI metric with traffic-light thresholds (Green / Amber / Red).
                     </p>
                 </div>
@@ -331,20 +355,65 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     >
                         <X size={14} /> Cancel
                     </button>
-                    <button
-                        type="submit"
-                        className="btn btn-teal btn-sm"
-                        disabled={!canSubmit}
-                        data-testid="save-kpi-config-btn"
-                    >
-                        <Save size={14} /> {isSaving ? 'Saving...' : 'Save Configuration'}
-                    </button>
+                    {(!isCreateMode || currentStep === 3) && (
+                        <button
+                            type="submit"
+                            className="btn btn-teal btn-sm"
+                            disabled={!canSubmit}
+                            data-testid="save-kpi-config-btn"
+                        >
+                            <Save size={14} /> {isSaving ? 'Saving...' : 'Save Configuration'}
+                        </button>
+                    )}
                 </div>
             </div>
 
+            {/* Step-by-step Wizard Stepper (Create Mode) */}
+            {isCreateMode && (
+                <div className="kpi-wizard-stepper" role="tablist" aria-label="KPI configuration steps">
+                    {[
+                        { step: 1 as const, title: '1. Details & Period' },
+                        { step: 2 as const, title: '2. Overall Thresholds' },
+                        { step: 3 as const, title: '3. Role KPI Metric' }
+                    ].map((item, idx) => {
+                        const isActiveStep = currentStep === item.step;
+                        const isCompleted = currentStep > item.step;
+                        const statusLabel = isCompleted
+                            ? 'Completed'
+                            : isActiveStep
+                                ? 'In progress'
+                                : item.step === 3
+                                    ? 'Final step'
+                                    : 'Next step';
+                        return (
+                            <React.Fragment key={item.step}>
+                                {idx > 0 && (
+                                    <div className={`kpi-wizard-connector ${currentStep > idx ? 'completed' : ''}`} />
+                                )}
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={isActiveStep}
+                                    className={`kpi-wizard-step ${isActiveStep ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
+                                    onClick={() => goToStep(item.step)}
+                                >
+                                    <span className="kpi-wizard-step-num">
+                                        {isCompleted ? <Check size={13} /> : item.step}
+                                    </span>
+                                    <span className="kpi-wizard-step-text">
+                                        <span className="kpi-wizard-step-title">{item.title}</span>
+                                        <span className="kpi-wizard-step-sub">{statusLabel}</span>
+                                    </span>
+                                </button>
+                            </React.Fragment>
+                        );
+                    })}
+                </div>
+            )}
+
             {initialNormalized.convertedLegacy && (
                 <div className="kpi-weight-valid-alert" style={{ background: 'var(--teal-bg)', color: 'var(--teal)', border: '1px solid var(--teal-ring)' }} data-testid="legacy-conversion-notice">
-                    <Info size={16} />
+                    <Info size={15} />
                     <span>
                         Each role now uses one specific KPI metric (100% weight) tied to a required department. Please verify the department, target role, and metric before saving.
                     </span>
@@ -352,13 +421,13 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
             )}
 
             {/* Validation Banner if invalid */}
-            {validationErrors.length > 0 && (
+            {displayedErrors.length > 0 && (
                 <div className="kpi-weight-valid-alert invalid" role="alert" data-testid="validation-alert">
-                    <AlertCircle size={18} />
+                    <AlertCircle size={16} />
                     <div style={{ flex: 1 }}>
                         <div style={{ fontWeight: 700, marginBottom: 2 }}>Please resolve configuration errors:</div>
-                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
-                            {validationErrors.map((err, i) => (
+                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.74rem' }}>
+                            {displayedErrors.map((err, i) => (
                                 <li key={i}>{err}</li>
                             ))}
                         </ul>
@@ -366,11 +435,14 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                 </div>
             )}
 
-            {/* General Settings */}
-            <div>
-                <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
-                    1. General Information &amp; Scope
-                </h4>
+            {/* Step 1: General Settings & Validity Period */}
+            {(!isCreateMode || currentStep === 1) && (
+                <>
+                    {/* General Settings */}
+                    <div>
+                        <h4 style={{ margin: '0 0 8px', fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                            1. General Information &amp; Scope
+                        </h4>
                 <div className="kpi-editor-grid-2">
                     <div className="kpi-editor-field">
                         <label className="kpi-editor-label" htmlFor="config-title-input">Configuration Title *</label>
@@ -440,7 +512,7 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
 
             {/* Prospective Validity Dates */}
             <div>
-                <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
+                <h4 style={{ margin: '0 0 8px', fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                     2. Prospective Validity Period
                 </h4>
                 <div className="kpi-editor-grid-3">
@@ -467,28 +539,31 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     </div>
                     <div className="kpi-editor-field" style={{ justifyContent: 'center' }}>
                         <label className="kpi-editor-label">Active Status</label>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', height: 38 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', height: 32 }}>
                             <input
                                 type="checkbox"
                                 checked={formData.isActive}
                                 onChange={e => handleFieldChange('isActive', e.target.checked)}
-                                style={{ width: 18, height: 18, accentColor: 'var(--teal)' }}
+                                style={{ width: 15, height: 15, accentColor: 'var(--teal)' }}
                                 data-testid="config-is-active-checkbox"
                             />
-                            <span style={{ fontSize: 13, fontWeight: 600 }}>Active for Period Evaluations</span>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>Active for Period Evaluations</span>
                         </label>
                     </div>
                 </div>
             </div>
+                </>
+            )}
 
-            {/* Overall Performance Thresholds */}
+            {/* Step 2: Overall Performance Thresholds */}
+            {(!isCreateMode || currentStep === 2) && (
             <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <div>
-                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
+                        <h4 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                             3. Overall Performance Score Thresholds (Traffic-Light)
                         </h4>
-                        <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                        <p style={{ margin: '2px 0 0', fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                             Cutoffs used to determine the employee's overall score tier (Green ≥ Amber ≥ Red).
                         </p>
                     </div>
@@ -535,14 +610,29 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     </div>
                 </div>
             </div>
+            )}
 
-            {/* Metric Selection & Thresholds */}
+            {/* Step 3: Metric Selection & Thresholds */}
+            {(!isCreateMode || currentStep === 3) && (
             <div>
-                <div style={{ marginBottom: 12 }}>
-                    <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
+                {isCreateMode && (
+                    <div className="kpi-wizard-summary-strip" style={{ marginBottom: 10 }}>
+                        <span>
+                            Config: <strong>{formData.title || 'Untitled'}</strong>
+                            {selectedDepartment ? ` • Dept: ${selectedDepartment.name}` : ''}
+                            {formData.targetRole ? ` • Role: ${getRoleDisplayLabel(formData.targetRole)}` : ''}
+                        </span>
+                        <span>
+                            Tiers: <strong>≥{formData.overallGreenThreshold}%</strong> / <strong>≥{formData.overallAmberThreshold}%</strong> / <strong>&lt;{formData.overallAmberThreshold}%</strong>
+                        </span>
+                    </div>
+                )}
+
+                <div style={{ marginBottom: 8 }}>
+                    <h4 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                         4. Role KPI Metric &amp; Thresholds
                     </h4>
-                    <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                    <p style={{ margin: '2px 0 0', fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                         Choose one KPI metric for the selected target role (100.0% weight). Each role uses its own dedicated metric.
                     </p>
                 </div>
@@ -835,25 +925,49 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     </div>
                 )}
             </div>
+            )}
 
             {/* Bottom Actions */}
             <div className="kpi-editor-actions">
                 <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-secondary btn-sm"
                     onClick={onCancel}
                     disabled={isSaving}
                 >
                     <X size={14} /> Cancel
                 </button>
-                <button
-                    type="submit"
-                    className="btn btn-teal"
-                    disabled={!canSubmit}
-                    data-testid="bottom-save-btn"
-                >
-                    <Save size={14} /> {isSaving ? 'Saving Configuration...' : 'Save Prospective Configuration'}
-                </button>
+                {isCreateMode && currentStep > 1 && (
+                    <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => goToStep((currentStep - 1) as 1 | 2 | 3)}
+                        disabled={isSaving}
+                    >
+                        <ChevronLeft size={14} /> Back
+                    </button>
+                )}
+                {isCreateMode && currentStep < 3 ? (
+                    <button
+                        type="button"
+                        className="btn btn-teal btn-sm"
+                        disabled={(currentStep === 1 && step1Errors.length > 0) || (currentStep === 2 && step2Errors.length > 0)}
+                        onClick={() => goToStep((currentStep + 1) as 1 | 2 | 3)}
+                        data-testid="kpi-wizard-next-btn"
+                    >
+                        {currentStep === 1 ? 'Next: Overall Thresholds' : 'Next: Role KPI Metric'}
+                        <ChevronRight size={14} />
+                    </button>
+                ) : (
+                    <button
+                        type="submit"
+                        className="btn btn-teal btn-sm"
+                        disabled={!canSubmit}
+                        data-testid="bottom-save-btn"
+                    >
+                        <Save size={14} /> {isSaving ? 'Saving Configuration...' : 'Save Prospective Configuration'}
+                    </button>
+                )}
             </div>
 
             {/* Formula Builder Modal */}

@@ -369,7 +369,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
             <div className="kpi-config-header">
                 <div>
                     <h3 className="kpi-config-header-title">
-                        <Sliders size={20} style={{ color: 'var(--teal)' }} />
+                        <Sliders size={18} style={{ color: 'var(--teal)' }} />
                         KPI Weighting &amp; Threshold Configurations
                     </h3>
                     <p className="kpi-config-header-subtitle">
@@ -378,12 +378,12 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                 </div>
                 <div>
                     <button
-                        className="btn btn-teal"
+                        className="btn btn-teal btn-sm"
                         onClick={handleStartCreate}
                         data-testid="create-kpi-config-btn"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
                     >
-                        <Plus size={15} /> New Configuration
+                        <Plus size={14} /> New Configuration
                     </button>
                 </div>
             </div>
@@ -391,7 +391,8 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
             {/* Filter Bar */}
             <div className="kpi-config-filter-bar">
                 <div className="kpi-config-filter-group">
-                    <div style={{ position: 'relative' }}>
+                    <div className="kpi-config-search-wrap">
+                        <Search size={14} className="kpi-config-search-icon" />
                         <input
                             type="text"
                             className="kpi-config-search-input"
@@ -452,8 +453,8 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                     </select>
                 </div>
 
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                    Showing <strong>{filteredConfigurations.length}</strong> of <strong>{configurations.length}</strong> configurations
+                <div className="kpi-config-count">
+                    <strong>{filteredConfigurations.length}</strong> / <strong>{configurations.length}</strong>
                 </div>
             </div>
 
@@ -524,25 +525,25 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                                     </div>
 
                                     {cfg.description && (
-                                        <p className="kpi-card-desc" style={{ marginTop: 8 }}>
+                                        <p className="kpi-card-desc" style={{ marginTop: 4 }}>
                                             {cfg.description}
                                         </p>
                                     )}
 
-                                    <div className="kpi-card-dates" style={{ marginTop: 10 }}>
-                                        <Calendar size={13} />
+                                    <div className="kpi-card-dates" style={{ marginTop: 6 }}>
+                                        <Calendar size={12} />
                                         <span>Effective: <strong>{startDateStr}</strong> → <strong>{endDateStr}</strong></span>
                                     </div>
 
                                     {cfg.departmentName && (
-                                        <div className="kpi-card-dates" style={{ marginTop: 4 }}>
-                                            <Building size={13} />
+                                        <div className="kpi-card-dates" style={{ marginTop: 3 }}>
+                                            <Building size={12} />
                                             <span>Department: <strong>{cfg.departmentName}</strong></span>
                                         </div>
                                     )}
 
                                     {/* Overall Thresholds */}
-                                    <div className="kpi-card-thresholds" style={{ marginTop: 12 }}>
+                                    <div className="kpi-card-thresholds" style={{ marginTop: 6 }}>
                                         <span style={{ fontWeight: 700, color: 'var(--ts)', marginRight: 4 }}>Tiers:</span>
                                         <span className="kpi-threshold-chip green">🟢 ≥{cfg.overallGreenThreshold}%</span>
                                         <span className="kpi-threshold-chip amber">🟡 ≥{cfg.overallAmberThreshold}%</span>
@@ -550,8 +551,8 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                                     </div>
 
                                     {/* Metrics weights chips */}
-                                    <div style={{ marginTop: 12 }}>
-                                        <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ts)', marginBottom: 6 }}>
+                                    <div style={{ marginTop: 6 }}>
+                                        <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--ts)', marginBottom: 4 }}>
                                             Weighted Metrics ({cfg.items?.length || 0}):
                                         </div>
                                         <div className="kpi-card-items-list">

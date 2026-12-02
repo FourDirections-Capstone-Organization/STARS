@@ -311,11 +311,18 @@ describe('KpiConfigurationEditor', () => {
         const deptOptionTexts = Array.from(deptSelect.options).map(o => o.text);
         expect(deptOptionTexts.some(t => /All Departments/i.test(t))).toBe(false);
 
-        // Role select is disabled until a department is chosen and has no "All Operational Roles" option
+        // Step 1: Role select is disabled until a department is chosen and has no "All Operational Roles" option
         const roleSelect = screen.getByTestId('config-role-select') as HTMLSelectElement;
         expect(roleSelect).toBeDisabled();
         const roleOptionTexts = Array.from(roleSelect.options).map(o => o.text);
         expect(roleOptionTexts.some(t => /All Operational Roles/i.test(t))).toBe(false);
+
+        // Complete Step 1 and advance through Step 2 to Step 3
+        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Test Wizard Config' } });
+        fireEvent.change(deptSelect, { target: { value: 'dept-1' } });
+        fireEvent.change(roleSelect, { target: { value: 'Courier' } });
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn')); // Step 2
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn')); // Step 3
 
         // No general metrics pre-loaded; metric dropdown contains the 4 existing metrics
         expect(screen.getByTestId('total-weight-display')).toHaveTextContent('0.0% / 100.0%');
@@ -429,7 +436,7 @@ describe('KpiConfigurationEditor', () => {
 
         expect(screen.getByTestId('validation-alert')).toBeInTheDocument();
         expect(screen.getByText(/Effective end date must be strictly after the start date/i)).toBeInTheDocument();
-        expect(screen.getByTestId('save-kpi-config-btn')).toBeDisabled();
+        expect(screen.getByTestId('kpi-wizard-next-btn')).toBeDisabled();
     });
 
     it('allows selecting only one KPI metric per role from dropdown with 100% weight and submits valid configuration', async () => {
@@ -451,6 +458,10 @@ describe('KpiConfigurationEditor', () => {
         fireEvent.change(screen.getByTestId('config-role-select'), {
             target: { value: 'Courier' }
         });
+
+        // Advance Step 1 -> Step 2 -> Step 3
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
 
         const metricSelect = screen.getByTestId('kpi-metric-select');
         // Select OTIF first, then switch to ORDER_ACCURACY -> replaces rather than appending
@@ -738,6 +749,12 @@ describe('KpiConfigurationEditor with Custom Formula Metrics', () => {
             />
         );
 
+        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Custom Formula Config' } });
+        fireEvent.change(screen.getByTestId('config-department-select'), { target: { value: 'dept-1' } });
+        fireEvent.change(screen.getByTestId('config-role-select'), { target: { value: 'Courier' } });
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
+
         const addCustomBtn = screen.getByTestId('add-custom-formula-metric-btn');
         fireEvent.click(addCustomBtn);
 
@@ -772,6 +789,12 @@ describe('KpiConfigurationEditor with Custom Formula Metrics', () => {
                 isSaving={false}
             />
         );
+
+        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Custom Formula Config' } });
+        fireEvent.change(screen.getByTestId('config-department-select'), { target: { value: 'dept-1' } });
+        fireEvent.change(screen.getByTestId('config-role-select'), { target: { value: 'Courier' } });
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
 
         const addCustomBtn = screen.getByTestId('add-custom-formula-metric-btn');
         fireEvent.click(addCustomBtn);

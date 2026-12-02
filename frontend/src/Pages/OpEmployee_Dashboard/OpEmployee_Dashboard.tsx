@@ -2880,7 +2880,7 @@ export default function EmployeeDashboard() {
                     </div>
                 )}
                 {activeTab === 'notifications' && (
-                    <div className="dashboard-content" style={{ padding: '0 28px 28px' }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
                         <NotificationsTab
                             extraNotifications={mergedHeaderNotifications as any}
                             onViewTask={(taskId) => {

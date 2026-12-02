@@ -9518,13 +9518,25 @@ function ProfileTab() {
                         {!editingProfile && (
                             <button
                                 className="btn btn-primary"
-                                style={{ fontSize: 12, padding: '6px 14px', width: 'fit-content', flexShrink: 0, marginLeft: 'auto' }}
+                                style={{
+                                    fontSize: 12.5,
+                                    fontWeight: 700,
+                                    padding: '8px 16px',
+                                    width: 'fit-content',
+                                    flexShrink: 0,
+                                    marginLeft: 'auto',
+                                    background: 'var(--teal, #00A99D)',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: 10,
+                                    boxShadow: '0 4px 12px rgba(0, 169, 157, 0.3)',
+                                }}
                                 onClick={() => {
                                     setEditingProfile(true);
                                     ['firstName', 'middleName', 'lastName', 'email', 'contactNumber'].forEach(k => validateField(k, (profileForm as any)[k]));
                                 }}
                             >
-                                <Pencil size={12} /> Edit Profile
+                                <Pencil size={13} /> Edit Profile
                             </button>
                         )}
                     </div>
@@ -9693,20 +9705,34 @@ function ProfileTab() {
                     )}
                 </div>
 
-                {/* -- Security Card ------------------------------------------- */}
-                <div className="card">
-                    <div className="card-header-layout">
-                        <h3>Security Settings</h3>
-                        {!editingPassword && (
-                            <button
-                                className="btn btn-primary"
-                                style={{ fontSize: 12, padding: '6px 14px', width: 'fit-content', flexShrink: 0, marginLeft: 'auto' }}
-                                onClick={() => setEditingPassword(true)}
-                            >
-                                <Lock size={12} /> Change Password
-                            </button>
-                        )}
-                    </div>
+                {/* -- Right Column: Security + Account Overview -------------- */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--gap, 20px)' }}>
+                    {/* -- Security Card ------------------------------------------- */}
+                    <div className="card">
+                        <div className="card-header-layout">
+                            <h3>Security Settings</h3>
+                            {!editingPassword && (
+                                <button
+                                    className="btn btn-primary"
+                                    style={{
+                                        fontSize: 12.5,
+                                        fontWeight: 700,
+                                        padding: '8px 16px',
+                                        width: 'fit-content',
+                                        flexShrink: 0,
+                                        marginLeft: 'auto',
+                                        background: 'var(--primary, #4318ff)',
+                                        color: '#ffffff',
+                                        border: 'none',
+                                        borderRadius: 10,
+                                        boxShadow: '0 4px 12px rgba(67, 24, 255, 0.28)',
+                                    }}
+                                    onClick={() => setEditingPassword(true)}
+                                >
+                                    <Lock size={13} /> Change Password
+                                </button>
+                            )}
+                        </div>
 
                     {!editingPassword ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 0' }}>
@@ -9863,29 +9889,30 @@ function ProfileTab() {
                             </div>
                         </div>
                     )}
-                </div>
-            </div>
+                    </div>
 
-            {/* -- Account Overview ------------------------------------------- */}
-            <div className="card">
-                <div className="card-header-layout"><h3>Account Overview</h3></div>
-                <div className="system-status-list">
-                    {[
-                        { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
-                        { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
-                        { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
-                    ].map(({ icon: Icon, bg, name, detail }) => (
-                        <div key={name} className="system-status-item">
-                            <div className={`system-icon ${bg}`}><Icon size={16} /></div>
-                            <div className="system-info">
-                                <span className="system-name">{name}</span>
-                                <span className="system-detail">{detail}</span>
-                            </div>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)', background: '#eef2ff', padding: '4px 10px', borderRadius: 999, whiteSpace: 'nowrap' }}>
-                                Full Access
-                            </span>
+                    {/* -- Account Overview ------------------------------------------- */}
+                    <div className="card">
+                        <div className="card-header-layout"><h3>Account Overview</h3></div>
+                        <div className="system-status-list">
+                            {[
+                                { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
+                                { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
+                                { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
+                            ].map(({ icon: Icon, bg, name, detail }) => (
+                                <div key={name} className="system-status-item">
+                                    <div className={`system-icon ${bg}`}><Icon size={16} /></div>
+                                    <div className="system-info">
+                                        <span className="system-name">{name}</span>
+                                        <span className="system-detail">{detail}</span>
+                                    </div>
+                                    <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)', background: '#eef2ff', padding: '4px 10px', borderRadius: 999, whiteSpace: 'nowrap' }}>
+                                        Full Access
+                                    </span>
+                                </div>
+                            ))}
                         </div>
-                    ))}
+                    </div>
                 </div>
             </div>
         </div>
@@ -12308,7 +12335,7 @@ export default function OpsAdminDashboard() {
                 )}
                 {activeTab === 'notification_settings' && <NotificationSettingsTab onTabChange={handleNavChange} />}
                 {activeTab === 'evaluation_templates' && (
-                    <div className="dashboard-content" style={{ padding: '24px 32px' }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
                         <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <SubTabNav
                                 tabs={[
@@ -12324,7 +12351,7 @@ export default function OpsAdminDashboard() {
                     </div>
                 )}
                 {activeTab === 'kpi_configuration' && (
-                    <div className="dashboard-content" style={{ padding: '24px 32px' }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
                         <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <SubTabNav
                                 tabs={[
