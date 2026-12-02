@@ -156,7 +156,7 @@ The following 4 targeted frontend improvements are **approved for inclusion** in
   - **Verification:** `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`.
 
 ### Phase 4: Approved Frontend Call-Pattern Alignment & Optimization (`FE-OPT-1` – `FE-OPT-4`)
-- [ ] **Step 4: Apply `FE-OPT-1` through `FE-OPT-4` & Add Vitest Verification**
+- [x] **Step 4: Apply `FE-OPT-1` through `FE-OPT-4` & Add Vitest Verification**
   - **Branch:** `step-4-frontend-archive-and-call-optimizations`
   - **Target Files:**
     - `frontend/src/Pages/SystemAdmin_Dashboard/SystemAdmin_Dashboard.tsx`:

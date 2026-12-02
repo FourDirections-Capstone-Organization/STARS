@@ -375,7 +375,7 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                         suffix: uData.suffix ?? profile.suffix ?? '',
                         contactNumber: uData.contactNumber ?? profile.contactNumber ?? '',
                         role: toDisplayRole(uData.role) || toDisplayRole(profile.role),
-                        accountStatus: uData.accountStatus ?? (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive')),
+                        accountStatus: uData.accountStatus ?? (uData.isArchived ? 'Archived' : (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive'))),
                         email: uData.email ?? profile.email ?? '',
                         targetSystems: loadedSystems,
                         departmentId: uData.departmentId ?? profile.departmentId ?? '',
@@ -412,9 +412,12 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
     const doSave = async () => {
         setSubmitting(true);
         try {
-            const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
-            const lookupData = lookupRes.data;
-            const userId = lookupData?.data?.id ?? lookupData?.id;
+            let userId = profile.id;
+            if (!userId) {
+                const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+                const lookupData = lookupRes.data;
+                userId = lookupData?.data?.id ?? lookupData?.id;
+            }
             if (!userId) throw new Error('Employee not found.');
 
             const statusChanged = form.accountStatus !== profile.accountStatus;
@@ -447,7 +450,11 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
             await api.put(`/api/User/${userId}`, payload);
 
             if (statusChanged && form.accountStatus !== 'Active') {
-                await api.patch(`/api/User/${userId}/deactivate`);
+                if (form.accountStatus === 'Archived') {
+                    await api.patch(`/api/User/${userId}/archive`);
+                } else {
+                    await api.patch(`/api/User/${userId}/deactivate`);
+                }
             }
 
             if (isStars) {
@@ -1069,10 +1076,13 @@ export default function EmployeeDetailPanel({
         const fetchLogs = async () => {
             setLoadingLogs(true);
             try {
-                // Look up user GUID first
-                const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
-                const lookupData = lookupRes.data;
-                const userId = lookupData?.data?.id ?? lookupData?.id;
+                // Look up user GUID only if not already present
+                let userId = profile.id;
+                if (!userId) {
+                    const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+                    const lookupData = lookupRes.data;
+                    userId = lookupData?.data?.id ?? lookupData?.id;
+                }
                 if (userId) {
                     const res = await api.get('/api/audit-logs', { userId, pageSize: 50 });
                     const json = res.data;
@@ -1110,9 +1120,12 @@ export default function EmployeeDetailPanel({
         const fetchRecommendations = async () => {
             setRecLoading(true);
             try {
-                const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
-                const lookupData = lookupRes.data;
-                const userId = lookupData?.data?.id ?? lookupData?.id;
+                let userId = profile.id;
+                if (!userId) {
+                    const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+                    const lookupData = lookupRes.data;
+                    userId = lookupData?.data?.id ?? lookupData?.id;
+                }
                 if (userId) {
                     const res = await api.get(`/api/users/${userId}/recommendations`, { pageNumber: recPage, pageSize: REC_PAGE_SIZE });
                     const json = res.data;
@@ -1182,17 +1195,20 @@ export default function EmployeeDetailPanel({
                     const verifyData = verifyRes.data;
                     if (!verifyData.isSuccess) { throw new Error(verifyData.message || verifyData.Message || 'Incorrect password.'); }
                     setConfirmModal(CONFIRM_CLOSED);
-                    const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
-                    const lookupData = lookupRes.data;
-                    const userId = lookupData?.data?.id ?? lookupData?.id;
+                    let userId = profile.id;
+                    if (!userId) {
+                        const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+                        const lookupData = lookupRes.data;
+                        userId = lookupData?.data?.id ?? lookupData?.id;
+                    }
                     if (!userId) throw new Error('Employee not found.');
 
                     if (action.type === 'archive') {
                         setDeleting(true);
                         try {
-                            await api.patch(`/api/User/${userId}/deactivate`);
+                            await api.patch(`/api/User/${userId}/archive`);
                             success(`Successfully archived ${profile.employeeName}.`);
-                            const updatedProfile = { ...profile, accountStatus: 'Archived', isActive: false, isDeactivated: true };
+                            const updatedProfile = { ...profile, accountStatus: 'Archived', isActive: false, isDeactivated: true, isArchived: true };
                             setProfile(updatedProfile);
                             onEmployeeUpdated(updatedProfile);
                         } catch (err: any) {
