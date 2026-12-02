@@ -1013,4 +1013,98 @@ APPLICANT SECTION DIVIDER
     .card-title {
         font-size: 1.25rem;
     }
-}
+}
+
+/* ─────────────────────────────────────────
+   WAITING FOR DEVICE APPROVAL VIEW
+───────────────────────────────────────── */
+.approval-waiting-view {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.approval-waiting-spinner-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 24px 16px;
+    border-radius: var(--radius-md, 12px);
+    background: var(--s1, #f7f9ff);
+    border: 1px solid var(--border, #e2e8f0);
+    text-align: center;
+}
+
+.approval-waiting-ring {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
+    color: var(--teal, #00a99d);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.approval-waiting-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--tp, #0f172a);
+}
+
+.approval-waiting-status svg {
+    color: var(--teal, #00a99d);
+    flex-shrink: 0;
+}
+
+.approval-waiting-timer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm, 8px);
+    background: var(--warn-bg, rgba(217, 119, 6, 0.1));
+    border: 1px solid var(--warn-r, rgba(217, 119, 6, 0.2));
+    font-size: 0.82rem;
+    color: var(--warn, #d97706);
+}
+
+.approval-waiting-timer-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+}
+
+.approval-waiting-timer-seconds {
+    font-family: var(--fm, monospace);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.approval-cancel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 11px 16px;
+    border-radius: var(--radius-sm, 8px);
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--s0, #ffffff);
+    color: var(--ts, #374151);
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.approval-cancel-btn:hover {
+    background: var(--s1, #f7f9ff);
+    border-color: var(--border-h, #cbd5e1);
+}
+

@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
+import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, ShieldCheck, Clock, ArrowLeft } from 'lucide-react';
 import { useToast } from '../../components/Toast/Toast';
 import api from '../../api';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl } from '../../components/Auth/authRedirect';
+import { clearVoluntaryLogout } from '../../components/Auth/sessionSuperseded';
 import { cleanEmail } from '../../utils/emailHelper';
 import './login.css';
 
@@ -30,6 +31,14 @@ interface LoginResponse {
     termsVersionAccepted?: string;
 }
 
+interface PendingApprovalState {
+    requestId: string;
+    approvalToken: string;
+    expiresAt: string;
+}
+
+const APPROVAL_STATUS_POLL_MS = 2500;
+
 /* ══════════════════════════════════════════
    LOGIN PAGE
 ══════════════════════════════════════════ */
@@ -49,6 +58,8 @@ export default function Login() {
     const [pendingVerification, setPendingVerification] = useState(false);
     const [resending, setResending] = useState(false);
     const [resendCooldown, setResendCooldown] = useState(0);
+    const [approvalState, setApprovalState] = useState<PendingApprovalState | null>(null);
+    const [approvalSecondsLeft, setApprovalSecondsLeft] = useState(0);
 
     useEffect(() => {
         if (resendCooldown <= 0) return;
@@ -98,10 +109,183 @@ export default function Login() {
         }
     }, [navigate]);
 
-    const updateStatus = (message: string, type: StatusType) => {
+    const updateStatus = useCallback((message: string, type: StatusType) => {
         setStatusMessage(message);
         setStatusType(type);
-    };
+    }, []);
+
+    const completeLogin = useCallback(async (d: any) => {
+        const roleMap: Record<number, string> = { 0: 'Manager', 1: 'Coordinator', 2: 'Dispatcher', 3: 'Encoder', 4: 'Courier', 5: 'Accountant' };
+        const roleStr = roleMap[d.role] ?? d.role?.toString?.() ?? '';
+        const normalizedRole = normalizeRole(roleStr);
+
+        if (!normalizedRole) {
+            updateStatus(`Unknown role: "${roleStr}". Contact your administrator.`, 'error');
+            return;
+        }
+
+        clearVoluntaryLogout();
+        localStorage.setItem('authToken', d.accessToken);
+        if (d.refreshToken) {
+            localStorage.setItem('refreshToken', d.refreshToken);
+        }
+        localStorage.setItem('userRole', normalizedRole);
+        localStorage.setItem('role', normalizedRole);
+        localStorage.setItem('employeeId', d.employeeNumber ?? employeeId.trim());
+        localStorage.setItem('isPasswordChanged', (d.isPasswordChanged ?? false).toString());
+        localStorage.setItem('hasAcceptedTerms', (d.hasAcceptedTerms ?? false).toString());
+        localStorage.setItem('termsVersionAccepted', d.termsVersionAccepted ?? '');
+        localStorage.setItem('email', d.email ?? '');
+        if (d.allowedSystems) {
+            localStorage.setItem('allowedSystems', d.allowedSystems);
+        }
+
+        // Fetch full profile to populate localStorage
+        try {
+            let me: any = null;
+            try {
+                const meRes = await api.get<any>('/api/Auth/me');
+                me = meRes.data?.data ?? meRes.data;
+            } catch {
+                const empNum = d.employeeNumber ?? employeeId.trim();
+                if (empNum) {
+                    const userRes = await api.get<any>(`/api/User/employee-number/${encodeURIComponent(empNum)}`);
+                    me = userRes.data?.data ?? userRes.data;
+                }
+            }
+            if (me) {
+                const uId = me.id ?? me.userId ?? me.Id ?? d.id ?? d.userId;
+                if (uId) {
+                    localStorage.setItem('userId', String(uId));
+                    localStorage.setItem('accountId', String(uId));
+                }
+                const contact = me.contactNumber ?? me.ContactNumber ?? me.phoneNumber ?? me.PhoneNumber ?? me.phone ?? '';
+                if (contact) {
+                    localStorage.setItem('contactNumber', contact);
+                }
+                const fn = me.firstName ?? me.FirstName ?? '';
+                const mn = me.middleName ?? me.MiddleName ?? '';
+                const ln = me.lastName ?? me.LastName ?? '';
+                const sx = me.suffix ?? me.Suffix ?? '';
+                if (fn) localStorage.setItem('firstName', fn);
+                if (mn) localStorage.setItem('middleName', mn);
+                if (ln) localStorage.setItem('lastName', ln);
+                if (sx) localStorage.setItem('suffix', sx);
+                const fullName = [fn, mn, ln, sx]
+                    .filter(Boolean).join(' ');
+                localStorage.setItem('employeeName', fullName || d.fullName || me.fullName || d.employeeName || '');
+            }
+        } catch {
+            const fallbackId = d.id ?? d.userId;
+            if (fallbackId) {
+                localStorage.setItem('userId', String(fallbackId));
+                localStorage.setItem('accountId', String(fallbackId));
+            }
+            localStorage.setItem('employeeName', d.fullName || d.employeeName || '');
+        }
+
+        updateStatus('Login successful. Redirecting...', 'success');
+        success('Login successful! Welcome back.');
+
+        if (!d.isPasswordChanged) {
+            const isSeededSysAdmin = (d.employeeNumber ?? employeeId.trim()) === '0000';
+            if (isSeededSysAdmin) {
+                navigate('/set-password', { replace: true });
+            } else {
+                navigate('/onboarding?fresh=true', { replace: true });
+            }
+            return;
+        }
+
+        if (!d.hasAcceptedTerms || d.termsVersionAccepted !== 'v1.0') {
+            navigate('/terms-and-conditions', { replace: true });
+            return;
+        }
+
+        const storedRedirect = getStoredRedirectUri();
+        if (storedRedirect) {
+            const fullName = localStorage.getItem('employeeName') || d.fullName || d.employeeName || '';
+            redirectToExternalPortal(storedRedirect, {
+                token: d.accessToken,
+                refreshToken: d.refreshToken,
+                role: normalizedRole,
+                employeeId: d.employeeNumber ?? employeeId.trim(),
+                employeeName: fullName,
+                allowedSystems: d.allowedSystems,
+            });
+            return;
+        }
+
+        const target = getDashboardRoute(normalizedRole);
+        if (target && target !== '/') {
+            navigate(target, { replace: true });
+        }
+    }, [employeeId, navigate, success, updateStatus]);
+
+    useEffect(() => {
+        if (!approvalState) return;
+
+        const updateCountdown = () => {
+            const remaining = Math.max(
+                0,
+                Math.ceil((new Date(approvalState.expiresAt).getTime() - Date.now()) / 1000)
+            );
+            setApprovalSecondsLeft(remaining);
+            if (remaining <= 0) {
+                setApprovalState(null);
+                updateStatus('Login approval request expired. Please try signing in again.', 'error');
+            }
+        };
+
+        updateCountdown();
+        const countdownTimer = setInterval(updateCountdown, 1000);
+
+        let cancelled = false;
+        const pollStatus = async () => {
+            if (cancelled) return;
+            try {
+                const res = await api.post<any>('/api/Auth/login-approval/status', {
+                    requestId: approvalState.requestId,
+                    approvalToken: approvalState.approvalToken,
+                });
+                if (cancelled) return;
+                const outer = res.data;
+                const payload = outer?.data ?? outer;
+                const status = payload?.status;
+
+                if (status === 'Approved' && payload?.auth) {
+                    cancelled = true;
+                    setApprovalState(null);
+                    await completeLogin(payload.auth);
+                    return;
+                }
+
+                if (status === 'Denied' || status === 'Expired') {
+                    cancelled = true;
+                    setApprovalState(null);
+                    updateStatus(
+                        payload?.message ||
+                            (status === 'Denied'
+                                ? 'Login request was denied on your active device.'
+                                : 'Login approval request expired. Please try signing in again.'),
+                        'error'
+                    );
+                }
+            } catch {
+                // Keep polling until expiry or user cancels
+            }
+        };
+
+        const pollTimer = setInterval(() => {
+            void pollStatus();
+        }, APPROVAL_STATUS_POLL_MS);
+
+        return () => {
+            cancelled = true;
+            clearInterval(countdownTimer);
+            clearInterval(pollTimer);
+        };
+    }, [approvalState, completeLogin, updateStatus]);
 
     const validateEmployeeId = (value: string): string => {
         if (!value.trim()) return 'Employee ID or Email is required.';
@@ -177,111 +361,17 @@ export default function Login() {
             // Unwrap ApiResponseDTO wrapper
             const d = data.data ?? data;
 
-            const roleMap: Record<number, string> = { 0: 'Manager', 1: 'Coordinator', 2: 'Dispatcher', 3: 'Encoder', 4: 'Courier', 5: 'Accountant' };
-            const roleStr = roleMap[d.role] ?? d.role?.toString?.() ?? '';
-            const normalizedRole = normalizeRole(roleStr);
-
-            if (!normalizedRole) {
-                updateStatus(`Unknown role: "${roleStr}". Contact your administrator.`, 'error');
-                return;
-            }
-
-            localStorage.setItem('authToken', d.accessToken);
-            if (d.refreshToken) {
-                localStorage.setItem('refreshToken', d.refreshToken);
-            }
-            localStorage.setItem('userRole', normalizedRole);
-            localStorage.setItem('role', normalizedRole);
-            localStorage.setItem('employeeId', d.employeeNumber ?? employeeId.trim());
-            localStorage.setItem('isPasswordChanged', (d.isPasswordChanged ?? false).toString());
-            localStorage.setItem('hasAcceptedTerms', (d.hasAcceptedTerms ?? false).toString());
-            localStorage.setItem('termsVersionAccepted', d.termsVersionAccepted ?? '');
-            localStorage.setItem('email', d.email ?? '');
-            if (d.allowedSystems) {
-                localStorage.setItem('allowedSystems', d.allowedSystems);
-            }
-
-            // Fetch full profile to populate localStorage
-            try {
-                let me: any = null;
-                try {
-                    const meRes = await api.get<any>('/api/Auth/me');
-                    me = meRes.data?.data ?? meRes.data;
-                } catch {
-                    const empNum = d.employeeNumber ?? employeeId.trim();
-                    if (empNum) {
-                        const userRes = await api.get<any>(`/api/User/employee-number/${encodeURIComponent(empNum)}`);
-                        me = userRes.data?.data ?? userRes.data;
-                    }
-                }
-                if (me) {
-                    const uId = me.id ?? me.userId ?? me.Id ?? d.id ?? d.userId;
-                    if (uId) {
-                        localStorage.setItem('userId', String(uId));
-                        localStorage.setItem('accountId', String(uId));
-                    }
-                    const contact = me.contactNumber ?? me.ContactNumber ?? me.phoneNumber ?? me.PhoneNumber ?? me.phone ?? '';
-                    if (contact) {
-                        localStorage.setItem('contactNumber', contact);
-                    }
-                    const fn = me.firstName ?? me.FirstName ?? '';
-                    const mn = me.middleName ?? me.MiddleName ?? '';
-                    const ln = me.lastName ?? me.LastName ?? '';
-                    const sx = me.suffix ?? me.Suffix ?? '';
-                    if (fn) localStorage.setItem('firstName', fn);
-                    if (mn) localStorage.setItem('middleName', mn);
-                    if (ln) localStorage.setItem('lastName', ln);
-                    if (sx) localStorage.setItem('suffix', sx);
-                    const fullName = [fn, mn, ln, sx]
-                        .filter(Boolean).join(' ');
-                    localStorage.setItem('employeeName', fullName || d.fullName || me.fullName || d.employeeName || '');
-                }
-            } catch {
-                // Fallback: use login response values
-                const fallbackId = d.id ?? d.userId;
-                if (fallbackId) {
-                    localStorage.setItem('userId', String(fallbackId));
-                    localStorage.setItem('accountId', String(fallbackId));
-                }
-                localStorage.setItem('employeeName', d.fullName || d.employeeName || '');
-            }
-
-            updateStatus('Login successful. Redirecting...', 'success');
-            success('Login successful! Welcome back.');
-
-            if (!d.isPasswordChanged) {
-                const isSeededSysAdmin = employeeId.trim() === '0000';
-                if (isSeededSysAdmin) {
-                    navigate('/set-password', { replace: true });
-                } else {
-                    navigate('/onboarding?fresh=true', { replace: true });
-                }
-                return;
-            }
-
-            if (!d.hasAcceptedTerms || d.termsVersionAccepted !== 'v1.0') {
-                navigate('/terms-and-conditions', { replace: true });
-                return;
-            }
-
-            const storedRedirect = getStoredRedirectUri();
-            if (storedRedirect) {
-                const fullName = localStorage.getItem('employeeName') || d.fullName || d.employeeName || '';
-                redirectToExternalPortal(storedRedirect, {
-                    token: d.accessToken,
-                    refreshToken: d.refreshToken,
-                    role: normalizedRole,
-                    employeeId: d.employeeNumber ?? employeeId.trim(),
-                    employeeName: fullName,
-                    allowedSystems: d.allowedSystems,
+            if (d.requiresApproval && d.approvalRequestId && d.approvalToken) {
+                updateStatus('', '');
+                setApprovalState({
+                    requestId: d.approvalRequestId,
+                    approvalToken: d.approvalToken,
+                    expiresAt: d.approvalExpiresAt || new Date(Date.now() + 120_000).toISOString(),
                 });
                 return;
             }
 
-            const target = getDashboardRoute(normalizedRole);
-            if (target && target !== '/') {
-                navigate(target, { replace: true });
-            }
+            await completeLogin(d);
 
         } catch {
             updateStatus('System not available at the moment. Please try again later.', 'error');
@@ -385,6 +475,49 @@ export default function Login() {
                 <main className="login-right">
                     <div className="login-card">
 
+                        {approvalState ? (
+                            <div className="approval-waiting-view" data-testid="waiting-for-approval-view">
+                                <div className="card-header">
+                                    <span className="header-badge">DEVICE VERIFICATION</span>
+                                    <h1 className="card-title">Waiting for Confirmation</h1>
+                                    <p className="card-subtitle">
+                                        Check your active signed-in device and approve this login request.
+                                    </p>
+                                </div>
+
+                                <div className="approval-waiting-spinner-box">
+                                    <div className="approval-waiting-ring">
+                                        <Loader2 size={28} className="spin" />
+                                    </div>
+                                    <div className="approval-waiting-status">
+                                        <ShieldCheck size={16} />
+                                        <span>Waiting for approval from your other session...</span>
+                                    </div>
+                                </div>
+
+                                <div className="approval-waiting-timer" data-testid="waiting-for-approval-countdown">
+                                    <span className="approval-waiting-timer-label">
+                                        <Clock size={14} />
+                                        Request expires in
+                                    </span>
+                                    <span className="approval-waiting-timer-seconds">{approvalSecondsLeft}s</span>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    className="approval-cancel-btn"
+                                    onClick={() => {
+                                        setApprovalState(null);
+                                        updateStatus('', '');
+                                        setIsLoading(false);
+                                    }}
+                                >
+                                    <ArrowLeft size={15} />
+                                    Cancel &amp; Back to Login
+                                </button>
+                            </div>
+                        ) : (
+                        <>
                         {/* Card header */}
                         <div className="card-header">
                             <span className="header-badge">LOGIN PORTAL</span>
@@ -528,6 +661,8 @@ export default function Login() {
                         <p className="right-footer">
                             © 2026 Speedex Courier &amp; Forwarder, Inc. All rights reserved.
                         </p>
+                        </>
+                        )}
                     </div>
                 </main>
             </div>
