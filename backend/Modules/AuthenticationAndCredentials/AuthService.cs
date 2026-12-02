@@ -512,13 +512,14 @@ public class AuthService : IAuthService
     }
 
 
-    public async Task<ApiResponseDTO<bool>> LogoutAsync(Guid userId, Guid? sessionId = null)
+    public async Task<ApiResponseDTO<bool>> LogoutAsync(Guid userId, Guid? sessionId = null, string? reason = null)
     {
         var user = await _db.Users.FindAsync(userId);
         if (user is null)
             return ApiResponseDTO<bool>.Failure("User not found");
 
         var now = DateTime.UtcNow;
+        var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
 
         if (sessionId.HasValue)
         {
@@ -527,15 +528,28 @@ public class AuthService : IAuthService
 
             if (session != null && !session.RevokedAt.HasValue)
             {
+                var isInactivity = string.Equals(reason, "inactivity", StringComparison.OrdinalIgnoreCase);
                 session.RevokedAt = now;
-                session.RevokedReason = "SignedOut";
+                session.RevokedReason = isInactivity ? "InactivityTimeout" : "SignedOut";
+
+                _auditLogService.StageLog(
+                    userId,
+                    AuditActionType.Logout,
+                    "UserSession",
+                    session.Id,
+                    session.IpAddress,
+                    isInactivity
+                        ? $"Session expired due to inactivity on {session.DeviceName}"
+                        : $"Signed out from {session.DeviceName}",
+                    "Authentication");
             }
 
             var remainingActive = await _db.UserSessions
                 .Where(s => s.UserId == userId &&
                             s.Id != sessionId.Value &&
                             s.RevokedAt == null &&
-                            s.RefreshTokenExpiry > now)
+                            s.RefreshTokenExpiry > now &&
+                            s.LastActivityAt >= inactivityCutoff)
                 .OrderByDescending(s => s.LastActivityAt)
                 .ToListAsync();
 
@@ -557,6 +571,7 @@ public class AuthService : IAuthService
                 {
                     user.ActiveSessionId = remainingActive[0].Id;
                 }
+                user.LastActivityAt = remainingActive[0].LastActivityAt;
                 user.UpdatedAt = now;
 
                 await _db.SaveChangesAsync();
@@ -603,6 +618,62 @@ public class AuthService : IAuthService
             var sessionUser = session.User;
             if (sessionUser.IsArchived || sessionUser.IsDeactivated || !sessionUser.IsActive)
                 return ApiResponseDTO<AuthResponseDTO>.Failure("Account is inactive");
+
+            if ((now - session.LastActivityAt).TotalMinutes > InactivityTimeoutInMinutes)
+            {
+                var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
+                session.RevokedAt = now;
+                session.RevokedReason = "InactivityTimeout";
+
+                _auditLogService.StageLog(
+                    sessionUser.Id,
+                    AuditActionType.Logout,
+                    "UserSession",
+                    session.Id,
+                    session.IpAddress,
+                    $"Session expired due to inactivity on {session.DeviceName}",
+                    "Authentication");
+
+                var remainingActive = await _db.UserSessions
+                    .Where(s => s.UserId == sessionUser.Id &&
+                                s.Id != session.Id &&
+                                s.RevokedAt == null &&
+                                s.RefreshTokenExpiry > now &&
+                                s.LastActivityAt >= inactivityCutoff)
+                    .OrderByDescending(s => s.LastActivityAt)
+                    .ToListAsync();
+
+                if (remainingActive.Count == 0)
+                {
+                    sessionUser.RefreshToken = null;
+                    sessionUser.RefreshTokenExpiry = null;
+                    sessionUser.LastActivityAt = null;
+                    sessionUser.ActiveSessionId = null;
+                }
+                else
+                {
+                    if (sessionUser.ActiveSessionId == session.Id)
+                    {
+                        sessionUser.ActiveSessionId = remainingActive[0].Id;
+                    }
+                    sessionUser.LastActivityAt = remainingActive[0].LastActivityAt;
+                }
+                sessionUser.UpdatedAt = now;
+
+                await _db.SaveChangesAsync();
+
+                if (remainingActive.Count == 0)
+                {
+                    _sessionStateCache?.Invalidate(sessionUser.Id);
+                }
+                else
+                {
+                    _sessionStateCache?.RemoveSession(sessionUser.Id, session.Id);
+                }
+                _sessionStateCache?.BumpSessionsVersion(sessionUser.Id);
+
+                return ApiResponseDTO<AuthResponseDTO>.Failure("Session expired due to inactivity. Please log in again.");
+            }
 
             var newSessionRefreshToken = GenerateRefreshToken();
             var newSessionRefreshHash = TokenHasher.HashToken(newSessionRefreshToken);
@@ -1082,6 +1153,110 @@ public class AuthService : IAuthService
         });
     }
 
+    public async Task<ApiResponseDTO<SessionLogsResponseDTO>> GetSessionLogsAsync(
+        Guid userId,
+        int page = 1,
+        int pageSize = 10,
+        string? search = null,
+        long? sinceVersion = null)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 50);
+
+        var currentVersion = _sessionStateCache?.GetSessionsVersion(userId) ?? 1L;
+        if (sinceVersion.HasValue && sinceVersion.Value == currentVersion && _sessionStateCache != null)
+        {
+            return ApiResponseDTO<SessionLogsResponseDTO>.Success(new SessionLogsResponseDTO
+            {
+                Version = currentVersion,
+                Unchanged = true,
+                Page = page,
+                PageSize = pageSize
+            });
+        }
+
+        var query = _db.AuditLogs
+            .AsNoTracking()
+            .Where(l => l.UserId == userId && l.Module == "Authentication");
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLowerInvariant();
+            query = query.Where(l =>
+                l.Description.ToLower().Contains(term) ||
+                (l.IpAddress != null && l.IpAddress.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
+
+        var rows = await query
+            .OrderByDescending(l => l.Timestamp)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(l => new
+            {
+                l.Id,
+                l.ActionType,
+                l.TargetEntity,
+                l.Description,
+                l.IpAddress,
+                l.Timestamp
+            })
+            .ToListAsync();
+
+        var logs = rows.Select(r => new SessionLogItemDTO
+        {
+            Id = r.Id,
+            EventType = MapSessionLogEventType(r.ActionType, r.TargetEntity, r.Description),
+            Description = r.Description,
+            IpAddress = r.IpAddress,
+            Timestamp = r.Timestamp
+        }).ToList();
+
+        return ApiResponseDTO<SessionLogsResponseDTO>.Success(new SessionLogsResponseDTO
+        {
+            Version = currentVersion,
+            Unchanged = false,
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = totalCount,
+            TotalPages = totalPages,
+            Logs = logs
+        });
+    }
+
+    private static string MapSessionLogEventType(AuditActionType actionType, string targetEntity, string description)
+    {
+        if (targetEntity == "LoginApprovalRequest")
+        {
+            if (description.StartsWith("Login approval requested", StringComparison.OrdinalIgnoreCase))
+                return "Approval Requested";
+            if (description.StartsWith("Approved", StringComparison.OrdinalIgnoreCase))
+                return "Approved";
+            if (description.StartsWith("Denied", StringComparison.OrdinalIgnoreCase))
+                return "Denied";
+            if (description.StartsWith("Cancelled", StringComparison.OrdinalIgnoreCase))
+                return "Cancelled";
+        }
+
+        if (actionType == AuditActionType.Login)
+            return "Login";
+
+        if (description.Contains("inactivity", StringComparison.OrdinalIgnoreCase) ||
+            description.Contains("expired", StringComparison.OrdinalIgnoreCase))
+            return "Expired";
+
+        if (description.StartsWith("Revoked", StringComparison.OrdinalIgnoreCase))
+            return "Revoked";
+
+        if (actionType == AuditActionType.Logout ||
+            description.StartsWith("Signed out", StringComparison.OrdinalIgnoreCase))
+            return "Signed Out";
+
+        return "Security";
+    }
+
     public async Task<ApiResponseDTO<bool>> RevokeSessionAsync(Guid userId, Guid targetSessionId, Guid? actorSessionId)
     {
         var session = await _db.UserSessions
@@ -1094,6 +1269,7 @@ public class AuthService : IAuthService
             return ApiResponseDTO<bool>.Success(true, "Session already revoked");
 
         var now = DateTime.UtcNow;
+        var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
         session.RevokedAt = now;
         session.RevokedReason = "UserRevoked";
 
@@ -1101,7 +1277,8 @@ public class AuthService : IAuthService
             .Where(s => s.UserId == userId &&
                         s.Id != targetSessionId &&
                         s.RevokedAt == null &&
-                        s.RefreshTokenExpiry > now)
+                        s.RefreshTokenExpiry > now &&
+                        s.LastActivityAt >= inactivityCutoff)
             .OrderByDescending(s => s.LastActivityAt)
             .ToListAsync();
 
@@ -1115,9 +1292,13 @@ public class AuthService : IAuthService
                 user.LastActivityAt = null;
                 user.ActiveSessionId = null;
             }
-            else if (user.ActiveSessionId == targetSessionId)
+            else
             {
-                user.ActiveSessionId = remainingActive[0].Id;
+                if (user.ActiveSessionId == targetSessionId)
+                {
+                    user.ActiveSessionId = remainingActive[0].Id;
+                }
+                user.LastActivityAt = remainingActive[0].LastActivityAt;
             }
             user.UpdatedAt = now;
         }

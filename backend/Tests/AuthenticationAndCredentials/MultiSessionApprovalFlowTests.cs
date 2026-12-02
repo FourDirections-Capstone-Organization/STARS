@@ -5,6 +5,7 @@ using Backend.Data;
 using Backend.Middleware;
 using Backend.Models;
 using Backend.Models.DTOs;
+using Backend.Models.Enums;
 using Backend.Modules.AuthenticationAndCredentials;
 using Backend.Modules.AuthenticationAndCredentials.Jwt;
 using Backend.Modules.DmsIntegration;
@@ -572,5 +573,255 @@ public class MultiSessionApprovalFlowTests
         Assert.Equal("Pending", status.Data!.Status);
         Assert.NotNull(status.Data.RemainingSeconds);
         Assert.InRange(status.Data.RemainingSeconds!.Value, 110, 120);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Middleware_PassivePoll_DoesNotRefreshLastActivity_AndTimesOutOnlyIdleSid()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Device1");
+        var sid1 = d1.Data!.SessionId!.Value;
+
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Device2");
+        await authService.RespondToLoginApprovalAsync(user.Id, d2.Data!.ApprovalRequestId!.Value, true, sid1);
+        var redeem2 = await authService.CheckLoginApprovalStatusAsync(d2.Data.ApprovalRequestId.Value, d2.Data.ApprovalToken!);
+        var sid2 = redeem2.Data!.Auth!.SessionId!.Value;
+
+        // Age sid2 by 5 minutes (past 1-minute throttle, within 15-minute timeout)
+        var fiveMinutesAgo = DateTime.UtcNow.AddMinutes(-5);
+        var s2Entity = await db.UserSessions.FindAsync(sid2);
+        s2Entity!.LastActivityAt = fiveMinutesAgo;
+        await db.SaveChangesAsync();
+        sessionCache.AddOrUpdateSession(user.Id, sid2, fiveMinutesAgo);
+
+        var services = new ServiceCollection()
+            .AddSingleton<ISessionStateCache>(sessionCache)
+            .BuildServiceProvider();
+
+        var nextCount = 0;
+        var middleware = new SessionTimeoutMiddleware(
+            _ => { nextCount++; return System.Threading.Tasks.Task.CompletedTask; },
+            new SessionSettings { InactivityTimeoutInMinutes = 15 });
+
+        static DefaultHttpContext CreateContext(IServiceProvider sp, Guid uid, Guid sid, string path, bool passiveHeader = false)
+        {
+            var ctx = new DefaultHttpContext
+            {
+                RequestServices = sp,
+                Response = { Body = new MemoryStream() }
+            };
+            ctx.Request.Path = path;
+            if (passiveHeader)
+                ctx.Request.Headers["X-Passive-Poll"] = "true";
+            ctx.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, uid.ToString()),
+                new Claim(JwtRegisteredClaimNames.Sid, sid.ToString())
+            }, "TestAuth"));
+            return ctx;
+        }
+
+        // Passive poll with sid2 must succeed WITHOUT refreshing LastActivityAt
+        var passiveCtx = CreateContext(services, user.Id, sid2, "/api/Auth/pending-login-approvals", passiveHeader: true);
+        await middleware.InvokeAsync(passiveCtx, db);
+        Assert.Equal(200, passiveCtx.Response.StatusCode);
+        Assert.Equal(1, nextCount);
+
+        var reloadedS2 = await db.UserSessions.AsNoTracking().FirstAsync(s => s.Id == sid2);
+        Assert.True((DateTime.UtcNow - reloadedS2.LastActivityAt).TotalMinutes >= 4.5);
+
+        // Age sid2 past 15 minutes -> passive poll returns 401 SESSION_TIMEOUT and revokes ONLY sid2
+        var sixteenMinutesAgo = DateTime.UtcNow.AddMinutes(-16);
+        s2Entity = await db.UserSessions.FindAsync(sid2);
+        s2Entity!.LastActivityAt = sixteenMinutesAgo;
+        await db.SaveChangesAsync();
+        sessionCache.AddOrUpdateSession(user.Id, sid2, sixteenMinutesAgo);
+
+        var timedOutCtx = CreateContext(services, user.Id, sid2, "/api/Auth/pending-login-approvals", passiveHeader: true);
+        await middleware.InvokeAsync(timedOutCtx, db);
+        Assert.Equal(401, timedOutCtx.Response.StatusCode);
+
+        timedOutCtx.Response.Body.Position = 0;
+        using var reader = new StreamReader(timedOutCtx.Response.Body);
+        var body = await reader.ReadToEndAsync();
+        Assert.Contains("SESSION_TIMEOUT", body);
+
+        reloadedS2 = await db.UserSessions.AsNoTracking().FirstAsync(s => s.Id == sid2);
+        Assert.Equal("InactivityTimeout", reloadedS2.RevokedReason);
+        Assert.Contains(db.AuditLogs, l => l.UserId == user.Id && l.TargetEntityId == sid2 && l.Module == "Authentication");
+
+        // sid1 remains active and unaffected
+        var activeCtx = CreateContext(services, user.Id, sid1, "/api/tasks");
+        await middleware.InvokeAsync(activeCtx, db);
+        Assert.Equal(200, activeCtx.Response.StatusCode);
+        Assert.Equal(2, nextCount);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task RefreshTokenAsync_RejectsIdleSid_RevokesOnlyIdleSid_LeavesActiveSidIntact()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Device1");
+        var sid1 = d1.Data!.SessionId!.Value;
+
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Device2");
+        await authService.RespondToLoginApprovalAsync(user.Id, d2.Data!.ApprovalRequestId!.Value, true, sid1);
+        var redeem2 = await authService.CheckLoginApprovalStatusAsync(d2.Data.ApprovalRequestId.Value, d2.Data.ApprovalToken!);
+        var sid2 = redeem2.Data!.Auth!.SessionId!.Value;
+        var rt2 = redeem2.Data.Auth.RefreshToken;
+
+        // Make sid2 idle > 15 minutes
+        var s2Entity = await db.UserSessions.FindAsync(sid2);
+        s2Entity!.LastActivityAt = DateTime.UtcNow.AddMinutes(-16);
+        await db.SaveChangesAsync();
+        sessionCache.AddOrUpdateSession(user.Id, sid2, s2Entity.LastActivityAt);
+
+        var refresh2 = await authService.RefreshTokenAsync(rt2);
+        Assert.False(refresh2.IsSuccess);
+        Assert.Contains("inactivity", refresh2.Message!, StringComparison.OrdinalIgnoreCase);
+
+        var reloadedS2 = await db.UserSessions.AsNoTracking().FirstAsync(s => s.Id == sid2);
+        Assert.NotNull(reloadedS2.RevokedAt);
+        Assert.Equal("InactivityTimeout", reloadedS2.RevokedReason);
+
+        // Device 1 remains active and refreshable
+        var refresh1 = await authService.RefreshTokenAsync(d1.Data.RefreshToken);
+        Assert.True(refresh1.IsSuccess);
+        Assert.False(string.IsNullOrEmpty(refresh1.Data!.AccessToken));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task LogoutAsync_WithInactivityReason_RevokesOnlyTargetSid_WithInactivityTimeout()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, _, _) = CreateAuthService(db, memoryCache);
+
+        var d1 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "127.0.0.1", "Device1");
+        var sid1 = d1.Data!.SessionId!.Value;
+
+        var d2 = await authService.LoginAsync(new LoginDTO { Identifier = "msuser", Password = "Password123!" }, "10.0.0.2", "Device2");
+        await authService.RespondToLoginApprovalAsync(user.Id, d2.Data!.ApprovalRequestId!.Value, true, sid1);
+        var redeem2 = await authService.CheckLoginApprovalStatusAsync(d2.Data.ApprovalRequestId.Value, d2.Data.ApprovalToken!);
+        var sid2 = redeem2.Data!.Auth!.SessionId!.Value;
+
+        var logout2 = await authService.LogoutAsync(user.Id, sid2, "inactivity");
+        Assert.True(logout2.IsSuccess);
+
+        var s2 = await db.UserSessions.AsNoTracking().FirstAsync(s => s.Id == sid2);
+        var s1 = await db.UserSessions.AsNoTracking().FirstAsync(s => s.Id == sid1);
+        Assert.NotNull(s2.RevokedAt);
+        Assert.Equal("InactivityTimeout", s2.RevokedReason);
+        Assert.Null(s1.RevokedAt);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task GetSessionLogsAsync_PaginatesFiltersMapsAndShortCircuitsByVersion()
+    {
+        await using var db = CreateDbContext();
+        var user = CreateVerifiedUser();
+        var otherUserId = Guid.NewGuid();
+        db.Users.Add(user);
+
+        var baseTime = DateTime.UtcNow.AddMinutes(-10);
+        db.AuditLogs.AddRange(
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                ActionType = AuditActionType.Login,
+                TargetEntity = "User",
+                Description = "Logged in from Chrome on Windows",
+                IpAddress = "10.0.0.1",
+                Module = "Authentication",
+                Timestamp = baseTime.AddMinutes(1)
+            },
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                ActionType = AuditActionType.Update,
+                TargetEntity = "LoginApprovalRequest",
+                Description = "Approved login request from Edge",
+                IpAddress = "10.0.0.2",
+                Module = "Authentication",
+                Timestamp = baseTime.AddMinutes(2)
+            },
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                ActionType = AuditActionType.Logout,
+                TargetEntity = "UserSession",
+                Description = "Session expired due to inactivity on Edge",
+                IpAddress = "10.0.0.2",
+                Module = "Authentication",
+                Timestamp = baseTime.AddMinutes(3)
+            },
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = otherUserId,
+                ActionType = AuditActionType.Login,
+                TargetEntity = "User",
+                Description = "Other user login",
+                IpAddress = "192.168.1.1",
+                Module = "Authentication",
+                Timestamp = baseTime.AddMinutes(4)
+            },
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                ActionType = AuditActionType.Update,
+                TargetEntity = "Task",
+                Description = "Updated task",
+                Module = "TaskManagement",
+                Timestamp = baseTime.AddMinutes(5)
+            });
+
+        await db.SaveChangesAsync();
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+
+        // Page 1, size 2 -> newest 2 of user's 3 Authentication logs
+        var page1 = await authService.GetSessionLogsAsync(user.Id, page: 1, pageSize: 2);
+        Assert.True(page1.IsSuccess);
+        Assert.False(page1.Data!.Unchanged);
+        Assert.Equal(3, page1.Data.TotalCount);
+        Assert.Equal(2, page1.Data.TotalPages);
+        Assert.Equal(2, page1.Data.Logs.Count);
+        Assert.Equal("Expired", page1.Data.Logs[0].EventType);
+        Assert.Equal("Approved", page1.Data.Logs[1].EventType);
+
+        // Search filter
+        var filtered = await authService.GetSessionLogsAsync(user.Id, page: 1, pageSize: 10, search: "Chrome");
+        Assert.Single(filtered.Data!.Logs);
+        Assert.Equal("Login", filtered.Data.Logs[0].EventType);
+
+        // Version short-circuit
+        var currentVersion = sessionCache.GetSessionsVersion(user.Id);
+        var unchanged = await authService.GetSessionLogsAsync(user.Id, sinceVersion: currentVersion);
+        Assert.True(unchanged.Data!.Unchanged);
+        Assert.Empty(unchanged.Data.Logs);
     }
 }

@@ -57,3 +57,23 @@ public class LoginApprovalStatusResponseDTO
     public int? RemainingSeconds { get; set; }
     public AuthResponseDTO? Auth { get; set; }
 }
+
+public class SessionLogItemDTO
+{
+    public Guid Id { get; set; }
+    public string EventType { get; set; } = "Security";
+    public string Description { get; set; } = string.Empty;
+    public string? IpAddress { get; set; }
+    public DateTime Timestamp { get; set; }
+}
+
+public class SessionLogsResponseDTO
+{
+    public long Version { get; set; }
+    public bool Unchanged { get; set; }
+    public int Page { get; set; }
+    public int PageSize { get; set; }
+    public int TotalCount { get; set; }
+    public int TotalPages { get; set; }
+    public List<SessionLogItemDTO> Logs { get; set; } = new();
+}
