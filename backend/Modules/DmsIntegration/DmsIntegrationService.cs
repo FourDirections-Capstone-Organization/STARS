@@ -1972,11 +1972,25 @@ public class DmsIntegrationService : IDmsIntegrationService
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var pending = orders
-                .Where(o => !linkedDmsOrderIds.Contains(o.OrderId)
+                .Where(o => o != null
+                         && !linkedDmsOrderIds.Contains(o.OrderId)
                          && (string.IsNullOrWhiteSpace(o.WaybillNo) || !linkedWaybills.Contains(o.WaybillNo.Trim())))
                 .Where(o => !IsMockOrder(o))
-                .OrderByDescending(o => o.OrderDate)
-                .ThenByDescending(o => o.OrderId)
+                .ToList();
+
+            var allHaveCreatedAt = pending.Count > 0 && pending.All(o => o.CreatedAt.HasValue && o.CreatedAt.Value != default);
+            pending = (allHaveCreatedAt
+                ? pending
+                    .OrderByDescending(o => NormalizeToUtc(o.CreatedAt!.Value))
+                    .ThenByDescending(o => o.OrderId)
+                    .ThenByDescending(o => o.OrderDate != default ? NormalizeToUtc(o.OrderDate) : DateTime.MinValue)
+                    .ThenByDescending(o => o.WaybillNo ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                : pending
+                    .OrderByDescending(o => o.OrderId)
+                    .ThenByDescending(o => o.CreatedAt.HasValue && o.CreatedAt.Value != default
+                        ? NormalizeToUtc(o.CreatedAt.Value)
+                        : (o.OrderDate != default ? NormalizeToUtc(o.OrderDate) : DateTime.MinValue))
+                    .ThenByDescending(o => o.WaybillNo ?? string.Empty, StringComparer.OrdinalIgnoreCase))
                 .ToList();
 
             // Normalize driver identification and date-only deadlines
@@ -2005,9 +2019,19 @@ public class DmsIntegrationService : IDmsIntegrationService
                     order.ExpectedDelivery = DateTime.SpecifyKind(order.ExpectedDelivery.Date, DateTimeKind.Utc);
                     order.ExpectedDeliveryDate = order.ExpectedDelivery.ToString("yyyy-MM-dd");
                 }
+                if (order.CreatedAt.HasValue && order.CreatedAt.Value != default)
+                {
+                    order.CreatedAt = NormalizeToUtc(order.CreatedAt.Value);
+                }
                 if (order.OrderDate != default)
                 {
-                    order.OrderDate = DateTime.SpecifyKind(order.OrderDate.Date, DateTimeKind.Utc);
+                    order.OrderDate = NormalizeToUtc(order.OrderDate);
+                }
+                if (order.CreatedAt.HasValue && order.CreatedAt.Value != default &&
+                    (order.OrderDate == default ||
+                     (order.OrderDate.TimeOfDay == TimeSpan.Zero && order.OrderDate.Date == order.CreatedAt.Value.Date)))
+                {
+                    order.OrderDate = order.CreatedAt.Value;
                 }
 
                 // Driver mapping using employee ID as primary key
@@ -3556,5 +3580,16 @@ public class DmsIntegrationService : IDmsIntegrationService
             ActionTaken = "AddedCancellationRemark",
             Message = $"Processed cancellation for waybill {dto.WaybillNo}. Preserved task status as {task.Status}."
         }, "Delivery order cancellation processed successfully.");
+    }
+
+    private static DateTime NormalizeToUtc(DateTime dt)
+    {
+        if (dt == default) return dt;
+        return dt.Kind switch
+        {
+            DateTimeKind.Utc => dt,
+            DateTimeKind.Local => dt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(dt, DateTimeKind.Utc)
+        };
     }
 }
