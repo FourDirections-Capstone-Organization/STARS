@@ -399,6 +399,45 @@ public static class DatabaseStartupDdl
         CREATE INDEX IF NOT EXISTS ""IX_AuditLogs_UserId_Timestamp"" ON ""AuditLogs"" (""UserId"", ""Timestamp"" DESC);
         CREATE INDEX IF NOT EXISTS ""IX_Users_Active_LastName_FirstName"" ON ""Users"" (""LastName"", ""FirstName"") WHERE ""IsActive"" = true AND ""IsDeactivated"" = false;
 
+        -- Multi-Session & Device Login Approval Tables
+        CREATE TABLE IF NOT EXISTS ""UserSessions"" (
+            ""Id"" uuid NOT NULL PRIMARY KEY,
+            ""UserId"" uuid NOT NULL REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
+            ""RefreshTokenHash"" character varying(128) NOT NULL,
+            ""RefreshTokenExpiry"" timestamp with time zone NOT NULL,
+            ""DeviceName"" character varying(120) NOT NULL,
+            ""DeviceType"" character varying(30) NOT NULL,
+            ""Browser"" character varying(60) NOT NULL,
+            ""OperatingSystem"" character varying(60) NOT NULL,
+            ""IpAddress"" character varying(64) NULL,
+            ""Location"" character varying(160) NOT NULL,
+            ""CreatedAt"" timestamp with time zone NOT NULL,
+            ""LastActivityAt"" timestamp with time zone NOT NULL,
+            ""RevokedAt"" timestamp with time zone NULL,
+            ""RevokedReason"" character varying(60) NULL
+        );
+        CREATE INDEX IF NOT EXISTS ""IX_UserSessions_UserId_RevokedAt"" ON ""UserSessions"" (""UserId"", ""RevokedAt"");
+        CREATE INDEX IF NOT EXISTS ""IX_UserSessions_RefreshTokenHash"" ON ""UserSessions"" (""RefreshTokenHash"");
+
+        CREATE TABLE IF NOT EXISTS ""LoginApprovalRequests"" (
+            ""Id"" uuid NOT NULL PRIMARY KEY,
+            ""UserId"" uuid NOT NULL REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
+            ""ApprovalTokenHash"" character varying(128) NOT NULL,
+            ""Status"" character varying(20) NOT NULL,
+            ""DeviceName"" character varying(120) NOT NULL,
+            ""DeviceType"" character varying(30) NOT NULL,
+            ""Browser"" character varying(60) NOT NULL,
+            ""OperatingSystem"" character varying(60) NOT NULL,
+            ""IpAddress"" character varying(64) NULL,
+            ""Location"" character varying(160) NOT NULL,
+            ""CreatedAt"" timestamp with time zone NOT NULL,
+            ""ExpiresAt"" timestamp with time zone NOT NULL,
+            ""RespondedAt"" timestamp with time zone NULL,
+            ""RespondedBySessionId"" uuid NULL,
+            ""ApprovedSessionId"" uuid NULL
+        );
+        CREATE INDEX IF NOT EXISTS ""IX_LoginApprovalRequests_UserId_Status_ExpiresAt"" ON ""LoginApprovalRequests"" (""UserId"", ""Status"", ""ExpiresAt"");
+
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 
             ('20261029101146_AddKpiConfigurationAndItems', '9.0.0'),
