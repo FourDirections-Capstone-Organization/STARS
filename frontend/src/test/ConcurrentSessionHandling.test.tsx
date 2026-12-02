@@ -15,6 +15,10 @@ import {
 
 vi.mock('../components/Auth/authRedirect', () => ({
     performLogout: vi.fn(),
+    clearAuthStorage: () => {
+        localStorage.removeItem('authToken');
+        localStorage.removeItem('refreshToken');
+    },
     bootstrapIncomingAuth: vi.fn(() => ({ authenticated: false })),
     getCentralLoginUrl: () => 'https://login.example.com',
     captureRedirectUriFromQuery: vi.fn(() => null),

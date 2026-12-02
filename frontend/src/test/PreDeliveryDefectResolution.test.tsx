@@ -76,7 +76,9 @@ describe('Defect Resolution: Pre-Delivery Validation & Delivery Tracker Sync', (
             expect(screen.getByText('WB-2026-001001')).toBeInTheDocument();
         });
 
-        const createBtn = screen.getByRole('button', { name: /Create Task/i });
+        fireEvent.click(screen.getByTitle('Order actions'));
+        const createBtn = screen.getByText(/Create STARS Task/i);
+        const createBtn = screen.getByRole('button', { name: /Create STARS Task/i });
         fireEvent.click(createBtn);
 
         expect(handleCreate).toHaveBeenCalledTimes(1);
@@ -241,10 +243,10 @@ describe('Defect Resolution: Pre-Delivery Validation & Delivery Tracker Sync', (
             expect(screen.getByText('WB-2026-001001')).toBeInTheDocument();
         });
 
-        // The status displays "Delivered (POD)"
+        // The status displays "Delivered" (without "(POD)" when no POD record is attached)
         const deliveredPill = document.querySelector('.dms-status-pill.dms-status-delivered');
         expect(deliveredPill).toBeInTheDocument();
-        expect(deliveredPill).toHaveTextContent(/Delivered \(POD\)/i);
+        expect(deliveredPill).toHaveTextContent(/^Delivered$/i);
         expect(screen.queryByText(/Ready \/ Dispatched/i)).not.toBeInTheDocument();
     });
 });

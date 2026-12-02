@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { performLogout, getCentralLoginUrl } from './authRedirect';
+import { clearAuthStorage, performLogout, getCentralLoginUrl } from './authRedirect';
 import { isDeviceLoggedIn, notifySessionSuperseded } from './sessionSuperseded';
 
 function handleHeartbeat401(err: unknown): void {
@@ -25,7 +25,7 @@ function handleHeartbeat401(err: unknown): void {
             ? 'session_terminated'
             : 'session_expired';
 
-    localStorage.clear();
+    clearAuthStorage();
     window.location.href = `${getCentralLoginUrl()}?action=logout&reason=${reason}&system=stars`;
 }
 

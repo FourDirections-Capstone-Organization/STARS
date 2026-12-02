@@ -11927,7 +11927,7 @@ export default function OpsAdminDashboard() {
 
                 {activeTab === 'dashboard' && (
                     <>
-                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -12 }}>
+                        <div className="dashboard-content" style={{ paddingTop: 0, paddingBottom: 0, marginBottom: 0 }}>
                             <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => handleNavChange('announcements')} />
                         </div>
                         <DashboardTab

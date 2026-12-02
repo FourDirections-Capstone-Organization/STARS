@@ -67,7 +67,7 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNaviga
                 const viewedIds = getViewedAnnouncementIds();
                 const archivedIds = getArchivedAnnouncementIds(getUserId());
                 const unviewed = (res.data.data as AnnouncementItem[]).filter(
-                    a => !a.isArchived && !isAnnouncementExpired(a.expiryDate) && !viewedIds.includes(a.id) && !archivedIds.includes(a.id)
+                    a => !a.isArchived && !a.isAcknowledged && !isAnnouncementExpired(a.expiryDate) && !viewedIds.includes(a.id) && !archivedIds.includes(a.id)
                 );
                 setAnnouncements(unviewed);
             }
@@ -147,7 +147,7 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNaviga
 
     if (variant === 'strip') {
         return (
-            <div style={{ marginBottom: 16 }}>
+            <div style={{ paddingTop: 16, marginBottom: -8 }}>
                 <div
                     style={{
                         display: 'flex',
