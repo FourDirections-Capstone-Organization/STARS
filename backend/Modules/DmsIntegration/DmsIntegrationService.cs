@@ -232,6 +232,10 @@ public class DmsIntegrationService : IDmsIntegrationService
                 SpecialInstructions = dto.SpecialInstructions?.Trim(),
                 DmsOrderId = dto.DmsOrderId,
                 DmsWaybillNo = dto.DmsWaybillNo?.Trim(),
+                TaskType = !string.IsNullOrWhiteSpace(dto.TaskType) ? dto.TaskType.Trim() : null,
+                PackageType = !string.IsNullOrWhiteSpace(dto.PackageType) ? dto.PackageType.Trim() : null,
+                Weight = !string.IsNullOrWhiteSpace(dto.Weight) ? dto.Weight.Trim() : null,
+                ItemCount = dto.ItemCount.HasValue && dto.ItemCount > 0 ? dto.ItemCount.Value : null,
                 SyncStatus = "Pending",
                 CreatedAt = DateTime.UtcNow
             };
