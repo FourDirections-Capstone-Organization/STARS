@@ -153,4 +153,86 @@ public class MultiSessionModelAndParserTests
         Assert.Equal(1, await db.UserSessions.CountAsync());
         Assert.Equal(1, await db.LoginApprovalRequests.CountAsync());
     }
+
+    [Fact]
+    public void MemorySessionStateCache_SupportsMultiSessionSnapshotAndVersioning()
+    {
+        using var memCache = new MemoryCache(new MemoryCacheOptions());
+        var cache = new MemorySessionStateCache(memCache);
+        var userId = Guid.NewGuid();
+        var sid1 = Guid.NewGuid();
+        var sid2 = Guid.NewGuid();
+        var t1 = DateTime.UtcNow.AddMinutes(-2);
+        var t2 = DateTime.UtcNow;
+
+        Assert.Equal(1L, cache.GetSessionsVersion(userId));
+        Assert.Equal(2L, cache.BumpSessionsVersion(userId));
+        Assert.Equal(2L, cache.GetSessionsVersion(userId));
+
+        cache.Set(userId, new SessionCacheEntry(
+            IsActive: true,
+            IsDeactivated: false,
+            ActiveSessionId: sid1,
+            LastActivityAt: t1,
+            ActiveSessions: new Dictionary<Guid, DateTime> { [sid1] = t1 }));
+
+        cache.AddOrUpdateSession(userId, sid2, t2);
+        var afterAdd = cache.Get(userId);
+        Assert.NotNull(afterAdd);
+        Assert.NotNull(afterAdd!.ActiveSessions);
+        Assert.Equal(2, afterAdd.ActiveSessions!.Count);
+        Assert.True(afterAdd.ActiveSessions.ContainsKey(sid1));
+        Assert.True(afterAdd.ActiveSessions.ContainsKey(sid2));
+
+        cache.RemoveSession(userId, sid1);
+        var afterRemove = cache.Get(userId);
+        Assert.NotNull(afterRemove);
+        Assert.Single(afterRemove!.ActiveSessions!);
+        Assert.False(afterRemove.ActiveSessions!.ContainsKey(sid1));
+        Assert.True(afterRemove.ActiveSessions.ContainsKey(sid2));
+        Assert.Equal(sid2, afterRemove.ActiveSessionId);
+
+        cache.Invalidate(userId);
+        Assert.Null(cache.Get(userId));
+    }
+
+    [Fact]
+    public void MemoryLoginApprovalCache_HandlesPendingListsAndRequestSnapshots()
+    {
+        using var memCache = new MemoryCache(new MemoryCacheOptions());
+        var cache = new MemoryLoginApprovalCache(memCache);
+        var userId = Guid.NewGuid();
+        var req1 = Guid.NewGuid();
+        var reqExpired = Guid.NewGuid();
+
+        Assert.Null(cache.GetPendingForUser(userId));
+
+        cache.AddPendingForUser(userId, new Backend.Models.DTOs.PendingLoginApprovalDTO
+        {
+            RequestId = reqExpired,
+            DeviceName = "Old Device",
+            ExpiresAt = DateTime.UtcNow.AddSeconds(-5)
+        });
+        cache.AddPendingForUser(userId, new Backend.Models.DTOs.PendingLoginApprovalDTO
+        {
+            RequestId = req1,
+            DeviceName = "Chrome on Android",
+            ExpiresAt = DateTime.UtcNow.AddSeconds(120)
+        });
+
+        var pending = cache.GetPendingForUser(userId);
+        Assert.NotNull(pending);
+        Assert.Single(pending!);
+        Assert.Equal(req1, pending![0].RequestId);
+
+        var snapshot = new LoginApprovalCacheSnapshot(req1, userId, "hash-1", "Pending", DateTime.UtcNow.AddSeconds(120));
+        cache.SetRequestStatus(snapshot);
+        Assert.Equal("Pending", cache.GetRequestStatus(req1)?.Status);
+
+        cache.RemovePendingForUser(userId, req1);
+        Assert.Empty(cache.GetPendingForUser(userId)!);
+
+        cache.InvalidateRequestStatus(req1);
+        Assert.Null(cache.GetRequestStatus(req1));
+    }
 }
