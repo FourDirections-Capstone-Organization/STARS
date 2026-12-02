@@ -478,35 +478,37 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
                         {/* Selected Employee / Review Banner Card */}
                         <div className="pe-detail-header-card">
                             <div className="pe-banner-left">
-                                <span className="pe-emp-avatar pe-emp-avatar-xl">
-                                    {getInitials(currentEmployee?.employeeName || review.title)}
-                                </span>
-                                <div className="pe-detail-header-main">
-                                    <h2 className="pe-detail-review-title">
-                                        {currentEmployee?.employeeName || review.title}
-                                    </h2>
-                                    <p className="pe-detail-review-desc">
-                                        <span>{review.title}</span>
-                                        {currentEmployee?.jobPositionTitle && (
-                                            <span>{` • ${currentEmployee.jobPositionTitle}`}</span>
-                                        )}
-                                    </p>
-
-                                    <div className="pe-detail-meta-chips">
-                                        {review.departmentName && (
-                                            <span className="pe-meta-chip">
-                                                <Building size={12} /> Dept: <strong>{review.departmentName}</strong>
-                                            </span>
-                                        )}
-                                        {review.reviewerName && (
-                                            <span className="pe-meta-chip">
-                                                <User size={12} /> Reviewer: <strong>{review.reviewerName}</strong>
-                                            </span>
-                                        )}
-                                        <span className="pe-meta-chip">
-                                            <Calendar size={12} /> Period: <strong>{typeof review.periodStart === 'string' ? review.periodStart.slice(0, 10) : ''}</strong> to <strong>{typeof review.periodEnd === 'string' ? review.periodEnd.slice(0, 10) : ''}</strong>
-                                        </span>
+                                <div className="pe-banner-identity-row">
+                                    <span className="pe-emp-avatar pe-emp-avatar-xl">
+                                        {getInitials(currentEmployee?.employeeName || review.title)}
+                                    </span>
+                                    <div className="pe-detail-header-main">
+                                        <h2 className="pe-detail-review-title">
+                                            {currentEmployee?.employeeName || review.title}
+                                        </h2>
+                                        <p className="pe-detail-review-desc">
+                                            <span>{review.title}</span>
+                                            {currentEmployee?.jobPositionTitle && (
+                                                <span>{` • ${currentEmployee.jobPositionTitle}`}</span>
+                                            )}
+                                        </p>
                                     </div>
+                                </div>
+
+                                <div className="pe-detail-meta-chips">
+                                    {review.departmentName && (
+                                        <span className="pe-meta-chip">
+                                            <Building size={12} /> Dept: <strong>{review.departmentName}</strong>
+                                        </span>
+                                    )}
+                                    {review.reviewerName && (
+                                        <span className="pe-meta-chip">
+                                            <User size={12} /> Reviewer: <strong>{review.reviewerName}</strong>
+                                        </span>
+                                    )}
+                                    <span className="pe-meta-chip">
+                                        <Calendar size={12} /> Period: <strong>{typeof review.periodStart === 'string' ? review.periodStart.slice(0, 10) : ''}</strong> to <strong>{typeof review.periodEnd === 'string' ? review.periodEnd.slice(0, 10) : ''}</strong>
+                                    </span>
                                 </div>
                             </div>
 

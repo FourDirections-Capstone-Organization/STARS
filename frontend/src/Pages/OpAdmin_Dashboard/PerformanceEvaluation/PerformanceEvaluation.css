@@ -4060,16 +4060,24 @@
 .pe-detail-main-col {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
 }
 
 .pe-banner-left {
     display: flex;
-    align-items: center;
-    gap: 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
     min-width: 0;
     flex: 1;
+}
+
+.pe-banner-identity-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
 }
 
 .pe-banner-right {
@@ -4080,11 +4088,11 @@
 }
 
 .pe-detail-compact {
-    gap: 12px !important;
+    gap: 8px !important;
 }
 
 .pe-detail-compact .pe-detail-nav-bar {
-    gap: 8px;
+    gap: 6px;
 }
 
 .pe-detail-compact .pe-back-button {
@@ -4093,18 +4101,18 @@
 }
 
 .pe-detail-compact .pe-detail-action-buttons {
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
 }
 
 .pe-detail-compact .pe-detail-header-card {
-    padding: 14px 18px;
-    gap: 14px;
+    padding: 12px 14px;
+    gap: 10px;
     align-items: center;
 }
 
 .pe-detail-compact .pe-detail-header-main {
-    gap: 5px;
+    gap: 2px;
 }
 
 .pe-detail-compact .pe-title-status-line {
@@ -4112,13 +4120,13 @@
 }
 
 .pe-detail-compact .pe-detail-review-title {
-    font-size: 1.05rem;
+    font-size: 1.02rem;
     line-height: 1.25;
 }
 
 .pe-detail-compact .pe-detail-review-desc {
-    font-size: 0.76rem;
-    line-height: 1.35;
+    font-size: 0.75rem;
+    line-height: 1.3;
 }
 
 .pe-detail-compact .pe-workflow-badge {
@@ -4128,7 +4136,7 @@
 
 .pe-detail-compact .pe-detail-meta-chips {
     gap: 6px;
-    margin-top: 4px;
+    margin-top: 0;
 }
 
 .pe-detail-compact .pe-meta-chip {

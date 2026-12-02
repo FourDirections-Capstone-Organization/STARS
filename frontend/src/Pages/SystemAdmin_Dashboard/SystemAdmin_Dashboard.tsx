@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react'
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import {
     Users,
+    Award,
     ClipboardList,
     CheckCircle2,
     AlertCircle,
@@ -375,7 +376,6 @@ const NAV_GROUPS = [
         items: [
             { tab: 'announcements' as NavTab, icon: 'Megaphone', label: 'Announcements' },
             { tab: 'settings' as NavTab, icon: 'Settings', label: 'Settings' },
-            { tab: 'roles' as NavTab, icon: 'Shield', label: 'Role Management' },
             { tab: 'org-structure' as NavTab, icon: 'GitBranch', label: 'Org Structure' },
             { tab: 'notifications' as NavTab, icon: 'Bell', label: 'Notifications' },
             { tab: 'activity_logs' as NavTab, icon: 'Activity', label: 'Activity Logs' },
@@ -3056,7 +3056,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
 
 // ─── Manage Employees Tab ─────────────────────────────────────────────────────
 
-type EmployeeSubTab = 'employees' | 'teams' | 'archived';
+type EmployeeSubTab = 'employees' | 'performance_reviews' | 'teams' | 'roles' | 'archived';
 
 interface ManageEmployeesTabProps {
     employees: RecentEmployee[];
@@ -3071,7 +3071,9 @@ interface ManageEmployeesTabProps {
     onViewEmployee: (emp: RecentEmployee) => void;
     rolesList?: string[];
     onNavigateToTeams?: () => void;
+    performanceReviewContent?: React.ReactNode;
     teamContent?: React.ReactNode;
+    roleContent?: React.ReactNode;
     initialSubTab?: EmployeeSubTab;
 }
 
@@ -3081,7 +3083,9 @@ export function ManageEmployeesTab({
     onEditEmployee, onArchiveEmployee, onViewEmployee,
     rolesList = SYSTEM_ROLES,
     onNavigateToTeams,
+    performanceReviewContent,
     teamContent,
+    roleContent,
     initialSubTab = 'employees',
 }: ManageEmployeesTabProps) {
     const [subTab, setSubTab] = useState<EmployeeSubTab>(initialSubTab);
@@ -3138,7 +3142,9 @@ export function ManageEmployeesTab({
                 className="manage-emp-subtab-nav"
                 tabs={[
                     { key: 'employees', label: 'All Employees', icon: <Users size={14} /> },
+                    ...(performanceReviewContent ? [{ key: 'performance_reviews', label: 'Performance Reviews', icon: <Award size={14} /> }] : []),
                     { key: 'teams', label: 'Team Management', icon: <Users size={14} /> },
+                    ...(roleContent ? [{ key: 'roles', label: 'Role Management', icon: <Shield size={14} /> }] : []),
                 ]}
                 activeTab={subTab}
                 onTabChange={(key) => {
@@ -3371,8 +3377,14 @@ export function ManageEmployeesTab({
             )}
 
 
+            {/* ── Performance Reviews ── */}
+            {subTab === 'performance_reviews' && performanceReviewContent}
+
             {/* ── Team Management ── */}
             {subTab === 'teams' && teamContent}
+
+            {/* ── Role Management ── */}
+            {subTab === 'roles' && roleContent}
 
         </div>
     );
@@ -3872,8 +3884,6 @@ export default function Dashboard() {
                         { label: 'Manage Employee', onClick: () => { setEmpSubTab('employees'); handleNavChange('employees'); }, active: activeTab === 'employees' },
                         { label: 'Task Management', onClick: () => handleNavChange('tasks'), active: activeTab === 'tasks' },
                         { label: 'Reports', onClick: () => handleNavChange('reports'), active: activeTab === 'reports' },
-                        { label: 'Performance Reviews', onClick: () => handleNavChange('performance_reviews'), active: activeTab === 'performance_reviews' },
-                        { label: 'Role Management', onClick: () => handleNavChange('roles'), active: activeTab === 'roles' },
                         { label: 'Org Structure', onClick: () => handleNavChange('org-structure'), active: activeTab === 'org-structure' },
                         { label: 'Activity Logs', onClick: () => handleNavChange('activity_logs'), active: activeTab === 'activity_logs' },
                         { label: 'Biomarker Scan', onClick: () => handleNavChange('biomarker'), active: activeTab === 'biomarker' },
@@ -3926,11 +3936,13 @@ export default function Dashboard() {
     const [empLoading, setEmpLoading] = useState(true);
     const [empPage, setEmpPage] = useState(1);
     const [empTotalPages, setEmpTotalPages] = useState(1);
-    const [empSubTab, setEmpSubTab] = useState<'employees' | 'teams'>(() => {
+    const [empSubTab, setEmpSubTab] = useState<'employees' | 'performance_reviews' | 'teams' | 'roles'>(() => {
         if (typeof window !== 'undefined' && window.location && window.location.search) {
             try {
                 const params = new URLSearchParams(window.location.search);
                 if (params.get('tab') === 'team') return 'teams';
+                if (params.get('tab') === 'roles') return 'roles';
+                if (params.get('tab') === 'performance_reviews') return 'performance_reviews';
             } catch {
                 // Ignore
             }
@@ -5629,22 +5641,9 @@ export default function Dashboard() {
                             onArchiveEmployee={emp => setarchiveConfirmEmp(emp)}
                             onViewEmployee={emp => { setSelectedPanelEmployee(emp); setDetailPanelInitialSection('overview'); }}
                             initialSubTab={empSubTab}
-                            teamContent={
-                                <TeamTab
-                                    embedded
-                                    tasks={tmTasks.map(t => ({ ...t, taskId: t.taskId || t.id, taskTitle: t.taskTitle || t.title }))}
-                                    teamMembers={managerTeamMembers}
-                                    onView={(taskId) => {
-                                        const found = tmTasks.find(t => t.id === taskId || t.taskId === taskId);
-                                        if (found) {
-                                            setActiveTab('tasks');
-                                            setTmDetailTask(mapManagerTaskToView(found));
-                                        } else {
-                                            openManagerTaskById(taskId);
-                                        }
-                                    }}
-                                />
-                            }
+                            performanceReviewContent={<PerformanceReviewTab departments={departments} onNavigateToTab={handleNavChange} />}
+                            teamContent={<RoleManagementTab singleSection="teams" />}
+                            roleContent={<RoleManagementTab hideTeamsTab />}
                             rolesList={rolesList}
                         />
                     )
