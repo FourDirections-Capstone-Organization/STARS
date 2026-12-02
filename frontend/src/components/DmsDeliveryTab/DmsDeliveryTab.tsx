@@ -396,6 +396,8 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         };
     }, [podData, selectedDelivery]);
 
+    const [podPreviewLoading, setPodPreviewLoading] = useState(false);
+
     useEffect(() => {
         let active = true;
         let createdUrl: string | null = null;
@@ -404,34 +406,53 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             const url = effectivePod?.podUrl || effectivePod?.downloadUrl || effectivePod?.fileUrl;
             if (!url) {
                 setPodPreviewUrl(null);
+                setPodPreviewLoading(false);
                 return;
             }
 
             if (url.startsWith('data:') || url.startsWith('blob:')) {
+                setPodImageError(false);
                 setPodPreviewUrl(url);
+                setPodPreviewLoading(false);
                 return;
             }
 
+            setPodPreviewLoading(true);
             try {
                 const res = await api.get(url, undefined, { responseType: 'blob' });
                 if (active && res.data instanceof Blob) {
                     createdUrl = URL.createObjectURL(res.data);
+                    setPodImageError(false);
                     setPodPreviewUrl(createdUrl);
-                } else if (active) {
+                } else if (active && !url.startsWith('/api/')) {
+                    setPodImageError(false);
                     setPodPreviewUrl(url);
+                } else if (active) {
+                    setPodImageError(true);
                 }
             } catch {
                 if (active) {
-                    setPodPreviewUrl(url);
+                    if (!url.startsWith('/api/')) {
+                        setPodImageError(false);
+                        setPodPreviewUrl(url);
+                    } else {
+                        setPodImageError(true);
+                    }
+                }
+            } finally {
+                if (active) {
+                    setPodPreviewLoading(false);
                 }
             }
         };
 
         if (effectivePod?.hasPod) {
             setPodImageError(false);
+            setPodPreviewUrl(null);
             loadPreview();
         } else {
             setPodPreviewUrl(null);
+            setPodPreviewLoading(false);
         }
 
         return () => {
@@ -1131,10 +1152,10 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         return { total, inTransit, delivered, failed };
     }, [deliveries]);
 
-    const getStatusPill = (status: string, _syncState?: string) => {
+    const getStatusPill = (status: string, _syncState?: string, hasPod?: boolean) => {
         const s = (status || '').toLowerCase();
         if (!s.includes('pending') && (s.includes('delivered') || s.includes('completed')) && !s.includes('undelivered') && !s.includes('cancel')) {
-            return <span className="dms-status-pill dms-status-delivered"><CheckCircle2 size={11} /> Delivered (POD)</span>;
+            return <span className="dms-status-pill dms-status-delivered"><CheckCircle2 size={11} /> {hasPod ? 'Delivered (POD)' : 'Delivered'}</span>;
         }
         if (s.includes('cancel') || s.includes('void')) {
             return <span className="dms-status-pill dms-status-cancelled"><XCircle size={11} /> Cancelled</span>;
@@ -1262,7 +1283,11 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                         <div className="dms-detail-hero-content">
                             <div className="dms-detail-hero-title-row">
                                 <h3 className="dms-detail-hero-title">Live Delivery Tracker</h3>
-                                {getStatusPill(selectedDelivery.dmsStatus, selectedDelivery.syncStatus)}
+                                {getStatusPill(
+                                    selectedDelivery.dmsStatus,
+                                    selectedDelivery.syncStatus,
+                                    Boolean(effectivePod || selectedDelivery.podUrl || selectedDelivery.podFileName || selectedDelivery.podUploadedAt)
+                                )}
                             </div>
                             <div className="dms-detail-hero-pills">
                                 <div className="dms-detail-waybill-pill">
@@ -1926,9 +1951,19 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                         {(() => {
                                             const isImage = isImageFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
                                             const isPdf = isPdfFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
-                                            const podDisplayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                            const fallbackUrl = effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                            const podDisplayUrl = podPreviewUrl || (fallbackUrl && !fallbackUrl.startsWith('/api/') ? fallbackUrl : null);
 
-                                            if (isImage && !podImageError) {
+                                            if (isImage && podPreviewLoading && !podDisplayUrl) {
+                                                return (
+                                                    <div className="dms-pod-loading">
+                                                        <div className="dms-spinner" />
+                                                        <span>Loading POD photo...</span>
+                                                    </div>
+                                                );
+                                            }
+
+                                            if (isImage && podDisplayUrl && !podImageError) {
                                                 return (
                                                     <div
                                                         className="dms-pod-thumbnail-wrapper"
@@ -2089,9 +2124,18 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                 {(() => {
                                     const isImage = isImageFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
                                     const isPdf = isPdfFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
-                                    const podDisplayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                    const fallbackUrl = effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                    const podDisplayUrl = podPreviewUrl || (fallbackUrl && !fallbackUrl.startsWith('/api/') ? fallbackUrl : undefined);
 
                                     if (isImage) {
+                                        if (podPreviewLoading && !podDisplayUrl) {
+                                            return (
+                                                <div className="dms-pod-loading">
+                                                    <div className="dms-spinner" />
+                                                    <span>Loading POD photo...</span>
+                                                </div>
+                                            );
+                                        }
                                         return (
                                             <div className="dms-pod-modal-img-container">
                                                 <img
@@ -2528,7 +2572,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                                             return (
                                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                                     <span className="dms-driver-badge" data-testid="dms-courier-name">
-                                                        <span className="dms-name-only-driver-text">{nameOnlyInfo.displayText}</span>
+                                                        <span className="dms-name-only-driver-text" style={{ display: 'none' }}>{nameOnlyInfo.displayText}</span>
                                                         <span className="dms-paired-driver-text">{pairedInfo.displayText}</span>
                                                         <span className="dms-legacy-driver-text" style={{ display: 'none' }}>{driverInfo.displayText}</span>
                                                     </span>
@@ -2544,7 +2588,11 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
 
                                     <td>
                                         <div className="dms-status-cell">
-                                            {getStatusPill(item.dmsStatus, item.syncStatus)}
+                                            {getStatusPill(
+                                                item.dmsStatus,
+                                                item.syncStatus,
+                                                Boolean(item.podUrl || item.podFileName || item.podUploadedAt)
+                                            )}
                                             {item.dmsStatus?.toLowerCase().includes('cancel') && item.dmsFailureReason && (
                                                 <span
                                                     title={item.dmsFailureReason}

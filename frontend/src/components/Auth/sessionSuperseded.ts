@@ -1,4 +1,4 @@
-import { getCentralLoginUrl } from './authRedirect';
+import { clearAuthStorage, getCentralLoginUrl } from './authRedirect';
 
 export const SESSION_SUPERSEDED_COUNTDOWN_SECONDS = 10;
 
@@ -57,7 +57,7 @@ export function redirectForSessionSuperseded(code?: string): void {
     const reason = resolveLogoutReason(code ?? lastSessionEndedCode);
     isHandlingSuperseded = false;
     lastSessionEndedCode = undefined;
-    localStorage.clear();
+    clearAuthStorage();
     window.location.href = `${getCentralLoginUrl()}?action=logout&reason=${reason}&system=stars`;
 }
 
