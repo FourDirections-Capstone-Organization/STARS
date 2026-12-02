@@ -175,7 +175,7 @@ The following 4 targeted frontend improvements are **approved for inclusion** in
   - **Verification:** `npm --prefix frontend test -- --run` (all suites passing, 0 failures) + `npm --prefix frontend run build`.
 
 ### Phase 5: QA Defect Verification, Regression & Performance Unit Tests
-- [ ] **Step 5: Add Comprehensive Backend Unit, QA-Repro, Security & Performance Tests**
+- [x] **Step 5: Add Comprehensive Backend Unit, QA-Repro, Security & Performance Tests**
   - **Branch:** `step-5-verification-and-perf-tests`
   - **Target Files:**
     - `backend/Tests/UserAccountManagement/AccountDeactivationArchiveTests.cs` (new focused test suite):
