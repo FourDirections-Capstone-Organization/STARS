@@ -59,6 +59,8 @@ public class User
     // Status flags
     public bool IsActive { get; set; } = true;
     public bool IsDeactivated { get; set; } = false;
+    public bool IsArchived { get; set; } = false;
+    public DateTime? ArchivedAt { get; set; }
     public bool IsEmailVerified { get; set; } = false;
     public bool IsPasswordChanged { get; set; } = false;
     [MaxLength(100)]
