@@ -940,6 +940,171 @@ const TaskView: React.FC<TaskViewProps> = ({
         return events;
     }, [dmsFollowUp, followUpComments, effectiveAttemptCount]);
 
+    const renderDeliveryDetailsLayout = (isPending: boolean) => {
+        if (!deliveryDetail) return null;
+        const prefix = isPending ? 'tv-dms-pending-' : 'tv-dms-';
+        const driverInfo = formatDriverDisplay(
+            deliveryDetail.courierFullName,
+            deliveryDetail.courierEmployeeId,
+            deliveryDetail.courierIsActive,
+            { layout: 'name-only' }
+        );
+        const pairedDriverText = formatDriverDisplayShared(
+            deliveryDetail.courierFullName,
+            deliveryDetail.courierEmployeeId,
+            deliveryDetail.courierIsActive,
+            { layout: 'id-first' }
+        ).displayText;
+
+        return (
+            <div className="tv-dms-form-layout">
+                {/* Row 1: Recipient Name & Contact */}
+                <div className="tv-dms-row-2">
+                    <div className="tv-dms-grid-item">
+                        <span className="tv-dms-grid-label">Recipient Full Name</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.recipientName || '—'}</div>
+                    </div>
+                    <div className="tv-dms-grid-item">
+                        <span className="tv-dms-grid-label">Recipient Contact Number</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.recipientContact || '—'}</div>
+                    </div>
+                </div>
+
+                {/* Row 2: Area / City & Sender / Pickup Address */}
+                <div className="tv-dms-row-2">
+                    <div className="tv-dms-grid-item">
+                        <span className="tv-dms-grid-label">Area / City</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.area || '—'}</div>
+                    </div>
+                    <div className="tv-dms-grid-item">
+                        <span className="tv-dms-grid-label">Sender / Pickup Address</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.senderAddress || '—'}</div>
+                    </div>
+                </div>
+
+                {/* Row 3: Delivery Destination Address */}
+                <div className="tv-dms-grid-item">
+                    <span className="tv-dms-grid-label">Delivery Destination Address</span>
+                    <div className="tv-dms-field-box" style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <MapPin size={12} color="var(--primary)" style={{ flexShrink: 0 }} />
+                        <span>{deliveryDetail.deliveryAddress || '—'}</span>
+                        {deliveryDetail.area && <span className="tv-dms-area-tag">({deliveryDetail.area})</span>}
+                    </div>
+                </div>
+
+                {/* Row 4: Package Description */}
+                <div className="tv-dms-grid-item">
+                    <span className="tv-dms-grid-label">Package Description</span>
+                    <div className="tv-dms-field-box">{deliveryDetail.packageDescription || '—'}</div>
+                </div>
+
+                {/* Row 5: Courier Employee ID & Courier Name */}
+                <div className="tv-dms-row-2">
+                    <div className="tv-dms-grid-item">
+                        <span className="tv-dms-grid-label">Courier Employee ID</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.courierEmployeeId || '—'}</div>
+                    </div>
+                    <div className="tv-dms-grid-item" data-testid={isPending ? 'tv-dms-pending-driver' : 'tv-dms-assigned-driver'}>
+                        <span className="tv-dms-grid-label">Courier Name</span>
+                        <div className="tv-dms-field-box tv-dms-driver-value">
+                            <span className="tv-dms-paired-driver" data-testid="tv-dms-paired-driver" style={{ display: 'none' }}>
+                                {pairedDriverText}
+                            </span>
+                            <span className="tv-dms-driver-name" data-testid={isPending ? 'tv-dms-pending-driver-name' : 'tv-dms-driver-name'}>
+                                {(deliveryDetail.courierEmployeeId || deliveryDetail.courierFullName) ? driverInfo.displayText : '—'}
+                            </span>
+                            {driverInfo.isInactive && (
+                                <span className="tv-driver-inactive-badge" title="Driver account is inactive or deactivated">
+                                    [Inactive]
+                                </span>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                {/* Row 6: Item Count, Weight, Package Type, Task Type */}
+                <div className="tv-dms-row-4">
+                    <div className="tv-dms-grid-item" data-testid={`${prefix}item-count`}>
+                        <span className="tv-dms-grid-label">Item Count</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.itemCount ? `${deliveryDetail.itemCount} item(s)` : '1 item'}</div>
+                    </div>
+                    <div className="tv-dms-grid-item" data-testid={`${prefix}weight`}>
+                        <span className="tv-dms-grid-label">Weight</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.weight || '—'}</div>
+                    </div>
+                    <div className="tv-dms-grid-item" data-testid={`${prefix}package-type`}>
+                        <span className="tv-dms-grid-label">Package Type</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.packageType || 'Parcel'}</div>
+                    </div>
+                    <div className="tv-dms-grid-item" data-testid={`${prefix}task-type`}>
+                        <span className="tv-dms-grid-label">Task Type</span>
+                        <div className="tv-dms-field-box">{deliveryDetail.taskType || 'Standard Delivery'}</div>
+                    </div>
+                </div>
+
+                {/* Row 7: Special Instructions */}
+                <div className="tv-dms-grid-item">
+                    <span className="tv-dms-grid-label">Special Instructions</span>
+                    <div className="tv-dms-field-box" style={deliveryDetail.specialInstructions ? { fontStyle: 'italic' } : undefined}>
+                        {deliveryDetail.specialInstructions || '—'}
+                    </div>
+                </div>
+
+                {/* Optional Metadata: Expected Delivery, Client, Route, GPS */}
+                {((deliveryDetail.expectedDelivery || deliveryDetail.expectedDeliveryDate) || deliveryDetail.clientName || deliveryDetail.route || (deliveryDetail.dmsLatitude && deliveryDetail.dmsLongitude)) && (
+                    <div className="tv-dms-row-2">
+                        {(deliveryDetail.expectedDelivery || deliveryDetail.expectedDeliveryDate) && (
+                            <div className="tv-dms-grid-item" data-testid={`${prefix}expected-delivery`}>
+                                <span className="tv-dms-grid-label">Expected Delivery</span>
+                                <div className="tv-dms-field-box" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <Calendar size={12} color="var(--primary)" />
+                                    <span>{formatDateOnly(deliveryDetail.expectedDeliveryDate || deliveryDetail.expectedDelivery)}</span>
+                                </div>
+                            </div>
+                        )}
+                        {deliveryDetail.clientName && (
+                            <div className="tv-dms-grid-item" data-testid="tv-dms-client">
+                                <span className="tv-dms-grid-label">Client</span>
+                                <div className="tv-dms-field-box">
+                                    {deliveryDetail.clientName}{deliveryDetail.clientType ? ` (${deliveryDetail.clientType})` : ''}
+                                </div>
+                            </div>
+                        )}
+                        {deliveryDetail.route && (
+                            <div className="tv-dms-grid-item" data-testid="tv-dms-route">
+                                <span className="tv-dms-grid-label">Route</span>
+                                <div className="tv-dms-field-box">{deliveryDetail.route}</div>
+                            </div>
+                        )}
+                        {deliveryDetail.dmsLatitude && deliveryDetail.dmsLongitude && (
+                            <div className="tv-dms-grid-item">
+                                <span className="tv-dms-grid-label">GPS Telemetry</span>
+                                <a
+                                    href={`https://www.google.com/maps?q=${deliveryDetail.dmsLatitude},${deliveryDetail.dmsLongitude}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="tv-dms-gps-badge"
+                                    title="Open live coordinates in Google Maps"
+                                >
+                                    <MapPin size={11} />
+                                    <span>Lat: {deliveryDetail.dmsLatitude.toFixed(4)}, Lng: {deliveryDetail.dmsLongitude.toFixed(4)}</span>
+                                    <ExternalLink size={10} />
+                                </a>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    const isFollowUpApproved = useMemo(
+        () =>
+            timelineEvents.some(e => e.type === 'decision' && e.badge?.toLowerCase() === 'approved') ||
+            (decisionSuccess != null && decisionSuccess.includes("'Approved'")),
+        [timelineEvents, decisionSuccess]
+    );
+
     // ─── FOMS Collection Follow-up (Integration 3) ──────────────────────────────
     const fomsCollection = parseFomsCollection(task.taskTitle, task.taskDescription);
     const [copiedFomsKey, setCopiedFomsKey] = useState<string | null>(null);
@@ -2433,6 +2598,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                 </div>
 
                                                 {/* ── Resolve Follow-up Action Card (Section A) ── */}
+                                                {!isFollowUpApproved && (
                                                 <div className="tv-dms-resolve-card" data-testid="tv-dms-resolve-card">
                                                     <div className="tv-dms-resolve-header">
                                                         <div className="tv-dms-resolve-title">
@@ -2582,6 +2748,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         </div>
                                                     </div>
                                                 </div>
+                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -3465,127 +3632,8 @@ const TaskView: React.FC<TaskViewProps> = ({
                                             </div>
                                         )}
 
-                                        <div className="tv-dms-grid">
-                                            <div className="tv-dms-grid-item">
-                                                <span className="tv-dms-grid-label">Recipient</span>
-                                                <span className="tv-dms-grid-value">{deliveryDetail.recipientName || '—'}</span>
-                                            </div>
-                                            <div className="tv-dms-grid-item">
-                                                <span className="tv-dms-grid-label">Contact Number</span>
-                                                <span className="tv-dms-grid-value">{deliveryDetail.recipientContact || '—'}</span>
-                                            </div>
-                                            {deliveryDetail.senderAddress && (
-                                                <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                    <span className="tv-dms-grid-label">Sender / Pickup Address</span>
-                                                    <span className="tv-dms-grid-value" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                        <MapPin size={12} color="var(--primary)" />
-                                                        {deliveryDetail.senderAddress}
-                                                    </span>
-                                                </div>
-                                            )}
-                                            <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                <span className="tv-dms-grid-label">Delivery Address</span>
-                                                <span className="tv-dms-grid-value" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                    <MapPin size={12} color="var(--primary)" />
-                                                    {deliveryDetail.deliveryAddress || '—'}
-                                                    {deliveryDetail.area && <span className="tv-dms-area-tag">({deliveryDetail.area})</span>}
-                                                </span>
-                                            </div>
-                                            <div className="tv-dms-grid-item" data-testid="tv-dms-task-type">
-                                                <span className="tv-dms-grid-label">Task Type</span>
-                                                <span className="tv-dms-grid-value">{deliveryDetail.taskType || 'Standard Delivery'}</span>
-                                            </div>
-                                            <div className="tv-dms-grid-item" data-testid="tv-dms-package-type">
-                                                <span className="tv-dms-grid-label">Package Type</span>
-                                                <span className="tv-dms-grid-value">{deliveryDetail.packageType || 'Parcel'}</span>
-                                            </div>
-                                            <div className="tv-dms-grid-item" data-testid="tv-dms-weight">
-                                                <span className="tv-dms-grid-label">Weight</span>
-                                                <span className="tv-dms-grid-value">{deliveryDetail.weight || '—'}</span>
-                                            </div>
-                                            <div className="tv-dms-grid-item" data-testid="tv-dms-item-count">
-                                                <span className="tv-dms-grid-label">Item Count</span>
-                                                <span className="tv-dms-grid-value">{deliveryDetail.itemCount ? `${deliveryDetail.itemCount} item(s)` : '1 item'}</span>
-                                            </div>
-                                            {(deliveryDetail.courierEmployeeId || deliveryDetail.courierFullName) && (
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-assigned-driver">
-                                                    <span className="tv-dms-grid-label">Assigned Driver</span>
-                                                    {(() => {
-                                                        const driverInfo = formatDriverDisplay(
-                                                            deliveryDetail.courierFullName,
-                                                            deliveryDetail.courierEmployeeId,
-                                                            deliveryDetail.courierIsActive,
-                                                            { layout: 'name-only' }
-                                                        );
-                                                        return (
-                                                            <span className="tv-dms-grid-value tv-dms-driver-value">
-                                                                <span className="tv-dms-paired-driver" data-testid="tv-dms-paired-driver" style={{ display: 'none' }}>
-                                                                    {formatDriverDisplayShared(deliveryDetail.courierFullName, deliveryDetail.courierEmployeeId, deliveryDetail.courierIsActive, { layout: 'id-first' }).displayText}
-                                                                </span>
-                                                                <span className="tv-dms-driver-name" data-testid="tv-dms-driver-name">{driverInfo.displayText}</span>
-                                                                {driverInfo.isInactive && (
-                                                                    <span className="tv-driver-inactive-badge" title="Driver account is inactive or deactivated">
-                                                                        [Inactive]
-                                                                    </span>
-                                                                )}
-                                                            </span>
-                                                        );
-                                                    })()}
-                                                </div>
-                                            )}
-                                            {(deliveryDetail.expectedDelivery || deliveryDetail.expectedDeliveryDate) && (
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-expected-delivery">
-                                                    <span className="tv-dms-grid-label">Expected Delivery</span>
-                                                    <span className="tv-dms-grid-value" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                        <Calendar size={12} color="var(--primary)" />
-                                                        {formatDateOnly(deliveryDetail.expectedDeliveryDate || deliveryDetail.expectedDelivery)}
-                                                    </span>
-                                                </div>
-                                            )}
-                                            {deliveryDetail.packageDescription && (
-                                                <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                    <span className="tv-dms-grid-label">Package Description</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.packageDescription}</span>
-                                                </div>
-                                            )}
-                                            {deliveryDetail.specialInstructions && (
-                                                <div className="tv-dms-grid-item tv-dms-grid-full" style={{ background: 'var(--surface-subtle, rgba(255,255,255,0.03))', borderRadius: 6, padding: '8px 10px', borderLeft: '3px solid var(--primary, #00b4d8)' }}>
-                                                    <span className="tv-dms-grid-label" style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Special Instructions</span>
-                                                    <span className="tv-dms-grid-value" style={{ fontStyle: 'italic', marginTop: 2, display: 'block' }}>
-                                                        {deliveryDetail.specialInstructions}
-                                                    </span>
-                                                </div>
-                                            )}
-                                            {deliveryDetail.dmsLatitude && deliveryDetail.dmsLongitude && (
-                                                <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                    <span className="tv-dms-grid-label">GPS Telemetry</span>
-                                                    <a
-                                                        href={`https://www.google.com/maps?q=${deliveryDetail.dmsLatitude},${deliveryDetail.dmsLongitude}`}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="tv-dms-gps-badge"
-                                                        title="Open live coordinates in Google Maps"
-                                                    >
-                                                        <MapPin size={11} />
-                                                        <span>Lat: {deliveryDetail.dmsLatitude.toFixed(4)}, Lng: {deliveryDetail.dmsLongitude.toFixed(4)}</span>
-                                                        <ExternalLink size={10} />
-                                                    </a>
-                                                </div>
-                                            )}
-                                            {deliveryDetail.clientName && (
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-client">
-                                                    <span className="tv-dms-grid-label">Client</span>
-                                                    <span className="tv-dms-grid-value">
-                                                        {deliveryDetail.clientName}{deliveryDetail.clientType ? ` (${deliveryDetail.clientType})` : ''}
-                                                    </span>
-                                                </div>
-                                            )}
-                                            {deliveryDetail.route && (
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-route">
-                                                    <span className="tv-dms-grid-label">Route</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.route}</span>
-                                                </div>
-                                            )}
+                                        {renderDeliveryDetailsLayout(false)}
+                                        <div className="tv-dms-grid" style={{ marginTop: 8 }}>
                                             {deliveryDetail.dmsOrderId && (
                                                 <div className="tv-dms-grid-item">
                                                     <span className="tv-dms-grid-label">DMS Order ID</span>
@@ -3818,91 +3866,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         )}
 
                                         {deliveryDetail?.recipientName ? (
-                                            <div className="tv-dms-grid">
-                                                <div className="tv-dms-grid-item">
-                                                    <span className="tv-dms-grid-label">Recipient</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.recipientName}</span>
-                                                </div>
-                                                <div className="tv-dms-grid-item">
-                                                    <span className="tv-dms-grid-label">Contact Number</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.recipientContact}</span>
-                                                </div>
-                                                <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                    <span className="tv-dms-grid-label">Delivery Address</span>
-                                                    <span className="tv-dms-grid-value" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                        <MapPin size={12} color="var(--primary)" />
-                                                        {deliveryDetail.deliveryAddress}
-                                                        {deliveryDetail.area && <span className="tv-dms-area-tag">({deliveryDetail.area})</span>}
-                                                    </span>
-                                                </div>
-                                                {(deliveryDetail.expectedDelivery || deliveryDetail.expectedDeliveryDate) && (
-                                                    <div className="tv-dms-grid-item" data-testid="tv-dms-pending-expected-delivery">
-                                                        <span className="tv-dms-grid-label">Expected Delivery</span>
-                                                        <span className="tv-dms-grid-value" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                            <Calendar size={12} color="var(--primary)" />
-                                                            {formatDateOnly(deliveryDetail.expectedDeliveryDate || deliveryDetail.expectedDelivery)}
-                                                        </span>
-                                                    </div>
-                                                )}
-                                                {deliveryDetail.packageDescription && (
-                                                    <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                        <span className="tv-dms-grid-label">Package Description</span>
-                                                        <span className="tv-dms-grid-value">{deliveryDetail.packageDescription}</span>
-                                                    </div>
-                                                )}
-                                                {deliveryDetail.senderAddress && (
-                                                    <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                        <span className="tv-dms-grid-label">Sender Pickup Address</span>
-                                                        <span className="tv-dms-grid-value">{deliveryDetail.senderAddress}</span>
-                                                    </div>
-                                                )}
-                                                {deliveryDetail.specialInstructions && (
-                                                    <div className="tv-dms-grid-item tv-dms-grid-full">
-                                                        <span className="tv-dms-grid-label">Special Instructions</span>
-                                                        <span className="tv-dms-grid-value">{deliveryDetail.specialInstructions}</span>
-                                                    </div>
-                                                )}
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-pending-task-type">
-                                                    <span className="tv-dms-grid-label">Task Type</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.taskType || 'Standard Delivery'}</span>
-                                                </div>
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-pending-package-type">
-                                                    <span className="tv-dms-grid-label">Package Type</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.packageType || 'Parcel'}</span>
-                                                </div>
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-pending-weight">
-                                                    <span className="tv-dms-grid-label">Weight</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.weight || '—'}</span>
-                                                </div>
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-pending-item-count">
-                                                    <span className="tv-dms-grid-label">Item Count</span>
-                                                    <span className="tv-dms-grid-value">{deliveryDetail.itemCount ? `${deliveryDetail.itemCount} item(s)` : '1 item'}</span>
-                                                </div>
-                                                {(deliveryDetail.courierEmployeeId || deliveryDetail.courierFullName) && (
-                                                    <div className="tv-dms-grid-item" data-testid="tv-dms-pending-driver">
-                                                        <span className="tv-dms-grid-label">Assigned Driver</span>
-                                                        {(() => {
-                                                            const driverInfo = formatDriverDisplay(
-                                                                deliveryDetail.courierFullName,
-                                                                deliveryDetail.courierEmployeeId,
-                                                                deliveryDetail.courierIsActive,
-                                                                { layout: 'name-only' }
-                                                            );
-                                                            return (
-                                                                <span className="tv-dms-grid-value tv-dms-driver-value">
-                                                                    <span className="tv-dms-paired-driver" data-testid="tv-dms-paired-driver" style={{ display: 'none' }}>{formatDriverDisplayShared(deliveryDetail.courierFullName, deliveryDetail.courierEmployeeId, deliveryDetail.courierIsActive, { layout: 'id-first' }).displayText}</span>
-                                                                    <span className="tv-dms-driver-name" data-testid="tv-dms-pending-driver-name">{driverInfo.displayText}</span>
-                                                                    {driverInfo.isInactive && (
-                                                                        <span className="tv-driver-inactive-badge" title="Driver account is inactive or deactivated">
-                                                                            [Inactive]
-                                                                        </span>
-                                                                    )}
-                                                                </span>
-                                                            );
-                                                        })()}
-                                                    </div>
-                                                )}
-                                            </div>
+                                            renderDeliveryDetailsLayout(true)
                                         ) : (
                                             <div className="tv-dms-empty-hint">
                                                 <Truck size={24} style={{ opacity: 0.35, marginBottom: 4 }} />

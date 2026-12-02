@@ -1710,6 +1710,44 @@
     color: var(--text-primary, #1e293b);
 }
 
+.tv-dms-form-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 6px;
+}
+
+.tv-dms-row-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.tv-dms-row-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+@media (max-width: 640px) {
+    .tv-dms-row-2,
+    .tv-dms-row-4 {
+        grid-template-columns: 1fr;
+    }
+}
+
+.tv-dms-field-box {
+    background: var(--s1, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary, #1e293b);
+    line-height: 1.4;
+    word-break: break-word;
+}
+
 .tv-dms-area-tag {
     font-size: 11px;
     font-weight: 500;
