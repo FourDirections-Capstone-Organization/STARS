@@ -47,6 +47,7 @@ export interface DmsPendingOrder {
     priority: string;
     specialInstructions?: string;
     orderDate: string;
+    createdAt?: string;
     expectedDelivery: string;
     expectedDeliveryDate?: string;
     driverEmployeeId?: string;
@@ -94,13 +95,20 @@ const isMockTask = (t: any): boolean => {
     return checkFields.some(f => typeof f === 'string' && testPattern.test(f));
 };
 
-const parseOrderTimestamp = (order: any): number => {
-    const raw = order.orderDate || order.createdAt || order.order_date || order.created_at;
+const parseTimestampValue = (raw: any): number => {
     if (raw) {
         const time = new Date(raw).getTime();
         if (!isNaN(time) && time > 0) return time;
     }
     return 0;
+};
+
+const extractCreatedAtTimestamp = (order: any): number => {
+    return parseTimestampValue(order?.createdAt ?? order?.dateCreated ?? order?.orderCreatedAt ?? order?.created_at);
+};
+
+const extractOrderDateTimestamp = (order: any): number => {
+    return parseTimestampValue(order?.orderDate ?? order?.order_date);
 };
 
 const extractOrderId = (order: any): number => {
@@ -110,17 +118,37 @@ const extractOrderId = (order: any): number => {
     return isNaN(num) ? 0 : num;
 };
 
+const compareWaybillDesc = (a: any, b: any): number => {
+    const wbA = String(a?.waybillNo || '').toLowerCase();
+    const wbB = String(b?.waybillNo || '').toLowerCase();
+    if (wbB !== wbA) return wbB.localeCompare(wbA);
+    return 0;
+};
+
 const sortPendingOrdersDesc = (orders: DmsPendingOrder[]): DmsPendingOrder[] => {
+    if (orders.length <= 1) return [...orders];
+    const allHaveCreatedAt = orders.every(o => extractCreatedAtTimestamp(o) > 0);
+
     return [...orders].sort((a, b) => {
-        const timeA = parseOrderTimestamp(a);
-        const timeB = parseOrderTimestamp(b);
+        const createdA = extractCreatedAtTimestamp(a);
+        const createdB = extractCreatedAtTimestamp(b);
         const idA = extractOrderId(a);
         const idB = extractOrderId(b);
+        const dateA = extractOrderDateTimestamp(a);
+        const dateB = extractOrderDateTimestamp(b);
 
-        // Sort by creation timestamp (most recent first)
-        if (timeB !== timeA) return timeB - timeA;
-        // Newly created orders in DMS with higher auto-increment IDs appear on top
-        return idB - idA;
+        if (allHaveCreatedAt) {
+            if (createdB !== createdA) return createdB - createdA;
+            if (idB !== idA) return idB - idA;
+            if (dateB !== dateA) return dateB - dateA;
+            return compareWaybillDesc(a, b);
+        }
+
+        if (idB !== idA) return idB - idA;
+        const fallbackTimeA = createdA > 0 ? createdA : dateA;
+        const fallbackTimeB = createdB > 0 ? createdB : dateB;
+        if (fallbackTimeB !== fallbackTimeA) return fallbackTimeB - fallbackTimeA;
+        return compareWaybillDesc(a, b);
     });
 };
 
@@ -196,8 +224,11 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
     const [priorityFilter, setPriorityFilter] = useState<string>('all');
     const [copiedWaybill, setCopiedWaybill] = useState<string | null>(null);
     const [createdOrderKeys, setCreatedOrderKeys] = useState<Set<string>>(() => getCreatedDmsOrderKeys());
+    const isFetchingPendingRef = useRef(false);
 
     const fetchPendingOrders = useCallback(async () => {
+        if (isFetchingPendingRef.current) return;
+        isFetchingPendingRef.current = true;
         setLoading(true);
         try {
             const localMock = getLocalMockPreDeliveryData();
@@ -219,6 +250,7 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
             // Fallback gracefully so page remains operational
             setPendingOrders([]);
         } finally {
+            isFetchingPendingRef.current = false;
             setLoading(false);
         }
     }, []);
@@ -383,11 +415,10 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
         });
     }, [createdOrderKeys, liveDeliveries, allKnownTasks]);
 
-    // Filter pending orders (mock data excluded, already-created orders excluded, newest first)
+    // Filter pending orders (mock data excluded, already-created orders excluded, preserving canonical sort)
     const filteredPending = useMemo(() => {
         const nonMock = pendingOrders.filter(o => !isMockOrder(o) && !isOrderCreatedAsTask(o));
-        const sorted = sortPendingOrdersDesc(nonMock);
-        return sorted.filter(o => {
+        return nonMock.filter(o => {
             if (priorityFilter !== 'all' && (o.priority || '').toLowerCase() !== priorityFilter.toLowerCase()) {
                 return false;
             }

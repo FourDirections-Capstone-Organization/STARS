@@ -169,7 +169,7 @@ The following 4 targeted frontend updates align the frontend **1-to-1 with the b
   - Run full backend regression suite (`dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`) before committing and merging into `fix/pre-delivery-latest-order-sorting-and-perf`.
 
 ### Phase 4: Aligned Frontend Optimizations (`FE-OPT-1` – `FE-OPT-4`) & Frontend Tests
-- [ ] **Step 4 (`step-4-frontend-sorting-and-call-optimizations`):**
+- [x] **Step 4 (`step-4-frontend-sorting-and-call-optimizations`):**
   - **`FE-OPT-1` (`PreDeliveryTab.tsx`):** Add `createdAt?: string` to `DmsPendingOrder`, align `sortPendingOrdersDesc` to match the backend's canonical latest-created-first comparator (`createdAt` / `orderId` / `orderDate` / `waybillNo` descending), and eliminate the redundant second sort in `filteredPending`.
   - **`FE-OPT-2` (`PreDeliveryTab.tsx`):** Add an in-flight request guard (`isFetchingPendingRef`) to deduplicate concurrent `/api/dms-integration/pending-orders` calls triggered on task creation.
   - **`FE-OPT-3` (`OpAdmin_Dashboard.tsx`):** Skip the redundant `/api/dms-integration/pending-orders` call when `/api/dms-integration/deliveries` already succeeds.
