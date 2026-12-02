@@ -145,7 +145,7 @@ public class TempChangeEmailTests
         var result = await service.TempChangeVerifiedAccountEmailAsync(user.Id, "test-003@example.com");
 
         Assert.False(result.IsSuccess);
-        Assert.Contains("not found or deactivated", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("not found, deactivated, or archived", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
