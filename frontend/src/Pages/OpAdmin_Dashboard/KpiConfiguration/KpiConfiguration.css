@@ -152,11 +152,19 @@
     box-shadow: 0 4px 12px rgba(0, 169, 157, 0.08);
 }
 
+.kpi-card-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 6px;
+    min-width: 0;
+}
+
 .kpi-card-header {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
 }
 
 .kpi-card-title {
@@ -165,6 +173,8 @@
     line-height: 1.3;
     color: var(--text-primary);
     margin: 0;
+    flex: 1;
+    min-width: 0;
 }
 
 .kpi-card-badges {
@@ -172,6 +182,20 @@
     gap: 4px;
     flex-wrap: wrap;
     align-items: center;
+}
+
+.kpi-card-meta-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.kpi-card-bottom-stack {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 2px;
 }
 
 .kpi-badge {
