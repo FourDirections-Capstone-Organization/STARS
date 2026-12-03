@@ -1319,6 +1319,7 @@ const TaskView: React.FC<TaskViewProps> = ({
 
     // ─── FOMS Liquidation Correction (Integration 5) ─────────────────────────────
     const fomsLiquidation = useMemo(() => parseFomsLiquidation(task.taskTitle, task.taskDescription), [task.taskTitle, task.taskDescription]);
+    const isLiquidationTask = Boolean(fomsLiquidation);
     const [liquidationDetail, setLiquidationDetail] = useState<any | null>(null);
     const [liquidationLoading, setLiquidationLoading] = useState(false);
     const [showLiquidationModal, setShowLiquidationModal] = useState(false);
@@ -2488,7 +2489,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                             <Truck size={16} className="tv-dms-followup-icon" />
                                             <span>DMS Delivery Follow-up</span>
                                         </div>
-                                        {!isInvoiceTask && (
+                                        {!isInvoiceTask && !isLiquidationTask && (
                                             <button
                                                 type="button"
                                                 className="tv-btn tv-btn-outline-sm tv-dms-tracker-btn"
@@ -3511,17 +3512,21 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     </button>
                                                 )}
 
-                                                {/* Manual Retry Sync button if sync failed */}
-                                                {liquidationDetail?.fomsSyncStatus === 'Failed' && (
+                                                {/* Manual Resend / Retry Sync button when not yet CallbackSuccess */}
+                                                {liquidationDetail?.fomsSyncStatus !== 'CallbackSuccess' && (
                                                     <button
                                                         type="button"
-                                                        className="tv-btn tv-btn-danger-sm tv-btn-retry-foms"
+                                                        className={liquidationDetail?.fomsSyncStatus === 'Failed' ? 'tv-btn tv-btn-danger-sm tv-btn-retry-foms' : 'tv-btn tv-btn-outline-sm tv-btn-retry-foms'}
                                                         onClick={handleRetryLiquidationSync}
                                                         disabled={retryingLiquidationSync}
                                                         data-testid="retry-sync-btn"
                                                     >
                                                         <RefreshCw size={11} className={retryingLiquidationSync ? 'spin' : ''} />
-                                                        {retryingLiquidationSync ? 'Retrying...' : 'Retry FOMS Sync'}
+                                                        {retryingLiquidationSync
+                                                            ? 'Resending...'
+                                                            : liquidationDetail?.fomsSyncStatus === 'Failed'
+                                                                ? 'Retry FOMS Sync'
+                                                                : 'Resend to FOMS'}
                                                     </button>
                                                 )}
                                             </div>
@@ -3571,7 +3576,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                 <span className="tv-dms-waybill-val">{deliveryDetail.dmsWaybillNo}</span>
                                             </div>
                                             <div className="tv-dms-waybill-actions">
-                                                {!isInvoiceTask && (
+                                                {!isInvoiceTask && !isLiquidationTask && (
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-primary tv-btn-sm tv-dms-tracker-btn"
@@ -4004,7 +4009,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         {resendingDms ? 'Dispatching…' : 'Dispatch Order to DMS Now'}
                                                     </button>
                                                 )}
-                                                {!isInvoiceTask && (
+                                                {!isInvoiceTask && !isLiquidationTask && (
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-outline-sm tv-dms-tracker-btn"

@@ -106,10 +106,11 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
             if (priorityFilter !== 'all') {
                 const isRejected = (task.liquidationStatus || '').toLowerCase().includes('reject');
                 const overdue = isOverdue(task.dueDate);
-                const isUrgent = isRejected || overdue || task.priorityLevel === 'Urgent';
+                const effectivePriority = (isRejected || overdue || task.priorityLevel === 'Urgent')
+                    ? 'urgent'
+                    : (task.priorityLevel || 'High').toLowerCase();
 
-                if (priorityFilter === 'urgent' && !isUrgent) return false;
-                if (priorityFilter === 'high' && isUrgent) return false;
+                if (effectivePriority !== priorityFilter) return false;
             }
 
             return true;
@@ -246,6 +247,8 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                             <option value="all">All Priorities</option>
                             <option value="urgent">Urgent Only</option>
                             <option value="high">High Only</option>
+                            <option value="medium">Medium Only</option>
+                            <option value="low">Low Only</option>
                         </select>
                     </div>
                 </div>
@@ -284,6 +287,9 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                 const isItemOverdue = isOverdue(item.dueDate);
                                 const isItemRejected = (item.liquidationStatus || '').toLowerCase().includes('reject');
                                 const isUrgent = isItemRejected || isItemOverdue || item.priorityLevel === 'Urgent';
+                                const effectivePriority = isUrgent
+                                    ? 'Urgent'
+                                    : (['High', 'Medium', 'Low'].includes(item.priorityLevel || '') ? item.priorityLevel! : 'High');
 
                                 const isCompleted = item.taskStatus === 'Completed' || item.correctionStatus === 'Completed';
                                 const isPendingReview = item.taskStatus === 'DonePendingReview' || item.taskStatus === 'PendingReview' || item.taskStatus === 'Done/Pending Review' || item.correctionStatus === 'Corrected';
@@ -307,15 +313,12 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                                                 <div className="liq-req-primary">
                                                     <span>{item.requestId}</span>
-                                                    {isUrgent ? (
-                                                        <span className="liq-badge liq-badge-urgent" data-testid="priority-badge">
-                                                            Urgent
-                                                        </span>
-                                                    ) : (
-                                                        <span className="liq-badge liq-badge-high" data-testid="priority-badge">
-                                                            High
-                                                        </span>
-                                                    )}
+                                                    <span
+                                                        className={`liq-badge ${effectivePriority === 'Urgent' ? 'liq-badge-urgent' : effectivePriority === 'High' ? 'liq-badge-high' : 'liq-badge-medium'}`}
+                                                        data-testid="priority-badge"
+                                                    >
+                                                        {effectivePriority}
+                                                    </span>
                                                 </div>
                                                 <span className="liq-task-number">
                                                     {isAwaitingTask ? 'Awaiting STARS Task' : `Task #${item.taskNumber || 'TASK'}`}

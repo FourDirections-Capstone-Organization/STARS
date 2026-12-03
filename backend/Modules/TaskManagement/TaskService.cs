@@ -183,6 +183,7 @@ public class TaskService : ITaskService
 
         var query = _db.Tasks
             .AsNoTracking()
+            .Where(t => !_db.TaskFomsLiquidationDetails.Any(l => l.TaskId == t.Id && l.CorrectionStatus == "AwaitingTask"))
             .AsQueryable();
 
         // TASK VISIBILITY FILTER (FR-010, FR-011, FR-012, FR-013)

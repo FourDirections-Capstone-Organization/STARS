@@ -47,6 +47,24 @@ public class TaskFomsLiquidationDetail
     [Column(TypeName = "decimal(18,2)")]
     public decimal? Amount { get; set; }
 
+    [MaxLength(100)]
+    public string? VoucherReference { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal? LeftoverCashReturned { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal? ReimbursementDue { get; set; }
+
+    [MaxLength(1000)]
+    public string? ExpenseSummary { get; set; }
+
+    [MaxLength(1000)]
+    public string? SupportingNotes { get; set; }
+
+    [MaxLength(30)]
+    public string? Priority { get; set; }
+
     [MaxLength(50)]
     public string CorrectionStatus { get; set; } = "PendingCorrection"; // "PendingCorrection", "Corrected"
 

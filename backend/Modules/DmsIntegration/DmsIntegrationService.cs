@@ -383,6 +383,19 @@ public class DmsIntegrationService : IDmsIntegrationService
                 "Task must be approved or completed before dispatching to DMS.");
         }
 
+        var isFomsTask = (task.Title != null &&
+                          (task.Title.StartsWith("[Liquidation Correction]", StringComparison.OrdinalIgnoreCase) ||
+                           task.Title.StartsWith("[FOMS Endorsement]", StringComparison.OrdinalIgnoreCase) ||
+                           task.Title.StartsWith("[Collection Follow-up]", StringComparison.OrdinalIgnoreCase))) ||
+                         await _db.TaskFomsLiquidationDetails.AnyAsync(l => l.TaskId == taskId) ||
+                         await _db.TaskFomsInvoiceDetails.AnyAsync(i => i.TaskId == taskId) ||
+                         await _db.TaskFomsCollectionDetails.AnyAsync(c => c.TaskId == taskId);
+        if (isFomsTask)
+        {
+            return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Failure(
+                "FOMS financial/liquidation tasks are not eligible for DMS Live Delivery Tracking.");
+        }
+
         var detail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == taskId);
         if (detail == null)
         {
@@ -1659,6 +1672,11 @@ public class DmsIntegrationService : IDmsIntegrationService
     {
         var details = await _db.TaskDeliveryDetails
             .AsNoTracking()
+            .Where(d => !_db.TaskFomsLiquidationDetails.Any(l => l.TaskId == d.TaskId) &&
+                        (d.Task == null || d.Task.Title == null ||
+                         (!d.Task.Title.StartsWith("[Liquidation Correction]") &&
+                          !d.Task.Title.StartsWith("[FOMS Endorsement]") &&
+                          !d.Task.Title.StartsWith("[Collection Follow-up]"))))
             .OrderByDescending(d => d.CreatedAt)
             .ThenByDescending(d => d.Task != null ? d.Task.CreatedAt : d.CreatedAt)
             .ThenByDescending(d => d.DmsOrderId ?? 0)
