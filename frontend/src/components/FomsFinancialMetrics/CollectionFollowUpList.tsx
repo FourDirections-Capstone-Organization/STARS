@@ -17,6 +17,9 @@ import {
     Sparkles,
     Calendar,
     Phone,
+    Mail,
+    MapPin,
+    User,
     Building,
     Loader2,
     RefreshCw,
@@ -390,6 +393,39 @@ export const CollectionFollowUpList: React.FC<CollectionFollowUpListProps> = ({
                                                     </button>
                                                     <span className="foms-client-id">{alert.clientAccountId}</span>
                                                 </div>
+                                                {(alert.clientContactPerson || alert.clientContactNumber || alert.clientEmail) && (
+                                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 3, fontSize: '0.72rem', color: 'var(--tt, #6B7280)' }}>
+                                                        {alert.clientContactPerson && (
+                                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                <User size={10} /> {alert.clientContactPerson}
+                                                            </span>
+                                                        )}
+                                                        {alert.clientContactNumber && (
+                                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                <Phone size={10} /> {alert.clientContactNumber}
+                                                            </span>
+                                                        )}
+                                                        {alert.clientEmail && (
+                                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                <Mail size={10} /> {alert.clientEmail}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
+                                                {alert.clientAddress && (
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 3, marginTop: 2, fontSize: '0.72rem', color: 'var(--tt, #6B7280)' }}>
+                                                        <MapPin size={10} style={{ flexShrink: 0 }} />
+                                                        <span>{alert.clientAddress}</span>
+                                                    </div>
+                                                )}
+                                                {alert.remarks && (
+                                                    <div
+                                                        style={{ fontSize: '0.71rem', color: 'var(--tt, #64748B)', marginTop: 2, fontStyle: 'italic', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                                        title={alert.remarks}
+                                                    >
+                                                        {alert.remarks}
+                                                    </div>
+                                                )}
                                             </div>
                                         </td>
 
@@ -414,6 +450,11 @@ export const CollectionFollowUpList: React.FC<CollectionFollowUpListProps> = ({
                                                 <span className="foms-due-relative">
                                                     {alert.dueDate ? `Due: ${new Date(alert.dueDate).toLocaleDateString()}` : 'N/A'}
                                                 </span>
+                                                {alert.alertTimestamp && (
+                                                    <span className="foms-due-relative" style={{ fontSize: '0.7rem' }}>
+                                                        Alerted: {new Date(alert.alertTimestamp).toLocaleDateString()}
+                                                    </span>
+                                                )}
                                             </div>
                                         </td>
 

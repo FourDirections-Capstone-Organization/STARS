@@ -15,17 +15,20 @@ public class TaskCommentService : ITaskCommentService
     private readonly FileStorageSettings _fileSettings;
     private readonly ILogger<TaskCommentService> _logger;
     private readonly INotificationService _notificationService;
+    private readonly Backend.Modules.FomsIntegration.IFomsIntegrationService? _fomsIntegrationService;
 
     public TaskCommentService(
         AppDbContext db,
         IOptions<FileStorageSettings> fileSettings,
         ILogger<TaskCommentService> logger,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        Backend.Modules.FomsIntegration.IFomsIntegrationService? fomsIntegrationService = null)
     {
         _db = db;
         _fileSettings = fileSettings.Value;
         _logger = logger;
         _notificationService = notificationService;
+        _fomsIntegrationService = fomsIntegrationService;
     }
 
     public async Task<ApiResponseDTO<TaskCommentResponseDTO>> CreateAsync(
@@ -99,6 +102,19 @@ public class TaskCommentService : ITaskCommentService
 
         _db.TaskComments.Add(comment);
         await _db.SaveChangesAsync();
+
+        if (_fomsIntegrationService != null && comment.Attachments is { Count: > 0 })
+        {
+            var lastAttachment = comment.Attachments.Last();
+            try
+            {
+                await _fomsIntegrationService.SyncAttachmentToFomsIfLinkedAsync(taskId, lastAttachment.Id, lastAttachment.FileName);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to sync comment attachment {AttachmentId} to FOMS for task {TaskId}", lastAttachment.Id, taskId);
+            }
+        }
 
         var task = await _db.Tasks
             .Include(t => t.Assignments)

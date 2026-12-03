@@ -69,6 +69,7 @@ import NotificationsTab from '../../components/NotificationsTab/NotificationsTab
 import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import { EmployeeScorecardView } from '../../components/EmployeeScorecard/EmployeeScorecardView';
 import { BarChart2 } from 'lucide-react';
+import DateRangePicker from '../../components/ui/DateRangePicker';
 
 // --- Helpers ------------------------------------------------------------------
 
@@ -2481,24 +2482,53 @@ export default function EmployeeDashboard() {
     const [activityLogs, setActivityLogs] = useState<any[]>([]);
     const [activityLogPage, setActivityLogPage] = useState(1);
     const [activityLogTotalPages, setActivityLogTotalPages] = useState(1);
+    const [activityLogTotalRecords, setActivityLogTotalRecords] = useState(0);
+    const [activityLogLoading, setActivityLogLoading] = useState(false);
+    const [activityLogSearch, setActivityLogSearch] = useState('');
+    const [activityLogType, setActivityLogType] = useState('');
+    const [activityLogDateFrom, setActivityLogDateFrom] = useState('');
+    const [activityLogDateTo, setActivityLogDateTo] = useState('');
     const ACTIVITY_LOG_PAGE_SIZE = 15;
 
-    const fetchActivityLogs = async (page: number) => {
+    const fetchActivityLogs = useCallback(async (page: number) => {
+        setActivityLogLoading(true);
         try {
-            const res = await api.get('/api/audit-logs/my', { pageNumber: page, pageSize: ACTIVITY_LOG_PAGE_SIZE });
+            const params: any = { pageNumber: page, pageSize: ACTIVITY_LOG_PAGE_SIZE };
+            if (activityLogType) params.actionType = activityLogType;
+            if (activityLogDateFrom) params.dateRangeStart = activityLogDateFrom;
+            if (activityLogDateTo) params.dateRangeEnd = activityLogDateTo;
+            const res = await api.get('/api/audit-logs/my', params);
             const json = res.data;
             const d = json?.data;
             if (json?.isSuccess && d?.items) {
                 setActivityLogs(d.items);
                 setActivityLogPage(d.pageNumber || page);
                 setActivityLogTotalPages(d.totalPages || 1);
+                setActivityLogTotalRecords(d.totalCount ?? d.items.length);
             } else {
                 setActivityLogs([]);
+                setActivityLogTotalRecords(0);
             }
         } catch {
             setActivityLogs([]);
+            setActivityLogTotalRecords(0);
+        } finally {
+            setActivityLogLoading(false);
         }
-    };
+    }, [activityLogType, activityLogDateFrom, activityLogDateTo]);
+
+    const filteredActivityLogs = useMemo(() => {
+        if (!activityLogSearch) return activityLogs;
+        const q = activityLogSearch.toLowerCase().trim();
+        return activityLogs.filter((log: any) =>
+            (log.actorName || '').toLowerCase().includes(q) ||
+            (log.actorRole || '').toLowerCase().includes(q) ||
+            (log.actionType || '').toLowerCase().includes(q) ||
+            (log.description || '').toLowerCase().includes(q) ||
+            (log.targetEntity || '').toLowerCase().includes(q) ||
+            (log.ipAddress || '').toLowerCase().includes(q)
+        );
+    }, [activityLogs, activityLogSearch]);
 
     const handleLogout = async () => {
         await performLogout();
@@ -2574,8 +2604,7 @@ export default function EmployeeDashboard() {
         if (activeTab === 'activity_logs') {
             fetchActivityLogs(1);
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab]);
+    }, [activeTab, fetchActivityLogs]);
 
     // Poll activity logs while the Activity Logs tab is open so new entries
     // appear without reloading the page
@@ -2832,43 +2861,145 @@ export default function EmployeeDashboard() {
                     <div className="dashboard-content" style={{ padding: '0 28px 28px' }}>
                         <DataTable
                             title=""
-                            headers={['Date & Time', 'Action', 'Affected Employee / Entity', 'Description', 'Changes (Old → New)']}
-                            loading={false}
-                            emptyMessage="No activity logs found."
+                            headers={['User ID', 'Action', 'Timestamp', 'Activity Description', 'Affected Record', 'IP Address']}
+                            searchQuery={activityLogSearch}
+                            onSearchChange={val => setActivityLogSearch(val)}
+                            searchPlaceholder="Search by user, action, or record…"
+                            filterElements={
+                                <>
+                                    <select
+                                        value={activityLogType}
+                                        onChange={e => setActivityLogType(e.target.value)}
+                                        style={{ height: 36, borderRadius: 8, border: '1px solid var(--border)', padding: '0 12px', fontSize: 13, outline: 'none', background: '#fff', cursor: 'pointer' }}
+                                        aria-label="Filter by action type"
+                                    >
+                                        <option value="">All Action Types</option>
+                                        {Object.entries(AUDIT_ACTION_LABELS).map(([value, label]) => (
+                                            <option key={value} value={value}>{label}</option>
+                                        ))}
+                                    </select>
+                                    <DateRangePicker
+                                        startDate={activityLogDateFrom}
+                                        endDate={activityLogDateTo}
+                                        onChange={(start, end) => {
+                                            setActivityLogDateFrom(start);
+                                            setActivityLogDateTo(end);
+                                        }}
+                                        onClear={() => {
+                                            setActivityLogDateFrom('');
+                                            setActivityLogDateTo('');
+                                        }}
+                                        placeholder="Filter by date range…"
+                                        ariaLabel="Filter audit logs by date range"
+                                    />
+                                    {(activityLogSearch || activityLogType || activityLogDateFrom || activityLogDateTo) && (
+                                        <button
+                                            className="btn btn-sm"
+                                            onClick={() => {
+                                                setActivityLogSearch('');
+                                                setActivityLogType('');
+                                                setActivityLogDateFrom('');
+                                                setActivityLogDateTo('');
+                                            }}
+                                            style={{ height: 36, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}
+                                        >
+                                            <X size={13} /> Clear Filters
+                                        </button>
+                                    )}
+                                </>
+                            }
+                            loading={activityLogLoading}
+                            emptyMessage="No audit logs found."
                             emptyIcon={<Activity size={24} />}
-                            totalRecords={activityLogs.length}
+                            totalRecords={activityLogTotalRecords || filteredActivityLogs.length}
                             currentPage={activityLogPage}
                             totalPages={activityLogTotalPages}
                             onPageChange={p => fetchActivityLogs(p)}
                         >
-                            {activityLogs.map((log: any) => {
+                            {filteredActivityLogs.map((log: any) => {
                                 const badge = getAuditBadgeStyle(log.actionType ?? '');
+                                const displayName = log.actorName || [log.firstName, log.lastName].filter(Boolean).join(' ') || 'System';
+                                const shortId = log.userId ? `${String(log.userId).slice(0, 8)}…` : '—';
+                                const createdAt = log.timestamp || log.createdAt;
+                                const affectedId = log.targetEntityId ? `${String(log.targetEntityId).slice(0, 8)}…` : null;
+
                                 return (
-                                <tr key={log.id}>
-                                    <td style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                                        {log.timestamp ? new Date(log.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }) : '—'}
-                                    </td>
-                                    <td>
-                                        <span style={{
-                                            display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 10px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 600,
-                                            background: badge.background, color: badge.color,
-                                        }}>
-                                            {formatActionType(log.actionType)}
-                                        </span>
-                                    </td>
-                                    <td style={{ fontSize: 13 }}>
-                                        <div style={{ color: 'var(--text-primary)' }}>
-                                            {[log.actorName, log.actorRole].filter(Boolean).join(', ') || '—'}
-                                        </div>
-                                        {log.targetEntity && (
-                                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                                                Entity: {log.targetEntity}
+                                    <tr key={log.id || log.activityLogId || `${createdAt}-${log.actionType}`}>
+                                        <td style={{ fontSize: 13 }}>
+                                            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                                                {displayName}
+                                                {log.actorRole && (
+                                                    <span style={{ fontWeight: 400, color: 'var(--text-secondary)', marginLeft: 4 }}>
+                                                        · {log.actorRole}
+                                                    </span>
+                                                )}
                                             </div>
-                                        )}
-                                    </td>
-                                    <td style={{ fontSize: 13, color: 'var(--text-primary)', wordBreak: 'break-word', overflowWrap: 'anywhere', maxWidth: 340 }}>{log.description}</td>
-                                    <td style={{ color: 'var(--text-primary)', wordBreak: 'break-word', overflowWrap: 'anywhere', maxWidth: 220 }}>{renderChanges(log.oldValue, log.newValue)}</td>
-                                </tr>
+                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
+                                                {shortId}
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <span style={{
+                                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                                padding: '3px 10px', borderRadius: 999,
+                                                fontSize: '0.72rem', fontWeight: 700,
+                                                background: badge.background, color: badge.color,
+                                            }}>
+                                                {formatActionType(log.actionType)}
+                                            </span>
+                                        </td>
+                                        <td style={{ whiteSpace: 'nowrap' }}>
+                                            {createdAt ? (
+                                                <>
+                                                    <div style={{ fontSize: 13, color: 'var(--text-primary)', fontWeight: 500 }}>
+                                                        {new Date(createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                                    </div>
+                                                    <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1 }}>
+                                                        {new Date(createdAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                                    </div>
+                                                </>
+                                            ) : '—'}
+                                        </td>
+                                        <td style={{
+                                            fontSize: 13,
+                                            color: 'var(--text-primary)',
+                                            maxWidth: 340,
+                                            minWidth: 180,
+                                            verticalAlign: 'middle',
+                                            wordBreak: 'break-word',
+                                            overflowWrap: 'anywhere',
+                                            whiteSpace: 'normal',
+                                        }}>
+                                            <div style={{
+                                                fontWeight: 500,
+                                                lineHeight: 1.45,
+                                                wordBreak: 'break-word',
+                                                overflowWrap: 'anywhere',
+                                                whiteSpace: 'normal',
+                                            }}>
+                                                {log.description || '—'}
+                                            </div>
+                                        </td>
+                                        <td style={{ fontSize: 13 }}>
+                                            {log.targetEntity ? (
+                                                <>
+                                                    <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                                        {log.targetEntity}
+                                                    </div>
+                                                    {affectedId && (
+                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
+                                                            ID: {affectedId}
+                                                        </div>
+                                                    )}
+                                                </>
+                                            ) : (
+                                                <span style={{ color: 'var(--text-muted)' }}>—</span>
+                                            )}
+                                        </td>
+                                        <td style={{ fontSize: 12, fontFamily: 'monospace', color: log.ipAddress ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                                            {log.ipAddress || '—'}
+                                        </td>
+                                    </tr>
                                 );
                             })}
                         </DataTable>

@@ -12,6 +12,7 @@ import {
     Truck,
     Building,
     Phone,
+    Mail,
     MapPin,
     DollarSign,
     X,
@@ -53,6 +54,15 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     const [selectedAssigneeId, setSelectedAssigneeId] = useState('');
     const [taskTitle, setTaskTitle] = useState('');
     const [taskDescription, setTaskDescription] = useState('');
+    const [endorsementDetails, setEndorsementDetails] = useState({
+        amount: '',
+        dueTerms: '30 days upon receipt',
+        address: '',
+        contactPerson: '',
+        contactNumber: '',
+        email: '',
+        documentUrl: '',
+    });
     const [taskPriority, setTaskPriority] = useState<'High' | 'Medium' | 'Low'>('High');
     const [taskDeadline, setTaskDeadline] = useState('');
     const [creatingTask, setCreatingTask] = useState(false);
@@ -207,7 +217,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         billingDate: t.createdAt || new Date().toISOString(),
                         dueDate: t.deadline || new Date(Date.now() + 30 * 86400000).toISOString(),
                         invoiceDocumentUrl: docMatch && docMatch[1] !== 'Attached in FOMS' ? docMatch[1] : undefined,
-                        signedReceivingCopyUrl: isDone ? (docMatch ? docMatch[1] : 'https://stars.blob.core.windows.net/invoices/signed-copy.pdf') : null,
+                        signedReceivingCopyUrl: isDone && docMatch ? docMatch[1] : null,
                         actualReceivedDate: actualReceived,
                         deliveryRemarks: isDone ? 'Official invoice document received and endorsed with wet signature.' : null,
                         endorsementStatus: isDone ? 'Completed' : 'PendingEndorsement',
@@ -262,8 +272,17 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
         setTaskModalItem(item);
         setTaskTitle(`[FOMS Endorsement] Invoice ${item.invoiceNumber} - ${item.clientName}`);
         setTaskDescription(
-            `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.\nAmount: ${amountStr}\nDue Date: 30 days upon receipt\nAddress: ${item.clientAddress || 'Client Office Address'}\nContact: ${item.clientContactPerson || 'Client Finance Representative'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}\nEmail: ${item.clientEmail || 'N/A'}\nDocument: ${item.invoiceDocumentUrl || 'Attached in FOMS'}`
+            `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.`
         );
+        setEndorsementDetails({
+            amount: amountStr,
+            dueTerms: '30 days upon receipt',
+            address: item.clientAddress || 'Client Office Address',
+            contactPerson: item.clientContactPerson || 'Client Finance Representative',
+            contactNumber: item.clientContactNumber || '',
+            email: item.clientEmail || 'N/A',
+            documentUrl: item.invoiceDocumentUrl || 'Attached in FOMS',
+        });
         setTaskPriority('High');
         setTaskDeadline(dateOnly);
         setSelectedAssigneeId('');
@@ -306,9 +325,20 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                 ? new Date(`${taskDeadline}T23:59:59.000Z`).toISOString()
                 : (taskModalItem.dueDate || new Date(Date.now() + 30 * 86400000).toISOString());
 
+            const contactLine = `${endorsementDetails.contactPerson || 'Client Finance Representative'}${endorsementDetails.contactNumber ? ` (${endorsementDetails.contactNumber})` : ''}`;
+            const fullDescription = [
+                taskDescription.trim(),
+                `Amount: ${endorsementDetails.amount || '₱0.00'}`,
+                `Due Date: ${endorsementDetails.dueTerms || '30 days upon receipt'}`,
+                `Address: ${endorsementDetails.address || 'Client Office Address'}`,
+                `Contact: ${contactLine}`,
+                `Email: ${endorsementDetails.email || 'N/A'}`,
+                `Document: ${endorsementDetails.documentUrl || 'Attached in FOMS'}`,
+            ].filter(Boolean).join('\n');
+
             const taskPayload = {
                 title: taskTitle.trim() || `[FOMS Endorsement] Invoice ${taskModalItem.invoiceNumber} - ${taskModalItem.clientName}`,
-                description: taskDescription,
+                description: fullDescription,
                 category: 'Financial Operations',
                 classification: 0,
                 assignmentScope: 0,
@@ -439,20 +469,14 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
 
         const actualDate = new Date(signForm.actualReceivedDate);
         const calculated30DayDue = new Date(actualDate.getTime() + 30 * 86400000).toISOString();
-        const fallbackSignedUrl = signForm.signedCopyUrl.trim() || `https://stars.blob.core.windows.net/signed-receipts/RC-${signingItem.invoiceNumber}.pdf`;
-
-        const payload: SubmitSignedEndorsementPayload = {
-            actualReceivedDate: signForm.actualReceivedDate,
-            signedCopyUrl: fallbackSignedUrl,
-            deliveryRemarks: signForm.deliveryRemarks.trim(),
-        };
+        const explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
 
         try {
             // Call STARS backend endpoint
             try {
                 await api.put(`/api/foms-integration/tasks/${signingItem.taskId}/sign-endorsement`, {
                     actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                    signedCopyUrl: fallbackSignedUrl,
+                    signedCopyUrl: explicitSignedUrl,
                     deliveryRemarks: signForm.deliveryRemarks.trim(),
                 });
             } catch {
@@ -468,7 +492,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             endorsementStatus: 'Endorsed',
                             fomsSyncStatus: 'Synced',
                             actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                            signedReceivingCopyUrl: fallbackSignedUrl,
+                            signedReceivingCopyUrl: explicitSignedUrl || item.signedReceivingCopyUrl || null,
                             deliveryRemarks: signForm.deliveryRemarks.trim(),
                             calculatedPaymentDueDate: calculated30DayDue,
                             lastSyncedAt: new Date().toISOString(),
@@ -842,6 +866,11 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                     'Due: 30 days upon receipt'
                                                 )}
                                             </div>
+                                            {item.dueDate && (
+                                                <div style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                    FOMS Due: {new Date(item.dueDate).toLocaleDateString()}
+                                                </div>
+                                            )}
                                         </td>
                                         <td>
                                             <div style={{ fontSize: '0.8125rem', color: 'var(--tp, #0F172A)' }}>
@@ -852,6 +881,12 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                 <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
                                                     <Phone size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
                                                     {item.clientContactNumber}
+                                                </div>
+                                            )}
+                                            {item.clientEmail && (
+                                                <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                    <Mail size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
+                                                    {item.clientEmail}
                                                 </div>
                                             )}
                                         </td>
@@ -926,6 +961,26 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                             Attn: {item.clientContactPerson}
                                                         </span>
                                                     )}
+                                                    {item.clientAddress && (
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                                            <MapPin size={10} />
+                                                            <span>{item.clientAddress}</span>
+                                                        </span>
+                                                    )}
+                                                    {(item.clientContactNumber || item.clientEmail) && (
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 1 }}>
+                                                            {item.clientContactNumber && (
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                    <Phone size={10} /> {item.clientContactNumber}
+                                                                </span>
+                                                            )}
+                                                            {item.clientEmail && (
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                    <Mail size={10} /> {item.clientEmail}
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </td>
 
@@ -995,21 +1050,41 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                             {/* Signed Receiving Copy */}
                                             <td>
                                                 {item.signedReceivingCopyUrl ? (
-                                                    <a
-                                                        href={item.signedReceivingCopyUrl}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="foms-signed-receipt-badge"
-                                                        title="View wet-signed receiving copy"
-                                                    >
-                                                        <FileCheck size={12} color="#059669" />
-                                                        <span>Signed Copy</span>
-                                                        <ExternalLink size={10} />
-                                                    </a>
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                        <a
+                                                            href={item.signedReceivingCopyUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="foms-signed-receipt-badge"
+                                                            title="View wet-signed receiving copy"
+                                                        >
+                                                            <FileCheck size={12} color="#059669" />
+                                                            <span>Signed Copy</span>
+                                                            <ExternalLink size={10} />
+                                                        </a>
+                                                        {item.deliveryRemarks && (
+                                                            <span
+                                                                style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}
+                                                                title={item.deliveryRemarks}
+                                                            >
+                                                                {item.deliveryRemarks}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 ) : (
-                                                    <span style={{ fontSize: '0.72rem', color: 'var(--tt, #94A3B8)', fontStyle: 'italic' }}>
-                                                        Not yet endorsed
-                                                    </span>
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #94A3B8)', fontStyle: 'italic' }}>
+                                                            Not yet endorsed
+                                                        </span>
+                                                        {item.deliveryRemarks && (
+                                                            <span
+                                                                style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}
+                                                                title={item.deliveryRemarks}
+                                                            >
+                                                                {item.deliveryRemarks}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </td>
 
@@ -1048,7 +1123,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                                     setSigningItem(item);
                                                                     setSignForm({
                                                                         actualReceivedDate: new Date().toISOString().substring(0, 10),
-                                                                        signedCopyUrl: `https://stars.blob.core.windows.net/signed-receipts/RC-${item.invoiceNumber}.pdf`,
+                                                                        signedCopyUrl: item.signedReceivingCopyUrl || '',
                                                                         deliveryRemarks: 'Official receiving copy endorsed with wet signature and stamp.',
                                                                     });
                                                                 },
@@ -1187,12 +1262,11 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             </div>
 
                             <div className="foms-form-group" style={{ gridColumn: 'span 2' }}>
-                                <label className="foms-label">Signed Receiving Copy Document URL *</label>
+                                <label className="foms-label">Signed Receiving Copy Document URL (Optional if file uploaded)</label>
                                 <input
                                     type="url"
                                     className="foms-input"
-                                    required
-                                    placeholder="https://stars.blob.core.windows.net/signed-receipts/..."
+                                    placeholder="Leave blank to use uploaded task attachment, or paste https://..."
                                     value={signForm.signedCopyUrl}
                                     onChange={e => setSignForm({ ...signForm, signedCopyUrl: e.target.value })}
                                 />
@@ -1245,79 +1319,216 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                     onClose={() => !creatingTask && setTaskModalItem(null)}
                     title={`Create STARS Task — ${taskModalItem.invoiceNumber}`}
                     subtitle={`${taskModalItem.clientName} • Assign an active STARS employee to handle invoice endorsement`}
-                    size="md"
+                    size="xl"
                     onSubmit={handleSubmitCreateTask}
                     submitLabel="Create & Link Task"
                     isSubmitting={creatingTask}
                     submitDisabled={creatingTask || !selectedAssigneeId}
                 >
-                    <div className="fm-field">
-                        <label htmlFor="endorse-task-title">Task Title</label>
-                        <input
-                            id="endorse-task-title"
-                            type="text"
-                            value={taskTitle}
-                            onChange={(e) => setTaskTitle(e.target.value)}
-                            required
-                        />
-                    </div>
+                    <div className="mgr-modal-hierarchy fm-two-col">
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Task Information</h5>
+                                <div className="fm-field">
+                                    <label htmlFor="endorse-task-title" className="fm-label">Task Title</label>
+                                    <input
+                                        id="endorse-task-title"
+                                        className="fm-input"
+                                        type="text"
+                                        value={taskTitle}
+                                        onChange={(e) => setTaskTitle(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                    <label htmlFor="endorse-task-description" className="fm-label">Description</label>
+                                    <textarea
+                                        id="endorse-task-description"
+                                        className="fm-input"
+                                        rows={4}
+                                        value={taskDescription}
+                                        onChange={(e) => setTaskDescription(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                            </div>
 
-                    <div className="fm-field">
-                        <label htmlFor="endorse-task-assignee">
-                            Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
-                        </label>
-                        <select
-                            id="endorse-task-assignee"
-                            value={selectedAssigneeId}
-                            onChange={(e) => setSelectedAssigneeId(e.target.value)}
-                            required
-                            disabled={loadingUsers}
-                        >
-                            <option value="">
-                                {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
-                            </option>
-                            {assignableUsers.map((u) => (
-                                <option key={u.id} value={u.id}>
-                                    {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-
-                    <div className="fm-field-row">
-                        <div className="fm-field">
-                            <label htmlFor="endorse-task-priority">Priority</label>
-                            <select
-                                id="endorse-task-priority"
-                                value={taskPriority}
-                                onChange={(e) => setTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')}
-                            >
-                                <option value="High">High</option>
-                                <option value="Medium">Medium</option>
-                                <option value="Low">Low</option>
-                            </select>
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                <div className="fm-field-grid">
+                                    <div className="fm-field" style={{ marginBottom: 0 }}>
+                                        <label htmlFor="endorse-task-priority" className="fm-label">Priority</label>
+                                        <select
+                                            id="endorse-task-priority"
+                                            className="fm-select"
+                                            value={taskPriority}
+                                            onChange={(e) => setTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                                        >
+                                            <option value="High">High</option>
+                                            <option value="Medium">Medium</option>
+                                            <option value="Low">Low</option>
+                                        </select>
+                                    </div>
+                                    <div className="fm-field" style={{ marginBottom: 0 }}>
+                                        <label htmlFor="endorse-task-deadline" className="fm-label">Deadline</label>
+                                        <input
+                                            id="endorse-task-deadline"
+                                            className="fm-input"
+                                            type="date"
+                                            value={taskDeadline}
+                                            onChange={(e) => setTaskDeadline(e.target.value)}
+                                            required
+                                        />
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                        <div className="fm-field">
-                            <label htmlFor="endorse-task-deadline">Deadline</label>
-                            <input
-                                id="endorse-task-deadline"
-                                type="date"
-                                value={taskDeadline}
-                                onChange={(e) => setTaskDeadline(e.target.value)}
-                                required
-                            />
-                        </div>
-                    </div>
 
-                    <div className="fm-field">
-                        <label htmlFor="endorse-task-description">Description &amp; Endorsement Details</label>
-                        <textarea
-                            id="endorse-task-description"
-                            rows={5}
-                            value={taskDescription}
-                            onChange={(e) => setTaskDescription(e.target.value)}
-                            required
-                        />
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Assignment</h5>
+                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                    <label htmlFor="endorse-task-assignee" className="fm-label">
+                                        Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
+                                    </label>
+                                    <select
+                                        id="endorse-task-assignee"
+                                        className="fm-select"
+                                        value={selectedAssigneeId}
+                                        onChange={(e) => setSelectedAssigneeId(e.target.value)}
+                                        required
+                                        disabled={loadingUsers}
+                                    >
+                                        <option value="">
+                                            {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
+                                        </option>
+                                        {assignableUsers.map((u) => (
+                                            <option key={u.id} value={u.id}>
+                                                {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+
+                            {/* ── FOMS Endorsement Details Card (structured like DMS Delivery Details) ── */}
+                            <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
+                                        <FileCheck size={15} color="var(--primary, #0284c7)" />
+                                        <span>FOMS Endorsement Details</span>
+                                    </div>
+                                    <span style={{ fontSize: 10, background: 'rgba(2,132,199,0.1)', color: '#0284c7', padding: '2px 6px', borderRadius: 4, fontWeight: 600 }}>
+                                        From FOMS
+                                    </span>
+                                </div>
+                                <p style={{ margin: '3px 0 0 23px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                    Pre-filled invoice and client endorsement details synced from FOMS.
+                                </p>
+
+                                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Number</label>
+                                            <input
+                                                className="fm-input"
+                                                value={taskModalItem.invoiceNumber}
+                                                readOnly
+                                                style={{ fontSize: 12, background: '#f8fafc', fontWeight: 600 }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Amount</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.amount}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, amount: e.target.value }))}
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Client Name</label>
+                                            <input
+                                                className="fm-input"
+                                                value={taskModalItem.clientName}
+                                                readOnly
+                                                style={{ fontSize: 12, background: '#f8fafc' }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Due Terms</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.dueTerms}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, dueTerms: e.target.value }))}
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Contact Person</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.contactPerson}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactPerson: e.target.value }))}
+                                                placeholder="Client Finance Representative"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Contact Number</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.contactNumber}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactNumber: e.target.value }))}
+                                                placeholder="N/A"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Client Email</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.email}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, email: e.target.value }))}
+                                                placeholder="N/A"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Document</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.documentUrl}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, documentUrl: e.target.value }))}
+                                                placeholder="Attached in FOMS"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="fm-field" style={{ margin: 0 }}>
+                                        <label className="fm-label" style={{ fontSize: 11 }}>Client Delivery Address</label>
+                                        <textarea
+                                            className="fm-input"
+                                            rows={2}
+                                            value={endorsementDetails.address}
+                                            onChange={(e) => setEndorsementDetails(prev => ({ ...prev, address: e.target.value }))}
+                                            placeholder="Client Office Address"
+                                            style={{ fontSize: 12, background: '#fff' }}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </FormModal>
             )}

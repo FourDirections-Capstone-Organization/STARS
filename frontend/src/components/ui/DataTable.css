@@ -17,9 +17,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .dt-toolbar-left {
@@ -615,7 +615,7 @@
 }
 
 .dt-th {
-  padding: 10px 14px;
+  padding: 8px 10px;
   background: var(--th-bg, var(--s1, #F7F9FF));
   color: var(--th-color, #64748B);
   font-size: var(--th-font-size, 0.75rem);
@@ -656,7 +656,7 @@
 .dt-row--selected:hover { background: rgba(0, 169, 157, 0.09) !important; }
 
 .dt-td {
-  padding: 10px 14px;
+  padding: 7px 10px;
   color: var(--ts, #374151);
   vertical-align: middle;
 }
@@ -680,8 +680,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 56px 24px;
-  gap: 8px;
+  padding: 32px 16px;
+  gap: 6px;
   text-align: center;
 }
 
@@ -747,9 +747,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-top: 12px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--border, #E2E8F0);
+  margin-top: 0;
 }
 
 .dt-page-info {
@@ -959,8 +961,8 @@
 
 .table-card-tabs {
     display: flex;
-    gap: 24px;
-    padding: 0 24px;
+    gap: 16px;
+    padding: 0 14px;
     border-bottom: 1px solid var(--border);
     background: transparent;
     border-radius: var(--r-lg, 16px) var(--r-lg, 16px) 0 0;
@@ -969,8 +971,8 @@
 .table-card-tab-btn {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 16px 4px;
+    gap: 6px;
+    padding: 10px 4px;
     background: none;
     border: none;
     cursor: pointer;
@@ -1022,9 +1024,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     flex-wrap: wrap;
-    padding: 20px 20px 4px;
+    padding: 12px 14px 4px;
 }
 
 .table-card-header-right {
@@ -1062,10 +1064,10 @@
 
 .table-card-filter-bar {
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     flex-wrap: wrap;
-    padding-bottom: 14px;
+    padding-bottom: 10px;
 }
 
 .table-card-search-input-wrap {
@@ -1137,7 +1139,7 @@
     overflow-y: visible;
     flex: 1;
     width: 100%;
-    min-height: 280px;
+    min-height: 160px;
 }
 
 .table-card-data-table {
@@ -1151,7 +1153,7 @@
 }
 
 .table-card-data-table th {
-    padding: 10px 14px;
+    padding: 8px 10px;
     font-size: var(--th-font-size, 0.75rem);
     font-weight: var(--th-font-weight, 700);
     color: var(--th-color, #64748B);
@@ -1169,7 +1171,7 @@
 }
 
 .table-card-data-table td {
-    padding: 10px 14px;
+    padding: 7px 10px;
     border-bottom: 1px solid var(--border);
     font-size: 13px;
     color: var(--ts, #374151);
@@ -1197,8 +1199,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 280px;
-    padding: 48px 24px;
+    min-height: 160px;
+    padding: 28px 16px;
     color: var(--text-secondary);
     font-size: 0.88rem;
     font-weight: 500;
@@ -1212,7 +1214,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 16px;
+    padding: 8px 14px;
     border-top: 1px solid var(--border);
     margin-top: auto;
     flex-wrap: wrap;

@@ -1269,14 +1269,15 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                             <th>Invoice Status</th>
                                             <th>Payment Status</th>
                                             <th>Aging / Due Bucket</th>
+                                            <th>Total Amount</th>
                                             <th>Outstanding Balance</th>
-                                            <th style={{ textAlign: 'right' }}>Due Date</th>
+                                            <th style={{ textAlign: 'right' }}>Due Date &amp; Updated</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {filteredRecentInvoices.length === 0 ? (
                                             <tr>
-                                                <td colSpan={7} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
+                                                <td colSpan={8} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
                                                     No recent invoice records match the selected filter criteria.
                                                 </td>
                                             </tr>
@@ -1314,14 +1315,26 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                                             </span>
                                                         </td>
                                                         <td>
+                                                            <span className="foms-balance-amount" style={{ color: '#475569' }}>
+                                                                {inv.totalAmount != null ? formatCurrency(inv.totalAmount) : '—'}
+                                                            </span>
+                                                        </td>
+                                                        <td>
                                                             <span className="foms-balance-amount" style={inv.outstandingBalance > 0 ? { color: '#0F172A' } : { color: '#6B7280' }}>
                                                                 {formatCurrency(inv.outstandingBalance)}
                                                             </span>
                                                         </td>
                                                         <td style={{ textAlign: 'right' }}>
-                                                            <span style={{ fontSize: '0.8rem', color: isOverdue ? '#DC2626' : 'var(--tp)' }}>
-                                                                {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('en-US') : '—'}
-                                                            </span>
+                                                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+                                                                <span style={{ fontSize: '0.8rem', color: isOverdue ? '#DC2626' : 'var(--tp)' }}>
+                                                                    {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('en-US') : '—'}
+                                                                </span>
+                                                                {inv.timestamp && (
+                                                                    <span style={{ fontSize: '0.7rem', color: 'var(--tt, #6B7280)' }}>
+                                                                        Updated: {new Date(inv.timestamp).toLocaleDateString('en-US')}
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         </td>
                                                     </tr>
                                                 );

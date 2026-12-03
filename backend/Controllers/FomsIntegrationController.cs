@@ -250,7 +250,7 @@ public class FomsIntegrationController : ControllerBase
                 billingDate = t.CreatedAt,
                 dueDate = t.Deadline,
                 invoiceDocumentUrl = (string?)null,
-                signedReceivingCopyUrl = isCompleted ? "https://stars.blob.core.windows.net/invoices/signed-copy.pdf" : (string?)null,
+                signedReceivingCopyUrl = (string?)null,
                 actualReceivedDate = isCompleted ? (DateTime?)t.UpdatedAt : null,
                 deliveryRemarks = isCompleted ? "Official invoice document received and endorsed with wet signature." : (string?)null,
                 endorsementStatus = isCompleted ? "Completed" : "PendingEndorsement",
@@ -661,6 +661,15 @@ public class FomsIntegrationController : ControllerBase
             .Where(a => a.Id == attachmentId)
             .Select(a => new { a.FilePath, a.FileName })
             .FirstOrDefaultAsync();
+
+        if (attachment == null)
+        {
+            attachment = await _db.TaskCommentAttachments
+                .AsNoTracking()
+                .Where(a => a.Id == attachmentId)
+                .Select(a => new { a.FilePath, a.FileName })
+                .FirstOrDefaultAsync();
+        }
 
         if (attachment == null || string.IsNullOrWhiteSpace(attachment.FilePath) || !System.IO.File.Exists(attachment.FilePath))
             return NotFound(ApiResponseDTO<object>.Failure("Attachment not found"));

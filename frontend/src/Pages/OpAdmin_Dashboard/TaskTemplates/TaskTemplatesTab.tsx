@@ -445,74 +445,45 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
 
     return (
         <div className="tt-container">
-            {/* ── Summary Cards on Top ── */}
-            <div className="stats-row stats-row-4">
-                <StatusCard
-                    icon={<Copy size={20} strokeWidth={2.3} />}
-                    variant="teal"
-                    label="TOTAL TEMPLATES"
-                    value={stats.total}
-                    subtext="Configured blueprints"
-                />
-                <StatusCard
-                    icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
-                    variant="success"
-                    label="ACTIVE TEMPLATES"
-                    value={stats.active}
-                    subtext="Auto-generating on schedule"
-                />
-                <StatusCard
-                    icon={<Repeat size={20} strokeWidth={2.3} />}
-                    variant="info"
-                    label="AUTO-ASSIGNED (30D)"
-                    value={stats.autoAssigned30d}
-                    subtext="Round-robin balanced"
-                />
-                <StatusCard
-                    icon={<AlertTriangle size={20} strokeWidth={2.3} />}
-                    variant="warning"
-                    label="LEFT UNASSIGNED"
-                    value={stats.unassigned}
-                    subtext="Coordinator routed"
-                />
-            </div>
-
-            {/* ── Error Banner ── */}
-            {apiError && (
-                <div style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    padding: '12px 16px', background: 'rgba(220, 38, 38, 0.08)',
-                    border: '1px solid rgba(220, 38, 38, 0.2)', borderRadius: 10,
-                    color: 'var(--status-failed, #DC2626)', fontSize: 13
-                }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <AlertTriangle size={16} />
-                        <span>{apiError}</span>
-                    </div>
+            {/* ── Header Card (matching Evaluation Templates) ── */}
+            <div className="tt-header-card">
+                <div className="tt-header-title">
+                    <h2>
+                        <Copy size={18} color="var(--teal, #00A99D)" />
+                        Task Templates
+                    </h2>
+                    <p>
+                        Configure recurring task blueprints, assignment rules, SLA deadlines, and checklists.
+                    </p>
+                </div>
+                <div className="tt-header-actions">
                     <button
                         type="button"
+                        className="tt-refresh-btn"
                         onClick={fetchTemplates}
-                        style={{
-                            background: 'none', border: '1px solid currentColor',
-                            borderRadius: 6, padding: '4px 10px', fontSize: 12,
-                            fontWeight: 600, color: 'inherit', cursor: 'pointer'
-                        }}
+                        title="Refresh templates"
                     >
-                        <RotateCcw size={12} style={{ marginRight: 4 }} /> Retry
+                        <RotateCcw size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        className="tt-primary-btn"
+                        onClick={() => handleOpenEditor()}
+                    >
+                        <Plus size={14} /> New Template
                     </button>
                 </div>
-            )}
+            </div>
 
-            {/* ── Controls Bar: Search, Filter Chips, View Switch, New Button ── */}
+            {/* ── Filter Bar (matching Evaluation Templates) ── */}
             <div className="tt-controls-bar">
                 <div className="tt-search-filter-wrap">
-                    {/* Search Input */}
                     <div className="tt-search-input-box">
-                        <Search size={15} />
+                        <Search size={14} />
                         <input
                             type="text"
                             className="tt-search-input"
-                            placeholder="Search by name or description..."
+                            placeholder="Search templates by name or description..."
                             value={searchQuery}
                             onChange={e => setSearchQuery(e.target.value)}
                         />
@@ -523,28 +494,25 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                                 onClick={() => setSearchQuery('')}
                                 aria-label="Clear search query"
                             >
-                                <X size={14} />
+                                <X size={13} />
                             </button>
                         )}
                     </div>
 
-                    {/* Filter Chips */}
-                    <div className="tt-filter-chips">
-                        {(['All', 'Round-robin', 'Manual', 'Fixed'] as FilterChip[]).map(chip => (
-                            <button
-                                key={chip}
-                                type="button"
-                                className={`tt-filter-chip${activeFilter === chip ? ' active' : ''}`}
-                                onClick={() => setActiveFilter(chip)}
-                            >
-                                {chip}
-                            </button>
-                        ))}
-                    </div>
+                    <select
+                        className="tt-filter-select"
+                        value={activeFilter}
+                        onChange={e => setActiveFilter(e.target.value as FilterChip)}
+                        aria-label="Filter by assignment mode"
+                    >
+                        <option value="All">All Modes</option>
+                        <option value="Round-robin">Round-robin</option>
+                        <option value="Manual">Manual</option>
+                        <option value="Fixed">Fixed</option>
+                    </select>
                 </div>
 
                 <div className="tt-actions-right">
-                    {/* View Switcher: Grid vs List */}
                     <div className="tt-view-switch" role="group" aria-label="View switch">
                         <button
                             type="button"
@@ -553,7 +521,7 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                             title="Grid view"
                             aria-label="Switch to grid view"
                         >
-                            <LayoutGrid size={16} />
+                            <LayoutGrid size={15} />
                         </button>
                         <button
                             type="button"
@@ -562,50 +530,65 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                             title="List view"
                             aria-label="Switch to list view"
                         >
-                            <List size={16} />
+                            <List size={15} />
                         </button>
                     </div>
-
-                    {/* New Template Primary Button */}
-                    <button
-                        type="button"
-                        className="tt-primary-btn"
-                        onClick={() => handleOpenEditor()}
-                    >
-                        <Plus size={16} /> New template
-                    </button>
                 </div>
             </div>
+
+            {/* ── Error Banner ── */}
+            {apiError && (
+                <div style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    padding: '8px 12px', background: 'rgba(220, 38, 38, 0.08)',
+                    border: '1px solid rgba(220, 38, 38, 0.25)', borderRadius: 8,
+                    color: 'var(--status-failed, #DC2626)', fontSize: 12.5
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <AlertTriangle size={16} />
+                        <span>{apiError}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={fetchTemplates}
+                        style={{
+                            background: '#fff', border: '1px solid var(--border, #e2e8f0)',
+                            borderRadius: 6, padding: '4px 10px', fontSize: 12,
+                            fontWeight: 600, color: 'var(--text-primary, #1e293b)', cursor: 'pointer'
+                        }}
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
 
             {/* ── Content Area: Skeletons, Grid or List View, Empty State ── */}
             {loading ? (
                 <div className="tt-grid">
                     {[1, 2, 3, 4, 5, 6].map(i => (
-                        <div key={i} className="tt-card tt-skeleton" style={{ height: 230 }}></div>
+                        <div key={i} className="tt-card tt-skeleton" style={{ height: 200 }}></div>
                     ))}
                 </div>
             ) : filteredTemplates.length === 0 ? (
                 <div className="tt-empty-state">
-                    <div className="tt-empty-icon">
-                        <Search size={24} />
-                    </div>
-                    <h3 className="tt-empty-title">No templates match</h3>
+                    <Layers size={30} color="var(--text-secondary, #94a3b8)" />
+                    <h4 className="tt-empty-title" style={{ fontSize: 15 }}>No Task Templates Found</h4>
                     <p className="tt-empty-hint">
                         {searchQuery || activeFilter !== 'All'
-                            ? 'Try adjusting your search keywords or resetting active filter chips.'
-                            : 'No task templates created yet. Get started by creating your first template.'}
+                            ? 'No templates matched your current filters. Try resetting the search or filter options.'
+                            : 'No task templates have been configured yet. Create a new template to define recurring task blueprints.'}
                     </p>
                     <button
                         type="button"
                         className="tt-primary-btn"
-                        style={{ marginTop: 8 }}
+                        style={{ marginTop: 4 }}
                         onClick={() => {
                             setSearchQuery('');
                             setActiveFilter('All');
                             handleOpenEditor();
                         }}
                     >
-                        <Plus size={15} /> Create new template
+                        <Plus size={14} /> Create First Template
                     </button>
                 </div>
             ) : viewMode === 'grid' ? (

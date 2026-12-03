@@ -1243,7 +1243,7 @@ const TaskView: React.FC<TaskViewProps> = ({
         setSubmittingSign(true);
         const actualDate = new Date(signForm.actualReceivedDate);
         const calculatedDueDate = new Date(actualDate.getTime() + 30 * 86400000).toISOString();
-        const fallbackSignedUrl = signForm.signedCopyUrl.trim() || `https://stars.blob.core.windows.net/signed-receipts/RC-${fomsEndorsement.invoiceNumber}.pdf`;
+        const explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
 
         try {
             // Guarantee task is linked to endorsement in backend before submitting signed evidence
@@ -1257,7 +1257,7 @@ const TaskView: React.FC<TaskViewProps> = ({
             try {
                 const res = await api.put(`/api/foms-integration/tasks/${task.taskId}/sign-endorsement`, {
                     actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                    signedCopyUrl: fallbackSignedUrl,
+                    signedCopyUrl: explicitSignedUrl,
                     deliveryRemarks: signForm.deliveryRemarks.trim(),
                 });
                 const saved = res.data?.data ?? res.data;
@@ -1269,7 +1269,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                     fomsSyncStatus: 'Synced',
                     actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
                     calculatedPaymentDueDate: calculatedDueDate,
-                    signedReceivingCopyUrl: fallbackSignedUrl,
+                    signedReceivingCopyUrl: explicitSignedUrl || endorsementDetail?.signedReceivingCopyUrl || null,
                     deliveryRemarks: signForm.deliveryRemarks.trim(),
                 });
             }
@@ -1301,10 +1301,9 @@ const TaskView: React.FC<TaskViewProps> = ({
             await fetchEndorsementDetail();
         } catch (err: any) {
             try {
-                const fallbackSignedUrl = endorsementDetail?.signedReceivingCopyUrl || `https://stars.blob.core.windows.net/signed-receipts/RC-${fomsEndorsement.invoiceNumber}.pdf`;
                 await api.put(`/api/foms-integration/tasks/${task.taskId}/sign-endorsement`, {
                     actualReceivedDate: endorsementDetail?.actualReceivedDate || new Date().toISOString(),
-                    signedCopyUrl: fallbackSignedUrl,
+                    signedCopyUrl: endorsementDetail?.signedReceivingCopyUrl || undefined,
                     deliveryRemarks: endorsementDetail?.deliveryRemarks || 'Official invoice document received and endorsed with client wet signature.',
                 });
                 toastSuccess(`Endorsement completion transmitted to FOMS for invoice ${fomsEndorsement.invoiceNumber}.`);
@@ -2033,7 +2032,7 @@ const TaskView: React.FC<TaskViewProps> = ({
             await syncDmsTaskCompleted(task.taskId);
             await fetchDeliveryDetail();
 
-            // When approving a FOMS endorsement task, automatically trigger FOMS completion transmission
+            // When approving a FOMS endorsement task, ensure FOMS completion callback is transmitted (without fake placeholder URLs)
             if (fomsEndorsement && task.taskId) {
                 try {
                     await api.post('/api/foms-integration/tasks/link-endorsement', {
@@ -2043,16 +2042,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                         invoiceAmount: endorsementDetail?.invoiceAmount,
                     }).catch(() => { });
                     await api.post(`/api/foms-integration/tasks/${task.taskId}/resend`, {});
-                } catch {
-                    try {
-                        const fallbackSignedUrl = endorsementDetail?.signedReceivingCopyUrl || `https://stars.blob.core.windows.net/signed-receipts/RC-${fomsEndorsement.invoiceNumber}.pdf`;
-                        await api.put(`/api/foms-integration/tasks/${task.taskId}/sign-endorsement`, {
-                            actualReceivedDate: new Date().toISOString(),
-                            signedCopyUrl: fallbackSignedUrl,
-                            deliveryRemarks: 'Official invoice document received and endorsed via STARS approval.',
-                        });
-                    } catch { }
-                }
+                } catch { }
                 await fetchEndorsementDetail();
             }
 
@@ -4683,12 +4673,12 @@ const TaskView: React.FC<TaskViewProps> = ({
                                     <input
                                         type="url"
                                         className="tv-form-input"
-                                        placeholder={`https://stars.blob.core.windows.net/signed-receipts/RC-${fomsEndorsement.invoiceNumber}.pdf`}
+                                        placeholder="Leave blank to use uploaded task attachment, or paste https://..."
                                         value={signForm.signedCopyUrl}
                                         onChange={e => setSignForm(prev => ({ ...prev, signedCopyUrl: e.target.value }))}
                                     />
                                     <span style={{ fontSize: '10.5px', color: 'var(--text-secondary)', marginTop: 3 }}>
-                                        Provide the URL to the scanned PDF or image containing the client's wet signature and receiving stamp.
+                                        Optional if you already uploaded the signed receiving copy as a task or comment attachment.
                                     </span>
                                 </div>
 
