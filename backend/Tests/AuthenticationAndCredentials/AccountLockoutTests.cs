@@ -7,6 +7,7 @@ using Moq;
 using Backend.Data;
 using Backend.Models;
 using Backend.Models.DTOs;
+using Backend.Models.Enums;
 using Backend.Modules.AuthenticationAndCredentials;
 using Backend.Modules.AuthenticationAndCredentials.Jwt;
 using Backend.Modules.DmsIntegration;
@@ -328,5 +329,176 @@ public class AccountLockoutTests
         fomsMock.Verify(f => f.ProvisionUserAsync(
             "0102", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
             null, It.IsAny<string?>(), It.IsAny<string?>(), null, null, "Inactive"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Login_ManagerRole_ExemptFromFailedAttemptsAndLockout()
+    {
+        using var db = CreateDbContext();
+        var manager = CreateActiveUser("MGR001", "mgr001@stars.test", "ManagerPass123!");
+        manager.Role = UserRole.Manager;
+        manager.AllowedSystems = "STARS,DMS,FOMS";
+        db.Users.Add(manager);
+        await db.SaveChangesAsync();
+
+        var dmsMock = new Mock<IDmsIntegrationService>();
+        dmsMock.SetupGet(d => d.IsConfigured).Returns(true);
+        var fomsMock = new Mock<IFomsIntegrationService>();
+        fomsMock.SetupGet(f => f.IsConfigured).Returns(true);
+
+        var auth = new AuthService(
+            db,
+            Options.Create(new JwtSettings
+            {
+                SecretKey = "super-secret-test-key-for-unit-tests-only-1234567890",
+                Issuer = "STARS",
+                Audience = "STARS",
+                ExpirationInMinutes = 60,
+                RefreshTokenExpirationInDays = 7
+            }),
+            Mock.Of<IEmailService>(),
+            Mock.Of<IAuditLogService>(),
+            Mock.Of<ILogger<AuthService>>(),
+            dmsService: dmsMock.Object,
+            fomsService: fomsMock.Object);
+
+        // Establish an active session first
+        var initialLogin = await auth.LoginAsync(new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" });
+        Assert.True(initialLogin.IsSuccess);
+
+        for (int i = 0; i < 5; i++)
+        {
+            var res = await auth.LoginAsync(new LoginDTO { Identifier = "MGR001", Password = $"Wrong{i}!" });
+            Assert.False(res.IsSuccess);
+            Assert.Equal("Invalid credentials", res.Message);
+            Assert.Equal("STARS_INVALID_CREDENTIALS", res.Code);
+        }
+
+        var updated = await db.Users.FindAsync(manager.Id);
+        Assert.NotNull(updated);
+        Assert.Equal(0, updated!.FailedLoginAttempts);
+        Assert.True(updated.IsActive);
+        Assert.False(updated.IsDeactivated);
+        Assert.Null(updated.LockoutReason);
+        Assert.Null(updated.LockedOutAt);
+
+        var activeSessions = await db.UserSessions.Where(s => s.UserId == manager.Id && s.RevokedAt == null).ToListAsync();
+        Assert.NotEmpty(activeSessions);
+
+        dmsMock.Verify(d => d.ProvisionEmployeeAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>()), Times.Never);
+        fomsMock.Verify(f => f.ProvisionUserAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<decimal?>(),
+            It.IsAny<DateTime?>(), It.IsAny<string?>()), Times.Never);
+
+        var success = await auth.LoginAsync(new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" });
+        Assert.True(success.IsSuccess);
+    }
+
+    [Fact]
+    public async Task Login_ManagerRole_PreExistingAutoLockout_SelfHealsAndSucceeds()
+    {
+        using var db = CreateDbContext();
+        var manager = CreateActiveUser("MGR001", "mgr001@stars.test", "ManagerPass123!");
+        manager.Role = UserRole.Manager;
+        manager.IsDeactivated = true;
+        manager.IsActive = false;
+        manager.FailedLoginAttempts = 3;
+        manager.LockedOutAt = DateTime.UtcNow.AddMinutes(-10);
+        manager.LockoutReason = "FailedLoginAttempts";
+        db.Users.Add(manager);
+        await db.SaveChangesAsync();
+
+        var auth = CreateAuthService(db);
+        var res = await auth.LoginAsync(new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" });
+
+        Assert.True(res.IsSuccess);
+
+        var updated = await db.Users.FindAsync(manager.Id);
+        Assert.NotNull(updated);
+        Assert.False(updated!.IsDeactivated);
+        Assert.True(updated.IsActive);
+        Assert.Equal(0, updated.FailedLoginAttempts);
+        Assert.Null(updated.LockedOutAt);
+        Assert.Null(updated.LockoutReason);
+    }
+
+    [Fact]
+    public async Task Login_NonManager_FullResetCycle_TwoFailuresThenSuccessThenOneFailure()
+    {
+        using var db = CreateDbContext();
+        var user = CreateActiveUser("0201", "user0201@stars.test", "CorrectPass123!");
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var auth = CreateAuthService(db);
+
+        var fail1 = await auth.LoginAsync(new LoginDTO { Identifier = "0201", Password = "Wrong1!" });
+        Assert.False(fail1.IsSuccess);
+        Assert.Equal("STARS_INVALID_CREDENTIALS", fail1.Code);
+
+        var fail2 = await auth.LoginAsync(new LoginDTO { Identifier = "0201", Password = "Wrong2!" });
+        Assert.False(fail2.IsSuccess);
+        Assert.Equal("STARS_INVALID_CREDENTIALS", fail2.Code);
+
+        var success = await auth.LoginAsync(new LoginDTO { Identifier = "0201", Password = "CorrectPass123!" });
+        Assert.True(success.IsSuccess);
+
+        var afterSuccess = await db.Users.FindAsync(user.Id);
+        Assert.Equal(0, afterSuccess!.FailedLoginAttempts);
+
+        var failAfterReset = await auth.LoginAsync(new LoginDTO { Identifier = "0201", Password = "Wrong3!" });
+        Assert.False(failAfterReset.IsSuccess);
+        Assert.Contains("2 attempt(s) remaining", failAfterReset.Message);
+        Assert.Equal("STARS_INVALID_CREDENTIALS", failAfterReset.Code);
+
+        var afterThirdFail = await db.Users.FindAsync(user.Id);
+        Assert.Equal(1, afterThirdFail!.FailedLoginAttempts);
+        Assert.False(afterThirdFail.IsDeactivated);
+        Assert.True(afterThirdFail.IsActive);
+    }
+
+    [Fact]
+    public async Task Login_NonManager_Device2ApprovalPath_ResetsFailedLoginAttemptsToZero()
+    {
+        using var db = CreateDbContext();
+        var user = CreateActiveUser("0202", "user0202@stars.test", "CorrectPass123!");
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var auth = CreateAuthService(db);
+
+        // Device 1 login creates active session
+        var device1 = await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
+        Assert.True(device1.IsSuccess);
+
+        await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "Wrong1!" });
+        await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "Wrong2!" });
+
+        var approvalRes = await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
+        Assert.True(approvalRes.IsSuccess);
+        Assert.NotNull(approvalRes.Data);
+        Assert.True(approvalRes.Data!.RequiresApproval);
+
+        var updated = await db.Users.FindAsync(user.Id);
+        Assert.NotNull(updated);
+        Assert.Equal(0, updated!.FailedLoginAttempts);
+        Assert.Null(updated.LockedOutAt);
+        Assert.Null(updated.LockoutReason);
+    }
+
+    [Fact]
+    public async Task Login_UnknownIdentifier_ReturnsInvalidCredentialsWithNullCode()
+    {
+        using var db = CreateDbContext();
+        var auth = CreateAuthService(db);
+
+        var res = await auth.LoginAsync(new LoginDTO { Identifier = "UNKNOWN-999", Password = "AnyPassword!" });
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal("Invalid credentials", res.Message);
+        Assert.Null(res.Code);
     }
 }

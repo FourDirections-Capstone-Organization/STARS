@@ -79,9 +79,27 @@ public class AuthService : IAuthService
         if (user.IsDeactivated)
         {
             if (string.Equals(user.LockoutReason, "FailedLoginAttempts", StringComparison.OrdinalIgnoreCase))
-                return ApiResponseDTO<AuthResponseDTO>.Failure("Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.");
-
-            return ApiResponseDTO<AuthResponseDTO>.Failure("Account is deactivated. Please contact your administrator.");
+            {
+                if (user.Role == UserRole.Manager)
+                {
+                    user.IsDeactivated = false;
+                    user.IsActive = true;
+                    user.FailedLoginAttempts = 0;
+                    user.LockedOutAt = null;
+                    user.LockoutReason = null;
+                    user.UpdatedAt = DateTime.UtcNow;
+                    await _db.SaveChangesAsync();
+                    _sessionStateCache?.Invalidate(user.Id);
+                }
+                else
+                {
+                    return ApiResponseDTO<AuthResponseDTO>.Failure("Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.");
+                }
+            }
+            else
+            {
+                return ApiResponseDTO<AuthResponseDTO>.Failure("Account is deactivated. Please contact your administrator.");
+            }
         }
 
         // Check if email is verified (pending accounts fail here first)
@@ -106,6 +124,13 @@ public class AuthService : IAuthService
         // Verify password using PBKDF2 (PasswordHasher)
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
         {
+            if (user.Role == UserRole.Manager)
+            {
+                return ApiResponseDTO<AuthResponseDTO>.Failure(
+                    "Invalid credentials",
+                    "STARS_INVALID_CREDENTIALS");
+            }
+
             var failedAt = DateTime.UtcNow;
             user.FailedLoginAttempts++;
             user.UpdatedAt = failedAt;
@@ -145,7 +170,8 @@ public class AuthService : IAuthService
             await _db.SaveChangesAsync();
             var remainingAttempts = MaxFailedLoginAttempts - user.FailedLoginAttempts;
             return ApiResponseDTO<AuthResponseDTO>.Failure(
-                $"Invalid credentials. {remainingAttempts} attempt(s) remaining.");
+                $"Invalid credentials. {remainingAttempts} attempt(s) remaining.",
+                "STARS_INVALID_CREDENTIALS");
         }
 
         var now = DateTime.UtcNow;
