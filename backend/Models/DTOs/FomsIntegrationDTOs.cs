@@ -240,8 +240,26 @@ public class FomsDashboardFinancialSummaryDTO
     public int OverdueInvoicesCount { get; set; }
     public int PaidInvoicesCount { get; set; }
     public int PendingInvoicesCount { get; set; }
+    public int DisputedInvoicesCount { get; set; }
+    public int DueSoonInvoicesCount { get; set; }
     public List<FomsClientFinancialSummaryItemDTO> TopOutstandingClients { get; set; } = new();
+    public List<FomsRecentInvoiceItemDTO> RecentInvoices { get; set; } = new();
     public DateTime LastUpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class FomsRecentInvoiceItemDTO
+{
+    public string InvoiceNumber { get; set; } = string.Empty;
+    public string ClientAccountId { get; set; } = string.Empty;
+    public string ClientName { get; set; } = string.Empty;
+    public string InvoiceStatus { get; set; } = string.Empty;
+    public string PaymentStatus { get; set; } = string.Empty;
+    public string DueStatus { get; set; } = string.Empty;
+    public string AgingBucket { get; set; } = string.Empty;
+    public decimal OutstandingBalance { get; set; }
+    public decimal TotalAmount { get; set; }
+    public DateTime? DueDate { get; set; }
+    public DateTime Timestamp { get; set; }
 }
 
 public class FomsClientFinancialSummaryItemDTO

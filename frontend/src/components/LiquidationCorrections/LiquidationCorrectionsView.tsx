@@ -116,7 +116,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                     dueDate: t.deadline,
                                     amount: amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) : null,
                                     correctionStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'Corrected' : 'InProgress',
-                                    fomsSyncStatus: t.status === 3 ? 'CallbackSuccess' : 'Pending',
+                                    fomsSyncStatus: 'Pending',
                                     taskStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'DonePendingReview' : 'InProgress',
                                     priorityLevel: t.priorityLevel === 3 ? 'Urgent' : 'High',
                                     createdAt: t.createdAt,
