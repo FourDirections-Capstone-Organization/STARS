@@ -5733,17 +5733,13 @@ export const ReportsTab: React.FC<{
         });
         if (!needsEnrichment) return summaryData;
 
-        const [delRes, pendRes, userRes] = await Promise.allSettled([
+        const [delRes, userRes] = await Promise.allSettled([
             api.get('/api/dms-integration/deliveries'),
-            api.get('/api/dms-integration/pending-orders'),
             api.get('/api/User?pageNumber=1&pageSize=200'),
         ]);
 
         const deliveryList: any[] = delRes.status === 'fulfilled'
             ? (Array.isArray(delRes.value?.data?.data ?? delRes.value?.data) ? (delRes.value?.data?.data ?? delRes.value?.data) : [])
-            : [];
-        const pendingList: any[] = pendRes.status === 'fulfilled'
-            ? (Array.isArray(pendRes.value?.data?.data ?? pendRes.value?.data) ? (pendRes.value?.data?.data ?? pendRes.value?.data) : [])
             : [];
         const userList: any[] = userRes.status === 'fulfilled'
             ? (
@@ -5804,23 +5800,6 @@ export const ReportsTab: React.FC<{
             });
         }
 
-        pendingList.forEach(p => {
-            const wb = (p.waybillNo || '').toLowerCase().trim();
-            if (wb && !waybillToDeliveryMap.has(wb)) {
-                waybillToDeliveryMap.set(wb, {
-                    taskId: p.taskId,
-                    courierEmployeeId: p.driverEmployeeId || p.driverId,
-                    courierFullName: p.driverName || p.courierFullName,
-                    courierIsActive: p.driverIsActive,
-                });
-            }
-            const empId = (p.driverEmployeeId || p.driverId || '').toLowerCase().trim();
-            const fullName = (p.driverName || p.courierFullName || '').trim();
-            if (empId && fullName && fullName.toLowerCase() !== empId && !isDriverIdPlaceholder(fullName)) {
-                driverIdToNameMap.set(empId, { name: fullName, isActive: p.driverIsActive });
-            }
-        });
-
         deliveryList.forEach(d => {
             const wb = (d.dmsWaybillNo || d.waybillNo || '').toLowerCase().trim();
             if (wb) {
@@ -5832,6 +5811,49 @@ export const ReportsTab: React.FC<{
                 driverIdToNameMap.set(empId, { name: fullName, isActive: d.courierIsActive });
             }
         });
+
+        const hasUnresolvedRecords = summaryData.records.some((r: any) => {
+            const wbKey = (r.waybillNo || '').toLowerCase().trim();
+            const matchedDel = wbKey ? waybillToDeliveryMap.get(wbKey) : null;
+            const dId = (r.driverId || '').trim();
+            const dName = (r.driverName || '').trim();
+            const isGenuinelyUnassigned = (!dId || dId.toLowerCase() === 'unassigned') && (!dName || dName.toLowerCase() === 'unassigned');
+            const resolvedDriverId = ((!dId || dId.toLowerCase() === 'field courier' || dId.toLowerCase() === 'unassigned') && matchedDel?.courierEmployeeId)
+                ? String(matchedDel.courierEmployeeId).trim()
+                : dId;
+            const driverKey = resolvedDriverId.toLowerCase();
+            const hasResolvedName = isGenuinelyUnassigned
+                || (dName.length > 0 && dName !== dId && !isDriverIdPlaceholder(dName))
+                || Boolean(matchedDel?.courierFullName && !isDriverIdPlaceholder(matchedDel.courierFullName))
+                || Boolean(driverKey && driverIdToNameMap.has(driverKey));
+            const hasValidTaskId = Boolean((r.starsTaskId && String(r.starsTaskId).trim().length > 0) || matchedDel?.taskId);
+            return !hasResolvedName || !hasValidTaskId;
+        });
+
+        if (hasUnresolvedRecords) {
+            try {
+                const pendRes = await api.get('/api/dms-integration/pending-orders');
+                const pendingList: any[] = Array.isArray(pendRes?.data?.data ?? pendRes?.data) ? (pendRes?.data?.data ?? pendRes?.data) : [];
+                pendingList.forEach(p => {
+                    const wb = (p.waybillNo || '').toLowerCase().trim();
+                    if (wb && !waybillToDeliveryMap.has(wb)) {
+                        waybillToDeliveryMap.set(wb, {
+                            taskId: p.taskId,
+                            courierEmployeeId: p.driverEmployeeId || p.driverId,
+                            courierFullName: p.driverName || p.courierFullName,
+                            courierIsActive: p.driverIsActive,
+                        });
+                    }
+                    const empId = (p.driverEmployeeId || p.driverId || '').toLowerCase().trim();
+                    const fullName = (p.driverName || p.courierFullName || '').trim();
+                    if (empId && fullName && fullName.toLowerCase() !== empId && !isDriverIdPlaceholder(fullName)) {
+                        driverIdToNameMap.set(empId, { name: fullName, isActive: p.driverIsActive });
+                    }
+                });
+            } catch {
+                // Fallback enrichment is best-effort
+            }
+        }
 
         const augmentedRecords = summaryData.records.map((r: any) => {
             const wbKey = (r.waybillNo || '').toLowerCase().trim();

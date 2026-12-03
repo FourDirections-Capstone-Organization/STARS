@@ -102,6 +102,10 @@ async function main() {
       deliveryAddress: "Tower 2, High Street South, Bonifacio Global City, Taguig",
       area: "Taguig",
       packageDescription: "Confidential Project Dossier",
+      taskType: "Pickup",
+      packageType: "Document",
+      weight: "2.5 kg",
+      itemCount: 3,
       priorityLevel: "Urgent",
       taskCompletedAt: new Date().toISOString(),
       coordinatorId: "COORD-SYSTEM-01"
@@ -115,6 +119,12 @@ async function main() {
     expect(res.status === 201 || res.status === 200, `unexpected status ${res.status}: ${res.text}`);
     expect(res.json?.waybillNo, "missing waybillNo in response");
     expect(res.json?.starsTaskId === testTaskId, "starsTaskId does not match");
+    if (res.json?.taskType !== undefined) {
+      expect(res.json.taskType === "Pickup", `expected taskType 'Pickup', got '${res.json.taskType}'`);
+      expect(res.json.packageType === "Document", `expected packageType 'Document', got '${res.json.packageType}'`);
+      expect(res.json.weight === "2.5 kg", `expected weight '2.5 kg', got '${res.json.weight}'`);
+      expect(res.json.itemCount === 3, `expected itemCount 3, got '${res.json.itemCount}'`);
+    }
 
     generatedWaybill = res.json.waybillNo;
     dmsOrderId = res.json.orderId;
@@ -487,8 +497,12 @@ async function main() {
     expect(resInvalid.json?.result === "REJECTED_VALIDATION", `expected REJECTED_VALIDATION, got ${resInvalid.json?.result}`);
 
     // 2. Send APPROVED decision with valid decisionId & decidedAt -> 200 APPLIED
+    // Anchor decidedAt to max(local clock, server Date header) + 5s to avoid NTP clock-skew IGNORED_STALE
+    const serverDateHeader = resInvalid.headers?.get?.("date");
+    const parsedServerMs = serverDateHeader ? Date.parse(serverDateHeader) : 0;
+    const serverDateMs = Number.isFinite(parsedServerMs) ? parsedServerMs : 0;
     const approveDecisionId = `e2e-approve-${Date.now()}`;
-    const approveDecidedAt = new Date().toISOString();
+    const approveDecidedAt = new Date(Math.max(Date.now(), serverDateMs) + 60000).toISOString();
     const resApprove = await call("POST", `${DMS_URL}/api/integration/stars/redelivery-decision`, {
       headers: { "X-Api-Key": STARS_TO_DMS_KEY },
       body: {

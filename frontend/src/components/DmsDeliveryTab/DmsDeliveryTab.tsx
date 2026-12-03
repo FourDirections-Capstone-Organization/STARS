@@ -1003,14 +1003,19 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             }
 
             toastSuccess('Re-synced with DMS successfully.');
-            await fetchDeliveries();
+            if (!ddData) {
+                await fetchDeliveries();
+            }
         } catch (err: any) {
             try {
                 const resendRes = await api.post(`/api/dms-integration/tasks/${selectedDelivery.taskId}/resend`, {});
                 const resendData = resendRes?.data?.data ?? resendRes?.data;
 
-                const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`).catch(() => null);
-                const ddData = (ddRes?.data?.data ?? ddRes?.data) || resendData;
+                let ddData = resendData;
+                if (!ddData) {
+                    const ddRes = await api.get(`/api/dms-integration/tasks/${selectedDelivery.taskId}/delivery-details`).catch(() => null);
+                    ddData = ddRes?.data?.data ?? ddRes?.data;
+                }
 
                 if (ddData) {
                     const normalizedStatus = (ddData.dmsStatus?.toLowerCase() === 'pending' || ddData.dmsStatus?.toLowerCase() === 'pending approval')
