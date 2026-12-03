@@ -2713,34 +2713,6 @@ input.emp-picker-checkbox {
     flex-shrink: 0;
 }
 
-/* ─── SubTabNav Override for Tasks Tab ──────────────────────────────────── */
-.tasks-subtab-nav {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-sm);
-    margin-bottom: 0;
-}
-
-.tasks-subtab-nav .rm2-subtab-btn {
-    font-size: 0.82rem;
-    padding: 8px 18px;
-    color: var(--text-secondary);
-    border-radius: var(--r-sm, 8px);
-    font-weight: 600;
-}
-
-.tasks-subtab-nav .rm2-subtab-btn:not(.rm2-subtab-btn--active):hover {
-    color: var(--text-primary);
-    background: var(--bg-main);
-}
-
-.tasks-subtab-nav .rm2-subtab-btn--active,
-.tasks-subtab-nav .rm2-subtab-btn--active:hover {
-    background: var(--primary) !important;
-    color: #fff !important;
-    box-shadow: 0 2px 8px rgba(0, 169, 157, 0.3);
-}
-
 /* ─── Team Department Group Headers ────────────────────────────────────── */
 .team-dept-group-header {
     display: flex;
@@ -3102,4 +3074,297 @@ input.emp-picker-checkbox {
     font-size: 11.5px;
     border-radius: 5px;
     gap: 5px;
+}
+
+/* ─── Coordinator Dashboard Tab Scoped UI Improvements ───────────────────── */
+.coord-dash-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.coord-dash-meta-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.coord-dash-actions-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.coord-dash-refresh-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.coord-dash-refresh-btn:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: rgba(0, 169, 157, 0.05);
+}
+
+.coord-dash-mock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(245, 158, 11, 0.12);
+    color: #b45309;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    letter-spacing: 0.02em;
+}
+
+.coord-dash-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 0;
+}
+
+.coord-dash-completion-card {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 18px 20px;
+}
+
+.coord-dash-completion-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.coord-dash-completion-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.coord-dash-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+.coord-dash-status-pill--good {
+    background: rgba(5, 150, 105, 0.1);
+    color: #059669;
+}
+
+.coord-dash-status-pill--warn {
+    background: rgba(217, 119, 6, 0.12);
+    color: #d97706;
+}
+
+.coord-dash-status-pill--alert {
+    background: rgba(220, 38, 38, 0.1);
+    color: #dc2626;
+}
+
+.coord-dash-mini-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.coord-dash-mini-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+}
+
+.coord-dash-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.coord-dash-summary-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    min-width: 0;
+}
+
+.coord-dash-summary-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.coord-dash-summary-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.coord-dash-summary-val {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.2;
+}
+
+.coord-dash-donut-wrap {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.coord-dash-donut-chart {
+    position: relative;
+    width: 184px;
+    height: 184px;
+    flex-shrink: 0;
+}
+
+.coord-dash-donut-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.coord-dash-donut-total {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--text-primary);
+    line-height: 1.1;
+}
+
+.coord-dash-donut-sub {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.coord-dash-workload-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.coord-dash-workload-item {
+    padding: 11px 13px;
+    background: var(--bg-main);
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    transition: border-color 0.15s ease;
+}
+
+.coord-dash-workload-item:hover {
+    border-color: rgba(0, 169, 157, 0.35);
+}
+
+.coord-dash-emp-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.coord-dash-emp-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.coord-dash-avail-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.coord-dash-avail-pill--avail {
+    background: rgba(5, 150, 105, 0.1);
+    color: #059669;
+}
+
+.coord-dash-avail-pill--busy {
+    background: rgba(217, 119, 6, 0.12);
+    color: #d97706;
+}
+
+@media (max-width: 1024px) {
+    .coord-dash-grid-2 {
+        grid-template-columns: 1fr;
+    }
+
+    .coord-dash-summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .coord-dash-completion-card {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .coord-dash-donut-wrap {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .coord-dash-donut-chart {
+        margin: 0 auto;
+    }
 }

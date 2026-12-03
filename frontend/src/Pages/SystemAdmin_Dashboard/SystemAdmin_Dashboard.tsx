@@ -67,6 +67,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect';
 import Pagination from '../../components/ui/Pagination';
 import FormModal from '../../components/FormModal/FormModal';
 import EmployeeDetailPanel from './EmployeeDetailPanel/EmployeeDetailPanel';
+import TaskTemplatesTab from '../OpAdmin_Dashboard/TaskTemplates/TaskTemplatesTab';
 import { autoCorrectEmail, cleanEmail } from '../../utils/emailHelper';
 import { usePreventBackNav } from '../../components/Auth/usePreventBackNav';
 import ConfirmationModal from '../../components/ConfirmationModal/ConfirmationModal';
@@ -3879,6 +3880,7 @@ export default function Dashboard() {
             }
         }
     }, []);
+    const [taskSubTab, setTaskSubTab] = useState<'list' | 'summary' | 'create' | 'templates'>('list');
     const SIDEBAR_NAV_GROUPS = React.useMemo(() => [
         {
             label: null,
@@ -3889,7 +3891,7 @@ export default function Dashboard() {
                     subItems: [
                         { label: 'Dashboard', onClick: () => handleNavChange('dashboard'), active: activeTab === 'dashboard' },
                         { label: 'Manage Employee', onClick: () => { setEmpSubTab('employees'); handleNavChange('employees'); }, active: activeTab === 'employees' },
-                        { label: 'Task Management', onClick: () => handleNavChange('tasks'), active: activeTab === 'tasks' },
+                        { label: 'Task Management', onClick: () => { setTaskSubTab('list'); handleNavChange('tasks'); }, active: activeTab === 'tasks' },
                         { label: 'Reports', onClick: () => handleNavChange('reports'), active: activeTab === 'reports' },
                         { label: 'Organizational Structure', onClick: () => handleNavChange('org-structure'), active: activeTab === 'org-structure' },
                         { label: 'Activity Logs', onClick: () => handleNavChange('activity_logs'), active: activeTab === 'activity_logs' },
@@ -3905,7 +3907,7 @@ export default function Dashboard() {
                     ],
                 },
                 {
-                    label: 'Financial Management System (FOMS)',
+                    label: 'Financial Management System',
                     icon: 'ti ti-currency-dollar',
                     subItems: [
                         { label: 'Client Financial Status', onClick: () => handleNavChange('finance'), active: activeTab === 'finance' },
@@ -3925,7 +3927,7 @@ export default function Dashboard() {
                 },
             ],
         },
-    ], [activeTab, handleNavChange]);
+    ], [activeTab, taskSubTab, handleNavChange]);
     const [rolesList, setRolesList] = useState<string[]>(['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier', 'Accountant']);
     const [showAddModal, setShowAddModal] = useState(false);
     const [selectedEmployee, setSelectedEmployee] = useState<RecentEmployee | null>(null);
@@ -3968,7 +3970,7 @@ export default function Dashboard() {
     const refetchPendingOrders = useCallback(() => {
         setPreDeliveryRefreshTrigger(prev => prev + 1);
     }, []);
-    const [taskSubTab, setTaskSubTab] = useState<'list' | 'summary' | 'create'>('list');
+    // -- Task Management Sub-tab --
     const [tmDetailTask, setTmDetailTask] = useState<TaskViewTask | null>(null);
     const [tmEditingTask, setTmEditingTask] = useState<TaskViewTask | null>(null);
     const [tmTrackerTaskId, setTmTrackerTaskId] = useState<string | undefined>(undefined);
@@ -5758,9 +5760,10 @@ export default function Dashboard() {
                                         { key: 'list', label: 'Task List' },
                                         { key: 'summary', label: 'Summary' },
                                         { key: 'create', label: 'Create Task' },
+                                        { key: 'templates', label: 'Task Templates' },
                                     ]}
                                     activeTab={taskSubTab}
-                                    onTabChange={key => setTaskSubTab(key as 'list' | 'summary' | 'create')}
+                                    onTabChange={key => setTaskSubTab(key as 'list' | 'summary' | 'create' | 'templates')}
                                 />
                                 {taskSubTab === 'list' && (
                                     <TaskManager
@@ -5787,6 +5790,9 @@ export default function Dashboard() {
                                 )}
                                 {taskSubTab === 'create' && (
                                     <AIAssignmentView />
+                                )}
+                                {taskSubTab === 'templates' && (
+                                    <TaskTemplatesTab teamMembers={managerAssignees} />
                                 )}
                             </div>
                         )}

@@ -128,7 +128,7 @@ describe('Coordinator Tasks Tab Display', () => {
         });
 
         // Navigate to Tasks tab via sidebar link
-        const tasksLinks = await screen.findAllByRole('link', { name: 'Tasks' });
+        const tasksLinks = await screen.findAllByRole('link', { name: 'Task Management' });
         expect(tasksLinks.length).toBeGreaterThan(0);
         fireEvent.click(tasksLinks[0]);
 
@@ -154,7 +154,7 @@ describe('Coordinator Tasks Tab Display', () => {
             </MemoryRouter>
         );
 
-        const tasksLinks = await screen.findAllByRole('link', { name: 'Tasks' });
+        const tasksLinks = await screen.findAllByRole('link', { name: 'Task Management' });
         fireEvent.click(tasksLinks[0]);
 
         await waitFor(() => {

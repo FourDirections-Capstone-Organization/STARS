@@ -267,15 +267,56 @@ export default function DataTable<T extends Record<string, any>>({
         setShowPresets(false);
     };
 
-    // ── Pagination extras ──
+    // ── Pagination extras & internal fallback ──
+    const isControlledPagination = typeof onPageChange === 'function';
+    const [internalPage, setInternalPage] = useState(1);
+    const [internalPageSize, setInternalPageSize] = useState(pageSize ?? pageSizeOptions?.[0] ?? 10);
     const [pageInputVal, setPageInputVal] = useState('');
     const [pageInputFocused, setPageInputFocused] = useState(false);
+
+    const legacyRowArray = useMemo(() => (isLegacyMode ? React.Children.toArray(rowChildren) : []), [isLegacyMode, rowChildren]);
+    const displayData = useMemo(() => (sortable ? (sortedData ?? data ?? []) : (data ?? [])), [sortable, sortedData, data]);
+    const rawRowCount = isLegacyMode ? legacyRowArray.length : displayData.length;
+
+    const effectivePageSizeOptions = pageSizeOptions ?? (isControlledPagination ? undefined : [5, 10, 25, 50]);
+    const effectivePageSize = isControlledPagination ? (pageSize ?? pageSizeOptions?.[0] ?? 10) : internalPageSize;
+    const totalRecordsCount = isControlledPagination ? (totalCount ?? rawRowCount) : rawRowCount;
+    const effectiveTotalPages = isControlledPagination
+        ? Math.max(1, totalPages)
+        : Math.max(1, Math.ceil(totalRecordsCount / effectivePageSize));
+    const effectiveCurrentPage = isControlledPagination
+        ? currentPage
+        : Math.min(Math.max(1, internalPage), effectiveTotalPages);
+
+    const handleEffectivePageChange = useCallback((nextPage: number) => {
+        const clamped = Math.min(Math.max(1, nextPage), effectiveTotalPages);
+        if (isControlledPagination) {
+            onPageChange?.(clamped);
+        } else {
+            setInternalPage(clamped);
+        }
+    }, [isControlledPagination, onPageChange, effectiveTotalPages]);
+
+    const handleEffectivePageSizeChange = useCallback((nextSize: number) => {
+        if (isControlledPagination) {
+            onPageSizeChange?.(nextSize);
+        } else {
+            setInternalPageSize(nextSize);
+            setInternalPage(1);
+        }
+    }, [isControlledPagination, onPageSizeChange]);
+
+    const pagedLegacyRows = isControlledPagination
+        ? rowChildren
+        : legacyRowArray.slice((effectiveCurrentPage - 1) * effectivePageSize, effectiveCurrentPage * effectivePageSize);
+    const pagedDisplayData = isControlledPagination
+        ? displayData
+        : displayData.slice((effectiveCurrentPage - 1) * effectivePageSize, effectiveCurrentPage * effectivePageSize);
 
     const commitPageInput = () => {
         const n = parseInt(pageInputVal, 10);
         if (!isNaN(n)) {
-            const clamped = Math.min(Math.max(1, n), totalPages);
-            onPageChange?.(clamped);
+            handleEffectivePageChange(n);
         }
         setPageInputVal('');
         setPageInputFocused(false);
@@ -294,9 +335,8 @@ export default function DataTable<T extends Record<string, any>>({
     }, []);
 
     // ── Derive records info ──
-    const totalRecordsCount = totalCount ?? 0;
-    const fromRow = totalRecordsCount === 0 ? 0 : (currentPage - 1) * (pageSize ?? pageSizeOptions?.[0] ?? 10) + 1;
-    const toRow = Math.min(currentPage * (pageSize ?? pageSizeOptions?.[0] ?? 10), totalRecordsCount);
+    const fromRow = totalRecordsCount === 0 ? 0 : (effectiveCurrentPage - 1) * effectivePageSize + 1;
+    const toRow = Math.min(effectiveCurrentPage * effectivePageSize, totalRecordsCount);
 
     // ── Render ──
 
@@ -311,7 +351,7 @@ export default function DataTable<T extends Record<string, any>>({
     };
 
     const renderPagination = () => {
-        if (loading || !onPageChange) return null;
+        if (loading) return null;
         return (
             <nav className="dt-pagination" aria-label="Table pagination">
                 <span className="dt-page-info">
@@ -321,16 +361,16 @@ export default function DataTable<T extends Record<string, any>>({
                 </span>
 
                 <div className="dt-pagination-controls">
-                    {pageSizeOptions && (
+                    {effectivePageSizeOptions && (
                         <>
                             <span className="dt-page-size-label">Rows per page</span>
                             <select
                                 className="dt-page-size-select"
-                                value={pageSize ?? pageSizeOptions[0]}
+                                value={effectivePageSize}
                                 aria-label="Rows per page"
-                                onChange={e => onPageSizeChange?.(Number(e.target.value))}
+                                onChange={e => handleEffectivePageSizeChange(Number(e.target.value))}
                             >
-                                {pageSizeOptions.map(n => (
+                                {effectivePageSizeOptions.map(n => (
                                     <option key={n} value={n}>{n}</option>
                                 ))}
                             </select>
@@ -340,8 +380,8 @@ export default function DataTable<T extends Record<string, any>>({
                     <div className="dt-page-btns" role="group" aria-label="Page navigation">
                         <button
                             className="dt-page-btn dt-page-btn--icon"
-                            disabled={currentPage === 1}
-                            onClick={() => onPageChange(1)}
+                            disabled={effectiveCurrentPage === 1}
+                            onClick={() => handleEffectivePageChange(1)}
                             aria-label="First page"
                             title="First page"
                         >
@@ -349,24 +389,24 @@ export default function DataTable<T extends Record<string, any>>({
                         </button>
                         <button
                             className="dt-page-btn dt-page-btn--icon"
-                            disabled={currentPage === 1}
-                            onClick={() => onPageChange(currentPage - 1)}
+                            disabled={effectiveCurrentPage === 1}
+                            onClick={() => handleEffectivePageChange(effectiveCurrentPage - 1)}
                             aria-label="Previous page"
                             title="Previous page"
                         >
                             <ChevronLeft size={14} />
                         </button>
                         <span className="dt-page-btns-inner">
-                            {getPageNumbers(totalPages, currentPage).map((p, i) =>
+                            {getPageNumbers(effectiveTotalPages, effectiveCurrentPage).map((p, i) =>
                                 p === '...' ? (
                                     <span key={i} className="dt-page-ellipsis" aria-hidden="true">&hellip;</span>
                                 ) : (
                                     <button
                                         key={i}
-                                        className={`dt-page-btn${currentPage === p ? ' dt-page-btn--active' : ''}`}
-                                        onClick={() => onPageChange(p as number)}
+                                        className={`dt-page-btn${effectiveCurrentPage === p ? ' dt-page-btn--active' : ''}`}
+                                        onClick={() => handleEffectivePageChange(p as number)}
                                         aria-label={`Page ${p}`}
-                                        aria-current={currentPage === p ? 'page' : undefined}
+                                        aria-current={effectiveCurrentPage === p ? 'page' : undefined}
                                     >
                                         {p}
                                     </button>
@@ -375,8 +415,8 @@ export default function DataTable<T extends Record<string, any>>({
                         </span>
                         <button
                             className="dt-page-btn dt-page-btn--icon"
-                            disabled={currentPage === totalPages}
-                            onClick={() => onPageChange(currentPage + 1)}
+                            disabled={effectiveCurrentPage === effectiveTotalPages}
+                            onClick={() => handleEffectivePageChange(effectiveCurrentPage + 1)}
                             aria-label="Next page"
                             title="Next page"
                         >
@@ -384,8 +424,8 @@ export default function DataTable<T extends Record<string, any>>({
                         </button>
                         <button
                             className="dt-page-btn dt-page-btn--icon"
-                            disabled={currentPage === totalPages}
-                            onClick={() => onPageChange(totalPages)}
+                            disabled={effectiveCurrentPage === effectiveTotalPages}
+                            onClick={() => handleEffectivePageChange(effectiveTotalPages)}
                             aria-label="Last page"
                             title="Last page"
                         >
@@ -393,18 +433,18 @@ export default function DataTable<T extends Record<string, any>>({
                         </button>
                     </div>
 
-                    {totalPages > 1 && (
+                    {effectiveTotalPages > 1 && (
                         <div className="dt-page-jump" aria-label="Jump to page">
                             <label htmlFor="dt-page-jump-input" className="dt-page-size-label">Go to</label>
                             <input
                                 id="dt-page-jump-input"
                                 type="number"
                                 min={1}
-                                max={totalPages}
+                                max={effectiveTotalPages}
                                 className="dt-page-jump-input"
-                                placeholder={String(currentPage)}
+                                placeholder={String(effectiveCurrentPage)}
                                 value={pageInputFocused ? pageInputVal : ''}
-                                aria-label={`Go to page (1–${totalPages})`}
+                                aria-label={`Go to page (1–${effectiveTotalPages})`}
                                 onFocus={() => { setPageInputFocused(true); setPageInputVal(''); }}
                                 onChange={e => setPageInputVal(e.target.value)}
                                 onBlur={commitPageInput}
@@ -420,19 +460,19 @@ export default function DataTable<T extends Record<string, any>>({
                 <div className="dt-pagination-mobile" aria-hidden="true">
                     <button
                         className="dt-page-btn dt-page-btn--icon"
-                        disabled={currentPage === 1}
-                        onClick={() => onPageChange(currentPage - 1)}
+                        disabled={effectiveCurrentPage === 1}
+                        onClick={() => handleEffectivePageChange(effectiveCurrentPage - 1)}
                         aria-label="Previous page"
                     >
                         <ChevronLeft size={14} />
                     </button>
                     <span className="dt-page-mobile-label">
-                        Page <strong>{currentPage}</strong> of {totalPages}
+                        Page <strong>{effectiveCurrentPage}</strong> of {effectiveTotalPages}
                     </span>
                     <button
                         className="dt-page-btn dt-page-btn--icon"
-                        disabled={currentPage === totalPages}
-                        onClick={() => onPageChange(currentPage + 1)}
+                        disabled={effectiveCurrentPage === effectiveTotalPages}
+                        onClick={() => handleEffectivePageChange(effectiveCurrentPage + 1)}
                         aria-label="Next page"
                     >
                         <ChevronRight size={14} />
@@ -443,7 +483,6 @@ export default function DataTable<T extends Record<string, any>>({
     };
 
     const densityClass = density === 'compact' ? 'dt-root--compact' : density === 'relaxed' ? 'dt-root--relaxed' : '';
-    const displayData = sortable ? (sortedData ?? data ?? []) : (data ?? []);
     const hasActiveSearch = !!searchQuery;
 
     return (
@@ -476,7 +515,7 @@ export default function DataTable<T extends Record<string, any>>({
             )}
 
             {/* ── Toolbar ── */}
-            <div className="dt-toolbar-wrap" style={{ padding: '16px 20px 0' }}>
+            <div className="dt-toolbar-wrap" style={{ padding: '10px 14px 0' }}>
                 <div className="dt-toolbar">
                     <div className="dt-toolbar-left">
                         <div className="dt-search-wrap" style={{ width: 'auto', minWidth: 200, maxWidth: 360 }}>
@@ -574,7 +613,7 @@ export default function DataTable<T extends Record<string, any>>({
 
             {/* ── Table ── */}
             {selectionBar && (
-                <div style={{ padding: '10px 20px 0' }}>
+                <div style={{ padding: '6px 14px 0' }}>
                     {selectionBar}
                 </div>
             )}
@@ -605,14 +644,14 @@ export default function DataTable<T extends Record<string, any>>({
                         {loading ? (
                             <tr><td colSpan={colCount}><div className="table-card-empty-state"><Loader2 size={20} className="spin" /><p>Loading…</p></div></td></tr>
                         ) : isLegacyMode ? (
-                            (!rowChildren || React.Children.count(rowChildren) === 0) ? (
+                            (legacyRowArray.length === 0) ? (
                                 <tr><td colSpan={colCount}><div className="table-card-empty-state">{emptyIcon}<p>{emptyMessage}</p></div></td></tr>
-                            ) : rowChildren
+                            ) : pagedLegacyRows
                         ) : (
-                            displayData.length === 0 ? (
+                            pagedDisplayData.length === 0 ? (
                                 <tr><td colSpan={colCount}><div className="table-card-empty-state">{emptyIcon}<p>{emptyMessage}</p></div></td></tr>
                             ) : (
-                                displayData.map((row, i) => (
+                                pagedDisplayData.map((row, i) => (
                                     <tr key={i} onClick={() => onRowClick?.(row)} style={{ cursor: onRowClick ? 'pointer' : 'default' }}>
                                         {columns!.map(col => {
                                             const value = typeof col.accessor === 'function' ? col.accessor(row) : row[col.accessor];
