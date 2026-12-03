@@ -93,6 +93,7 @@ import TaskView, { TaskViewTask } from '../../components/TaskView/TaskView';
 import DmsDeliveryTab from '../../components/DmsDeliveryTab/DmsDeliveryTab';
 import PreDeliveryTab, { DmsPendingOrder } from '../../components/PreDeliveryTab/PreDeliveryTab';
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
+import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import api from '../../api';
 import { performLogout } from '../../components/Auth/authRedirect';
 import BiomarkerDashboard from '../EmergingTechAI/BiomarkerDashboard';
@@ -123,6 +124,7 @@ type NavTab =
     | 'reports'
     | 'announcements'
     | 'notifications'
+    | 'sessions'
     | 'activity_logs'
     | 'tasks'
     | 'team'
@@ -3819,7 +3821,7 @@ export default function Dashboard() {
             try {
                 const params = new URLSearchParams(window.location.search);
                 const tabParam = params.get('tab') as NavTab;
-                if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
+                if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'sessions', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
                     return tabParam === 'team' ? 'employees' : tabParam;
                 }
             } catch {
@@ -3835,7 +3837,7 @@ export default function Dashboard() {
                 try {
                     const params = new URLSearchParams(window.location.search);
                     const tabParam = params.get('tab') as NavTab;
-                    if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
+                    if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'sessions', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
                         if (tabParam === 'team') {
                             setEmpSubTab('teams');
                             setActiveTab('employees');
@@ -3918,6 +3920,7 @@ export default function Dashboard() {
                         { label: 'Evaluation Templates', onClick: () => handleNavChange('evaluation_templates'), active: activeTab === 'evaluation_templates' },
                         { label: 'KPI Configuration', onClick: () => handleNavChange('kpi_configuration'), active: activeTab === 'kpi_configuration' },
                         { label: 'Notifications', onClick: () => handleNavChange('notifications'), active: activeTab === 'notifications' },
+                        { label: 'Sessions', onClick: () => handleNavChange('sessions'), active: activeTab === 'sessions' },
                     ],
                 },
             ],
@@ -5517,7 +5520,7 @@ export default function Dashboard() {
     const pageTitles: Record<NavTab, string> = {
         dashboard: 'Dashboard', employees: 'Manage Employee',
         delivery: 'Delivery Summary', pre_delivery: 'Pre-Delivery Validation', finance: 'FOMS Financial & Client Status', settings: 'Settings',
-        roles: 'Role Management', reports: 'Reports', announcements: 'Announcements', notifications: 'Notifications', activity_logs: 'Activity Logs', profile: 'My Profile',
+        roles: 'Role Management', reports: 'Reports', announcements: 'Announcements', notifications: 'Notifications', sessions: 'Sessions', activity_logs: 'Activity Logs', profile: 'My Profile',
         tasks: 'Task Manager',
         team: 'Team Management',
         'org-structure': 'Organizational Structure',
@@ -5684,6 +5687,12 @@ export default function Dashboard() {
                                 }
                             }}
                         />
+                    </div>
+                )}
+
+                {activeTab === 'sessions' && (
+                    <div className="dashboard-content">
+                        <SessionsTab />
                     </div>
                 )}
 

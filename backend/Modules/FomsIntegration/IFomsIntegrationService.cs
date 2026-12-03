@@ -137,6 +137,16 @@ public interface IFomsIntegrationService
     /// Integration 5: Retrieves all liquidation correction tasks with SQL projection.
     /// </summary>
     Task<ApiResponseDTO<object>> GetLiquidationTasksAsync(bool includeTestData = false);
+
+    /// <summary>
+    /// Validates an HMAC-SHA256 signature for a public FOMS attachment download request.
+    /// </summary>
+    bool ValidateAttachmentSignature(Guid attachmentId, string? signature);
+
+    /// <summary>
+    /// Updates linked FOMS endorsement/liquidation details with a signed attachment URL and re-dispatches callback if already completed.
+    /// </summary>
+    System.Threading.Tasks.Task SyncAttachmentToFomsIfLinkedAsync(Guid taskId, Guid attachmentId, string fileName);
 }
 
 

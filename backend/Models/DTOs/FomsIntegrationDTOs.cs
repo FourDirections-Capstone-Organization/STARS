@@ -497,6 +497,9 @@ public class FomsLiquidationCorrectionRequestDTO
 
     [MaxLength(1000)]
     public string? Remarks { get; set; }
+
+    [MaxLength(30)]
+    public string? Priority { get; set; }
 }
 
 /// <summary>

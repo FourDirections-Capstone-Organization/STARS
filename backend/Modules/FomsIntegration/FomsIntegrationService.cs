@@ -60,6 +60,95 @@ public class FomsIntegrationService : IFomsIntegrationService
         return CryptographicOperations.FixedTimeEquals(a, b);
     }
 
+    public string BuildSignedAttachmentUrl(Guid attachmentId, string fileName)
+    {
+        var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "attachment" : Path.GetFileName(fileName);
+        var sig = ComputeAttachmentSignature(attachmentId, _settings.OutboundApiKey);
+        var baseUrl = (_settings.PublicBaseUrl ?? string.Empty).TrimEnd('/');
+        return $"{baseUrl}/api/foms-integration/attachments/{attachmentId}/{Uri.EscapeDataString(safeFileName)}?sig={sig}";
+    }
+
+    public bool ValidateAttachmentSignature(Guid attachmentId, string? signature)
+    {
+        if (string.IsNullOrWhiteSpace(signature) || string.IsNullOrWhiteSpace(_settings.OutboundApiKey))
+            return false;
+
+        var expected = ComputeAttachmentSignature(attachmentId, _settings.OutboundApiKey);
+        var expectedBytes = Encoding.UTF8.GetBytes(expected);
+        var providedBytes = Encoding.UTF8.GetBytes(signature.Trim().ToLowerInvariant());
+        return expectedBytes.Length == providedBytes.Length
+            && CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
+    }
+
+    private static string ComputeAttachmentSignature(Guid attachmentId, string secret)
+    {
+        var keyBytes = Encoding.UTF8.GetBytes(secret);
+        var dataBytes = Encoding.UTF8.GetBytes($"attachment:{attachmentId:N}");
+        var hash = HMACSHA256.HashData(keyBytes, dataBytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    public async System.Threading.Tasks.Task SyncAttachmentToFomsIfLinkedAsync(Guid taskId, Guid attachmentId, string fileName)
+    {
+        var signedUrl = BuildSignedAttachmentUrl(attachmentId, fileName);
+
+        var invoiceDetail = await _db.TaskFomsInvoiceDetails
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+        if (invoiceDetail != null)
+        {
+            invoiceDetail.SignedReceivingCopyUrl = signedUrl;
+            invoiceDetail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            var taskStatus = await _db.Tasks.AsNoTracking()
+                .Where(t => t.Id == taskId)
+                .Select(t => t.Status)
+                .FirstOrDefaultAsync();
+
+            if (taskStatus == Models.Enums.TaskStatus.Completed
+                || invoiceDetail.FomsSyncStatus == "Synced"
+                || invoiceDetail.FomsSyncStatus == "CallbackSuccess")
+            {
+                try
+                {
+                    await SendInvoiceEndorsementCompletionAsync(taskId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Auto re-sync of FOMS endorsement attachment failed for task {TaskId}", taskId);
+                }
+            }
+        }
+
+        var liquidationDetail = await _db.TaskFomsLiquidationDetails
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+        if (liquidationDetail != null)
+        {
+            liquidationDetail.CorrectedReceiptsUrl = signedUrl;
+            liquidationDetail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            var taskStatus = await _db.Tasks.AsNoTracking()
+                .Where(t => t.Id == taskId)
+                .Select(t => t.Status)
+                .FirstOrDefaultAsync();
+
+            if (taskStatus == Models.Enums.TaskStatus.Completed
+                || liquidationDetail.FomsSyncStatus == "Synced"
+                || liquidationDetail.FomsSyncStatus == "CallbackSuccess")
+            {
+                try
+                {
+                    await SendLiquidationCorrectionCallbackAsync(taskId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Auto re-sync of FOMS liquidation attachment failed for task {TaskId}", taskId);
+                }
+            }
+        }
+    }
+
     private static DateTime? ToUtc(DateTime? dt) =>
         dt.HasValue ? (dt.Value.Kind == DateTimeKind.Utc ? dt.Value : DateTime.SpecifyKind(dt.Value, DateTimeKind.Utc)) : null;
 
@@ -245,7 +334,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 : "Unassigned";
 
             await _auditLogService.LogAsync(
-                defaultCreatorId != Guid.Empty ? defaultCreatorId : (optimalCoordinator?.Id),
+                defaultCreatorId != Guid.Empty ? defaultCreatorId : null,
                 AuditActionType.Create,
                 "TaskManagement",
                 task.Id,
@@ -334,6 +423,22 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (!detail.ActualReceivedDate.HasValue)
         {
             detail.ActualReceivedDate = DateTime.UtcNow;
+        }
+
+        if (string.IsNullOrWhiteSpace(detail.SignedReceivingCopyUrl)
+            || !detail.SignedReceivingCopyUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            var latestAttachment = await _db.TaskAttachments
+                .AsNoTracking()
+                .Where(a => a.TaskId == taskId)
+                .OrderByDescending(a => a.CreatedAt)
+                .Select(a => new { a.Id, a.FileName })
+                .FirstOrDefaultAsync();
+
+            if (latestAttachment != null)
+            {
+                detail.SignedReceivingCopyUrl = BuildSignedAttachmentUrl(latestAttachment.Id, latestAttachment.FileName);
+            }
         }
 
         var reviewer = reviewerId.HasValue ? await _db.Users.FindAsync(reviewerId.Value) : null;
@@ -1306,6 +1411,18 @@ public class FomsIntegrationService : IFomsIntegrationService
                 if (!string.IsNullOrEmpty(invNo)) managedInvoiceNumbers.Add(invNo);
             }
 
+            var assignedElsewhere = await _db.FomsClientAccounts
+                .AsNoTracking()
+                .Where(c => c.AssignedCoordinatorId != null && c.AssignedCoordinatorId != coordinatorId)
+                .Select(c => new { c.ClientAccountId, c.ClientName })
+                .ToListAsync();
+            var assignedElsewhereAccountIds = new HashSet<string>(
+                assignedElsewhere.Where(c => !string.IsNullOrWhiteSpace(c.ClientAccountId)).Select(c => c.ClientAccountId.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            var assignedElsewhereNames = new HashSet<string>(
+                assignedElsewhere.Where(c => !string.IsNullOrWhiteSpace(c.ClientName)).Select(c => c.ClientName.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+
             bool IsManaged(string? accountId, string? clientName, string? invoiceNo)
             {
                 if (!string.IsNullOrWhiteSpace(accountId) && managedClientAccountIds.Contains(accountId.Trim()))
@@ -1314,7 +1431,12 @@ public class FomsIntegrationService : IFomsIntegrationService
                     return true;
                 if (!string.IsNullOrWhiteSpace(invoiceNo) && managedInvoiceNumbers.Contains(invoiceNo.Trim()))
                     return true;
-                return false;
+
+                // Allow Coordinators to see newly synced FOMS payment/AR records for unassigned clients
+                var isAssignedElsewhere =
+                    (!string.IsNullOrWhiteSpace(accountId) && assignedElsewhereAccountIds.Contains(accountId.Trim())) ||
+                    (!string.IsNullOrWhiteSpace(clientName) && assignedElsewhereNames.Contains(clientName.Trim()));
+                return !isAssignedElsewhere;
             }
 
             records = records.Where(r => IsManaged(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
@@ -2423,10 +2545,18 @@ public class FomsIntegrationService : IFomsIntegrationService
             });
         }
 
-        // Determine Priority: Urgent if Rejected or past DueDate; otherwise High
-        var isUrgent = string.Equals(dto.LiquidationStatus?.Trim(), "Rejected", StringComparison.OrdinalIgnoreCase) ||
-                       (dto.DueDate.HasValue && dto.DueDate.Value < DateTime.UtcNow);
-        var priority = isUrgent ? PriorityLevel.Urgent : PriorityLevel.High;
+        // Determine Priority: honor explicit dto.Priority if valid, else Urgent if Rejected/overdue, otherwise High
+        PriorityLevel priority;
+        if (!string.IsNullOrWhiteSpace(dto.Priority) && Enum.TryParse<PriorityLevel>(dto.Priority.Trim(), true, out var parsedPriority))
+        {
+            priority = parsedPriority;
+        }
+        else
+        {
+            var isUrgent = string.Equals(dto.LiquidationStatus?.Trim(), "Rejected", StringComparison.OrdinalIgnoreCase) ||
+                           (dto.DueDate.HasValue && dto.DueDate.Value < DateTime.UtcNow);
+            priority = isUrgent ? PriorityLevel.Urgent : PriorityLevel.High;
+        }
 
         var defaultCreatorId = await _db.Users
             .Where(u => u.Role == UserRole.Manager || u.Role == UserRole.Coordinator)
@@ -2487,7 +2617,13 @@ public class FomsIntegrationService : IFomsIntegrationService
             CorrectionReason = dto.CorrectionReason.Trim(),
             DueDate = ToUtc(dto.DueDate),
             Amount = effectiveAmount,
-            CorrectionStatus = "PendingCorrection",
+            VoucherReference = effectiveVoucher,
+            LeftoverCashReturned = dto.LeftoverCashReturned,
+            ReimbursementDue = dto.ReimbursementDue,
+            ExpenseSummary = effectivePurpose,
+            SupportingNotes = effectiveNotes,
+            Priority = priority.ToString(),
+            CorrectionStatus = "AwaitingTask",
             FomsSyncStatus = "Pending",
             CreatedAt = now,
             UpdatedAt = now
@@ -2495,49 +2631,7 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         _db.TaskFomsLiquidationDetails.Add(detail);
 
-        // Optimal Coordinator Assignment via Graph Routing / Workload Evaluator (FR-019, FR-021)
-        var optimalCoordinator = await _db.Users
-            .Where(u => u.Role == UserRole.Coordinator &&
-                        (u.EmploymentStatus == "Active" || u.EmploymentStatus == null) &&
-                        u.IsActive &&
-                        !u.IsDeactivated)
-            .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
-            .FirstOrDefaultAsync()
-            ?? await _db.Users
-                .Where(u => u.Role == UserRole.Coordinator)
-                .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
-                .FirstOrDefaultAsync();
-
-        string? assignedName = null;
-        if (optimalCoordinator != null)
-        {
-            _db.TaskAssignments.Add(new TaskAssignment
-            {
-                Id = Guid.NewGuid(),
-                TaskId = task.Id,
-                AssignedUserId = optimalCoordinator.Id,
-                AssignedAt = now,
-                CompletionPercentage = 0
-            });
-            task.Status = Models.Enums.TaskStatus.InProgress;
-            assignedName = (!string.IsNullOrWhiteSpace(optimalCoordinator.FirstName) || !string.IsNullOrWhiteSpace(optimalCoordinator.LastName))
-                ? $"{optimalCoordinator.FirstName} {optimalCoordinator.LastName}".Trim()
-                : optimalCoordinator.Username;
-
-            try
-            {
-                await _notificationService.SendNotificationAsync(
-                    optimalCoordinator.Id,
-                    NotificationType.TaskAssigned,
-                    "Liquidation Correction Task Assigned",
-                    $"Liquidation correction task for {dto.RequestId.Trim()} ({dto.Requester.Trim()}) has been routed to you.",
-                    task.Id);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to send assignment notification for task {TaskId}", task.Id);
-            }
-        }
+        string? assignedName = "Awaiting Coordinator Assignment";
 
         // Notify Managers (FR-033)
         await NotifyManagersAsync(
@@ -2550,7 +2644,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         try
         {
             await _auditLogService.LogAsync(
-                defaultCreatorId != Guid.Empty ? defaultCreatorId : (optimalCoordinator?.Id),
+                defaultCreatorId != Guid.Empty ? defaultCreatorId : null,
                 AuditActionType.Create,
                 "TaskManagement",
                 task.Id,
@@ -2668,18 +2762,19 @@ public class FomsIntegrationService : IFomsIntegrationService
             detail.CorrectionStatus = "Corrected";
         }
 
-        if (string.IsNullOrWhiteSpace(detail.CorrectedReceiptsUrl))
+        if (string.IsNullOrWhiteSpace(detail.CorrectedReceiptsUrl)
+            || !detail.CorrectedReceiptsUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
         {
-            var latestAttachmentPath = await _db.TaskAttachments
+            var latestAttachment = await _db.TaskAttachments
                 .AsNoTracking()
                 .Where(a => a.TaskId == taskId)
                 .OrderByDescending(a => a.CreatedAt)
-                .Select(a => a.FilePath)
+                .Select(a => new { a.Id, a.FileName })
                 .FirstOrDefaultAsync();
 
-            if (!string.IsNullOrWhiteSpace(latestAttachmentPath))
+            if (latestAttachment != null)
             {
-                detail.CorrectedReceiptsUrl = latestAttachmentPath;
+                detail.CorrectedReceiptsUrl = BuildSignedAttachmentUrl(latestAttachment.Id, latestAttachment.FileName);
             }
         }
 
@@ -2866,6 +2961,12 @@ public class FomsIntegrationService : IFomsIntegrationService
                 correctionReason = d.CorrectionReason,
                 dueDate = d.DueDate,
                 amount = d.Amount,
+                totalLiquidatedAmount = d.Amount,
+                voucherReference = d.VoucherReference,
+                leftoverCashReturned = d.LeftoverCashReturned,
+                reimbursementDue = d.ReimbursementDue,
+                expenseSummary = d.ExpenseSummary,
+                supportingNotes = d.SupportingNotes,
                 description = d.Task != null ? d.Task.Description : null,
                 correctionStatus = d.CorrectionStatus,
                 correctedReceiptsUrl = d.CorrectedReceiptsUrl,
@@ -2883,7 +2984,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                         .FirstOrDefault() ?? "Unassigned"
                     : "Unassigned",
                 taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted",
-                priorityLevel = d.Task != null ? d.Task.PriorityLevel.ToString() : "High"
+                priorityLevel = d.Priority ?? (d.Task != null ? d.Task.PriorityLevel.ToString() : "High")
             })
             .ToListAsync();
 

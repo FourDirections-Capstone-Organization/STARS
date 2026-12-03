@@ -581,6 +581,7 @@ public class FomsIntegrationController : ControllerBase
                 CorrectionReason = dto.CorrectionReason?.Trim() ?? "Receipt verification discrepancy",
                 DueDate = task.Deadline,
                 Amount = dto.Amount,
+                Priority = task.PriorityLevel.ToString(),
                 CorrectionStatus = "PendingCorrection",
                 FomsSyncStatus = "Pending",
                 CreatedAt = DateTime.UtcNow,
@@ -594,6 +595,7 @@ public class FomsIntegrationController : ControllerBase
             detail.TaskId = dto.TaskId;
             detail.CorrectionStatus = "PendingCorrection";
             detail.FomsSyncStatus = "Pending";
+            detail.Priority ??= task.PriorityLevel.ToString();
             detail.UpdatedAt = DateTime.UtcNow;
 
             if (oldTaskId != Guid.Empty && oldTaskId != dto.TaskId)
@@ -613,8 +615,71 @@ public class FomsIntegrationController : ControllerBase
             }
         }
 
+        // Ensure all 6 structured liquidation details are visible in the converted task description
+        var extraLines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(detail.VoucherReference) && (task.Description == null || !task.Description.Contains("Voucher", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Voucher / Trip Reference: {detail.VoucherReference}");
+        if (detail.Amount.HasValue && (task.Description == null || !task.Description.Contains("Total Liquidated Amount", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Total Liquidated Amount: ₱{detail.Amount.Value:N2}");
+        if (detail.LeftoverCashReturned.HasValue && (task.Description == null || !task.Description.Contains("Leftover Cash Returned", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Leftover Cash Returned: ₱{detail.LeftoverCashReturned.Value:N2}");
+        if (detail.ReimbursementDue.HasValue && (task.Description == null || !task.Description.Contains("Reimbursement Due", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Reimbursement Due: ₱{detail.ReimbursementDue.Value:N2}");
+        if (!string.IsNullOrWhiteSpace(detail.ExpenseSummary) && (task.Description == null || !task.Description.Contains("Expense Summary", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Purpose / Expense Summary: {detail.ExpenseSummary}");
+        if (!string.IsNullOrWhiteSpace(detail.SupportingNotes) && (task.Description == null || !task.Description.Contains("Supporting Notes", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Supporting Notes / Receipt Remarks: {detail.SupportingNotes}");
+
+        if (extraLines.Count > 0)
+        {
+            task.Description = string.IsNullOrWhiteSpace(task.Description)
+                ? string.Join("\n", extraLines)
+                : $"{task.Description.TrimEnd()}\n{string.Join("\n", extraLines)}";
+        }
+
         await _db.SaveChangesAsync();
         return Ok(ApiResponseDTO<object>.Success(new { detail.TaskId, detail.RequestId }, "Task linked to liquidation correction successfully."));
+    }
+
+    /// <summary>
+    /// Integration 1 & 5 (Public Signed Download): Streams a STARS TaskAttachment to FOMS users
+    /// when presented with a valid HMAC-SHA256 signature, X-Api-Key, or authenticated JWT.
+    /// </summary>
+    [HttpGet("api/foms-integration/attachments/{attachmentId:guid}/{fileName?}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> DownloadSignedAttachment(Guid attachmentId, string? fileName, [FromQuery] string? sig = null)
+    {
+        var isAuthenticated = User?.Identity?.IsAuthenticated == true;
+        var hasValidKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
+        var hasValidSig = _fomsService.ValidateAttachmentSignature(attachmentId, sig);
+
+        if (!isAuthenticated && !hasValidKey && !hasValidSig)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid or missing attachment signature"));
+
+        var attachment = await _db.TaskAttachments
+            .AsNoTracking()
+            .Where(a => a.Id == attachmentId)
+            .Select(a => new { a.FilePath, a.FileName })
+            .FirstOrDefaultAsync();
+
+        if (attachment == null || string.IsNullOrWhiteSpace(attachment.FilePath) || !System.IO.File.Exists(attachment.FilePath))
+            return NotFound(ApiResponseDTO<object>.Failure("Attachment not found"));
+
+        var ext = Path.GetExtension(attachment.FileName).ToLowerInvariant();
+        var contentType = ext switch
+        {
+            ".pdf" => "application/pdf",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            _ => "application/octet-stream"
+        };
+
+        var safeDownloadName = string.IsNullOrWhiteSpace(attachment.FileName) ? "attachment" : Path.GetFileName(attachment.FileName);
+        Response.Headers.ContentDisposition = $"inline; filename=\"{safeDownloadName}\"";
+        var bytes = await System.IO.File.ReadAllBytesAsync(attachment.FilePath);
+        return File(bytes, contentType);
     }
 
     /// <summary>

@@ -60,7 +60,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>('');
     const [taskTitle, setTaskTitle] = useState<string>('');
     const [taskDescription, setTaskDescription] = useState<string>('');
-    const [taskPriority, setTaskPriority] = useState<'High' | 'Urgent' | 'Medium'>('High');
+    const [taskPriority, setTaskPriority] = useState<'Urgent' | 'High' | 'Medium' | 'Low'>('High');
     const [taskDeadline, setTaskDeadline] = useState<string>('');
     const [creatingTask, setCreatingTask] = useState<boolean>(false);
 
@@ -118,7 +118,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                     correctionStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'Corrected' : 'InProgress',
                                     fomsSyncStatus: 'Pending',
                                     taskStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'DonePendingReview' : 'InProgress',
-                                    priorityLevel: t.priorityLevel === 3 ? 'Urgent' : 'High',
+                                    priorityLevel: t.priorityLevel === 3 ? 'Urgent' : t.priorityLevel === 2 ? 'High' : t.priorityLevel === 1 ? 'Medium' : 'Low',
                                     createdAt: t.createdAt,
                                     updatedAt: t.updatedAt,
                                 } as LiquidationTaskItem;
@@ -260,7 +260,10 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             `Supporting Notes / Receipt Remarks: ${meta.supportingNotes}`
         );
         const isUrgent = (item.liquidationStatus || '').toLowerCase().includes('reject') || item.priorityLevel === 'Urgent';
-        setTaskPriority(isUrgent ? 'Urgent' : 'High');
+        const normalizedPriority = isUrgent
+            ? 'Urgent'
+            : (['High', 'Medium', 'Low'].includes(item.priorityLevel || '') ? (item.priorityLevel as 'High' | 'Medium' | 'Low') : 'High');
+        setTaskPriority(normalizedPriority);
         const defaultDue = item.dueDate
             ? item.dueDate.substring(0, 10)
             : new Date(Date.now() + 2 * 86400000).toISOString().substring(0, 10);
@@ -302,7 +305,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
 
         setCreatingTask(true);
         try {
-            const priorityLevel = taskPriority === 'Urgent' ? 3 : taskPriority === 'High' ? 2 : 1;
+            const priorityLevel = taskPriority === 'Urgent' ? 3 : taskPriority === 'High' ? 2 : taskPriority === 'Medium' ? 1 : 0;
             const deadlineIso = taskDeadline
                 ? new Date(`${taskDeadline}T23:59:59.000Z`).toISOString()
                 : (taskModalItem.dueDate || new Date(Date.now() + 2 * 86400000).toISOString());
@@ -724,6 +727,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                         <option value="Urgent">Urgent</option>
                                         <option value="High">High</option>
                                         <option value="Medium">Medium</option>
+                                        <option value="Low">Low</option>
                                     </select>
                                 </div>
                                 <div>

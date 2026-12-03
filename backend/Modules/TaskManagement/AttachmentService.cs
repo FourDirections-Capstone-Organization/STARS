@@ -1,8 +1,9 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Backend.Data;
 using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Models.Enums;
+using Backend.Modules.FomsIntegration;
 using Backend.Modules.Utilities;
 using Microsoft.Extensions.Options;
 using Task = System.Threading.Tasks.Task;
@@ -22,17 +23,20 @@ public class AttachmentService : IAttachmentService
     private readonly FileStorageSettings _fileSettings;
     private readonly IAuditLogService _auditLogService;
     private readonly ILogger<AttachmentService> _logger;
+    private readonly IFomsIntegrationService? _fomsIntegrationService;
 
     public AttachmentService(
         AppDbContext db,
         IOptions<FileStorageSettings> fileSettings,
         IAuditLogService auditLogService,
-        ILogger<AttachmentService> logger)
+        ILogger<AttachmentService> logger,
+        IFomsIntegrationService? fomsIntegrationService = null)
     {
         _db = db;
         _fileSettings = fileSettings.Value;
         _auditLogService = auditLogService;
         _logger = logger;
+        _fomsIntegrationService = fomsIntegrationService;
     }
 
     public async Task<ApiResponseDTO<TaskAttachmentResponseDTO>> UploadAsync(
@@ -84,6 +88,11 @@ public class AttachmentService : IAttachmentService
             "TaskManagement");
 
         await _db.Entry(attachment).Reference(a => a.UploadedBy).LoadAsync();
+
+        if (_fomsIntegrationService != null)
+        {
+            await _fomsIntegrationService.SyncAttachmentToFomsIfLinkedAsync(taskId, attachment.Id, attachment.FileName);
+        }
 
         var response = MapToResponseDTO(attachment);
         return ApiResponseDTO<TaskAttachmentResponseDTO>.Success(response, "Attachment uploaded successfully");

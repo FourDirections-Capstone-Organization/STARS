@@ -172,7 +172,7 @@ public class FomsIntegrationTests : IDisposable
             FirstName = "Alice",
             LastName = "Coordinator",
             Username = "alice.coord",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             EmploymentStatus = "Active",
             IsActive = true,
             IsDeactivated = false
@@ -185,7 +185,7 @@ public class FomsIntegrationTests : IDisposable
             FirstName = "Bob",
             LastName = "Coordinator",
             Username = "bob.coord",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             EmploymentStatus = "Active",
             IsActive = true,
             IsDeactivated = false
@@ -496,7 +496,7 @@ public class FomsIntegrationTests : IDisposable
             Id = Guid.NewGuid(),
             Username = "coord_resolver",
             Email = "coord_resolver@speedex.com",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             IsActive = true
         };
         _db.Users.Add(coordinator);
@@ -586,7 +586,7 @@ public class FomsIntegrationTests : IDisposable
             Id = Guid.NewGuid(),
             Username = "coord_overdue",
             Email = "coord_overdue@speedex.com",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             IsActive = true
         };
         _db.Users.Add(coordinator);
@@ -661,7 +661,7 @@ public class FomsIntegrationTests : IDisposable
             Id = Guid.NewGuid(),
             Username = "coord_alpha",
             Email = "coord_alpha@speedex.com",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             IsActive = true
         };
         var coordB = new User
@@ -669,7 +669,7 @@ public class FomsIntegrationTests : IDisposable
             Id = Guid.NewGuid(),
             Username = "coord_bravo",
             Email = "coord_bravo@speedex.com",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             IsActive = true
         };
         _db.Users.AddRange(coordA, coordB);
@@ -732,15 +732,14 @@ public class FomsIntegrationTests : IDisposable
         );
         await _db.SaveChangesAsync();
 
-        // 1. Scoped query for Coordinator Alpha
+        // 1. Scoped query for Coordinator Alpha (sees own assigned client + unassigned FOMS clients)
         var scopedRes = await service.GetDashboardFinancialSummaryAsync(coordA.Id, UserRole.Coordinator);
         Assert.True(scopedRes.IsSuccess);
         Assert.NotNull(scopedRes.Data);
-        Assert.Equal(50000m, scopedRes.Data.TotalOutstandingBalance);
-        Assert.Equal(50000m, scopedRes.Data.TotalOverdueBalance);
-        Assert.Equal(1, scopedRes.Data.OverdueInvoicesCount);
-        Assert.Single(scopedRes.Data.TopOutstandingClients);
-        Assert.Equal("Client Alpha", scopedRes.Data.TopOutstandingClients[0].ClientName);
+        Assert.Equal(80000m, scopedRes.Data.TotalOutstandingBalance);
+        Assert.Equal(80000m, scopedRes.Data.TotalOverdueBalance);
+        Assert.Equal(2, scopedRes.Data.OverdueInvoicesCount);
+        Assert.Equal(2, scopedRes.Data.TopOutstandingClients.Count);
 
         // 2. Unscoped / Company-wide query for Manager
         var managerRes = await service.GetDashboardFinancialSummaryAsync(Guid.NewGuid(), UserRole.Manager);
@@ -1005,7 +1004,7 @@ public class FomsIntegrationTests : IDisposable
             Username = "cor",
             FirstName = "Coord",
             LastName = "One",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             PasswordHash = "hash"
         };
         _db.Users.AddRange(manager, coord);
@@ -1047,7 +1046,7 @@ public class FomsIntegrationTests : IDisposable
             Username = "handler",
             FirstName = "Handler",
             LastName = "User",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             PasswordHash = "hash"
         };
         _db.Users.Add(handlerUser);
@@ -1134,7 +1133,7 @@ public class FomsIntegrationTests : IDisposable
             Username = "coordassign",
             FirstName = "Maria",
             LastName = "Santos",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             PasswordHash = "hash"
         };
         _db.Users.AddRange(manager, coordinator);
@@ -1364,7 +1363,7 @@ public class FomsIntegrationTests : IDisposable
             Username = "coordliq01",
             FirstName = "Carlos",
             LastName = "Coordinator",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             EmploymentStatus = "Active",
             PasswordHash = "hash"
         };
@@ -1404,7 +1403,7 @@ public class FomsIntegrationTests : IDisposable
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Data);
         Assert.Equal("LIQ-2026-TEST-001", result.Data.RequestId);
-        Assert.Equal("Carlos Coordinator", result.Data.AssignedTo);
+        Assert.Equal("Awaiting Coordinator Assignment", result.Data.AssignedTo);
         Assert.Equal(8, result.Data.StarsTaskNumber.Length);
 
         // Verify task persisted in database
@@ -1412,7 +1411,7 @@ public class FomsIntegrationTests : IDisposable
         Assert.NotNull(task);
         Assert.Contains("LIQ-2026-TEST-001", task.Title);
         Assert.Contains("Juan Dela Cruz", task.Title);
-        Assert.Equal(Models.Enums.TaskStatus.InProgress, task.Status);
+        Assert.Equal(Models.Enums.TaskStatus.NotStarted, task.Status);
         Assert.Equal(PriorityLevel.High, task.PriorityLevel);
         Assert.Equal(TaskClassification.SpecialTask, task.Classification);
 
@@ -1426,16 +1425,16 @@ public class FomsIntegrationTests : IDisposable
         Assert.Equal("WB-998877", detail.DeliveryReference);
         Assert.Equal("For Correction", detail.LiquidationStatus);
         Assert.Equal(3500.50m, detail.Amount);
-        Assert.Equal("PendingCorrection", detail.CorrectionStatus);
+        Assert.Equal("AwaitingTask", detail.CorrectionStatus);
         Assert.Equal("Pending", detail.FomsSyncStatus);
 
-        // Verify notifications sent to Coordinator and Manager (FR-033)
+        // Verify notification sent to Manager
         _mockNotification.Verify(n => n.SendNotificationAsync(
-            coordinator.Id,
-            NotificationType.TaskAssigned,
-            It.Is<string>(t => t.Contains("Liquidation Correction Task Assigned")),
+            manager.Id,
+            NotificationType.TaskUpdated,
+            It.Is<string>(t => t.Contains("Liquidation Correction Task Created")),
             It.Is<string>(m => m.Contains("LIQ-2026-TEST-001")),
-            task.Id), Times.Once);
+            null), Times.Once);
 
         // Verify audit logging (FR-046)
         _mockAudit.Verify(a => a.LogAsync(
@@ -2239,7 +2238,7 @@ public class FomsIntegrationTests : IDisposable
             Email = "staff@stars.test",
             FirstName = "Test",
             LastName = "Staff",
-            Role = UserRole.Coordinator,
+            Role = UserRole.Manager,
             PasswordHash = "hash"
         });
         _db.Tasks.Add(new Backend.Models.Task
@@ -2288,6 +2287,320 @@ public class FomsIntegrationTests : IDisposable
 
         Assert.True(updateResult.IsSuccess);
         Assert.NotNull(capturedBody);
-        Assert.Contains("https://stars.blob.test/receipts/receipt.pdf", capturedBody);
+        Assert.Contains("/api/foms-integration/attachments/", capturedBody);
+        Assert.Contains("receipt.pdf?sig=", capturedBody);
+    }
+
+    // ─── Phase 5.1: Defects #78, #80, Integration 1/2/5 & Performance Tests ───────────
+
+    [Fact]
+    public void SignedAttachmentUrl_GeneratesAndValidatesHmacSignature_RejectsTampered()
+    {
+        var service = CreateService();
+        var attachmentId = Guid.NewGuid();
+        var url = service.BuildSignedAttachmentUrl(attachmentId, "signed copy.pdf");
+
+        Assert.Contains($"/api/foms-integration/attachments/{attachmentId}/", url);
+        Assert.Contains("?sig=", url);
+
+        var sig = url.Split("?sig=")[1];
+        Assert.True(service.ValidateAttachmentSignature(attachmentId, sig));
+        Assert.False(service.ValidateAttachmentSignature(attachmentId, "0000000000000000"));
+        Assert.False(service.ValidateAttachmentSignature(Guid.NewGuid(), sig));
+        Assert.False(service.ValidateAttachmentSignature(attachmentId, null));
+    }
+
+    [Fact]
+    public async Task SendInvoiceEndorsementCompletionAsync_FallsBackToTaskAttachment_WithSignedUrl()
+    {
+        string? capturedBody = null;
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>(async (req, _) =>
+            {
+                if (req.Content != null)
+                    capturedBody = await req.Content.ReadAsStringAsync();
+            })
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"isSuccess\":true}", System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var client = new HttpClient(handlerMock.Object) { BaseAddress = new Uri("https://foms.test.local") };
+        var service = CreateService(client);
+
+        var userId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            TaskNumber = "END00001",
+            Title = "[FOMS Endorsement] INV-SIGNED-001",
+            Status = Backend.Models.Enums.TaskStatus.Completed,
+            PriorityLevel = PriorityLevel.High,
+            CreatedById = userId
+        });
+        _db.TaskFomsInvoiceDetails.Add(new TaskFomsInvoiceDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            InvoiceNumber = "INV-SIGNED-001",
+            ClientName = "Signed Test Client",
+            InvoiceAmount = 15000m,
+            SignedReceivingCopyUrl = null,
+            FomsSyncStatus = "Pending"
+        });
+        var attId = Guid.NewGuid();
+        _db.TaskAttachments.Add(new TaskAttachment
+        {
+            Id = attId,
+            TaskId = taskId,
+            FileName = "receiving-copy.pdf",
+            FilePath = $"uploads/{taskId}/receiving-copy.pdf",
+            UploadedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var res = await service.SendInvoiceEndorsementCompletionAsync(taskId);
+
+        Assert.True(res.IsSuccess);
+        Assert.NotNull(capturedBody);
+        Assert.Contains($"/api/foms-integration/attachments/{attId}/receiving-copy.pdf?sig=", capturedBody);
+    }
+
+    [Fact]
+    public async Task SyncAttachmentToFomsIfLinkedAsync_ReDispatchesCallback_WhenTaskAlreadyCompleted()
+    {
+        int callCount = 0;
+        string? capturedBody = null;
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>(async (req, _) =>
+            {
+                callCount++;
+                if (req.Content != null)
+                    capturedBody = await req.Content.ReadAsStringAsync();
+            })
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"isSuccess\":true}", System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var client = new HttpClient(handlerMock.Object) { BaseAddress = new Uri("https://foms.test.local") };
+        var service = CreateService(client);
+
+        var taskId = Guid.NewGuid();
+        var attId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            TaskNumber = "LIQ99999",
+            Title = "[Liquidation Correction] LIQ-LATE-001",
+            Status = Backend.Models.Enums.TaskStatus.Completed,
+            PriorityLevel = PriorityLevel.High,
+            CreatedById = Guid.NewGuid()
+        });
+        _db.TaskFomsLiquidationDetails.Add(new TaskFomsLiquidationDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            LiquidationId = 101,
+            RequestId = "LIQ-LATE-001",
+            FomsSyncStatus = "CallbackSuccess",
+            CorrectedReceiptsUrl = null
+        });
+        await _db.SaveChangesAsync();
+
+        await service.SyncAttachmentToFomsIfLinkedAsync(taskId, attId, "late-receipt.pdf");
+
+        Assert.Equal(1, callCount);
+        Assert.NotNull(capturedBody);
+        Assert.Contains($"/api/foms-integration/attachments/{attId}/late-receipt.pdf?sig=", capturedBody);
+        var updatedDetail = await _db.TaskFomsLiquidationDetails.FirstAsync(d => d.TaskId == taskId);
+        Assert.Contains("late-receipt.pdf?sig=", updatedDetail.CorrectedReceiptsUrl);
+    }
+
+    [Fact]
+    public async Task CreateLiquidationCorrectionTaskAsync_StoresAll6DetailsAndPriority_InAwaitingTaskQueue()
+    {
+        var service = CreateService();
+        _db.Users.Add(new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "coord@stars.test",
+            FirstName = "Test",
+            LastName = "Coordinator",
+            Role = UserRole.Manager,
+            IsActive = true,
+            PasswordHash = "hash"
+        });
+        await _db.SaveChangesAsync();
+
+        var request = new FomsLiquidationCorrectionRequestDTO
+        {
+            LiquidationId = 7801,
+            RequestId = "LIQ-78-001",
+            Requester = "Maria Santos",
+            LiquidationStatus = "For Correction",
+            CorrectionReason = "Missing OR",
+            Amount = 4200m,
+            VoucherReference = "VCH-2026-009",
+            TotalLiquidatedAmount = 4200m,
+            LeftoverCashReturned = 300m,
+            ReimbursementDue = 0m,
+            ExpenseSummary = "Fuel: 2500, Toll: 1700",
+            SupportingNotes = "Attach BIR OR",
+            Priority = "Medium"
+        };
+
+        var result = await service.CreateLiquidationCorrectionTaskAsync(request);
+        Assert.True(result.IsSuccess);
+
+        var detail = await _db.TaskFomsLiquidationDetails.FirstAsync(d => d.LiquidationId == 7801);
+        Assert.Equal("AwaitingTask", detail.CorrectionStatus);
+        Assert.Equal("VCH-2026-009", detail.VoucherReference);
+        Assert.Equal(300m, detail.LeftoverCashReturned);
+        Assert.Equal(0m, detail.ReimbursementDue);
+        Assert.Equal("Fuel: 2500, Toll: 1700", detail.ExpenseSummary);
+        Assert.Equal("Attach BIR OR", detail.SupportingNotes);
+        Assert.Equal("Medium", detail.Priority);
+        Assert.Equal(0, await _db.TaskAssignments.CountAsync(a => a.TaskId == detail.TaskId));
+
+        var listRes = await service.GetLiquidationTasksAsync();
+        Assert.True(listRes.IsSuccess);
+        Assert.NotNull(listRes.Data);
+    }
+
+    [Fact]
+    public async Task DmsIntegrationService_RejectsAndExcludesLiquidationTasks()
+    {
+        var taskId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            TaskNumber = "LIQDMS01",
+            Title = "[Liquidation Correction] LIQ-DMS-001",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            PriorityLevel = PriorityLevel.High,
+            CreatedById = userId
+        });
+        _db.TaskFomsLiquidationDetails.Add(new TaskFomsLiquidationDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            LiquidationId = 555,
+            RequestId = "LIQ-DMS-001"
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var dmsService = new Backend.Modules.DmsIntegration.DmsIntegrationService(
+            _db,
+            Mock.Of<IHttpClientFactory>(),
+            Options.Create(new Backend.Modules.DmsIntegration.DmsIntegrationSettings()),
+            _mockNotification.Object,
+            _mockAudit.Object,
+            Mock.Of<ILogger<Backend.Modules.DmsIntegration.DmsIntegrationService>>());
+
+        var createRes = await dmsService.CreateDeliveryOrderForTaskAsync(taskId, userId);
+        Assert.False(createRes.IsSuccess);
+
+        var allDeliveries = await dmsService.GetAllDeliveriesAsync();
+        Assert.True(allDeliveries.IsSuccess);
+        Assert.DoesNotContain(allDeliveries.Data!, d => d.TaskId == taskId);
+    }
+
+    [Fact]
+    public async Task GetDashboardFinancialSummaryAsync_OutstandingBalance_AppearsInRecentInvoices()
+    {
+        var service = CreateService();
+        _db.FomsClientFinancialStatuses.Add(new FomsClientFinancialStatus
+        {
+            ClientAccountId = "CLI-OUT-01",
+            ClientName = "Partial Pay Corp",
+            InvoiceNumber = "INV-PARTIAL-01",
+            CurrentStatus = "Unpaid",
+            TotalAmount = 100000m,
+            AmountPaid = 40000m,
+            OutstandingBalance = 60000m
+        });
+        await _db.SaveChangesAsync();
+
+        var summary = await service.GetDashboardFinancialSummaryAsync(null, UserRole.Manager);
+        Assert.True(summary.IsSuccess);
+        var inv = Assert.Single(summary.Data!.RecentInvoices);
+        Assert.Equal("INV-PARTIAL-01", inv.InvoiceNumber);
+        Assert.Equal(100000m, inv.TotalAmount);
+        Assert.Equal(60000m, inv.OutstandingBalance);
+    }
+
+    [Fact]
+    public async Task Performance_500Records_DashboardAndLiquidationList_StayLinearAndFast()
+    {
+        var service = CreateService();
+        var now = DateTime.UtcNow;
+
+        for (int i = 0; i < 500; i++)
+        {
+            _db.FomsClientFinancialStatuses.Add(new FomsClientFinancialStatus
+            {
+                ClientAccountId = $"CLI-PERF-{i}",
+                ClientName = $"Perf Client {i}",
+                InvoiceNumber = $"INV-PERF-{i}",
+                CurrentStatus = i % 2 == 0 ? "Overdue" : "Unpaid",
+                TotalAmount = 10000m,
+                AmountPaid = 2000m,
+                OutstandingBalance = 8000m
+            });
+
+            var tId = Guid.NewGuid();
+            _db.Tasks.Add(new Backend.Models.Task
+            {
+                Id = tId,
+                TaskNumber = $"P{i:D7}",
+                Title = $"[Liquidation Correction] LIQ-PERF-{i}",
+                Status = Backend.Models.Enums.TaskStatus.NotStarted,
+                PriorityLevel = PriorityLevel.High,
+                CreatedById = Guid.NewGuid(),
+                CreatedAt = now.AddMinutes(-i)
+            });
+            _db.TaskFomsLiquidationDetails.Add(new TaskFomsLiquidationDetail
+            {
+                Id = Guid.NewGuid(),
+                TaskId = tId,
+                LiquidationId = 10000 + i,
+                RequestId = $"LIQ-PERF-{i}",
+                CorrectionStatus = "AwaitingTask",
+                Priority = "High"
+            });
+        }
+        await _db.SaveChangesAsync();
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var dashRes = await service.GetDashboardFinancialSummaryAsync(null, UserRole.Manager);
+        var liqRes = await service.GetLiquidationTasksAsync();
+        for (int i = 0; i < 500; i++)
+            service.BuildSignedAttachmentUrl(Guid.NewGuid(), $"file-{i}.pdf");
+        sw.Stop();
+
+        Assert.True(dashRes.IsSuccess);
+        Assert.True(liqRes.IsSuccess);
+        Assert.NotNull(liqRes.Data);
+        Assert.True(sw.ElapsedMilliseconds < 5000, $"Expected <5000ms, took {sw.ElapsedMilliseconds}ms");
     }
 }
