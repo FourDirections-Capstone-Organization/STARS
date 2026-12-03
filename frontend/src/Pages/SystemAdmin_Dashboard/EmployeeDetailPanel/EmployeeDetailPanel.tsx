@@ -77,6 +77,8 @@ interface RecentEmployee {
     contactNumber: string;
     role: string;
     accountStatus: string;
+    lockoutReason?: string | null;
+    failedLoginAttempts?: number;
     presenceStatus?: string;
     email?: string;
     departmentName?: string;
@@ -1071,6 +1073,30 @@ export default function EmployeeDetailPanel({
         setProfile(employee);
     }, [employee]);
 
+    useEffect(() => {
+        if (profile.accountStatus !== 'Deactivated' || profile.lockoutReason !== undefined) return;
+        let isMounted = true;
+        const fetchLockoutDetails = async () => {
+            try {
+                const res = profile.id
+                    ? await api.get(`/api/User/${profile.id}`)
+                    : await api.get(`/api/User/employee-number/${encodeURIComponent(profile.employeeNumber)}`);
+                const uData = res.data?.data ?? res.data;
+                if (isMounted && uData) {
+                    setProfile((prev) => ({
+                        ...prev,
+                        lockoutReason: uData.lockoutReason ?? null,
+                        failedLoginAttempts: uData.failedLoginAttempts ?? 0,
+                    }));
+                }
+            } catch {
+                // Non-fatal: keep existing profile state
+            }
+        };
+        fetchLockoutDetails();
+        return () => { isMounted = false; };
+    }, [profile.employeeNumber, profile.id, profile.accountStatus, profile.lockoutReason]);
+
     // Fetch Activity Logs
     useEffect(() => {
         const fetchLogs = async () => {
@@ -1222,7 +1248,11 @@ export default function EmployeeDetailPanel({
                         const isActive = next === 'Active';
                         try {
                             await api.patch(`/api/User/${userId}/${isActive ? 'activate' : 'deactivate'}`);
-                            const updatedProfile = { ...profile, accountStatus: next };
+                            const updatedProfile = {
+                ...profile,
+                accountStatus: next,
+                ...(isActive ? { lockoutReason: null, failedLoginAttempts: 0 } : {}),
+            };
                             setProfile(updatedProfile);
                             onEmployeeUpdated(updatedProfile);
                             success(`Successfully ${next === 'Active' ? 'activated' : 'deactivated'} ${profile.employeeName}.`);
@@ -1368,6 +1398,14 @@ export default function EmployeeDetailPanel({
                                     {profile.accountStatus}
                                 </span>
                             </div>
+                            {profile.accountStatus === 'Deactivated' && profile.lockoutReason === 'FailedLoginAttempts' && (
+                                <div className="ed-kv-row">
+                                    <span className="ed-kv-label">Lockout Reason</span>
+                                    <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#dc2626' }}>
+                                        Locked ({profile.failedLoginAttempts || 3} Failed Login Attempts)
+                                    </span>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </aside>
@@ -1721,6 +1759,11 @@ export default function EmployeeDetailPanel({
                                         <><ToggleRight size={15} /> Activate Account</>
                                     )}
                                 </button>
+                                {profile.accountStatus === 'Deactivated' && profile.lockoutReason === 'FailedLoginAttempts' && (
+                                    <div style={{ fontSize: '0.75rem', color: '#dc2626', fontWeight: 500, padding: '2px 4px' }}>
+                                        Locked ({profile.failedLoginAttempts || 3} Failed Login Attempts) — click Activate Account to unlock.
+                                    </div>
+                                )}
                                 <button
                                     type="button"
                                     className="ed-quick-action-btn ed-quick-action-btn--danger"
