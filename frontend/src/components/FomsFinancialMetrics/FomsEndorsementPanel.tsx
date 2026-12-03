@@ -217,7 +217,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         billingDate: t.createdAt || new Date().toISOString(),
                         dueDate: t.deadline || new Date(Date.now() + 30 * 86400000).toISOString(),
                         invoiceDocumentUrl: docMatch && docMatch[1] !== 'Attached in FOMS' ? docMatch[1] : undefined,
-                        signedReceivingCopyUrl: isDone ? (docMatch ? docMatch[1] : 'https://stars.blob.core.windows.net/invoices/signed-copy.pdf') : null,
+                        signedReceivingCopyUrl: isDone && docMatch ? docMatch[1] : null,
                         actualReceivedDate: actualReceived,
                         deliveryRemarks: isDone ? 'Official invoice document received and endorsed with wet signature.' : null,
                         endorsementStatus: isDone ? 'Completed' : 'PendingEndorsement',
@@ -469,20 +469,14 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
 
         const actualDate = new Date(signForm.actualReceivedDate);
         const calculated30DayDue = new Date(actualDate.getTime() + 30 * 86400000).toISOString();
-        const fallbackSignedUrl = signForm.signedCopyUrl.trim() || `https://stars.blob.core.windows.net/signed-receipts/RC-${signingItem.invoiceNumber}.pdf`;
-
-        const payload: SubmitSignedEndorsementPayload = {
-            actualReceivedDate: signForm.actualReceivedDate,
-            signedCopyUrl: fallbackSignedUrl,
-            deliveryRemarks: signForm.deliveryRemarks.trim(),
-        };
+        const explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
 
         try {
             // Call STARS backend endpoint
             try {
                 await api.put(`/api/foms-integration/tasks/${signingItem.taskId}/sign-endorsement`, {
                     actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                    signedCopyUrl: fallbackSignedUrl,
+                    signedCopyUrl: explicitSignedUrl,
                     deliveryRemarks: signForm.deliveryRemarks.trim(),
                 });
             } catch {
@@ -498,7 +492,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             endorsementStatus: 'Endorsed',
                             fomsSyncStatus: 'Synced',
                             actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                            signedReceivingCopyUrl: fallbackSignedUrl,
+                            signedReceivingCopyUrl: explicitSignedUrl || item.signedReceivingCopyUrl || null,
                             deliveryRemarks: signForm.deliveryRemarks.trim(),
                             calculatedPaymentDueDate: calculated30DayDue,
                             lastSyncedAt: new Date().toISOString(),
@@ -1129,7 +1123,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                                     setSigningItem(item);
                                                                     setSignForm({
                                                                         actualReceivedDate: new Date().toISOString().substring(0, 10),
-                                                                        signedCopyUrl: `https://stars.blob.core.windows.net/signed-receipts/RC-${item.invoiceNumber}.pdf`,
+                                                                        signedCopyUrl: item.signedReceivingCopyUrl || '',
                                                                         deliveryRemarks: 'Official receiving copy endorsed with wet signature and stamp.',
                                                                     });
                                                                 },
@@ -1268,12 +1262,11 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             </div>
 
                             <div className="foms-form-group" style={{ gridColumn: 'span 2' }}>
-                                <label className="foms-label">Signed Receiving Copy Document URL *</label>
+                                <label className="foms-label">Signed Receiving Copy Document URL (Optional if file uploaded)</label>
                                 <input
                                     type="url"
                                     className="foms-input"
-                                    required
-                                    placeholder="https://stars.blob.core.windows.net/signed-receipts/..."
+                                    placeholder="Leave blank to use uploaded task attachment, or paste https://..."
                                     value={signForm.signedCopyUrl}
                                     onChange={e => setSignForm({ ...signForm, signedCopyUrl: e.target.value })}
                                 />

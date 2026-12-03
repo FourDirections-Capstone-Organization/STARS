@@ -2603,4 +2603,150 @@ public class FomsIntegrationTests : IDisposable
         Assert.NotNull(liqRes.Data);
         Assert.True(sw.ElapsedMilliseconds < 5000, $"Expected <5000ms, took {sw.ElapsedMilliseconds}ms");
     }
+
+    [Fact]
+    public async Task SendInvoiceEndorsementCompletionAsync_IgnoresPlaceholderBlobUrl_AndFallsBackToCommentAttachment()
+    {
+        string? capturedBody = null;
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>(async (req, _) =>
+            {
+                if (req.Content != null)
+                    capturedBody = await req.Content.ReadAsStringAsync();
+            })
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"isSuccess\":true}", System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var client = new HttpClient(handlerMock.Object) { BaseAddress = new Uri("https://foms.test.local") };
+        var service = CreateService(client);
+
+        var userId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            TaskNumber = "END00099",
+            Title = "[FOMS Endorsement] INV-COMMENT-001",
+            Status = Backend.Models.Enums.TaskStatus.Completed,
+            PriorityLevel = PriorityLevel.High,
+            CreatedById = userId
+        });
+        _db.TaskFomsInvoiceDetails.Add(new TaskFomsInvoiceDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            InvoiceNumber = "INV-COMMENT-001",
+            ClientName = "Comment Fallback Client",
+            InvoiceAmount = 25000m,
+            SignedReceivingCopyUrl = "https://stars.blob.core.windows.net/signed-receipts/RC-INV-COMMENT-001.pdf",
+            FomsSyncStatus = "Pending"
+        });
+        var commentId = Guid.NewGuid();
+        _db.TaskComments.Add(new TaskComment
+        {
+            Id = commentId,
+            TaskId = taskId,
+            AuthorId = userId,
+            Content = "Signed receiving copy attached",
+            CreatedAt = DateTime.UtcNow
+        });
+        var commentAttId = Guid.NewGuid();
+        _db.TaskCommentAttachments.Add(new TaskCommentAttachment
+        {
+            Id = commentAttId,
+            CommentId = commentId,
+            FileName = "signed-comment-copy.pdf",
+            FilePath = $"uploads/comments/{taskId}/signed-comment-copy.pdf",
+            FileSize = 1024,
+            FileType = ".pdf",
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var res = await service.SendInvoiceEndorsementCompletionAsync(taskId);
+
+        Assert.True(res.IsSuccess);
+        Assert.NotNull(capturedBody);
+        Assert.DoesNotContain("stars.blob.core.windows.net", capturedBody);
+        Assert.Contains($"/api/foms-integration/attachments/{commentAttId}/signed-comment-copy.pdf?sig=", capturedBody);
+    }
+
+    [Fact]
+    public async Task TaskWorkflowService_BlocksEndorsementCompletionWithoutAttachment_AndAllowsAfterUpload()
+    {
+        var userId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = userId,
+            Username = "coord_endorse",
+            Email = "coord_endorse@test.local",
+            FirstName = "Test",
+            LastName = "Coordinator",
+            Role = UserRole.Coordinator,
+            PasswordHash = "hash",
+            IsActive = true
+        });
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            TaskNumber = "END00100",
+            Title = "[FOMS Endorsement] INV-GUARD-001",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            PriorityLevel = PriorityLevel.High,
+            CreatedById = userId
+        });
+        _db.TaskFomsInvoiceDetails.Add(new TaskFomsInvoiceDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            InvoiceNumber = "INV-GUARD-001",
+            ClientName = "Guard Client",
+            InvoiceAmount = 12000m,
+            SignedReceivingCopyUrl = "https://stars.blob.core.windows.net/signed-receipts/RC-INV-GUARD-001.pdf",
+            EndorsementStatus = "PendingEndorsement"
+        });
+        await _db.SaveChangesAsync();
+
+        var spMock = new Mock<IServiceProvider>();
+        var workflowService = new Backend.Modules.TaskManagement.TaskWorkflowService(
+            _db,
+            _mockNotification.Object,
+            _mockAudit.Object,
+            spMock.Object,
+            Mock.Of<ILogger<Backend.Modules.TaskManagement.TaskWorkflowService>>());
+
+        var blockedResult = await workflowService.UpdateStatusAsync(
+            taskId,
+            new TaskStatusUpdateDTO { NewStatus = Backend.Models.Enums.TaskStatus.DonePendingReview },
+            userId);
+
+        Assert.False(blockedResult.IsSuccess);
+        Assert.Contains("signed receiving copy", blockedResult.Message, StringComparison.OrdinalIgnoreCase);
+
+        _db.TaskAttachments.Add(new TaskAttachment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            FileName = "real-signed-copy.pdf",
+            FilePath = $"uploads/{taskId}/real-signed-copy.pdf",
+            UploadedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var allowedResult = await workflowService.UpdateStatusAsync(
+            taskId,
+            new TaskStatusUpdateDTO { NewStatus = Backend.Models.Enums.TaskStatus.DonePendingReview },
+            userId);
+
+        Assert.True(allowedResult.IsSuccess);
+    }
 }

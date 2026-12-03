@@ -32,6 +32,39 @@ public class TaskWorkflowService : ITaskWorkflowService
         _logger = logger;
     }
 
+    private async Task<string?> ValidateEndorsementEvidenceAsync(Guid taskId)
+    {
+        var invoiceDetail = await _db.TaskFomsInvoiceDetails
+            .AsNoTracking()
+            .Where(d => d.TaskId == taskId)
+            .Select(d => new { d.SignedReceivingCopyUrl })
+            .FirstOrDefaultAsync();
+
+        if (invoiceDetail == null)
+            return null;
+
+        var hasValidUrl = !string.IsNullOrWhiteSpace(invoiceDetail.SignedReceivingCopyUrl)
+            && invoiceDetail.SignedReceivingCopyUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            && !invoiceDetail.SignedReceivingCopyUrl.Contains("stars.blob.core.windows.net", StringComparison.OrdinalIgnoreCase);
+
+        if (hasValidUrl)
+            return null;
+
+        var hasTaskAttachment = await _db.TaskAttachments
+            .AsNoTracking()
+            .AnyAsync(a => a.TaskId == taskId);
+        if (hasTaskAttachment)
+            return null;
+
+        var hasCommentAttachment = await _db.TaskCommentAttachments
+            .AsNoTracking()
+            .AnyAsync(a => a.Comment != null && a.Comment.TaskId == taskId);
+        if (hasCommentAttachment)
+            return null;
+
+        return "Please upload the signed receiving copy attachment before submitting or completing this FOMS endorsement task.";
+    }
+
     private Task<Models.Task?> LoadTaskWithDetailsAsync(Guid taskId)
     {
         return _db.Tasks
@@ -64,6 +97,13 @@ public class TaskWorkflowService : ITaskWorkflowService
         var transitionCheck = ValidateTransition(currentStatus, newStatus, user.Role, task, userId);
         if (!transitionCheck.IsValid)
             return ApiResponseDTO<TaskResponseDTO>.Failure(transitionCheck.ErrorMessage!);
+
+        if (newStatus == Models.Enums.TaskStatus.DonePendingReview || newStatus == Models.Enums.TaskStatus.Completed)
+        {
+            var evidenceError = await ValidateEndorsementEvidenceAsync(taskId);
+            if (evidenceError != null)
+                return ApiResponseDTO<TaskResponseDTO>.Failure(evidenceError);
+        }
 
         if (currentStatus == newStatus &&
             string.IsNullOrWhiteSpace(dto.ProgressNotes) &&
@@ -240,6 +280,10 @@ public class TaskWorkflowService : ITaskWorkflowService
 
         if (dto.IsApproved)
         {
+            var evidenceError = await ValidateEndorsementEvidenceAsync(taskId);
+            if (evidenceError != null)
+                return ApiResponseDTO<TaskResponseDTO>.Failure(evidenceError);
+
             task.Status = Models.Enums.TaskStatus.Completed;
             task.IsApproved = true;
             task.PushBackComment = null;

@@ -80,6 +80,10 @@ public class FomsIntegrationService : IFomsIntegrationService
             && CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
 
+    private static bool IsPlaceholderBlobUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url)
+        && url.Contains("stars.blob.core.windows.net", StringComparison.OrdinalIgnoreCase);
+
     private static string ComputeAttachmentSignature(Guid attachmentId, string secret)
     {
         var keyBytes = Encoding.UTF8.GetBytes(secret);
@@ -414,7 +418,8 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (explicitSubmission != null)
         {
             detail.ActualReceivedDate = explicitSubmission.ActualReceivedDate;
-            if (!string.IsNullOrWhiteSpace(explicitSubmission.SignedCopyUrl))
+            if (!string.IsNullOrWhiteSpace(explicitSubmission.SignedCopyUrl)
+                && !IsPlaceholderBlobUrl(explicitSubmission.SignedCopyUrl))
                 detail.SignedReceivingCopyUrl = explicitSubmission.SignedCopyUrl.Trim();
             if (!string.IsNullOrWhiteSpace(explicitSubmission.DeliveryRemarks))
                 detail.DeliveryRemarks = explicitSubmission.DeliveryRemarks.Trim();
@@ -426,8 +431,11 @@ public class FomsIntegrationService : IFomsIntegrationService
         }
 
         if (string.IsNullOrWhiteSpace(detail.SignedReceivingCopyUrl)
-            || !detail.SignedReceivingCopyUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            || !detail.SignedReceivingCopyUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            || IsPlaceholderBlobUrl(detail.SignedReceivingCopyUrl))
         {
+            detail.SignedReceivingCopyUrl = null;
+
             var latestAttachment = await _db.TaskAttachments
                 .AsNoTracking()
                 .Where(a => a.TaskId == taskId)
@@ -438,6 +446,20 @@ public class FomsIntegrationService : IFomsIntegrationService
             if (latestAttachment != null)
             {
                 detail.SignedReceivingCopyUrl = BuildSignedAttachmentUrl(latestAttachment.Id, latestAttachment.FileName);
+            }
+            else
+            {
+                var latestCommentAttachment = await _db.TaskCommentAttachments
+                    .AsNoTracking()
+                    .Where(a => a.Comment != null && a.Comment.TaskId == taskId)
+                    .OrderByDescending(a => a.CreatedAt)
+                    .Select(a => new { a.Id, a.FileName })
+                    .FirstOrDefaultAsync();
+
+                if (latestCommentAttachment != null)
+                {
+                    detail.SignedReceivingCopyUrl = BuildSignedAttachmentUrl(latestCommentAttachment.Id, latestCommentAttachment.FileName);
+                }
             }
         }
 
@@ -1822,8 +1844,10 @@ public class FomsIntegrationService : IFomsIntegrationService
             return ApiResponseDTO<TaskFomsInvoiceDetail>.Failure("Endorsement details not found for task");
 
         detail.ActualReceivedDate = dto.ActualReceivedDate;
-        if (!string.IsNullOrWhiteSpace(dto.SignedCopyUrl))
+        if (!string.IsNullOrWhiteSpace(dto.SignedCopyUrl) && !IsPlaceholderBlobUrl(dto.SignedCopyUrl))
             detail.SignedReceivingCopyUrl = dto.SignedCopyUrl.Trim();
+        else if (IsPlaceholderBlobUrl(detail.SignedReceivingCopyUrl))
+            detail.SignedReceivingCopyUrl = null;
         if (!string.IsNullOrWhiteSpace(dto.DeliveryRemarks))
             detail.DeliveryRemarks = dto.DeliveryRemarks.Trim();
 
