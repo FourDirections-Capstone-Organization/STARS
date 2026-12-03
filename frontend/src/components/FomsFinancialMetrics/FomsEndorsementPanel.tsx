@@ -12,6 +12,7 @@ import {
     Truck,
     Building,
     Phone,
+    Mail,
     MapPin,
     DollarSign,
     X,
@@ -842,6 +843,11 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                     'Due: 30 days upon receipt'
                                                 )}
                                             </div>
+                                            {item.dueDate && (
+                                                <div style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                    FOMS Due: {new Date(item.dueDate).toLocaleDateString()}
+                                                </div>
+                                            )}
                                         </td>
                                         <td>
                                             <div style={{ fontSize: '0.8125rem', color: 'var(--tp, #0F172A)' }}>
@@ -852,6 +858,12 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                 <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
                                                     <Phone size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
                                                     {item.clientContactNumber}
+                                                </div>
+                                            )}
+                                            {item.clientEmail && (
+                                                <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                    <Mail size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
+                                                    {item.clientEmail}
                                                 </div>
                                             )}
                                         </td>
@@ -926,6 +938,26 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                             Attn: {item.clientContactPerson}
                                                         </span>
                                                     )}
+                                                    {item.clientAddress && (
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                                            <MapPin size={10} />
+                                                            <span>{item.clientAddress}</span>
+                                                        </span>
+                                                    )}
+                                                    {(item.clientContactNumber || item.clientEmail) && (
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 1 }}>
+                                                            {item.clientContactNumber && (
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                    <Phone size={10} /> {item.clientContactNumber}
+                                                                </span>
+                                                            )}
+                                                            {item.clientEmail && (
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                    <Mail size={10} /> {item.clientEmail}
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </td>
 
@@ -995,21 +1027,41 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                             {/* Signed Receiving Copy */}
                                             <td>
                                                 {item.signedReceivingCopyUrl ? (
-                                                    <a
-                                                        href={item.signedReceivingCopyUrl}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="foms-signed-receipt-badge"
-                                                        title="View wet-signed receiving copy"
-                                                    >
-                                                        <FileCheck size={12} color="#059669" />
-                                                        <span>Signed Copy</span>
-                                                        <ExternalLink size={10} />
-                                                    </a>
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                        <a
+                                                            href={item.signedReceivingCopyUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="foms-signed-receipt-badge"
+                                                            title="View wet-signed receiving copy"
+                                                        >
+                                                            <FileCheck size={12} color="#059669" />
+                                                            <span>Signed Copy</span>
+                                                            <ExternalLink size={10} />
+                                                        </a>
+                                                        {item.deliveryRemarks && (
+                                                            <span
+                                                                style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}
+                                                                title={item.deliveryRemarks}
+                                                            >
+                                                                {item.deliveryRemarks}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 ) : (
-                                                    <span style={{ fontSize: '0.72rem', color: 'var(--tt, #94A3B8)', fontStyle: 'italic' }}>
-                                                        Not yet endorsed
-                                                    </span>
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #94A3B8)', fontStyle: 'italic' }}>
+                                                            Not yet endorsed
+                                                        </span>
+                                                        {item.deliveryRemarks && (
+                                                            <span
+                                                                style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}
+                                                                title={item.deliveryRemarks}
+                                                            >
+                                                                {item.deliveryRemarks}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </td>
 
