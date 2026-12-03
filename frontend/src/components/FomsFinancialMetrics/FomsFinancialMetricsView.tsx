@@ -160,11 +160,13 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
         fetchFomsSummary(false);
 
         const interval = setInterval(() => {
-            fetchFomsSummary(true);
+            if (document.visibilityState === 'visible' && activeHubTab === 'balances') {
+                fetchFomsSummary(true);
+            }
         }, pollingInterval);
 
         return () => clearInterval(interval);
-    }, [fetchFomsSummary, pollingInterval]);
+    }, [fetchFomsSummary, pollingInterval, activeHubTab]);
 
     // Active dataset strictly from live FOMS integration
     const activeSummary = useMemo(() => {

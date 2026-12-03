@@ -119,7 +119,6 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     const fetchLiveEndorsements = useCallback(async () => {
         try {
             // Priority 1: Direct structured records from STARS database (GET /api/foms-integration/endorsements)
-            let directItems: FomsEndorsementItem[] = [];
             try {
                 const directRes = await api.get('/api/foms-integration/endorsements');
                 const directData = directRes.data;
@@ -130,23 +129,18 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         : Array.isArray(directData)
                             ? directData
                             : [];
-                if (itemsList.length > 0) {
-                    directItems = itemsList.map((d: any) => {
-                        const calculatedDue = d.calculatedPaymentDueDate ||
-                            (d.actualReceivedDate ? new Date(new Date(d.actualReceivedDate).getTime() + 30 * 86400000).toISOString() : null);
-                        return {
-                            ...d,
-                            calculatedPaymentDueDate: calculatedDue,
-                        };
-                    });
-                }
-            } catch {
-                directItems = [];
-            }
-
-            if (directItems.length > 0) {
+                const directItems: FomsEndorsementItem[] = itemsList.map((d: any) => {
+                    const calculatedDue = d.calculatedPaymentDueDate ||
+                        (d.actualReceivedDate ? new Date(new Date(d.actualReceivedDate).getTime() + 30 * 86400000).toISOString() : null);
+                    return {
+                        ...d,
+                        calculatedPaymentDueDate: calculatedDue,
+                    };
+                });
                 setEndorsements(directItems);
                 return;
+            } catch {
+                // Fallback to /api/Task only when primary endpoint errors
             }
 
             // Priority 2: Fallback Query Tasks matching [FOMS Endorsement]

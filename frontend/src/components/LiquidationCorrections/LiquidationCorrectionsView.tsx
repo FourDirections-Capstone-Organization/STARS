@@ -94,43 +94,9 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                             (t.description || '').toLowerCase().includes('automated liquidation correction routed from foms')
                         );
 
-                        // Try fetching detailed metadata for each task
-                        const enriched = await Promise.all(
-                            liqTasks.map(async (t: any) => {
-                                try {
-                                    const dRes = await api.get(`/api/foms-integration/liquidation-tasks/${t.id}`);
-                                    const detail = dRes.data?.data || dRes.data;
-                                    if (detail) {
-                                        return {
-                                            id: detail.id || `liq-${t.id}`,
-                                            taskId: t.id,
-                                            taskNumber: t.taskNumber || 'TASK',
-                                            requestId: detail.requestId || `LIQ-${t.id.substring(0, 8)}`,
-                                            liquidationId: detail.liquidationId,
-                                            requester: detail.requester || 'Courier Staff',
-                                            requesterEmployeeId: detail.requesterEmployeeId,
-                                            deliveryReference: detail.deliveryReference,
-                                            liquidationStatus: detail.liquidationStatus || 'For Correction',
-                                            correctionReason: detail.correctionReason || 'Receipt verification discrepancy',
-                                            dueDate: detail.dueDate || t.deadline,
-                                            amount: detail.amount,
-                                            correctionStatus: detail.correctionStatus || 'InProgress',
-                                            correctedReceiptsUrl: detail.correctedReceiptsUrl,
-                                            resolutionRemarks: detail.resolutionRemarks,
-                                            fomsSyncStatus: detail.fomsSyncStatus || 'Pending',
-                                            lastSyncedAt: detail.lastSyncedAt,
-                                            lastSyncError: detail.lastSyncError,
-                                            createdAt: detail.createdAt || t.createdAt,
-                                            updatedAt: detail.updatedAt || t.updatedAt,
-                                            taskStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'DonePendingReview' : 'InProgress',
-                                            priorityLevel: t.priorityLevel === 3 ? 'Urgent' : 'High',
-                                        } as LiquidationTaskItem;
-                                    }
-                                } catch {
-                                    // Parse fallback from task title and description
-                                }
-
-                                const desc = t.description || '';
+                        // Parse fields directly from task title and description (no N+1 per-task fan-out)
+                        const enriched = liqTasks.map((t: any) => {
+                            const desc = t.description || '';
                                 const reqMatch = desc.match(/Request ID:\s*([^\n]+)/i);
                                 const courierMatch = desc.match(/Requester:\s*([^\n]+)/i);
                                 const reasonMatch = desc.match(/Correction Reason:\s*([^\n]+)/i);
@@ -156,8 +122,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                     createdAt: t.createdAt,
                                     updatedAt: t.updatedAt,
                                 } as LiquidationTaskItem;
-                            })
-                        );
+                            });
                         fetchedList = enriched;
                     }
                 } catch (fallbackErr) {
