@@ -56,7 +56,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     // Create STARS Task modal state
     const [taskModalItem, setTaskModalItem] = useState<LiquidationTaskItem | null>(null);
     const [detailModalItem, setDetailModalItem] = useState<LiquidationTaskItem | null>(null);
-    const [assignableUsers, setAssignableUsers] = useState<{ id: string; fullName: string; role: string }[]>([]);
+    const [assignableUsers, setAssignableUsers] = useState<{ id: string; fullName: string; role: string; employeeNumber?: string }[]>([]);
     const [loadingUsers, setLoadingUsers] = useState<boolean>(false);
     const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>('');
     const [taskTitle, setTaskTitle] = useState<string>('');
@@ -273,16 +273,17 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
 
         setLoadingUsers(true);
         try {
-            const res = await api.get('/api/Users?pageSize=200');
-            const rawList = res.data?.data?.items || res.data?.data || res.data?.items || res.data || [];
+            const res = await api.get('/api/Task/assignable-users?pageNumber=1&pageSize=100');
+            const rawList = res.data?.data?.items || res.data?.data || res.data?.items || (Array.isArray(res.data) ? res.data : []);
             const activeStaff = (Array.isArray(rawList) ? rawList : [])
                 .filter((u: any) => u.isActive !== false && u.isDeactivated !== true && (u.employmentStatus === 'Active' || !u.employmentStatus))
                 .map((u: any) => ({
-                    id: u.id || u.userId,
-                    fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'User',
+                    id: String(u.userId || u.id || ''),
+                    fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Unknown Employee',
                     role: u.roleName || u.role || 'Staff',
+                    employeeNumber: u.employeeNumber,
                 }))
-                .filter((u: any) => u.id);
+                .filter((u: any) => u.id.length > 0);
             setAssignableUsers(activeStaff);
             const defaultCoord = activeStaff.find(u =>
                 u.role.toLowerCase().includes('coordinator') || u.role.toLowerCase().includes('accountant')
@@ -757,7 +758,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                                         <option value="">-- Select Assignee --</option>
                                                         {assignableUsers.map(u => (
                                                             <option key={u.id} value={u.id}>
-                                                                {u.fullName} ({u.role})
+                                                                {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
                                                             </option>
                                                         ))}
                                                     </select>
