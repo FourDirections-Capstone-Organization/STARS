@@ -60,6 +60,8 @@ public class AuthService : IAuthService
         _sessionSettings = sessionSettings?.Value ?? new SessionSettings();
     }
 
+    private const int MaxFailedLoginAttempts = 3;
+
     private int InactivityTimeoutInMinutes =>
         _sessionSettings.InactivityTimeoutInMinutes > 0 ? _sessionSettings.InactivityTimeoutInMinutes : 15;
 
@@ -75,7 +77,12 @@ public class AuthService : IAuthService
             return ApiResponseDTO<AuthResponseDTO>.Failure("Account is archived. Please contact your administrator.");
 
         if (user.IsDeactivated)
+        {
+            if (string.Equals(user.LockoutReason, "FailedLoginAttempts", StringComparison.OrdinalIgnoreCase))
+                return ApiResponseDTO<AuthResponseDTO>.Failure("Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.");
+
             return ApiResponseDTO<AuthResponseDTO>.Failure("Account is deactivated. Please contact your administrator.");
+        }
 
         // Check if email is verified (pending accounts fail here first)
         if (!user.IsEmailVerified)
@@ -98,7 +105,46 @@ public class AuthService : IAuthService
 
         // Verify password using PBKDF2 (PasswordHasher)
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
-            return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid credentials");
+        {
+            var failedAt = DateTime.UtcNow;
+            user.FailedLoginAttempts++;
+            user.UpdatedAt = failedAt;
+
+            if (user.FailedLoginAttempts >= MaxFailedLoginAttempts)
+            {
+                user.IsDeactivated = true;
+                user.IsActive = false;
+                user.LockedOutAt = failedAt;
+                user.LockoutReason = "FailedLoginAttempts";
+                user.RefreshToken = null;
+                user.RefreshTokenExpiry = null;
+                user.LastActivityAt = null;
+                user.ActiveSessionId = null;
+
+                await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "AccountLockedOut", failedAt);
+
+                _auditLogService.StageLog(
+                    user.Id,
+                    AuditActionType.Update,
+                    "User",
+                    user.Id,
+                    ipAddress,
+                    $"Account locked after {MaxFailedLoginAttempts} consecutive failed login attempts",
+                    "Authentication");
+
+                await _db.SaveChangesAsync();
+                _sessionStateCache?.Invalidate(user.Id);
+                _sessionStateCache?.BumpSessionsVersion(user.Id);
+
+                return ApiResponseDTO<AuthResponseDTO>.Failure(
+                    "Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.");
+            }
+
+            await _db.SaveChangesAsync();
+            var remainingAttempts = MaxFailedLoginAttempts - user.FailedLoginAttempts;
+            return ApiResponseDTO<AuthResponseDTO>.Failure(
+                $"Invalid credentials. {remainingAttempts} attempt(s) remaining before account lockout.");
+        }
 
         var now = DateTime.UtcNow;
         var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
@@ -242,6 +288,9 @@ public class AuthService : IAuthService
         user.RefreshToken = refreshTokenHash;
         user.RefreshTokenExpiry = refreshExpiry;
         user.LastActivityAt = now;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
 
         var accessToken = GenerateJwtToken(user, session.Id);
 
@@ -356,6 +405,9 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
         user.UpdatedAt = now;
         await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "PasswordReset", now);
 
@@ -446,6 +498,9 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
         user.UpdatedAt = now;
         await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "PasswordChanged", now);
 
@@ -588,6 +643,9 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
         user.UpdatedAt = now;
 
         await _db.SaveChangesAsync();
@@ -971,6 +1029,9 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
         user.UpdatedAt = now;
         await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "OnboardingCompleted", now);
 
