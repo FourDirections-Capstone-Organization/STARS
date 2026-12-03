@@ -106,7 +106,14 @@ public class TaskCommentService : ITaskCommentService
         if (_fomsIntegrationService != null && comment.Attachments is { Count: > 0 })
         {
             var lastAttachment = comment.Attachments.Last();
-            await _fomsIntegrationService.SyncAttachmentToFomsIfLinkedAsync(taskId, lastAttachment.Id, lastAttachment.FileName);
+            try
+            {
+                await _fomsIntegrationService.SyncAttachmentToFomsIfLinkedAsync(taskId, lastAttachment.Id, lastAttachment.FileName);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to sync comment attachment {AttachmentId} to FOMS for task {TaskId}", lastAttachment.Id, taskId);
+            }
         }
 
         var task = await _db.Tasks
