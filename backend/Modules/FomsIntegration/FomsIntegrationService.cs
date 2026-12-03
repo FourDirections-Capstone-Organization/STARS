@@ -2053,10 +2053,14 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         if (!string.IsNullOrWhiteSpace(empNo))
         {
-            var handlerUser = await _db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber.ToLower() == empNo.ToLower());
-            if (handlerUser != null)
+            var matchedHandlerId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.EmployeeNumber.ToLower() == empNo.ToLower())
+                .Select(u => (Guid?)u.Id)
+                .FirstOrDefaultAsync();
+            if (matchedHandlerId.HasValue)
             {
-                matchedUserId = handlerUser.Id;
+                matchedUserId = matchedHandlerId.Value;
             }
             else
             {
