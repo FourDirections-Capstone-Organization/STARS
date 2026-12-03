@@ -172,24 +172,6 @@ const TaskCharts: React.FC<Props> = ({ tasks }) => {
     // 3. Weekly area data
     const weeklyData = useMemo(() => buildWeeklyActivity(tasks), [tasks]);
 
-    // 4. Progress distribution
-    const progressBuckets = useMemo(() => {
-        const buckets = [
-            { name: '0%',      range: [0, 0],   count: 0 },
-            { name: '1–25%',   range: [1, 25],  count: 0 },
-            { name: '26–50%',  range: [26, 50], count: 0 },
-            { name: '51–75%',  range: [51, 75], count: 0 },
-            { name: '76–99%',  range: [76, 99], count: 0 },
-            { name: '100%',    range: [100,100],count: 0 },
-        ];
-        tasks.forEach(t => {
-            const p = t.progress;
-            const bucket = buckets.find(b => p >= b.range[0] && p <= b.range[1]);
-            if (bucket) bucket.count++;
-        });
-        return buckets.map(b => ({ name: b.name, Tasks: b.count }));
-    }, [tasks]);
-
     if (tasks.length === 0) {
         return (
             <div className="tc-empty">
@@ -275,23 +257,6 @@ const TaskCharts: React.FC<Props> = ({ tasks }) => {
                         <Area type="monotone" dataKey="active"    name="Active"    stroke="#D97706" strokeWidth={2} fill="url(#gradActive)"    dot={{ r: 3, fill: '#D97706' }} />
                         <Legend content={renderLegend} />
                     </AreaChart>
-                </ResponsiveContainer>
-            </div>
-
-            {/* ── Bar: Progress distribution ── */}
-            <div className="tc-card">
-                <div className="tc-card-header">
-                    <h4 className="tc-card-title">Progress Distribution</h4>
-                    <span className="tc-card-sub">How far along your tasks are</span>
-                </div>
-                <ResponsiveContainer width="100%" height={220}>
-                    <BarChart data={progressBuckets} barSize={28} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
-                        <Tooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} contentStyle={{ fontSize: 12 }} />
-                        <Bar dataKey="Tasks" radius={[5, 5, 0, 0]} fill="var(--primary)" />
-                    </BarChart>
                 </ResponsiveContainer>
             </div>
 

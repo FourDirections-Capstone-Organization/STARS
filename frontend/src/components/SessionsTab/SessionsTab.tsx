@@ -111,7 +111,7 @@ function formatRevokedReason(reason?: string | null): string {
     }
 }
 
-export default function SessionsTab() {
+export default function SessionsTab({ hideStatusCards = false }: { hideStatusCards?: boolean } = {}) {
     const { success, info, error: toastError } = useToast();
 
     const [sessions, setSessions] = useState<SessionItem[]>([]);
@@ -631,7 +631,8 @@ export default function SessionsTab() {
     return (
         <div className="sessions-tab-page" data-testid="sessions-tab">
             {/* KPI Summary Row */}
-            <div className="sessions-kpi-grid">
+            {!hideStatusCards && (
+                <div className="sessions-kpi-grid">
                 <StatusCard
                     label="Logged In Sessions"
                     value={loggedInSessions.length}
@@ -663,7 +664,8 @@ export default function SessionsTab() {
                     loading={loading}
                     testId="kpi-pending-approvals"
                 />
-            </div>
+                </div>
+            )}
 
             {error && <ErrorBanner message={error} />}
             {activeFilter === 'logs' && logsError && <ErrorBanner message={logsError} />}
