@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -209,5 +210,123 @@ public class AccountLockoutTests
         var auth = CreateAuthService(db);
         var loginResult = await auth.LoginAsync(new LoginDTO { Identifier = user.EmployeeNumber, Password = "CorrectPass123!" });
         Assert.True(loginResult.IsSuccess);
+    }
+
+    private static User CreateActiveUser(string empNo, string email, string password)
+    {
+        var user = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = empNo,
+            Email = email,
+            FirstName = "Test",
+            LastName = "User",
+            IsActive = true,
+            IsDeactivated = false,
+            IsEmailVerified = true,
+            AllowedSystems = "STARS"
+        };
+        user.PasswordHash = new PasswordHasher<User>().HashPassword(user, password);
+        return user;
+    }
+
+    [Fact]
+    public async Task Attempt1And2Warnings_DoNotContainLockoutOrLockedSubstring()
+    {
+        using var db = CreateDbContext();
+        var user = CreateActiveUser("0099", "warn0099@stars.test", "CorrectPass123!");
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var auth = CreateAuthService(db);
+
+        var attempt1 = await auth.LoginAsync(new LoginDTO { Identifier = "0099", Password = "Wrong1!" });
+        Assert.False(attempt1.IsSuccess);
+        Assert.Contains("2 attempt(s) remaining", attempt1.Message);
+        Assert.DoesNotContain("lockout", attempt1.Message!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("locked", attempt1.Message!, StringComparison.OrdinalIgnoreCase);
+
+        var attempt2 = await auth.LoginAsync(new LoginDTO { Identifier = "0099", Password = "Wrong2!" });
+        Assert.False(attempt2.IsSuccess);
+        Assert.Contains("1 attempt(s) remaining", attempt2.Message);
+        Assert.DoesNotContain("lockout", attempt2.Message!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("locked", attempt2.Message!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task UnknownIdentifier_ReturnsPlainInvalidCredentials_WithoutAttemptWarning()
+    {
+        using var db = CreateDbContext();
+        var auth = CreateAuthService(db);
+
+        var result = await auth.LoginAsync(new LoginDTO { Identifier = "EMP-DMS-ONLY-001", Password = "Wrong!" });
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Invalid credentials", result.Message);
+    }
+
+    [Fact]
+    public async Task Attempt3Lockout_SyncsCompanionDeactivation_OnlyWhenAllowedSystemsIncludeDmsOrFoms()
+    {
+        using var db = CreateDbContext();
+        var starsOnlyUser = CreateActiveUser("0101", "starsonly@stars.test", "CorrectPass123!");
+        starsOnlyUser.AllowedSystems = "STARS";
+        var multiSystemUser = CreateActiveUser("0102", "multisys@stars.test", "CorrectPass123!");
+        multiSystemUser.AllowedSystems = "STARS,DMS,FOMS";
+        db.Users.AddRange(starsOnlyUser, multiSystemUser);
+        await db.SaveChangesAsync();
+
+        var dmsMock = new Mock<Backend.Modules.DmsIntegration.IDmsIntegrationService>();
+        dmsMock.SetupGet(d => d.IsConfigured).Returns(true);
+        dmsMock.Setup(d => d.ProvisionEmployeeAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<bool>.Success(true));
+
+        var fomsMock = new Mock<Backend.Modules.FomsIntegration.IFomsIntegrationService>();
+        fomsMock.SetupGet(f => f.IsConfigured).Returns(true);
+        fomsMock.Setup(f => f.ProvisionUserAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<decimal?>(),
+                It.IsAny<DateTime?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<bool>.Success(true));
+
+        var auth = new AuthService(
+            db,
+            Options.Create(new JwtSettings
+            {
+                SecretKey = "super-secret-test-key-for-unit-tests-only-1234567890",
+                Issuer = "STARS",
+                Audience = "STARS",
+                ExpirationInMinutes = 60,
+                RefreshTokenExpirationInDays = 7
+            }),
+            Mock.Of<IEmailService>(),
+            Mock.Of<IAuditLogService>(),
+            Mock.Of<ILogger<AuthService>>(),
+            dmsService: dmsMock.Object,
+            fomsService: fomsMock.Object);
+
+        // Lock STARS-only user -> 0 companion calls
+        for (int i = 0; i < 3; i++)
+            await auth.LoginAsync(new LoginDTO { Identifier = "0101", Password = "Wrong!" });
+
+        dmsMock.Verify(d => d.ProvisionEmployeeAsync(
+            "0101", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>()), Times.Never);
+        fomsMock.Verify(f => f.ProvisionUserAsync(
+            "0101", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<decimal?>(),
+            It.IsAny<DateTime?>(), It.IsAny<string?>()), Times.Never);
+
+        // Lock multi-system user -> DMS Deactivated + FOMS Inactive
+        for (int i = 0; i < 3; i++)
+            await auth.LoginAsync(new LoginDTO { Identifier = "0102", Password = "Wrong!" });
+
+        dmsMock.Verify(d => d.ProvisionEmployeeAsync(
+            "0102", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            null, null, "Deactivated"), Times.Once);
+        fomsMock.Verify(f => f.ProvisionUserAsync(
+            "0102", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            null, It.IsAny<string?>(), It.IsAny<string?>(), null, null, "Inactive"), Times.Once);
     }
 }

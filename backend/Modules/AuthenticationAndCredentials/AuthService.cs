@@ -136,6 +136,8 @@ public class AuthService : IAuthService
                 _sessionStateCache?.Invalidate(user.Id);
                 _sessionStateCache?.BumpSessionsVersion(user.Id);
 
+                await SyncCompanionLockoutStatusAsync(user);
+
                 return ApiResponseDTO<AuthResponseDTO>.Failure(
                     "Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.");
             }
@@ -143,7 +145,7 @@ public class AuthService : IAuthService
             await _db.SaveChangesAsync();
             var remainingAttempts = MaxFailedLoginAttempts - user.FailedLoginAttempts;
             return ApiResponseDTO<AuthResponseDTO>.Failure(
-                $"Invalid credentials. {remainingAttempts} attempt(s) remaining before account lockout.");
+                $"Invalid credentials. {remainingAttempts} attempt(s) remaining.");
         }
 
         var now = DateTime.UtcNow;
@@ -204,6 +206,9 @@ public class AuthService : IAuthService
             };
 
             _db.LoginApprovalRequests.Add(approvalRequest);
+            user.FailedLoginAttempts = 0;
+            user.LockedOutAt = null;
+            user.LockoutReason = null;
             _auditLogService.StageLog(
                 user.Id,
                 AuditActionType.Login,
@@ -1803,6 +1808,79 @@ public class AuthService : IAuthService
             return "Approximate location unavailable";
 
         return "Local Network";
+    }
+
+    private async System.Threading.Tasks.Task SyncCompanionLockoutStatusAsync(User user)
+    {
+        var allowedSystems = (user.AllowedSystems ?? "STARS")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        var syncDms = allowedSystems.Contains("DMS", StringComparer.OrdinalIgnoreCase)
+            && _dmsService != null && _dmsService.IsConfigured;
+        var syncFoms = allowedSystems.Contains("FOMS", StringComparer.OrdinalIgnoreCase)
+            && _fomsService != null && _fomsService.IsConfigured;
+
+        if (!syncDms && !syncFoms)
+            return;
+
+        var fullName = GetFullName(user);
+        var roleName = user.Role.ToString();
+        var syncTasks = new List<System.Threading.Tasks.Task>(2);
+
+        if (syncDms)
+        {
+            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await _dmsService!.ProvisionEmployeeAsync(
+                        user.EmployeeNumber,
+                        fullName,
+                        roleName,
+                        user.AllowedSystems,
+                        null,
+                        null,
+                        status: "Deactivated");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "DMS lockout deactivation sync failed for {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
+        }
+
+        if (syncFoms)
+        {
+            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await _fomsService!.ProvisionUserAsync(
+                        user.EmployeeNumber,
+                        user.Email,
+                        fullName,
+                        user.Email,
+                        null,
+                        roleName,
+                        user.ContactNumber,
+                        status: "Inactive");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "FOMS lockout deactivation sync failed for {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await System.Threading.Tasks.Task.WhenAny(System.Threading.Tasks.Task.WhenAll(syncTasks), System.Threading.Tasks.Task.Delay(Timeout.Infinite, cts.Token));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Companion lockout sync timed out or failed for {EmployeeNumber}", user.EmployeeNumber);
+        }
     }
 
     private static bool ConstantTimeEquals(string a, string b)
