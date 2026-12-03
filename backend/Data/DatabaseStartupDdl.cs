@@ -439,12 +439,27 @@ public static class DatabaseStartupDdl
         );
         CREATE INDEX IF NOT EXISTS ""IX_LoginApprovalRequests_UserId_Status_ExpiresAt"" ON ""LoginApprovalRequests"" (""UserId"", ""Status"", ""ExpiresAt"");
 
+        -- Liquidation Structured Details & Priority (20261203095610_AddLiquidationStructuredDetailsAndPriority)
+        ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""VoucherReference"" character varying(100) NULL;
+        ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""LeftoverCashReturned"" numeric(18,2) NULL;
+        ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""ReimbursementDue"" numeric(18,2) NULL;
+        ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""ExpenseSummary"" character varying(1000) NULL;
+        ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""SupportingNotes"" character varying(1000) NULL;
+        ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""Priority"" character varying(30) NULL;
+
+        -- User Lockout Fields (20261203105039_AddUserLockoutFields)
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FailedLoginAttempts"" integer NOT NULL DEFAULT 0;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockedOutAt"" timestamp with time zone NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutReason"" character varying(100) NULL;
+
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 
             ('20261029101146_AddKpiConfigurationAndItems', '9.0.0'),
             ('20261029111153_AddOverallThresholdsToKpiConfiguration', '9.0.0'),
             ('20261030052606_AddPerformanceEvaluation', '9.0.0'),
-            ('20261114031305_AddDeliveryLogisticsAndCourierFullName', '9.0.0')
+            ('20261114031305_AddDeliveryLogisticsAndCourierFullName', '9.0.0'),
+            ('20261203095610_AddLiquidationStructuredDetailsAndPriority', '9.0.0'),
+            ('20261203105039_AddUserLockoutFields', '9.0.0')
         ON CONFLICT (""MigrationId"") DO NOTHING;
     ";
 

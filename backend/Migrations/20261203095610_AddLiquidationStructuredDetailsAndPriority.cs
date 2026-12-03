@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -51,86 +51,47 @@ namespace Backend.Migrations
                 maxLength: 100,
                 nullable: true);
 
-            migrationBuilder.CreateTable(
-                name: "LoginApprovalRequests",
-                columns: table => new
-                {
-                    Id = table.Column<Guid>(type: "uuid", nullable: false),
-                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
-                    ApprovalTokenHash = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                    Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
-                    DeviceName = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: false),
-                    DeviceType = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
-                    Browser = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: false),
-                    OperatingSystem = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: false),
-                    IpAddress = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                    Location = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: false),
-                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    ExpiresAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    RespondedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
-                    RespondedBySessionId = table.Column<Guid>(type: "uuid", nullable: true),
-                    ApprovedSessionId = table.Column<Guid>(type: "uuid", nullable: true)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_LoginApprovalRequests", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_LoginApprovalRequests_Users_UserId",
-                        column: x => x.UserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
+            migrationBuilder.Sql(@"
+                CREATE TABLE IF NOT EXISTS ""LoginApprovalRequests"" (
+                    ""Id"" uuid NOT NULL PRIMARY KEY,
+                    ""UserId"" uuid NOT NULL REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
+                    ""ApprovalTokenHash"" character varying(128) NOT NULL,
+                    ""Status"" character varying(20) NOT NULL,
+                    ""DeviceName"" character varying(120) NOT NULL,
+                    ""DeviceType"" character varying(30) NOT NULL,
+                    ""Browser"" character varying(60) NOT NULL,
+                    ""OperatingSystem"" character varying(60) NOT NULL,
+                    ""IpAddress"" character varying(64) NULL,
+                    ""Location"" character varying(160) NOT NULL,
+                    ""CreatedAt"" timestamp with time zone NOT NULL,
+                    ""ExpiresAt"" timestamp with time zone NOT NULL,
+                    ""RespondedAt"" timestamp with time zone NULL,
+                    ""RespondedBySessionId"" uuid NULL,
+                    ""ApprovedSessionId"" uuid NULL
+                );
 
-            migrationBuilder.CreateTable(
-                name: "UserSessions",
-                columns: table => new
-                {
-                    Id = table.Column<Guid>(type: "uuid", nullable: false),
-                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
-                    RefreshTokenHash = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                    RefreshTokenExpiry = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    DeviceName = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: false),
-                    DeviceType = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
-                    Browser = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: false),
-                    OperatingSystem = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: false),
-                    IpAddress = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                    Location = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: false),
-                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    LastActivityAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    RevokedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
-                    RevokedReason = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: true)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_UserSessions", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_UserSessions_Users_UserId",
-                        column: x => x.UserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
+                CREATE TABLE IF NOT EXISTS ""UserSessions"" (
+                    ""Id"" uuid NOT NULL PRIMARY KEY,
+                    ""UserId"" uuid NOT NULL REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
+                    ""RefreshTokenHash"" character varying(128) NOT NULL,
+                    ""RefreshTokenExpiry"" timestamp with time zone NOT NULL,
+                    ""DeviceName"" character varying(120) NOT NULL,
+                    ""DeviceType"" character varying(30) NOT NULL,
+                    ""Browser"" character varying(60) NOT NULL,
+                    ""OperatingSystem"" character varying(60) NOT NULL,
+                    ""IpAddress"" character varying(64) NULL,
+                    ""Location"" character varying(160) NOT NULL,
+                    ""CreatedAt"" timestamp with time zone NOT NULL,
+                    ""LastActivityAt"" timestamp with time zone NOT NULL,
+                    ""RevokedAt"" timestamp with time zone NULL,
+                    ""RevokedReason"" character varying(60) NULL
+                );
 
-            migrationBuilder.CreateIndex(
-                name: "IX_AuditLogs_UserId_Module_Timestamp",
-                table: "AuditLogs",
-                columns: new[] { "UserId", "Module", "Timestamp" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_LoginApprovalRequests_UserId_Status_ExpiresAt",
-                table: "LoginApprovalRequests",
-                columns: new[] { "UserId", "Status", "ExpiresAt" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_UserSessions_RefreshTokenHash",
-                table: "UserSessions",
-                column: "RefreshTokenHash");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_UserSessions_UserId_RevokedAt",
-                table: "UserSessions",
-                columns: new[] { "UserId", "RevokedAt" });
+                CREATE INDEX IF NOT EXISTS ""IX_AuditLogs_UserId_Module_Timestamp"" ON ""AuditLogs"" (""UserId"", ""Module"", ""Timestamp"");
+                CREATE INDEX IF NOT EXISTS ""IX_LoginApprovalRequests_UserId_Status_ExpiresAt"" ON ""LoginApprovalRequests"" (""UserId"", ""Status"", ""ExpiresAt"");
+                CREATE INDEX IF NOT EXISTS ""IX_UserSessions_RefreshTokenHash"" ON ""UserSessions"" (""RefreshTokenHash"");
+                CREATE INDEX IF NOT EXISTS ""IX_UserSessions_UserId_RevokedAt"" ON ""UserSessions"" (""UserId"", ""RevokedAt"");
+            ");
         }
 
         /// <inheritdoc />
