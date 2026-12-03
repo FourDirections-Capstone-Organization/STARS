@@ -2505,6 +2505,42 @@ input.emp-picker-checkbox {
     align-items: start;
 }
 
+.mgr-profile-side-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap, 20px);
+}
+
+.mgr-profile-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-radius: 10px;
+    border: none;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff !important;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+    flex-shrink: 0;
+}
+
+.mgr-profile-action-btn:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.06);
+}
+
+.mgr-profile-action-btn--teal {
+    background: var(--teal, #00A99D) !important;
+    box-shadow: 0 4px 12px rgba(0, 169, 157, 0.3);
+}
+
+.mgr-profile-action-btn--primary {
+    background: var(--primary, #4318ff) !important;
+    box-shadow: 0 4px 12px rgba(67, 24, 255, 0.28);
+}
+
 .mgr-profile-hero {
     background: linear-gradient(135deg, var(--navy, #1A2238) 0%, #0f4c5c 55%, var(--teal, #00A99D) 100%);
     padding: 28px 24px 22px;

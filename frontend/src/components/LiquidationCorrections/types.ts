@@ -26,6 +26,12 @@ export interface LiquidationTaskItem {
     assignedCoordinatorName?: string | null;
     taskStatus?: string;
     priorityLevel?: string;
+    description?: string | null;
+    voucherReference?: string | null;
+    leftoverCashReturned?: number | null;
+    reimbursementDue?: number | null;
+    expenseSummary?: string | null;
+    supportingNotes?: string | null;
 }
 
 export interface SubmitLiquidationCorrectionPayload {
@@ -40,6 +46,7 @@ export interface LiquidationCorrectionsViewProps {
     userRole?: 'Manager' | 'Coordinator' | 'Operations' | 'Admin' | string;
     currentUserId?: string;
     onOpenTask?: (taskId: string) => void;
+    onTaskCreated?: () => void;
 }
 
 export interface LiquidationTasksListProps {
@@ -52,6 +59,9 @@ export interface LiquidationTasksListProps {
     onAttachReceipts?: (task: LiquidationTaskItem) => void;
     onAuthorizeCompletion?: (task: LiquidationTaskItem) => void;
     onRetrySync?: (task: LiquidationTaskItem) => void;
+    onCreateTask?: (task: LiquidationTaskItem) => void;
+    onViewRecordDetails?: (task: LiquidationTaskItem) => void;
+    isAwaitingTask?: boolean;
 }
 
 export interface SubmitCorrectionModalProps {
@@ -74,4 +84,9 @@ export interface ParsedFomsLiquidationInfo {
     amount?: number | null;
     amountFormatted?: string;
     remarks?: string | null;
+    voucherReference?: string | null;
+    leftoverCashReturned?: number | null;
+    reimbursementDue?: number | null;
+    expenseSummary?: string | null;
+    supportingNotes?: string | null;
 }

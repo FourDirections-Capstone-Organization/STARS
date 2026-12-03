@@ -162,7 +162,7 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
 
     if (editorMode) {
         return (
-            <div className="performance-eval-container">
+            <div className="performance-eval-container pe-compact-view">
                 <EvaluationTemplateEditor
                     initialData={editingTemplate}
                     departments={departments}
@@ -178,12 +178,12 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
     }
 
     return (
-        <div className="performance-eval-container">
+        <div className="performance-eval-container pe-compact-view">
             {/* Header Card */}
             <div className="pe-header-card">
                 <div className="pe-header-title">
                     <h2>
-                        <Sliders size={22} color="var(--teal, #00A99D)" />
+                        <Sliders size={18} color="var(--teal, #00A99D)" />
                         Evaluation Templates
                     </h2>
                     <p>
@@ -196,13 +196,13 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
                         onClick={loadTemplates}
                         title="Refresh templates"
                     >
-                        <RotateCcw size={15} />
+                        <RotateCcw size={14} />
                     </button>
                     <button
                         className="pe-btn pe-btn-primary"
                         onClick={handleStartCreate}
                     >
-                        <Plus size={16} /> New Template
+                        <Plus size={14} /> New Template
                     </button>
                 </div>
             </div>
@@ -210,7 +210,7 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
             {/* Filter Bar */}
             <div className="pe-filter-bar">
                 <div className="pe-search-input">
-                    <Search size={16} className="pe-search-icon" />
+                    <Search size={14} className="pe-search-icon" />
                     <input
                         type="text"
                         placeholder="Search templates by title, role, or description..."
@@ -268,13 +268,13 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
 
             {/* Loading Spinner */}
             {loading ? (
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '60px 0' }}>
-                    <Loader2 size={32} className="spin" color="var(--teal, #00A99D)" />
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '40px 0' }}>
+                    <Loader2 size={26} className="spin" color="var(--teal, #00A99D)" />
                 </div>
             ) : filteredTemplates.length === 0 ? (
                 /* Empty State */
                 <div className="pe-empty-state">
-                    <Layers size={40} color="var(--text-secondary, #94a3b8)" />
+                    <Layers size={30} color="var(--text-secondary, #94a3b8)" />
                     <h4>No Evaluation Templates Found</h4>
                     <p>
                         {searchQuery || filterDepartment || filterRole || filterActive !== 'all'
@@ -285,7 +285,7 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
                         className="pe-btn pe-btn-primary"
                         onClick={handleStartCreate}
                     >
-                        <Plus size={16} /> Create First Template
+                        <Plus size={14} /> Create First Template
                     </button>
                 </div>
             ) : (
@@ -348,7 +348,7 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
                                                 title="Edit Template"
                                                 onClick={() => handleStartEdit(tmpl)}
                                             >
-                                                <Pencil size={15} />
+                                                <Pencil size={13} />
                                             </button>
                                             <button
                                                 type="button"
@@ -357,7 +357,7 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
                                                 onClick={() => setDeletingTemplate(tmpl)}
                                                 style={{ color: '#ee5d50' }}
                                             >
-                                                <Trash2 size={15} />
+                                                <Trash2 size={13} />
                                             </button>
                                         </div>
                                     </div>

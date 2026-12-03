@@ -159,6 +159,24 @@ export function navigateToSystemPortal(): void {
     }
 }
 
+const AUTH_STORAGE_KEYS = [
+    'authToken', 'refreshToken', 'userId', 'accountId', 'employeeId', 'employeeName',
+    'firstName', 'middleName', 'lastName', 'suffix',
+    'contactNumber', 'email', 'role', 'userRole',
+    'isPasswordChanged', 'hasAcceptedTerms', 'termsVersionAccepted',
+    'allowedSystems',
+];
+
+/**
+ * Clears authentication and session keys from localStorage while preserving
+ * user-scoped UI preferences (e.g., dismissed or archived announcements).
+ */
+export function clearAuthStorage(): void {
+    if (typeof window === 'undefined') return;
+    AUTH_STORAGE_KEYS.forEach(k => localStorage.removeItem(k));
+    clearStoredRedirectUri();
+}
+
 /**
  * Performs a complete logout across STARS and initiates Single Logout (SLO) with Speedex Central Portal.
  */
@@ -189,15 +207,8 @@ export async function performLogout(options?: { redirectToPortal?: boolean; fall
         const employeeNameToHandoff = localStorage.getItem('employeeName') || '';
         const allowedSystemsToHandoff = localStorage.getItem('allowedSystems') || '';
 
-        // Clear local subsystem storage
-        [
-            'authToken', 'refreshToken', 'employeeId', 'employeeName',
-            'firstName', 'middleName', 'lastName', 'suffix',
-            'contactNumber', 'email', 'role', 'userRole',
-            'isPasswordChanged', 'hasAcceptedTerms', 'termsVersionAccepted',
-            'allowedSystems'
-        ].forEach(k => localStorage.removeItem(k));
-        clearStoredRedirectUri();
+        // Clear local subsystem auth/session storage
+        clearAuthStorage();
 
         const systemsList = allowedSystemsToHandoff
             .split(',')

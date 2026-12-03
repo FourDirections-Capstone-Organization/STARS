@@ -9,26 +9,84 @@
     width: 100%;
 }
 
-/* ── Hero Stats Row ── */
-.ann-stats-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 16px;
-    margin-bottom: 4px;
-}
-
 /* ── Control Bar ── */
 .ann-controls-card {
     background: var(--bg-card, #ffffff);
     border: 1px solid var(--border, rgba(226, 232, 240, 0.8));
-    border-radius: 14px;
-    padding: 14px 18px;
+    border-radius: 16px;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+}
+
+.ann-controls-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
     flex-wrap: wrap;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
+}
+
+.ann-controls-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+.ann-results-count {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #64748b);
+    background: var(--bg-main, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    padding: 5px 10px;
+    border-radius: 999px;
+}
+
+.ann-controls-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid var(--border, rgba(226, 232, 240, 0.7));
+}
+
+.ann-sort-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.ann-sort-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #64748b);
+}
+
+.ann-sort-select {
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--bg-main, #f8fafc);
+    color: var(--text-primary, #0f172a);
+    font-size: 12px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ann-sort-select:focus {
+    border-color: var(--primary, #4318ff);
+    box-shadow: 0 0 0 3px rgba(67, 24, 255, 0.1);
 }
 
 .ann-search-wrap {
@@ -187,28 +245,31 @@
 
 /* Priority Card Accents */
 .ann-card.urgent {
-    border-left: 5px solid var(--urgent, #FF6D00);
-    background: linear-gradient(135deg, rgba(255, 109, 0, 0.04) 0%, var(--bg-card, #ffffff) 100%);
+    border-left: 6px solid var(--urgent, #FF6D00);
+    border-color: rgba(255, 109, 0, 0.3);
+    background: linear-gradient(135deg, rgba(255, 109, 0, 0.07) 0%, var(--bg-card, #ffffff) 55%);
 }
 
 .ann-card.urgent:hover {
-    box-shadow: 0 8px 28px rgba(255, 109, 0, 0.16);
-    border-color: rgba(255, 109, 0, 0.45);
+    box-shadow: 0 10px 30px rgba(255, 109, 0, 0.18);
+    border-color: rgba(255, 109, 0, 0.55);
 }
 
 .ann-card.important {
-    border-left: 5px solid #f59e0b;
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.03) 0%, var(--bg-card, #ffffff) 100%);
+    border-left: 6px solid #f59e0b;
+    border-color: rgba(245, 158, 11, 0.28);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.06) 0%, var(--bg-card, #ffffff) 55%);
 }
 
 .ann-card.important:hover {
-    box-shadow: 0 8px 28px rgba(245, 158, 11, 0.12);
-    border-color: rgba(245, 158, 11, 0.35);
+    box-shadow: 0 10px 30px rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.45);
 }
 
 .ann-card.normal {
-    border-left: 5px solid var(--primary, #4318ff);
-    background: linear-gradient(135deg, rgba(67, 24, 255, 0.02) 0%, var(--bg-card, #ffffff) 100%);
+    border-left: 6px solid var(--primary, #4318ff);
+    border-color: rgba(67, 24, 255, 0.18);
+    background: linear-gradient(135deg, rgba(67, 24, 255, 0.04) 0%, var(--bg-card, #ffffff) 55%);
 }
 
 .ann-card-body {
@@ -354,7 +415,7 @@
 }
 
 .ann-expiry-pill {
-    padding: 2px 8px;
+    padding: 2px 9px;
     border-radius: 12px;
     font-size: 11px;
     font-weight: 600;
@@ -366,26 +427,65 @@
     gap: 4px;
 }
 
-/* ── Content Box ── */
-.ann-content-box {
-    margin-top: 14px;
-    padding: 16px 20px;
-    background: var(--bg-main, #f8fafc);
-    border-radius: 12px;
-    border: 1px solid var(--border, #e2e8f0);
-    font-size: 14px;
-    line-height: 1.65;
-    color: var(--text-primary, #1e293b);
+.ann-expiry-pill.urgent {
+    background: rgba(239, 68, 68, 0.1);
+    color: #dc2626;
+    border-color: rgba(239, 68, 68, 0.28);
 }
 
+/* ── Content Box ── */
+.ann-content-box {
+    margin-top: 10px;
+    padding: 12px 16px;
+    background: linear-gradient(135deg, rgba(67, 24, 255, 0.06) 0%, rgba(238, 242, 255, 0.72) 100%);
+    border-radius: 10px;
+    border: 1px solid rgba(67, 24, 255, 0.22);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-primary, #0f172a);
+}
+
+.ann-card.urgent .ann-content-box {
+    background: linear-gradient(135deg, rgba(255, 109, 0, 0.09) 0%, rgba(255, 247, 237, 0.92) 100%);
+    border-color: rgba(255, 109, 0, 0.28);
+}
+
+.ann-card.important .ann-content-box {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.1) 0%, rgba(255, 251, 235, 0.92) 100%);
+    border-color: rgba(245, 158, 11, 0.3);
+}
+
+.ann-content-box h2,
+.ann-content-box h3,
+.ann-content-box h4 {
+    color: var(--text-primary, #0f172a);
+    margin: 4px 0 3px !important;
+    line-height: 1.35;
+}
+
+.ann-content-box h2 { font-size: 15px !important; }
+.ann-content-box h3 { font-size: 14px !important; }
+.ann-content-box h4 { font-size: 13.5px !important; }
+
 .ann-content-box blockquote {
-    margin: 8px 0;
-    padding: 8px 14px;
+    margin: 6px 0 2px;
+    padding: 7px 12px;
     border-left: 3px solid var(--primary, #4318ff);
-    background: rgba(67, 24, 255, 0.04);
+    background: rgba(67, 24, 255, 0.08);
     border-radius: 0 8px 8px 0;
-    color: var(--text-secondary, #475569);
+    color: var(--text-primary, #1e293b);
+    font-size: 12.5px;
     font-style: italic;
+}
+
+.ann-card.urgent .ann-content-box blockquote {
+    border-left-color: var(--urgent, #FF6D00);
+    background: rgba(255, 109, 0, 0.1);
+}
+
+.ann-card.important .ann-content-box blockquote {
+    border-left-color: #d97706;
+    background: rgba(245, 158, 11, 0.12);
 }
 
 /* ── Attachment Card ── */
@@ -806,4 +906,24 @@
 
 .ann-date-hint.error {
     color: #ef4444;
+}
+
+@media (max-width: 768px) {
+    .ann-controls-card {
+        padding: 14px;
+    }
+
+    .ann-controls-actions {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .ann-sort-wrap {
+        width: 100%;
+        justify-content: flex-end;
+    }
+
+    .ann-card-body {
+        padding: 16px;
+    }
 }

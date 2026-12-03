@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
+import { Star } from "lucide-react";
 import { useToast } from '../Toast/Toast';
 import { navigateToSystemPortal } from '../Auth/authRedirect';
 import "./Sidebar.css";
@@ -148,24 +149,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   };
 
+  const clearAllPins = () => {
+    setPinnedItems([]);
+    try {
+      localStorage.removeItem("sidebar-pinned");
+    } catch {}
+  };
+
   // Build the Favorites NavGroup dynamically if there are pinned items
   const favoritesGroup = useMemo(() => {
     if (pinnedItems.length === 0) return null;
     const items: NavItem[] = [];
     pinnedItems.forEach((label) => {
-      // Look up label across all original navGroups
       for (const group of navGroups) {
-        const match = group.items.find((i) => i.label === label);
-        if (match) {
-          items.push({
-            ...match,
-            subItems: undefined, // Favorites group items act as direct flat shortcuts
-          });
-          break;
+        // 1. Check flat top-level items (no subItems)
+        const flatMatch = group.items.find((i) => i.label === label && (!i.subItems || i.subItems.length === 0));
+        if (flatMatch) {
+          items.push({ ...flatMatch });
+          return;
+        }
+        // 2. Check sub-items inside collapsible groups
+        for (const parent of group.items) {
+          const subMatch = parent.subItems?.find((s) => s.label === label);
+          if (subMatch) {
+            items.push({
+              label: subMatch.label,
+              icon: parent.icon,
+              active: subMatch.active,
+              onClick: subMatch.onClick,
+            });
+            return;
+          }
         }
       }
     });
-    return items.length > 0 ? { label: "Favorites", items } : null;
+    return items.length > 0 ? { label: "Pinned", items } : null;
   }, [pinnedItems, navGroups]);
 
   const displayNavGroups = useMemo(() => {
@@ -255,14 +273,72 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation Links */}
       <nav className="sidebar-nav" aria-label="Main navigation">
-        {displayNavGroups.map((group, groupIndex) => (
+        {favoritesGroup && (
+          <div className="nav-favorites-section">
+            <div className="nav-favorites-header">
+              <span className="nav-module-label nav-favorites-label">
+                <Star size={11} fill="#FBBF24" color="#FBBF24" style={{ marginRight: 5, flexShrink: 0 }} />
+                {favoritesGroup.label}
+              </span>
+              {!collapsed && (
+                <button
+                  type="button"
+                  className="nav-favorites-clear-btn"
+                  onClick={clearAllPins}
+                  title="Unpin all tabs"
+                  aria-label="Unpin all tabs"
+                >
+                  Unpin all
+                </button>
+              )}
+            </div>
+            {favoritesGroup.items.map((item, itemIndex) => (
+              <div key={`fav-${item.label}-${itemIndex}`} className="nav-item-container">
+                <a
+                  href="#"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    item.onClick?.();
+                    setMobileOpen(false);
+                  }}
+                  className={`nav-item nav-favorite-item ${item.active ? "active" : ""}`}
+                  data-tooltip={collapsed ? item.label : undefined}
+                  aria-current={item.active ? "page" : undefined}
+                >
+                  {item.icon && (
+                    <span className="nav-icon" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
+                      <i className={item.icon} style={{ fontSize: "18px" }}></i>
+                    </span>
+                  )}
+                  <span className="nav-label">{item.label}</span>
+                  {!collapsed && (
+                    <button
+                      type="button"
+                      className="sb-pin-btn active"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        togglePin(item.label);
+                      }}
+                      title="Unpin tab"
+                      aria-label={`Unpin ${item.label}`}
+                    >
+                      <Star size={14} fill="#FBBF24" color="#FBBF24" />
+                    </button>
+                  )}
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {navGroups.map((group, groupIndex) => (
           <React.Fragment key={groupIndex}>
             {group.label && <span className="nav-module-label">{group.label}</span>}
             {group.items.map((item, itemIndex) => {
               const hasSubItems = item.subItems && item.subItems.length > 0;
               const isExpanded = !!expandedItems[item.label];
-              const isPinned = pinnedItems.includes(item.label);
-              const showPinToggle = !collapsed; // Show pin button on all groups
+              const isPinned = !hasSubItems && pinnedItems.includes(item.label);
 
               return (
                 <div key={itemIndex} className="nav-item-container">
@@ -299,19 +375,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
                     <span className="nav-label">{item.label}</span>
                     
-                    {/* Pin button — always visible for pinned items so users can unpin */}
-                    {(showPinToggle || isPinned) && !collapsed && (
+                    {/* Pin button for flat nav-items (groups pin their individual sub-tabs instead) */}
+                    {!hasSubItems && !collapsed && (
                       <button
+                        type="button"
                         className={`sb-pin-btn ${isPinned ? "active" : ""}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           e.preventDefault();
                           togglePin(item.label);
                         }}
-                        title={isPinned ? "Unpin item" : "Pin to top"}
-                        aria-label={isPinned ? "Unpin item" : "Pin to top"}
+                        title={isPinned ? "Unpin tab" : "Pin to top"}
+                        aria-label={isPinned ? `Unpin ${item.label}` : `Pin ${item.label} to top`}
                       >
-                        <i className={isPinned ? "ti ti-star-filled pin-icon-starred" : "ti ti-star"} />
+                        <Star size={13} fill={isPinned ? "#FBBF24" : "none"} color={isPinned ? "#FBBF24" : "currentColor"} />
                       </button>
                     )}
 
@@ -331,20 +408,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {/* Sub-items list */}
                   {hasSubItems && isExpanded && !collapsed && (
                     <div className="nav-sub-list">
-                      {item.subItems!.map((sub, subIdx) => (
-                        <a
-                          key={subIdx}
-                          href="#"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            if (sub.onClick) sub.onClick();
-                          }}
-                          className={`nav-sub-item ${sub.active ? "active" : ""}`}
-                          aria-current={sub.active ? "page" : undefined}
-                        >
-                          {sub.label}
-                        </a>
-                      ))}
+                      {item.subItems!.map((sub, subIdx) => {
+                        const isSubPinned = pinnedItems.includes(sub.label);
+                        return (
+                          <a
+                            key={subIdx}
+                            href="#"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              if (sub.onClick) sub.onClick();
+                              setMobileOpen(false);
+                            }}
+                            className={`nav-sub-item ${sub.active ? "active" : ""}`}
+                            aria-current={sub.active ? "page" : undefined}
+                          >
+                            <span className="nav-sub-label">{sub.label}</span>
+                            <button
+                              type="button"
+                              className={`sb-pin-btn ${isSubPinned ? "active" : ""}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                togglePin(sub.label);
+                              }}
+                              title={isSubPinned ? "Unpin tab" : "Pin to top"}
+                              aria-label={isSubPinned ? `Unpin ${sub.label}` : `Pin ${sub.label} to top`}
+                            >
+                              <Star size={13} fill={isSubPinned ? "#FBBF24" : "none"} color={isSubPinned ? "#FBBF24" : "currentColor"} />
+                            </button>
+                          </a>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

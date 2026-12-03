@@ -50,6 +50,7 @@ describe('Defect 1 Fix: Delivered delivery status never fails or displays as FAI
         courierEmployeeId: 'EMP-001',
         dmsFailureReason: 'Attempt #1 failed: recipient temporarily unavailable.', // Historical failure reason
         dmsLastSyncedAt: '2026-11-26T12:00:00Z',
+        podUrl: 'https://example.com/pod.jpg',
     };
 
     beforeEach(() => {

@@ -507,6 +507,74 @@ public class FomsIntegrationController : ControllerBase
     }
 
     /// <summary>
+    /// <summary>
+    /// Explicitly links a newly created operational STARS task to a FOMS liquidation correction record.
+    /// </summary>
+    [HttpPost("api/foms-integration/tasks/link-liquidation")]
+    [Authorize]
+    public async Task<IActionResult> LinkTaskToLiquidation([FromBody] LinkLiquidationTaskDTO dto)
+    {
+        if (dto.TaskId == Guid.Empty || string.IsNullOrWhiteSpace(dto.RequestId))
+            return BadRequest(ApiResponseDTO<object>.Failure("TaskId and RequestId are required."));
+
+        var cleanReqId = dto.RequestId.Trim();
+        var task = await _db.Tasks.FindAsync(dto.TaskId);
+        if (task == null)
+            return NotFound(ApiResponseDTO<object>.Failure("Task not found."));
+
+        var detail = await _db.TaskFomsLiquidationDetails
+            .FirstOrDefaultAsync(d => d.RequestId == cleanReqId);
+
+        if (detail == null)
+        {
+            detail = new TaskFomsLiquidationDetail
+            {
+                TaskId = dto.TaskId,
+                RequestId = cleanReqId,
+                Requester = dto.Requester?.Trim() ?? "Assigned Personnel",
+                RequesterEmployeeId = dto.RequesterEmployeeId?.Trim(),
+                DeliveryReference = dto.DeliveryReference?.Trim(),
+                LiquidationStatus = dto.LiquidationStatus?.Trim() ?? "For Correction",
+                CorrectionReason = dto.CorrectionReason?.Trim() ?? "Receipt verification discrepancy",
+                DueDate = task.Deadline,
+                Amount = dto.Amount,
+                CorrectionStatus = "PendingCorrection",
+                FomsSyncStatus = "Pending",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            _db.TaskFomsLiquidationDetails.Add(detail);
+        }
+        else
+        {
+            var oldTaskId = detail.TaskId;
+            detail.TaskId = dto.TaskId;
+            detail.CorrectionStatus = "PendingCorrection";
+            detail.FomsSyncStatus = "Pending";
+            detail.UpdatedAt = DateTime.UtcNow;
+
+            if (oldTaskId != Guid.Empty && oldTaskId != dto.TaskId)
+            {
+                var oldTask = await _db.Tasks.FindAsync(oldTaskId);
+                if (oldTask != null && oldTask.Status == Models.Enums.TaskStatus.NotStarted)
+                {
+                    var hasComments = await _db.TaskComments.AnyAsync(c => c.TaskId == oldTaskId);
+                    if (!hasComments)
+                    {
+                        var oldAssignments = await _db.TaskAssignments.Where(a => a.TaskId == oldTaskId).ToListAsync();
+                        if (oldAssignments.Count > 0)
+                            _db.TaskAssignments.RemoveRange(oldAssignments);
+                        _db.Tasks.Remove(oldTask);
+                    }
+                }
+            }
+        }
+
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponseDTO<object>.Success(new { detail.TaskId, detail.RequestId }, "Task linked to liquidation correction successfully."));
+    }
+
+    /// <summary>
     /// Integration 5 (STARS Internal): Retrieve all liquidation correction tasks.
     /// </summary>
     [HttpGet("api/foms-integration/liquidation-tasks")]
@@ -691,7 +759,7 @@ public class FomsIntegrationController : ControllerBase
             }
         }
 
-        var result = await _fomsService.GetDashboardFinancialSummaryAsync(userId, userRole);
+        var result = await _fomsService.GetDashboardFinancialSummaryAsync(userId, userRole, includeTestData: hasApiKey);
         return Ok(result);
     }
 
@@ -814,4 +882,16 @@ public class FomsIntegrationController : ControllerBase
 
         return Ok(new { exists = false, system = "STARS", matchedBy = "none" });
     }
+}
+
+public class LinkLiquidationTaskDTO
+{
+    public Guid TaskId { get; set; }
+    public string RequestId { get; set; } = string.Empty;
+    public string? Requester { get; set; }
+    public string? RequesterEmployeeId { get; set; }
+    public string? DeliveryReference { get; set; }
+    public string? LiquidationStatus { get; set; }
+    public string? CorrectionReason { get; set; }
+    public decimal? Amount { get; set; }
 }

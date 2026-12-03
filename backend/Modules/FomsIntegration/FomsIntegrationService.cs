@@ -1063,7 +1063,7 @@ public class FomsIntegrationService : IFomsIntegrationService
     /// Supports role-based scoping (Coordinators see managed accounts, Managers/API see company-wide).
     /// </summary>
     public async Task<ApiResponseDTO<FomsDashboardFinancialSummaryDTO>> GetDashboardFinancialSummaryAsync(
-        Guid? requestingUserId = null, UserRole? role = null)
+        Guid? requestingUserId = null, UserRole? role = null, bool includeTestData = false)
     {
         var shouldSyncFoms = IsConfigured && (_cache == null || !_cache.TryGetValue(FomsArSyncCooldownKey, out _));
         var records = shouldSyncFoms
@@ -1086,22 +1086,49 @@ public class FomsIntegrationService : IFomsIntegrationService
                 {
                     var content = await res.Content.ReadAsStringAsync();
                     using var doc = JsonDocument.Parse(content);
+                    JsonElement arrayEl = default;
+                    bool hasArray = false;
                     if (doc.RootElement.ValueKind == JsonValueKind.Array)
                     {
+                        arrayEl = doc.RootElement;
+                        hasArray = true;
+                    }
+                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var propName in new[] { "data", "items", "records", "result", "invoices" })
+                        {
+                            if (doc.RootElement.TryGetProperty(propName, out var inner) && inner.ValueKind == JsonValueKind.Array)
+                            {
+                                arrayEl = inner;
+                                hasArray = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (hasArray)
+                    {
                         var nowUtc = DateTime.UtcNow;
-                        foreach (var el in doc.RootElement.EnumerateArray())
+                        foreach (var el in arrayEl.EnumerateArray())
                         {
                             var invNo = el.TryGetProperty("invoiceNumber", out var pInvNo) ? pInvNo.GetString() : null;
                             if (string.IsNullOrWhiteSpace(invNo)) continue;
 
-                            var clientCode = el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString() ?? "CLI-001" : "CLI-001";
+                            var clientCode = el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString()
+                                : (el.TryGetProperty("clientAccountId", out var pAccId) ? pAccId.GetString() : null);
+                            clientCode = string.IsNullOrWhiteSpace(clientCode) ? "CLI-001" : clientCode;
                             var clientName = el.TryGetProperty("clientName", out var pName) ? pName.GetString() ?? "Client" : "Client";
-                            var invAmount = el.TryGetProperty("invoiceAmount", out var pAmt) ? pAmt.GetDecimal() : 0m;
-                            var paidAmt = el.TryGetProperty("paidAmount", out var pPaid) ? pPaid.GetDecimal() : 0m;
+                            var invAmount = el.TryGetProperty("invoiceAmount", out var pAmt) ? pAmt.GetDecimal()
+                                : (el.TryGetProperty("totalAmount", out var pTotAmt) ? pTotAmt.GetDecimal() : 0m);
+                            var paidAmt = el.TryGetProperty("paidAmount", out var pPaid) ? pPaid.GetDecimal()
+                                : (el.TryGetProperty("amountPaid", out var pAmtPaid) ? pAmtPaid.GetDecimal() : 0m);
                             var outBal = el.TryGetProperty("outstandingBalance", out var pBal) ? pBal.GetDecimal() : (invAmount - paidAmt);
-                            var status = el.TryGetProperty("status", out var pStat) ? pStat.GetString() ?? "Pending" : "Pending";
+                            var status = el.TryGetProperty("status", out var pStat) ? pStat.GetString()
+                                : (el.TryGetProperty("currentStatus", out var pCurStat) ? pCurStat.GetString() : null);
+                            status = string.IsNullOrWhiteSpace(status) ? "Pending" : status;
                             DateTime? due = null;
-                            if (el.TryGetProperty("dueDate", out var pDue) && pDue.ValueKind == JsonValueKind.String)
+                            var hasDue = el.TryGetProperty("dueDate", out var pDue) || el.TryGetProperty("nextDueDate", out pDue);
+                            if (hasDue && pDue.ValueKind == JsonValueKind.String)
                             {
                                 if (DateTime.TryParse(pDue.GetString(), out var parsedDue)) due = DateTime.SpecifyKind(parsedDue, DateTimeKind.Utc);
                             }
@@ -1157,6 +1184,14 @@ public class FomsIntegrationService : IFomsIntegrationService
             .Where(t => t.Title.Contains("Endorsement") || t.Title.Contains("Collection") || t.Title.Contains("[FOMS"))
             .ToListAsync();
 
+        if (!includeTestData)
+        {
+            records = records.Where(r => !IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
+            taskInvoices = taskInvoices.Where(ti => !IsTestMockFomsRecord(null, ti.ClientName, ti.InvoiceNumber)).ToList();
+            overdueCollections = overdueCollections.Where(oc => !IsTestMockFomsRecord(oc.ClientAccountId, oc.ClientName, oc.InvoiceNumber)).ToList();
+            generalFomsTasks = generalFomsTasks.Where(gt => !IsTestMockFomsRecord(null, null, null, gt.Title)).ToList();
+        }
+
         // FR-011 / FR-010: Role-Based Scoping for Coordinators
         if (role == UserRole.Coordinator && requestingUserId.HasValue)
         {
@@ -1173,6 +1208,17 @@ public class FomsIntegrationService : IFomsIntegrationService
             var managedClientAccountIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var managedClientNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var managedInvoiceNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var assignedClients = await _db.FomsClientAccounts
+                .AsNoTracking()
+                .Where(c => c.AssignedCoordinatorId == coordinatorId)
+                .Select(c => new { c.ClientAccountId, c.ClientName })
+                .ToListAsync();
+            foreach (var ac in assignedClients)
+            {
+                if (!string.IsNullOrWhiteSpace(ac.ClientAccountId)) managedClientAccountIds.Add(ac.ClientAccountId.Trim());
+                if (!string.IsNullOrWhiteSpace(ac.ClientName)) managedClientNames.Add(ac.ClientName.Trim());
+            }
 
             var managedInvoices = taskInvoices.Where(ti => managedTaskSet.Contains(ti.TaskId)).ToList();
             foreach (var inv in managedInvoices)
@@ -2250,6 +2296,10 @@ public class FomsIntegrationService : IFomsIntegrationService
         var taskNumber = TaskNumberGenerator.Generate(8);
         var now = DateTime.UtcNow;
         var effectiveDueDate = ToUtc(dto.DueDate) ?? now.AddDays(2);
+        var effectiveAmount = dto.Amount ?? dto.TotalLiquidatedAmount;
+        var effectiveVoucher = !string.IsNullOrWhiteSpace(dto.VoucherReference) ? dto.VoucherReference.Trim() : (!string.IsNullOrWhiteSpace(dto.DeliveryReference) ? dto.DeliveryReference.Trim() : dto.RequestId.Trim());
+        var effectivePurpose = !string.IsNullOrWhiteSpace(dto.ExpenseSummary) ? dto.ExpenseSummary.Trim() : dto.Purpose?.Trim();
+        var effectiveNotes = !string.IsNullOrWhiteSpace(dto.SupportingNotes) ? dto.SupportingNotes.Trim() : dto.Remarks?.Trim();
 
         var task = new Models.Task
         {
@@ -2258,14 +2308,18 @@ public class FomsIntegrationService : IFomsIntegrationService
             Title = $"[Liquidation Correction] {dto.RequestId.Trim()} - {dto.Requester.Trim()}",
             Description = $"Automated liquidation correction routed from FOMS.\n" +
                           $"Request ID: {dto.RequestId.Trim()}\n" +
+                          $"Voucher / Trip Reference: {effectiveVoucher}\n" +
                           (dto.LiquidationId.HasValue ? $"Liquidation ID: {dto.LiquidationId.Value}\n" : "") +
                           $"Requester: {dto.Requester.Trim()}" + (!string.IsNullOrWhiteSpace(dto.RequesterEmployeeId) ? $" ({dto.RequesterEmployeeId.Trim()})\n" : "\n") +
                           (!string.IsNullOrWhiteSpace(dto.DeliveryReference) ? $"Delivery/Trip Reference: {dto.DeliveryReference.Trim()}\n" : "") +
                           $"Status: {dto.LiquidationStatus.Trim()}\n" +
                           $"Correction Reason: {dto.CorrectionReason.Trim()}\n" +
-                          (dto.Amount.HasValue ? $"Amount: ₱{dto.Amount.Value:N2}\n" : "") +
+                          (effectiveAmount.HasValue ? $"Total Liquidated Amount: ₱{effectiveAmount.Value:N2}\n" : "") +
+                          (dto.LeftoverCashReturned.HasValue ? $"Leftover Cash Returned: ₱{dto.LeftoverCashReturned.Value:N2}\n" : "") +
+                          (dto.ReimbursementDue.HasValue ? $"Reimbursement Due: ₱{dto.ReimbursementDue.Value:N2}\n" : "") +
+                          (!string.IsNullOrWhiteSpace(effectivePurpose) ? $"Purpose / Expense Summary: {effectivePurpose}\n" : "") +
                           $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "N/A")}\n" +
-                          $"Remarks: {dto.Remarks ?? "Please collect corrected receipts and resolve discrepancy with requester."}",
+                          $"Supporting Notes / Receipt Remarks: {effectiveNotes ?? "Please collect corrected receipts and resolve discrepancy with requester."}",
             PriorityLevel = priority,
             Status = Models.Enums.TaskStatus.NotStarted,
             Classification = TaskClassification.SpecialTask,
@@ -2289,7 +2343,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             LiquidationStatus = dto.LiquidationStatus.Trim(),
             CorrectionReason = dto.CorrectionReason.Trim(),
             DueDate = ToUtc(dto.DueDate),
-            Amount = dto.Amount,
+            Amount = effectiveAmount,
             CorrectionStatus = "PendingCorrection",
             FomsSyncStatus = "Pending",
             CreatedAt = now,
@@ -2653,6 +2707,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 correctionReason = d.CorrectionReason,
                 dueDate = d.DueDate,
                 amount = d.Amount,
+                description = d.Task != null ? d.Task.Description : null,
                 correctionStatus = d.CorrectionStatus,
                 correctedReceiptsUrl = d.CorrectedReceiptsUrl,
                 resolutionRemarks = d.ResolutionRemarks,
@@ -2674,6 +2729,26 @@ public class FomsIntegrationService : IFomsIntegrationService
             .ToListAsync();
 
         return ApiResponseDTO<object>.Success(items);
+    }
+
+    private static bool IsTestMockFomsRecord(string? accountId, string? clientName, string? invoiceNo, string? title = null)
+    {
+        static bool HasTestMarker(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            var v = s.Trim();
+            return v.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("INV-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("INV-DISP-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("INV-INACT-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("CLI-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("BATCH-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("LIQ-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("PROBE-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return HasTestMarker(accountId) || HasTestMarker(clientName) || HasTestMarker(invoiceNo) || HasTestMarker(title);
     }
 
     private static string Truncate(string s) => s.Length <= 300 ? s : s[..300];

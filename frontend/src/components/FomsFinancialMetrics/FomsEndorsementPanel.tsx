@@ -1250,101 +1250,81 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                     isOpen={!!taskModalItem}
                     onClose={() => !creatingTask && setTaskModalItem(null)}
                     title={`Create STARS Task — ${taskModalItem.invoiceNumber}`}
+                    subtitle={`${taskModalItem.clientName} • Assign an active STARS employee to handle invoice endorsement`}
+                    size="md"
+                    onSubmit={handleSubmitCreateTask}
+                    submitLabel="Create & Link Task"
+                    isSubmitting={creatingTask}
+                    submitDisabled={creatingTask || !selectedAssigneeId}
                 >
-                    <form onSubmit={handleSubmitCreateTask} className="fm-endorse-form" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                        <div className="fm-form-group">
-                            <label htmlFor="endorse-task-title" className="fm-form-label">Task Title</label>
-                            <input
-                                id="endorse-task-title"
-                                type="text"
-                                className="fm-form-input"
-                                value={taskTitle}
-                                onChange={(e) => setTaskTitle(e.target.value)}
-                                required
-                            />
-                        </div>
+                    <div className="fm-field">
+                        <label htmlFor="endorse-task-title">Task Title</label>
+                        <input
+                            id="endorse-task-title"
+                            type="text"
+                            value={taskTitle}
+                            onChange={(e) => setTaskTitle(e.target.value)}
+                            required
+                        />
+                    </div>
 
-                        <div className="fm-form-group">
-                            <label htmlFor="endorse-task-assignee" className="fm-form-label">
-                                Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
-                            </label>
-                            <select
-                                id="endorse-task-assignee"
-                                className="fm-form-input"
-                                value={selectedAssigneeId}
-                                onChange={(e) => setSelectedAssigneeId(e.target.value)}
-                                required
-                                disabled={loadingUsers}
-                            >
-                                <option value="">
-                                    {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
+                    <div className="fm-field">
+                        <label htmlFor="endorse-task-assignee">
+                            Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
+                        </label>
+                        <select
+                            id="endorse-task-assignee"
+                            value={selectedAssigneeId}
+                            onChange={(e) => setSelectedAssigneeId(e.target.value)}
+                            required
+                            disabled={loadingUsers}
+                        >
+                            <option value="">
+                                {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
+                            </option>
+                            {assignableUsers.map((u) => (
+                                <option key={u.id} value={u.id}>
+                                    {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
                                 </option>
-                                {assignableUsers.map((u) => (
-                                    <option key={u.id} value={u.id}>
-                                        {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
-                                    </option>
-                                ))}
+                            ))}
+                        </select>
+                    </div>
+
+                    <div className="fm-field-row">
+                        <div className="fm-field">
+                            <label htmlFor="endorse-task-priority">Priority</label>
+                            <select
+                                id="endorse-task-priority"
+                                value={taskPriority}
+                                onChange={(e) => setTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                            >
+                                <option value="High">High</option>
+                                <option value="Medium">Medium</option>
+                                <option value="Low">Low</option>
                             </select>
                         </div>
-
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                            <div className="fm-form-group">
-                                <label htmlFor="endorse-task-priority" className="fm-form-label">Priority</label>
-                                <select
-                                    id="endorse-task-priority"
-                                    className="fm-form-input"
-                                    value={taskPriority}
-                                    onChange={(e) => setTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')}
-                                >
-                                    <option value="High">High</option>
-                                    <option value="Medium">Medium</option>
-                                    <option value="Low">Low</option>
-                                </select>
-                            </div>
-                            <div className="fm-form-group">
-                                <label htmlFor="endorse-task-deadline" className="fm-form-label">Deadline</label>
-                                <input
-                                    id="endorse-task-deadline"
-                                    type="date"
-                                    className="fm-form-input"
-                                    value={taskDeadline}
-                                    onChange={(e) => setTaskDeadline(e.target.value)}
-                                    required
-                                />
-                            </div>
-                        </div>
-
-                        <div className="fm-form-group">
-                            <label htmlFor="endorse-task-description" className="fm-form-label">Description &amp; Endorsement Details</label>
-                            <textarea
-                                id="endorse-task-description"
-                                className="fm-form-input"
-                                rows={5}
-                                value={taskDescription}
-                                onChange={(e) => setTaskDescription(e.target.value)}
+                        <div className="fm-field">
+                            <label htmlFor="endorse-task-deadline">Deadline</label>
+                            <input
+                                id="endorse-task-deadline"
+                                type="date"
+                                value={taskDeadline}
+                                onChange={(e) => setTaskDeadline(e.target.value)}
                                 required
                             />
                         </div>
+                    </div>
 
-                        <div className="fm-modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
-                            <button
-                                type="button"
-                                className="fm-btn fm-btn-secondary"
-                                onClick={() => setTaskModalItem(null)}
-                                disabled={creatingTask}
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="submit"
-                                className="fm-btn fm-btn-primary"
-                                disabled={creatingTask || !selectedAssigneeId}
-                            >
-                                <PlusCircle size={14} />
-                                <span>{creatingTask ? 'Creating Task...' : 'Create & Link Task'}</span>
-                            </button>
-                        </div>
-                    </form>
+                    <div className="fm-field">
+                        <label htmlFor="endorse-task-description">Description &amp; Endorsement Details</label>
+                        <textarea
+                            id="endorse-task-description"
+                            rows={5}
+                            value={taskDescription}
+                            onChange={(e) => setTaskDescription(e.target.value)}
+                            required
+                        />
+                    </div>
                 </FormModal>
             )}
         </div>

@@ -4,7 +4,6 @@ import {
     CheckCheck,
     Clock,
     CheckCircle2,
-    AlertCircle,
     AlertTriangle,
     ArrowRight,
     RefreshCw,
@@ -13,14 +12,14 @@ import {
     ClipboardList,
     Info,
     Flame,
-    Eye,
     Loader2,
     Layers,
     RotateCcw,
-    FolderTree,
     Building2,
+    Calendar,
+    ChevronRight,
+    LayoutGrid,
 } from 'lucide-react';
-import { StatusCard } from '../StatusCard/StatusCard';
 import EmptyState from '../ui/EmptyState';
 import Pagination from '../ui/Pagination';
 import api from '../../api';
@@ -136,6 +135,13 @@ const NOTIF_TYPE_NAMES: Record<number, string> = {
 
 const EMPTY_EXTRA_NOTIFICATIONS: any[] = [];
 
+const getLocalMockNotifications = (): NotificationRecord[] => {
+    if (!(import.meta.env.DEV && import.meta.env.MODE !== 'test')) return [];
+    const mods = (import.meta as any).glob('./notificationsLocalMockData.ts', { eager: true }) as Record<string, any>;
+    const data = mods['./notificationsLocalMockData.ts']?.LOCAL_MOCK_NOTIFICATIONS;
+    return Array.isArray(data) ? data : [];
+};
+
 export const NotificationsTab: React.FC<NotificationsTabProps> = ({
     onViewTask,
     canViewTasks = true,
@@ -152,14 +158,16 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
     const [totalRecords, setTotalRecords] = useState(0);
     const [unreadCount, setUnreadCount] = useState(0);
     const [activeDetailClientId, setActiveDetailClientId] = useState<string | null>(null);
+    const [isUsingMock, setIsUsingMock] = useState(false);
 
-
-    const [activeFilter, setActiveFilter] = useState<
-        'all' | 'unread' | 'overdue' | 'deadline' | 'review' | 'assigned' | 'completed' | 'update'
+    const [typeFilter, setTypeFilter] = useState<
+        'all' | 'overdue' | 'deadline' | 'review' | 'assigned' | 'completed' | 'update' | 'general'
     >('all');
+    const [readStatusFilter, setReadStatusFilter] = useState<'all' | 'unread' | 'read'>('all');
+    const [dateFilter, setDateFilter] = useState<'all' | '24h' | '7d' | '30d'>('all');
     const [groupByCategory, setGroupByCategory] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
-    const PAGE_SIZE = 10;
+    const PAGE_SIZE = 5;
 
     const mapExtraNotifications = useCallback((): NotificationRecord[] => {
         if (!Array.isArray(extraNotifications) || extraNotifications.length === 0) return [];
@@ -254,18 +262,41 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
                 }
             }
 
-            setNotifications(combined);
-            setPage(d?.pageNumber || d?.PageNumber || targetPage);
-            setTotalPages(Math.max(1, d?.totalPages || d?.TotalPages || Math.ceil(combined.length / PAGE_SIZE)));
-            setTotalRecords(d?.totalCount ?? d?.TotalCount ?? combined.length);
+            const localMock = combined.length === 0 ? getLocalMockNotifications() : [];
+            if (localMock.length > 0) {
+                setIsUsingMock(true);
+                setNotifications(localMock);
+                setPage(1);
+                setTotalPages(Math.max(1, Math.ceil(localMock.length / PAGE_SIZE)));
+                setTotalRecords(localMock.length);
+                setUnreadCount(localMock.filter(n => !n.isRead).length);
+            } else {
+                setIsUsingMock(false);
+                setNotifications(combined);
+                setPage(d?.pageNumber || d?.PageNumber || targetPage);
+                setTotalPages(Math.max(1, d?.totalPages || d?.TotalPages || Math.ceil(combined.length / PAGE_SIZE)));
+                setTotalRecords(d?.totalCount ?? d?.TotalCount ?? combined.length);
+            }
         } catch {
             if (extraMapped.length > 0) {
+                setIsUsingMock(false);
                 setNotifications(extraMapped);
                 setTotalRecords(extraMapped.length);
                 setTotalPages(Math.max(1, Math.ceil(extraMapped.length / PAGE_SIZE)));
             } else {
-                setNotifications([]);
-                setTotalRecords(0);
+                const localMock = getLocalMockNotifications();
+                if (localMock.length > 0) {
+                    setIsUsingMock(true);
+                    setNotifications(localMock);
+                    setPage(1);
+                    setTotalRecords(localMock.length);
+                    setTotalPages(Math.max(1, Math.ceil(localMock.length / PAGE_SIZE)));
+                    setUnreadCount(localMock.filter(n => !n.isRead).length);
+                } else {
+                    setIsUsingMock(false);
+                    setNotifications([]);
+                    setTotalRecords(0);
+                }
             }
         } finally {
             setLoading(false);
@@ -317,24 +348,33 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
 
     // Filter & Search Logic
     const filteredNotifications = useMemo(() => {
+        const now = Date.now();
         return notifications.filter(item => {
-            const classification = classifyNotification(item);
-            let matchesFilter = true;
-            if (activeFilter === 'unread') {
-                matchesFilter = !item.isRead;
-            } else if (activeFilter === 'overdue') {
-                matchesFilter = classification === 'Task Overdues';
-            } else if (activeFilter === 'deadline') {
-                matchesFilter = classification === 'Deadline Warnings';
-            } else if (activeFilter === 'review') {
-                matchesFilter = classification === 'Reviews & Push Backs';
-            } else if (activeFilter === 'assigned') {
-                matchesFilter = classification === 'Task Assignments';
-            } else if (activeFilter === 'completed') {
-                matchesFilter = classification === 'Task Completions';
-            } else if (activeFilter === 'update') {
-                matchesFilter = classification === 'Task Updates';
+            if (readStatusFilter === 'unread' && item.isRead) return false;
+            if (readStatusFilter === 'read' && !item.isRead) return false;
+
+            if (dateFilter !== 'all' && item.createdAt) {
+                const createdMs = new Date(item.createdAt).getTime();
+                if (!isNaN(createdMs)) {
+                    const maxAgeMs =
+                        dateFilter === '24h'
+                            ? 24 * 60 * 60 * 1000
+                            : dateFilter === '7d'
+                                ? 7 * 24 * 60 * 60 * 1000
+                                : 30 * 24 * 60 * 60 * 1000;
+                    if (now - createdMs > maxAgeMs) return false;
+                }
             }
+
+            const classification = classifyNotification(item);
+            let matchesType = true;
+            if (typeFilter === 'overdue') matchesType = classification === 'Task Overdues';
+            else if (typeFilter === 'deadline') matchesType = classification === 'Deadline Warnings';
+            else if (typeFilter === 'review') matchesType = classification === 'Reviews & Push Backs';
+            else if (typeFilter === 'assigned') matchesType = classification === 'Task Assignments';
+            else if (typeFilter === 'completed') matchesType = classification === 'Task Completions';
+            else if (typeFilter === 'update') matchesType = classification === 'Task Updates';
+            else if (typeFilter === 'general') matchesType = classification === 'General Notices';
 
             const q = searchTerm.trim().toLowerCase();
             const matchesSearch = !q ||
@@ -343,9 +383,9 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
                 classification.toLowerCase().includes(q) ||
                 String(item.notificationType || item.type || '').toLowerCase().includes(q);
 
-            return matchesFilter && matchesSearch;
+            return matchesType && matchesSearch;
         });
-    }, [notifications, activeFilter, searchTerm]);
+    }, [notifications, typeFilter, readStatusFilter, dateFilter, searchTerm]);
 
     // Computed Counts by Classification for Chips & KPIs
     const classificationCounts = useMemo(() => {
@@ -371,15 +411,14 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
         return counts;
     }, [notifications]);
 
-    // Computed KPI Metrics
+    // Computed Counts for Tabs & Sidebar
     const kpiMetrics = useMemo(() => {
         const total = totalRecords || notifications.length;
         const unread = unreadCount || notifications.filter(n => !n.isRead).length;
-        const alertsCount = classificationCounts.overdue + classificationCounts.deadline;
-        const tasksCount = classificationCounts.assigned + classificationCounts.review + classificationCounts.update;
+        const read = Math.max(0, total - unread);
 
-        return { total, unread, alertsCount, tasksCount };
-    }, [totalRecords, notifications, unreadCount, classificationCounts]);
+        return { total, unread, read };
+    }, [totalRecords, notifications, unreadCount]);
 
     const getClassificationMeta = (classification: NotificationClassification) => {
         switch (classification) {
@@ -489,154 +528,142 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
         return Array.from(map.entries()).filter(([_, items]) => items.length > 0);
     }, [filteredNotifications]);
 
+    const handleClearAllFilters = () => {
+        setSearchTerm('');
+        setTypeFilter('all');
+        setReadStatusFilter('all');
+        setDateFilter('all');
+    };
+
     const renderCard = (item: NotificationRecord) => {
         const classification = classifyNotification(item);
         const meta = getClassificationMeta(classification);
         const isClickable = Boolean(canViewTasks && item.taskId && onViewTask);
+        const isAccountHandler = isAccountHandlerNotif(item.title, item.message);
+        const clientCode = isAccountHandler ? extractClientAccountId(item.message, item.title) : null;
 
         return (
             <div
                 key={item.id}
-                className={`notif-card ${meta.cardModifier} ${!item.isRead ? 'unread' : ''} ${isClickable ? 'clickable' : ''}`}
+                className={`notif-row ${!item.isRead ? 'unread' : ''} ${isClickable ? 'clickable' : ''}`}
                 onClick={() => handleNotificationClick(item)}
             >
                 <div className={`notif-icon-bubble ${meta.bubbleCls}`}>
                     {meta.icon}
                 </div>
 
-                <div className="notif-card-main">
-                    <div className="notif-card-header">
-                        <div className="notif-card-title-group">
-                            <h4 className="notif-card-title">{item.title}</h4>
-                            {!item.isRead && <span className="notif-badge-new">New</span>}
-                            <span className={`notif-badge-classification ${meta.badgeCls}`}>{meta.label}</span>
-                        </div>
-
-                        <span className="notif-card-time" title={item.createdAt}>
-                            <Clock size={12} />
-                            {formatTime(item.createdAt)}
-                        </span>
+                <div className="notif-row-main">
+                    <div className="notif-row-title-line">
+                        <h4 className="notif-row-title">{item.title}</h4>
                     </div>
 
-                    <div className="notif-card-body">
+                    <div className="notif-row-message">
                         {item.message}
                     </div>
 
-                    {(() => {
-                        const isAccountHandler = isAccountHandlerNotif(item.title, item.message);
-                        const clientCode = isAccountHandler ? extractClientAccountId(item.message, item.title) : null;
+                    <div className="notif-row-meta">
+                        <span className="notif-row-time" title={item.createdAt}>
+                            <Clock size={11} />
+                            {formatTime(item.createdAt)}
+                        </span>
 
-                        if (!item.taskId && !isAccountHandler && item.isRead) return null;
+                        {isAccountHandler ? (
+                            <button
+                                type="button"
+                                className="notif-row-action-link client-details-shortcut"
+                                data-testid="view-client-details-shortcut"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!item.isRead) handleMarkAsRead(item.id);
+                                    const targetId = clientCode || (item as any).clientAccountId || '';
+                                    if (onViewClientDetails) {
+                                        onViewClientDetails(targetId);
+                                    } else {
+                                        setActiveDetailClientId(targetId);
+                                    }
+                                }}
+                            >
+                                <Building2 size={12} />
+                                <span>View Client Details</span>
+                                <ArrowRight size={12} />
+                            </button>
+                        ) : canViewTasks && item.taskId && onViewTask ? (
+                            <button
+                                type="button"
+                                className="notif-row-action-link"
+                                data-testid="notification-view-task-btn"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!item.isRead) handleMarkAsRead(item.id);
+                                    onViewTask(item.taskId!);
+                                }}
+                            >
+                                {(item.title?.includes('Liquidation') || item.message?.includes('liquidation') || item.title?.includes('FOMS Liquidation'))
+                                    ? 'View Liquidation Task'
+                                    : (item.title?.includes('Collection') || item.title?.includes('Invoice Overdue') || item.title?.includes('Overdue Alert') || item.message?.includes('Collection follow-up') || item.title?.includes('Overdue Collection'))
+                                        ? 'View Collection Task'
+                                        : item.title?.includes('Follow-up')
+                                            ? 'View Follow-up Task'
+                                            : (item.title?.includes('Cancelled') || item.title?.includes('Cancellation'))
+                                                ? 'View Cancelled Order Task'
+                                                : (item.title?.includes('Payment Settled') || item.title?.includes('Invoice Payment'))
+                                                    ? 'View Settled Task'
+                                                    : 'View Linked Task'} <ArrowRight size={12} />
+                            </button>
+                        ) : null}
 
-                        return (
-                            <div className="notif-card-footer">
-                                {isAccountHandler ? (
-                                    <button
-                                        type="button"
-                                        className="notif-card-task-link client-details-shortcut"
-                                        data-testid="view-client-details-shortcut"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!item.isRead) handleMarkAsRead(item.id);
-                                            const targetId = clientCode || (item as any).clientAccountId || '';
-                                            if (onViewClientDetails) {
-                                                onViewClientDetails(targetId);
-                                            } else {
-                                                setActiveDetailClientId(targetId);
-                                            }
-                                        }}
-                                    >
-                                        <Building2 size={13} />
-                                        <span>View Client Details</span>
-                                        <ArrowRight size={13} />
-                                    </button>
-                                ) : canViewTasks && item.taskId && onViewTask ? (
-                                    <button
-                                        type="button"
-                                        className="notif-card-task-link"
-                                        data-testid="notification-view-task-btn"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!item.isRead) handleMarkAsRead(item.id);
-                                            onViewTask(item.taskId!);
-                                        }}
-                                    >
-                                        {(item.title?.includes('Liquidation') || item.message?.includes('liquidation') || item.title?.includes('FOMS Liquidation'))
-                                            ? 'View Liquidation Task'
-                                            : (item.title?.includes('Collection') || item.title?.includes('Invoice Overdue') || item.title?.includes('Overdue Alert') || item.message?.includes('Collection follow-up') || item.title?.includes('Overdue Collection'))
-                                                ? 'View Collection Task'
-                                                : item.title?.includes('Follow-up')
-                                                    ? 'View Follow-up Task'
-                                                    : (item.title?.includes('Cancelled') || item.title?.includes('Cancellation'))
-                                                        ? 'View Cancelled Order Task'
-                                                        : (item.title?.includes('Payment Settled') || item.title?.includes('Invoice Payment'))
-                                                            ? 'View Settled Task'
-                                                            : 'View Linked Task'} <ArrowRight size={13} />
-                                    </button>
-                                ) : <div />}
+                        {!item.isRead && (
+                            <button
+                                type="button"
+                                className="notif-row-mark-read"
+                                onClick={(e) => handleMarkAsRead(item.id, e)}
+                            >
+                                <CheckCircle2 size={11} />
+                                Mark as read
+                            </button>
+                        )}
+                    </div>
+                </div>
 
-                                {!item.isRead && (
-                                    <button
-                                        type="button"
-                                        className="notif-card-mark-read"
-                                        onClick={(e) => handleMarkAsRead(item.id, e)}
-                                    >
-                                        <CheckCircle2 size={13} />
-                                        Mark as read
-                                    </button>
-                                )}
-                            </div>
-                        );
-                    })()}
-
+                <div className="notif-row-right">
+                    <span className={`notif-badge-classification ${meta.badgeCls}`}>{meta.label}</span>
+                    {isClickable && <ChevronRight size={15} className="notif-row-chevron" />}
                 </div>
             </div>
         );
     };
 
+    useEffect(() => {
+        setPage(1);
+    }, [typeFilter, readStatusFilter, dateFilter, searchTerm]);
+
+    const useClientPagination = isUsingMock || notifications.length > PAGE_SIZE;
+    const effectiveTotalCount = useClientPagination ? filteredNotifications.length : kpiMetrics.total;
+    const effectiveTotalPages = useClientPagination
+        ? Math.max(1, Math.ceil(filteredNotifications.length / PAGE_SIZE))
+        : totalPages;
+    const safePage = Math.min(page, effectiveTotalPages);
+
+    const visibleNotifications = useMemo(() => {
+        if (!useClientPagination) return filteredNotifications;
+        const start = (safePage - 1) * PAGE_SIZE;
+        return filteredNotifications.slice(start, start + PAGE_SIZE);
+    }, [useClientPagination, filteredNotifications, safePage]);
+
+    const startItem = filteredNotifications.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+    const endItem = filteredNotifications.length === 0 ? 0 : Math.min(safePage * PAGE_SIZE, effectiveTotalCount);
+
     return (
         <div className="notif-tab-container">
-            {/* ── KPI Row ── */}
-            <div className="notif-kpi-grid">
-                <StatusCard
-                    icon={<Bell size={20} strokeWidth={2.3} />}
-                    variant="teal"
-                    label="TOTAL NOTIFICATIONS"
-                    value={kpiMetrics.total}
-                    subtext="All alerts recorded"
-                />
-                <StatusCard
-                    icon={<AlertCircle size={20} strokeWidth={2.3} />}
-                    variant={kpiMetrics.unread > 0 ? 'danger' : 'success'}
-                    label="UNREAD ALERTS"
-                    value={kpiMetrics.unread}
-                    subtext={kpiMetrics.unread > 0 ? 'Requires attention' : 'All caught up'}
-                />
-                <StatusCard
-                    icon={<Flame size={20} strokeWidth={2.3} />}
-                    variant="danger"
-                    label="TASK OVERDUES"
-                    value={classificationCounts.overdue}
-                    subtext="Immediate review needed"
-                />
-                <StatusCard
-                    icon={<AlertTriangle size={20} strokeWidth={2.3} />}
-                    variant="warning"
-                    label="DEADLINE WARNINGS"
-                    value={classificationCounts.deadline}
-                    subtext="Approaching target SLA"
-                />
-            </div>
-
-            {/* ── Control Bar ── */}
-            <div className="notif-controls-card">
-                <div className="notif-controls-left">
+            <div className="notif-layout">
+                {/* ── Left Sidebar Filters ── */}
+                <aside className="notif-sidebar-card">
                     <div className="notif-search-wrap">
-                        <Search size={15} className="notif-search-icon" />
+                        <Search size={14} className="notif-search-icon" />
                         <input
                             type="text"
                             className="notif-search-input"
-                            placeholder="Search by title, message, or category..."
+                            placeholder="Search notifications..."
                             value={searchTerm}
                             onChange={e => setSearchTerm(e.target.value)}
                         />
@@ -647,175 +674,209 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
                                 onClick={() => setSearchTerm('')}
                                 aria-label="Clear search"
                             >
-                                <X size={14} />
+                                <X size={13} />
                             </button>
                         )}
                     </div>
 
-                    <div className="notif-filter-chips">
-                        <button
-                            type="button"
-                            className={`notif-chip ${activeFilter === 'all' ? 'active' : ''}`}
-                            onClick={() => setActiveFilter('all')}
-                        >
-                            <span>All</span>
-                            <span className="notif-chip-badge">{kpiMetrics.total}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className={`notif-chip ${activeFilter === 'unread' ? 'active' : ''}`}
-                            onClick={() => setActiveFilter('unread')}
-                        >
-                            <span>Unread</span>
-                            {kpiMetrics.unread > 0 && (
-                                <span className="notif-chip-badge danger">{kpiMetrics.unread}</span>
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            className={`notif-chip chip-overdue ${activeFilter === 'overdue' ? 'active' : ''}`}
-                            onClick={() => setActiveFilter('overdue')}
-                        >
-                            <Flame size={12} />
-                            <span>Task Overdues</span>
-                            {classificationCounts.overdue > 0 && (
-                                <span className="notif-chip-badge danger">{classificationCounts.overdue}</span>
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            className={`notif-chip chip-deadline ${activeFilter === 'deadline' ? 'active' : ''}`}
-                            onClick={() => setActiveFilter('deadline')}
-                        >
-                            <AlertTriangle size={12} />
-                            <span>Deadline Warnings</span>
-                            {classificationCounts.deadline > 0 && (
-                                <span className="notif-chip-badge warning">{classificationCounts.deadline}</span>
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            className={`notif-chip chip-review ${activeFilter === 'review' ? 'active' : ''}`}
-                            onClick={() => setActiveFilter('review')}
-                        >
-                            <RotateCcw size={12} />
-                            <span>Reviews & Push Back</span>
-                            {classificationCounts.review > 0 && (
-                                <span className="notif-chip-badge info">{classificationCounts.review}</span>
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            className={`notif-chip chip-assigned ${activeFilter === 'assigned' ? 'active' : ''}`}
-                            onClick={() => setActiveFilter('assigned')}
-                        >
-                            <ClipboardList size={12} />
-                            <span>Assignments</span>
-                            {classificationCounts.assigned > 0 && (
-                                <span className="notif-chip-badge teal">{classificationCounts.assigned}</span>
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            className={`notif-chip ${activeFilter === 'completed' ? 'active' : ''}`}
-                            onClick={() => setActiveFilter('completed')}
-                        >
-                            <CheckCircle2 size={12} />
-                            <span>Completed</span>
-                        </button>
+                    <div className="notif-sidebar-section">
+                        <div className="notif-sidebar-header">
+                            <span className="notif-sidebar-title">Filter by Type</span>
+                            <button
+                                type="button"
+                                className="notif-clear-all-btn"
+                                onClick={handleClearAllFilters}
+                            >
+                                Clear All
+                            </button>
+                        </div>
+
+                        <div className="notif-type-list">
+                            {[
+                                { key: 'all' as const, label: 'All Types', count: kpiMetrics.total, icon: <LayoutGrid size={14} /> },
+                                { key: 'overdue' as const, label: 'Task Overdues', count: classificationCounts.overdue, icon: <Flame size={14} /> },
+                                { key: 'deadline' as const, label: 'Deadline Warnings', count: classificationCounts.deadline, icon: <AlertTriangle size={14} /> },
+                                { key: 'review' as const, label: 'Reviews & Push Back', count: classificationCounts.review, icon: <RotateCcw size={14} /> },
+                                { key: 'assigned' as const, label: 'Assignments', count: classificationCounts.assigned, icon: <ClipboardList size={14} /> },
+                                { key: 'update' as const, label: 'Task Updates', count: classificationCounts.update, icon: <Info size={14} /> },
+                                { key: 'completed' as const, label: 'Completed', count: classificationCounts.completed, icon: <CheckCircle2 size={14} /> },
+                                { key: 'general' as const, label: 'General Notices', count: classificationCounts.general, icon: <Bell size={14} /> },
+                            ].map(item => (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    className={`notif-type-item ${typeFilter === item.key ? 'active' : ''}`}
+                                    onClick={() => setTypeFilter(item.key)}
+                                >
+                                    <span className="notif-type-item-left">
+                                        {item.icon}
+                                        <span className="notif-type-item-label">{item.label}</span>
+                                    </span>
+                                    <span className="notif-type-count">{item.count}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="notif-sidebar-section">
+                        <div className="notif-sidebar-header">
+                            <span className="notif-sidebar-title">Filter by Date</span>
+                        </div>
+                        <div className="notif-date-select-wrap">
+                            <Calendar size={14} className="notif-date-icon" />
+                            <select
+                                className="notif-date-select"
+                                value={dateFilter}
+                                onChange={e => setDateFilter(e.target.value as 'all' | '24h' | '7d' | '30d')}
+                                aria-label="Filter by Date"
+                            >
+                                <option value="all">All Time</option>
+                                <option value="24h">Last 24 Hours</option>
+                                <option value="7d">Last 7 Days</option>
+                                <option value="30d">Last 30 Days</option>
+                            </select>
+                        </div>
+                    </div>
+                </aside>
+
+                {/* ── Right Main Notifications Card ── */}
+                <div className="notif-main-card">
+                    {/* Top Status Tabs & Actions */}
+                    <div className="notif-main-toolbar">
+                        <div className="notif-status-tabs">
+                            <button
+                                type="button"
+                                className={`notif-status-tab ${readStatusFilter === 'all' ? 'active' : ''}`}
+                                onClick={() => setReadStatusFilter('all')}
+                            >
+                                <Bell size={13} />
+                                <span>All Notifications</span>
+                                <span className="notif-status-count">{kpiMetrics.total}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className={`notif-status-tab ${readStatusFilter === 'unread' ? 'active' : ''}`}
+                                onClick={() => setReadStatusFilter('unread')}
+                            >
+                                <span className="notif-dot unread" />
+                                <span>Unread</span>
+                                <span className="notif-status-count">{kpiMetrics.unread}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className={`notif-status-tab ${readStatusFilter === 'read' ? 'active' : ''}`}
+                                onClick={() => setReadStatusFilter('read')}
+                            >
+                                <span className="notif-dot read" />
+                                <span>Read</span>
+                                <span className="notif-status-count">{kpiMetrics.read}</span>
+                            </button>
+                        </div>
+
+                        <div className="notif-toolbar-actions">
+                            <button
+                                type="button"
+                                className={`notif-btn-grouping ${groupByCategory ? 'active' : ''}`}
+                                onClick={() => setGroupByCategory(p => !p)}
+                                title="Group notifications by category"
+                            >
+                                <Layers size={13} />
+                                <span>{groupByCategory ? 'Grouped' : 'Group'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="notif-btn-readall"
+                                onClick={handleMarkAllAsRead}
+                                disabled={kpiMetrics.unread === 0 || loading}
+                                title="Mark all notifications as read"
+                            >
+                                <CheckCheck size={14} />
+                                <span>Mark All as Read</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="notif-btn-refresh"
+                                onClick={() => {
+                                    fetchNotifications(page, true);
+                                    fetchUnreadCount();
+                                }}
+                                disabled={loading || refreshing}
+                                title="Refresh notifications"
+                            >
+                                <RefreshCw size={14} className={refreshing ? 'spin-icon' : ''} />
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Feed List */}
+                    {loading ? (
+                        <div style={{ padding: '48px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                            <Loader2 size={24} className="spin-icon" style={{ color: 'var(--teal, #00A99D)' }} />
+                            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Loading notifications…</span>
+                        </div>
+                    ) : filteredNotifications.length === 0 ? (
+                        <div style={{ padding: '40px 20px' }}>
+                            <EmptyState
+                                icon={<Bell size={28} />}
+                                message={searchTerm || typeFilter !== 'all' || readStatusFilter !== 'all' || dateFilter !== 'all'
+                                    ? 'No notifications match your filters or search.'
+                                    : 'You have no notifications at this time.'}
+                            />
+                        </div>
+                    ) : groupByCategory ? (
+                        <div className="notif-grouped-container">
+                            {groupedNotifications.map(([category, items]) => {
+                                const meta = getClassificationMeta(category);
+                                const unreadInGroup = items.filter(i => !i.isRead).length;
+
+                                return (
+                                    <div key={category} className="notif-category-group">
+                                        <div className="notif-category-header">
+                                            <div className="notif-category-title-wrap">
+                                                <span className={`notif-category-icon ${meta.bubbleCls}`}>{meta.icon}</span>
+                                                <span className="notif-category-title">{category}</span>
+                                                <span className="notif-category-count">{items.length}</span>
+                                                {unreadInGroup > 0 && (
+                                                    <span className="notif-category-unread">{unreadInGroup} new</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <div className="notif-feed-list">
+                                            {items.map(renderCard)}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <div className="notif-feed-list">
+                            {visibleNotifications.map(renderCard)}
+                        </div>
+                    )}
+
+                    {/* Bottom Summary & Pagination */}
+                    <div className="notif-main-footer">
+                        <span className="notif-footer-summary">
+                            Showing <strong>{startItem}–{endItem}</strong> of <strong>{effectiveTotalCount}</strong> notifications
+                        </span>
+                        {effectiveTotalPages > 1 && (
+                            <div className="notif-pagination-wrap">
+                                <Pagination
+                                    currentPage={safePage}
+                                    totalPages={effectiveTotalPages}
+                                    onPageChange={p => {
+                                        if (useClientPagination) {
+                                            setPage(p);
+                                        } else {
+                                            fetchNotifications(p);
+                                        }
+                                    }}
+                                />
+                            </div>
+                        )}
                     </div>
                 </div>
-
-                <div className="notif-controls-right">
-                    <button
-                        type="button"
-                        className={`notif-btn-grouping ${groupByCategory ? 'active' : ''}`}
-                        onClick={() => setGroupByCategory(p => !p)}
-                        title="Group notifications by title category"
-                    >
-                        <Layers size={14} />
-                        <span>{groupByCategory ? 'Grouped by Category' : 'Group by Category'}</span>
-                    </button>
-                    <button
-                        type="button"
-                        className="notif-btn-readall"
-                        onClick={handleMarkAllAsRead}
-                        disabled={kpiMetrics.unread === 0 || loading}
-                        title="Mark all notifications as read"
-                    >
-                        <CheckCheck size={16} />
-                        <span>Mark All as Read</span>
-                    </button>
-                    <button
-                        type="button"
-                        className="notif-btn-refresh"
-                        onClick={() => {
-                            fetchNotifications(page, true);
-                            fetchUnreadCount();
-                        }}
-                        disabled={loading || refreshing}
-                        title="Refresh notifications"
-                    >
-                        <RefreshCw size={15} className={refreshing ? 'spin-icon' : ''} />
-                    </button>
-                </div>
             </div>
-
-            {/* ── Feed List ── */}
-            {loading ? (
-                <div style={{ padding: '48px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-                    <Loader2 size={28} className="spin-icon" style={{ color: 'var(--teal, #00A99D)' }} />
-                    <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Loading notifications…</span>
-                </div>
-            ) : filteredNotifications.length === 0 ? (
-                <div className="card" style={{ padding: '40px 20px', borderRadius: 'var(--r-md, 12px)' }}>
-                    <EmptyState
-                        icon={<Bell size={32} />}
-                        message={searchTerm || activeFilter !== 'all' ? 'No notifications match your classification or search.' : 'You have no notifications at this time.'}
-                    />
-                </div>
-            ) : groupByCategory ? (
-                <div className="notif-grouped-container">
-                    {groupedNotifications.map(([category, items]) => {
-                        const meta = getClassificationMeta(category);
-                        const unreadInGroup = items.filter(i => !i.isRead).length;
-
-                        return (
-                            <div key={category} className="notif-category-group">
-                                <div className="notif-category-header">
-                                    <div className="notif-category-title-wrap">
-                                        <span className={`notif-category-icon ${meta.bubbleCls}`}>{meta.icon}</span>
-                                        <span className="notif-category-title">{category}</span>
-                                        <span className="notif-category-count">{items.length}</span>
-                                        {unreadInGroup > 0 && (
-                                            <span className="notif-category-unread">{unreadInGroup} new</span>
-                                        )}
-                                    </div>
-                                    <div className="notif-category-divider" />
-                                </div>
-                                <div className="notif-feed-list">
-                                    {items.map(renderCard)}
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-            ) : (
-                <div className="notif-feed-list">
-                    {filteredNotifications.map(renderCard)}
-                </div>
-            )}
-
-            {/* ── Pagination ── */}
-            {totalPages > 1 && (
-                <div className="notif-pagination-wrap">
-                    <Pagination
-                        currentPage={page}
-                        totalPages={totalPages}
-                        onPageChange={p => fetchNotifications(p)}
-                    />
-                </div>
-            )}
 
             {/* ── In-App Client Detail Modal (Triggered via Missing Handler Shortcut) ── */}
             {activeDetailClientId && (

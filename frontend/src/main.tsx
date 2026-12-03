@@ -51,7 +51,7 @@ axios.interceptors.response.use(
             const code = error.response?.data?.code ?? '';
             if (msg.toLowerCase().includes('deactivated') || msg.toLowerCase().includes('locked')) {
                 const empNum = localStorage.getItem('employeeId') || '';
-                localStorage.clear();
+                clearAuthStorage();
                 appNavigate(`/account_locked?employeeNumber=${encodeURIComponent(empNum)}`);
                 return Promise.reject(error);
             }
@@ -69,7 +69,7 @@ axios.interceptors.response.use(
             }
             if (code === 'SESSION_TERMINATED') {
                 if (isDeviceLoggedIn()) {
-                    localStorage.clear();
+                    clearAuthStorage();
                     window.location.href = `${getCentralLoginUrl()}?action=logout&reason=session_terminated&system=stars`;
                 }
                 return Promise.reject(error);
@@ -82,7 +82,7 @@ axios.interceptors.response.use(
 
         const refreshToken = localStorage.getItem('refreshToken');
         if (!refreshToken) {
-            localStorage.clear();
+            clearAuthStorage();
             window.location.href = `${getCentralLoginUrl()}?action=logout&reason=session_expired&system=stars`;
             return Promise.reject(error);
         }
@@ -117,7 +117,7 @@ axios.interceptors.response.use(
             return axios(originalRequest);
         } catch (refreshError) {
             processQueue(refreshError, null);
-            localStorage.clear();
+            clearAuthStorage();
             window.location.href = `${getCentralLoginUrl()}?action=logout&reason=session_expired&system=stars`;
             return Promise.reject(refreshError);
         } finally {
@@ -144,7 +144,7 @@ import { isDeviceLoggedIn, notifySessionSuperseded } from './components/Auth/ses
 import { appNavigate } from './components/Auth/useAppNavigate'
 import OnboardingPage from './Pages/onboarding_page/onboarding_page'
 import TermsAndConditions, { CURRENT_TERMS_VERSION } from './Pages/terms_and_conditions/TermsAndConditions'
-import { bootstrapIncomingAuth, getCentralLoginUrl } from './components/Auth/authRedirect'
+import { bootstrapIncomingAuth, clearAuthStorage, getCentralLoginUrl } from './components/Auth/authRedirect'
 
 // Bootstrap any SSO auth params returned when entering STARS from Speedex Central Portal
 bootstrapIncomingAuth();

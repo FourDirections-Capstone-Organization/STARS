@@ -154,4 +154,123 @@ describe('Phase 5: DMS Frontend Call-Pattern Optimizations (FE-OPT-1, FE-OPT-2, 
 
         expect(needsEnrichment).toBe(false);
     });
+
+    it('Phase 2.5.1: handleSyncSelected does not refetch /deliveries after a successful /sync payload', async () => {
+        const delivery = {
+            taskId: 'task-303',
+            taskTitle: 'Deliver Package 303',
+            dmsOrderId: 503,
+            dmsWaybillNo: 'WB-2026-303',
+            dmsStatus: 'Pending',
+            dmsRawStatus: 'Pending',
+            courierFullName: 'Pedro Penduko',
+            courierEmployeeId: 'EMP-012',
+            taskType: 'Delivery',
+            packageType: 'Parcel',
+            weight: '1.0 kg',
+            itemCount: 1,
+        };
+
+        mockGet.mockImplementation((url: string) => {
+            if (url === '/api/integration/dms/performance-summary') {
+                return Promise.resolve({ data: { totalDeliveries: 1, onTimeCount: 1, lateCount: 0, onTimePercentage: 100 } });
+            }
+            if (url === '/api/dms-integration/deliveries') {
+                return Promise.resolve({ data: [delivery] });
+            }
+            if (url === '/api/dms-integration/tasks/task-303/delivery-details') {
+                return Promise.resolve({ data: delivery });
+            }
+            return Promise.resolve({ data: [] });
+        });
+
+        mockPost.mockImplementation((url: string) => {
+            if (url === '/api/dms-integration/tasks/task-303/sync') {
+                return Promise.resolve({
+                    data: {
+                        ...delivery,
+                        dmsStatus: 'In Transit',
+                        taskType: 'Pickup',
+                    },
+                });
+            }
+            return Promise.resolve({ data: {} });
+        });
+
+        render(<DmsDeliveryTab tasks={[]} onViewTask={vi.fn()} />);
+
+        await waitFor(() => {
+            expect(screen.getByText(/WB-2026-303/i)).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByText(/WB-2026-303/i));
+
+        const syncBtn = await screen.findByRole('button', { name: /sync/i });
+        const deliveriesCallsBeforeSync = mockGet.mock.calls.filter(c => c[0] === '/api/dms-integration/deliveries').length;
+
+        fireEvent.click(syncBtn);
+
+        await waitFor(() => {
+            expect(mockPost.mock.calls.some(c => c[0] === '/api/dms-integration/tasks/task-303/sync')).toBe(true);
+        });
+
+        const deliveriesCallsAfterSync = mockGet.mock.calls.filter(c => c[0] === '/api/dms-integration/deliveries').length;
+        expect(deliveriesCallsAfterSync).toBe(deliveriesCallsBeforeSync);
+    });
+
+    it('Phase 2.5.1: handleSyncSelected skips GET /delivery-details when /resend returns data', async () => {
+        const delivery = {
+            taskId: 'task-404',
+            taskTitle: 'Deliver Package 404',
+            dmsOrderId: 504,
+            dmsWaybillNo: 'WB-2026-404',
+            dmsStatus: 'Pending',
+            dmsRawStatus: 'Pending',
+            courierFullName: 'Ana Reyes',
+            courierEmployeeId: 'EMP-013',
+        };
+
+        mockGet.mockImplementation((url: string) => {
+            if (url === '/api/integration/dms/performance-summary') {
+                return Promise.resolve({ data: { totalDeliveries: 1, onTimeCount: 1, lateCount: 0, onTimePercentage: 100 } });
+            }
+            if (url === '/api/dms-integration/deliveries') {
+                return Promise.resolve({ data: [delivery] });
+            }
+            if (url === '/api/dms-integration/tasks/task-404/delivery-details') {
+                return Promise.resolve({ data: delivery });
+            }
+            return Promise.resolve({ data: [] });
+        });
+
+        mockPost.mockImplementation((url: string) => {
+            if (url === '/api/dms-integration/tasks/task-404/sync') {
+                return Promise.reject(new Error('Sync failed'));
+            }
+            if (url === '/api/dms-integration/tasks/task-404/resend') {
+                return Promise.resolve({ data: { ...delivery, dmsStatus: 'Pending' } });
+            }
+            return Promise.resolve({ data: {} });
+        });
+
+        render(<DmsDeliveryTab tasks={[]} onViewTask={vi.fn()} />);
+
+        await waitFor(() => {
+            expect(screen.getByText(/WB-2026-404/i)).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByText(/WB-2026-404/i));
+
+        const syncBtn = await screen.findByRole('button', { name: /sync/i });
+        const detailCallsBefore = mockGet.mock.calls.filter(c => c[0] === '/api/dms-integration/tasks/task-404/delivery-details').length;
+
+        fireEvent.click(syncBtn);
+
+        await waitFor(() => {
+            expect(mockPost.mock.calls.some(c => c[0] === '/api/dms-integration/tasks/task-404/resend')).toBe(true);
+        });
+
+        const detailCallsAfter = mockGet.mock.calls.filter(c => c[0] === '/api/dms-integration/tasks/task-404/delivery-details').length;
+        expect(detailCallsAfter).toBe(detailCallsBefore);
+    });
 });

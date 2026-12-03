@@ -360,7 +360,39 @@ describe('Pre-Delivery Due Date Unlocking & Courier Selection Fix (Step 4)', () 
 
             const savedPayload = onSaveMock.mock.calls[0][0];
             expect(savedPayload.assignedUserIds).toEqual(['emp-001']);
-            expect(savedPayload.deliveryDetails.courierEmployeeId).toBe('DRV-001');
+            expect(savedPayload.deliveryDetails.courierEmployeeId).toBe('DMS-UNMAPPED-999');
+        });
+
+        it('keeps courier ID and courier name blank when order driver is "Unassigned" and does not overwrite them on employee selection', async () => {
+            const unassignedOrder: DmsPendingOrder = {
+                ...baseOrder,
+                driverEmployeeId: 'Unassigned',
+                driverName: 'Unassigned',
+                expectedDelivery: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+            };
+            const taskInitial = buildPreDeliveryTaskInitialData(unassignedOrder);
+            expect(taskInitial.deliveryDetails.courierEmployeeId).toBe('');
+            expect(taskInitial.deliveryDetails.courierFullName).toBe('');
+
+            render(
+                <TaskModal
+                    mode="new"
+                    initial={taskInitial as any}
+                    teamMembers={mockTeamMembers}
+                    tasks={[]}
+                    onSave={vi.fn()}
+                    onClose={vi.fn()}
+                />
+            );
+
+            await screen.findByText(/Lowest active workload/i);
+            const johnRow = screen.getByText('John Courier').closest('.emp-picker-row')!;
+            fireEvent.click(johnRow);
+
+            const courierIdInput = screen.getByTestId('pre-delivery-courier-id-input') as HTMLInputElement;
+            const courierNameInput = screen.getByTestId('pre-delivery-courier-name-input') as HTMLInputElement;
+            expect(courierIdInput.value).toBe('');
+            expect(courierNameInput.value).toBe('');
         });
 
         it('syncs courier ID and assigned employee when typed into DMS Delivery Dispatch input', async () => {

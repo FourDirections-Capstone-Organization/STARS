@@ -68,6 +68,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     onViewClientTasks,
     onOpenTask,
     onCreateTaskForEndorsement,
+    onTaskCreated,
     initialClientAccountId,
     onSummaryDataChange,
 }) => {
@@ -861,6 +862,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     userRole={currentUserRole}
                     currentUserId={currentUserId}
                     onOpenTask={onOpenTask}
+                    onTaskCreated={onTaskCreated}
                 />
             ) : activeHubTab === 'clients' ? (
                 <ClientManagementView

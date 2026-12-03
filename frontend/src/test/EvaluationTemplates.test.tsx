@@ -331,4 +331,47 @@ describe('EvaluationTemplateEditor Component', () => {
         expect(screen.getByText(/Please resolve the following errors/i)).toBeInTheDocument();
         expect(screen.getByText(/Template title is required/i)).toBeInTheDocument();
     });
+
+    it('walks through the 3-step creation wizard when creating a new template', async () => {
+        const { container } = render(
+            <EvaluationTemplateEditor
+                departments={mockDepartments}
+                onSave={mockOnSave}
+                onCancel={mockOnCancel}
+                isSaving={false}
+            />
+        );
+
+        // Step 1: only Template Details should be visible initially
+        expect(screen.getByRole('tablist', { name: /template creation steps/i })).toBeInTheDocument();
+        expect(screen.getByPlaceholderText(/annual courier operational review/i)).toBeInTheDocument();
+        expect(screen.queryByText(/Performance Rating Bands/i)).not.toBeInTheDocument();
+
+        // Attempting Next without a title blocks and shows error
+        fireEvent.click(screen.getByRole('button', { name: /Next: Sections & Criteria/i }));
+        expect(screen.getByText(/Template title is required/i)).toBeInTheDocument();
+
+        // Enter title and proceed to Step 2
+        fireEvent.change(screen.getByPlaceholderText(/annual courier operational review/i), {
+            target: { value: 'New Step-by-Step Template' }
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Next: Sections & Criteria/i }));
+
+        // Step 2: Sections & Criteria visible
+        expect(screen.getByText(/Evaluation Sections & Criteria/i)).toBeInTheDocument();
+        expect(screen.getByText('100% / 100%')).toBeInTheDocument();
+
+        // Proceed to Step 3
+        fireEvent.click(screen.getByRole('button', { name: /Next: Rating Bands/i }));
+
+        // Step 3: Summary strip & Rating Bands visible, Save Template submits
+        expect(screen.getByText(/Performance Rating Bands/i)).toBeInTheDocument();
+        expect(screen.getByText('New Step-by-Step Template')).toBeInTheDocument();
+
+        fireEvent.submit(container.querySelector('form')!);
+        await waitFor(() => {
+            expect(mockOnSave).toHaveBeenCalledTimes(1);
+            expect(mockOnSave.mock.calls[0][0].title).toBe('New Step-by-Step Template');
+        });
+    });
 });

@@ -93,7 +93,6 @@ import TaskView, { TaskViewTask } from '../../components/TaskView/TaskView';
 import DmsDeliveryTab from '../../components/DmsDeliveryTab/DmsDeliveryTab';
 import PreDeliveryTab, { DmsPendingOrder } from '../../components/PreDeliveryTab/PreDeliveryTab';
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
-import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import api from '../../api';
 import { performLogout } from '../../components/Auth/authRedirect';
 import BiomarkerDashboard from '../EmergingTechAI/BiomarkerDashboard';
@@ -124,7 +123,6 @@ type NavTab =
     | 'reports'
     | 'announcements'
     | 'notifications'
-    | 'sessions'
     | 'activity_logs'
     | 'tasks'
     | 'team'
@@ -1611,7 +1609,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                         suffix: uData.suffix ?? employee.suffix ?? '',
                         contactNumber: uData.contactNumber ?? employee.contactNumber ?? '',
                         role: toDisplayRole(uData.role) || toDisplayRole(employee.role),
-                        accountStatus: uData.accountStatus ?? (uData.isArchived ? 'Archived' : (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive'))),
+                        accountStatus: uData.accountStatus ?? (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive')),
                         email: uData.email ?? employee.email ?? '',
                         targetSystems: loadedSystems,
                         departmentId: uData.departmentId ?? employee.departmentId ?? '',
@@ -1723,11 +1721,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
             await api.put(`/api/User/${userId}`, payload);
 
             if (statusChanged && form.accountStatus !== 'Active') {
-                if (form.accountStatus === 'Archived') {
-                    await api.patch(`/api/User/${userId}/archive`);
-                } else {
-                    await api.patch(`/api/User/${userId}/deactivate`);
-                }
+                await api.patch(`/api/User/${userId}/deactivate`);
             }
 
             const deptObj = departments.find(d => (d.departmentId ?? d.id) === form.departmentId);
@@ -1820,16 +1814,13 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                 setSubmitting(true);
                 setApiError('');
                 try {
-                    let userId = employee.id;
-                    if (!userId) {
-                        const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(employee.employeeNumber)}`);
-                        const lookupData = lookupRes.data;
-                        userId = lookupData?.data?.id ?? lookupData?.id;
-                    }
+                    const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(employee.employeeNumber)}`);
+                    const lookupData = lookupRes.data;
+                    const userId = lookupData?.data?.id ?? lookupData?.id;
                     if (!userId) throw new Error('Employee not found.');
-                    await api.patch(`/api/User/${userId}/archive`);
+                    await api.patch(`/api/User/${userId}/deactivate`);
                     success(`${displayName} has been archived.`);
-                    onUpdated({ ...employee, accountStatus: 'Archived', isActive: false, isDeactivated: true, isArchived: true });
+                    onUpdated({ ...employee, accountStatus: 'Archived', isActive: false, isDeactivated: true });
                     onClose();
                 } catch (err: any) {
                     setApiError(err.response?.data?.message || err.response?.data?.Message || err.message || 'Something went wrong. Please try again.');
@@ -3650,8 +3641,8 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>Personal Information</h3>
                             {!editingProfile && (
-                                <button className="btn btn-primary btn-sm" onClick={requestEditProfile}>
-                                    <Pencil size={12} /> Edit
+                                <button className="btn mgr-profile-action-btn mgr-profile-action-btn--teal" onClick={requestEditProfile}>
+                                    <Pencil size={13} /> Edit
                                 </button>
                             )}
                         </div>
@@ -3696,54 +3687,59 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                     </div>
                 </div>
 
-                {/* ── Security Settings ── */}
-                <div className="card">
-                    <div className="card-header-layout">
-                        <h3>Security</h3>
-                        {!editingPassword && (
-                            <button className="btn btn-primary btn-sm" onClick={() => setEditingPassword(true)}>
-                                <Lock size={12} /> Change Password
-                            </button>
+                {/* ── Right Column: Security + Account Overview ── */}
+                <div className="mgr-profile-side-stack">
+                    {/* ── Security Settings ── */}
+                    <div className="card">
+                        <div className="card-header-layout">
+                            <h3>Security</h3>
+                            {!editingPassword && (
+                                <button className="btn mgr-profile-action-btn mgr-profile-action-btn--primary" onClick={() => setEditingPassword(true)}>
+                                    <Lock size={13} /> Change Password
+                                </button>
+                            )}
+                        </div>
+                        {!editingPassword ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '4px 0' }}>
+                                <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-success"><CheckCircle2 size={16} /></div><div className="system-info"><span className="system-name">Password</span><span className="system-detail">Last updated recently</span></div><span className="mgr-status-pill mgr-status-pill--success">Secure</span></div>
+                                <div style={{ height: 1, background: 'var(--border, #e2e8f0)' }} />
+                                <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-primary"><Shield size={16} /></div><div className="system-info"><span className="system-name">Role Permissions</span><span className="system-detail">Full system access granted</span></div><span className="mgr-status-pill mgr-status-pill--primary">Admin</span></div>
+                                <div style={{ height: 1, background: 'var(--border, #e2e8f0)' }} />
+                                <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-warning"><AlertCircle size={16} /></div><div className="system-info"><span className="system-name">Active Session</span><span className="system-detail">Logged in on this device</span></div><span className="mgr-status-pill mgr-status-pill--warning">Live</span></div>
+                            </div>
+                        ) : (
+                            <div className="modal-form" style={{ padding: '4px 0 0' }}>
+                                {pwError && <ErrorBanner message={pwError} />}
+                                <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">Current Password</label><div style={{ position: 'relative' }}><input type={showCurrent ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.current} onChange={handlePwChange('current')} placeholder="Enter current password" /><button type="button" onClick={() => setShowCurrent(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
+                                <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">New Password</label><div style={{ position: 'relative' }}><input type={showNext ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.next} onChange={handlePwChange('next')} placeholder="At least 6 characters" /><button type="button" onClick={() => setShowNext(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showNext ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
+                                <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">Confirm New Password</label><div style={{ position: 'relative' }}><input type={showConfirm ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.confirm} onChange={handlePwChange('confirm')} placeholder="Re-enter new password" /><button type="button" onClick={() => setShowConfirm(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
+                                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+                                    <button className="btn btn-outline btn-sm" onClick={() => { setEditingPassword(false); setPwError(''); setPwForm({ current: '', next: '', confirm: '' }); }} disabled={pwSaving}>Cancel</button>
+                                    <button className="btn btn-primary btn-sm" onClick={handlePwSave} disabled={pwSaving}>
+                                        {pwSaving ? <><Loader2 size={13} className="spin" /> Saving…</> : <><Save size={13} /> Update Password</>}
+                                    </button>
+                                </div>
+                            </div>
                         )}
                     </div>
-                    {!editingPassword ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '4px 0' }}>
-                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-success"><CheckCircle2 size={16} /></div><div className="system-info"><span className="system-name">Password</span><span className="system-detail">Last updated recently</span></div><span className="mgr-status-pill mgr-status-pill--success">Secure</span></div>
-                            <div style={{ height: 1, background: 'var(--border, #e2e8f0)' }} />
-                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-primary"><Shield size={16} /></div><div className="system-info"><span className="system-name">Role Permissions</span><span className="system-detail">Full system access granted</span></div><span className="mgr-status-pill mgr-status-pill--primary">Admin</span></div>
-                            <div style={{ height: 1, background: 'var(--border, #e2e8f0)' }} />
-                            <div className="system-status-item" style={{ cursor: 'default' }}><div className="system-icon bg-warning"><AlertCircle size={16} /></div><div className="system-info"><span className="system-name">Active Session</span><span className="system-detail">Logged in on this device</span></div><span className="mgr-status-pill mgr-status-pill--warning">Live</span></div>
+
+                    {/* ── Account Overview ── */}
+                    <div className="card">
+                        <div className="card-header-layout"><h3>Account Overview</h3></div>
+                        <div className="system-status-list">
+                            {[
+                                { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
+                                { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
+                                { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
+                            ].map(({ icon: Icon, bg, name, detail }) => (
+                                <div key={name} className="system-status-item">
+                                    <div className={`system-icon ${bg}`}><Icon size={16} /></div>
+                                    <div className="system-info"><span className="system-name">{name}</span><span className="system-detail">{detail}</span></div>
+                                    <span className="mgr-status-pill mgr-status-pill--navy">Full Access</span>
+                                </div>
+                            ))}
                         </div>
-                    ) : (
-                        <div className="modal-form" style={{ padding: '4px 0 0' }}>
-                            {pwError && <ErrorBanner message={pwError} />}
-                            <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">Current Password</label><div style={{ position: 'relative' }}><input type={showCurrent ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.current} onChange={handlePwChange('current')} placeholder="Enter current password" /><button type="button" onClick={() => setShowCurrent(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
-                            <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">New Password</label><div style={{ position: 'relative' }}><input type={showNext ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.next} onChange={handlePwChange('next')} placeholder="At least 6 characters" /><button type="button" onClick={() => setShowNext(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showNext ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
-                            <div className="field" style={{ marginBottom: 12 }}><label className="mgr-profile-field-label">Confirm New Password</label><div style={{ position: 'relative' }}><input type={showConfirm ? 'text' : 'password'} className="mgr-profile-input" style={{ paddingRight: 40 }} value={pwForm.confirm} onChange={handlePwChange('confirm')} placeholder="Re-enter new password" /><button type="button" onClick={() => setShowConfirm(p => !p)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--tt)', display: 'flex' }} tabIndex={-1}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></div>
-                            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
-                                <button className="btn btn-outline btn-sm" onClick={() => { setEditingPassword(false); setPwError(''); setPwForm({ current: '', next: '', confirm: '' }); }} disabled={pwSaving}>Cancel</button>
-                                <button className="btn btn-primary btn-sm" onClick={handlePwSave} disabled={pwSaving}>
-                                    {pwSaving ? <><Loader2 size={13} className="spin" /> Saving…</> : <><Save size={13} /> Update Password</>}
-                                </button>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
-            <div className="card">
-                <div className="card-header-layout"><h3>Account Overview</h3></div>
-                <div className="system-status-list">
-                    {[
-                        { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
-                        { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
-                        { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
-                    ].map(({ icon: Icon, bg, name, detail }) => (
-                        <div key={name} className="system-status-item">
-                            <div className={`system-icon ${bg}`}><Icon size={16} /></div>
-                            <div className="system-info"><span className="system-name">{name}</span><span className="system-detail">{detail}</span></div>
-                            <span className="mgr-status-pill mgr-status-pill--navy">Full Access</span>
-                        </div>
-                    ))}
+                    </div>
                 </div>
             </div>
 
@@ -3823,7 +3819,7 @@ export default function Dashboard() {
             try {
                 const params = new URLSearchParams(window.location.search);
                 const tabParam = params.get('tab') as NavTab;
-                if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'sessions', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
+                if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
                     return tabParam === 'team' ? 'employees' : tabParam;
                 }
             } catch {
@@ -3839,7 +3835,7 @@ export default function Dashboard() {
                 try {
                     const params = new URLSearchParams(window.location.search);
                     const tabParam = params.get('tab') as NavTab;
-                    if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'sessions', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
+                    if (tabParam && ['dashboard', 'employees', 'delivery', 'pre_delivery', 'finance', 'settings', 'roles', 'reports', 'announcements', 'notifications', 'activity_logs', 'tasks', 'team', 'profile', 'org-structure', 'biomarker'].includes(tabParam)) {
                         if (tabParam === 'team') {
                             setEmpSubTab('teams');
                             setActiveTab('employees');
@@ -3922,7 +3918,6 @@ export default function Dashboard() {
                         { label: 'Evaluation Templates', onClick: () => handleNavChange('evaluation_templates'), active: activeTab === 'evaluation_templates' },
                         { label: 'KPI Configuration', onClick: () => handleNavChange('kpi_configuration'), active: activeTab === 'kpi_configuration' },
                         { label: 'Notifications', onClick: () => handleNavChange('notifications'), active: activeTab === 'notifications' },
-                        { label: 'Sessions', onClick: () => handleNavChange('sessions'), active: activeTab === 'sessions' },
                     ],
                 },
             ],
@@ -4561,8 +4556,7 @@ export default function Dashboard() {
 
     const handleManagerTaskView = (id: string) => {
         const found = tmTasks.find(t => t.id === id);
-        if (!found) return;
-        if (import.meta.env.DEV && String(id).startsWith('mock-task-')) {
+        if (found && import.meta.env.DEV && String(id).startsWith('mock-task-')) {
             setTmDetailTask(mapMockToTaskView(found));
             return;
         }
@@ -4574,12 +4568,12 @@ export default function Dashboard() {
                 const raw = json?.data ?? json;
                 if (raw) {
                     setTmDetailTask(mapManagerTaskToView(raw));
-                } else {
+                } else if (found) {
                     setTmDetailTask(mapMockToTaskView(found));
                 }
             })
             .catch(() => {
-                setTmDetailTask(mapMockToTaskView(found));
+                if (found) setTmDetailTask(mapMockToTaskView(found));
             });
     };
 
@@ -4647,14 +4641,18 @@ export default function Dashboard() {
                 }
             } catch { }
         }
-        const courierIdVal = (order.driverEmployeeId || '').trim();
+        const sanitizeCourier = (val?: string | null) => {
+            const trimmed = (val || '').trim();
+            return /^unassigned$/i.test(trimmed) ? '' : trimmed;
+        };
+        const courierIdVal = sanitizeCourier(order.driverEmployeeId);
         const matchedCourierEmp = courierIdVal
             ? employees.find(e =>
                 (e.employeeNumber && e.employeeNumber.toLowerCase() === courierIdVal.toLowerCase()) ||
                 (e.id && e.id.toLowerCase() === courierIdVal.toLowerCase())
             )
             : undefined;
-        const resolvedCourierName = (order as any).driverName || (order as any).courierFullName || matchedCourierEmp?.employeeName || '';
+        const resolvedCourierName = sanitizeCourier((order as any).driverName) || sanitizeCourier((order as any).courierFullName) || (courierIdVal ? (matchedCourierEmp?.employeeName || '') : '');
 
         setNewTaskForm(prev => ({
             ...prev,
@@ -4838,33 +4836,27 @@ export default function Dashboard() {
 
             // Save DMS Delivery Details if enabled
             if (taskId && newEnableDelivery) {
-                const deliveryPayload = {
-                    recipientName: newDeliveryForm.recipientName.trim(),
-                    recipientContact: newDeliveryForm.recipientContact.trim(),
-                    deliveryAddress: newDeliveryForm.deliveryAddress.trim(),
-                    area: newDeliveryForm.area?.trim() || '',
-                    senderAddress: newDeliveryForm.senderAddress?.trim() || null,
-                    packageDescription: newDeliveryForm.packageDescription?.trim() || t,
-                    specialInstructions: newDeliveryForm.specialInstructions?.trim() || null,
-                    courierEmployeeId: newDeliveryForm.courierEmployeeId?.trim() || null,
-                    courierFullName: (newDeliveryForm as any).courierFullName?.trim() || null,
-                    dmsOrderId: (newDeliveryForm as any).dmsOrderId,
-                    dmsWaybillNo: (newDeliveryForm as any).dmsWaybillNo || null,
-                    dmsStatus: (newDeliveryForm as any).dmsStatus || null,
-                    taskType: (newDeliveryForm as any).taskType || null,
-                    packageType: (newDeliveryForm as any).packageType || null,
-                    weight: (newDeliveryForm as any).weight || null,
-                    itemCount: (newDeliveryForm as any).itemCount != null ? Number((newDeliveryForm as any).itemCount) : null,
-                };
                 try {
-                    await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, deliveryPayload);
-                } catch {
-                    try {
-                        await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, deliveryPayload);
-                    } catch (delErr) {
-                        console.error('Failed to attach DMS delivery details to task after retry:', delErr);
-                        toastError('Task created, but failed to attach DMS delivery details. Please sync manually.');
-                    }
+                    await api.put(`/api/dms-integration/tasks/${taskId}/delivery-details`, {
+                        recipientName: newDeliveryForm.recipientName.trim(),
+                        recipientContact: newDeliveryForm.recipientContact.trim(),
+                        deliveryAddress: newDeliveryForm.deliveryAddress.trim(),
+                        area: newDeliveryForm.area?.trim() || '',
+                        senderAddress: newDeliveryForm.senderAddress?.trim() || null,
+                        packageDescription: newDeliveryForm.packageDescription?.trim() || t,
+                        specialInstructions: newDeliveryForm.specialInstructions?.trim() || null,
+                        courierEmployeeId: newDeliveryForm.courierEmployeeId?.trim() || null,
+                        courierFullName: (newDeliveryForm as any).courierFullName?.trim() || null,
+                        dmsOrderId: (newDeliveryForm as any).dmsOrderId,
+                        dmsWaybillNo: (newDeliveryForm as any).dmsWaybillNo || null,
+                        dmsStatus: (newDeliveryForm as any).dmsStatus || null,
+                        taskType: (newDeliveryForm as any).taskType || null,
+                        packageType: (newDeliveryForm as any).packageType || null,
+                        weight: (newDeliveryForm as any).weight || null,
+                        itemCount: (newDeliveryForm as any).itemCount != null ? Number((newDeliveryForm as any).itemCount) : null,
+                    });
+                } catch (delErr) {
+                    console.error('Failed to attach DMS delivery details to task:', delErr);
                 }
                 const dmsOrderIdVal = (newDeliveryForm as any).dmsOrderId;
                 const dmsWaybillVal = (newDeliveryForm as any).dmsWaybillNo;
@@ -5402,7 +5394,7 @@ export default function Dashboard() {
         const params: Record<string, any> = { PageNumber: String(page), PageSize: String(PAGE_SIZE) };
         if (filters.search) params.search = filters.search;
         if (filters.role) params.role = toBackendRole(filters.role);
-        if (filters.status) params.status = filters.status;
+        if (filters.status) params.status = filters.status === 'Archived' ? 'Deactivated' : filters.status;
         api.get('/api/User', params)
             .then(res => {
                 const result = res.data;
@@ -5419,7 +5411,7 @@ export default function Dashboard() {
                     employeeName: e.employeeName ?? buildDisplayName(e.firstName ?? '', e.middleName ?? '', e.lastName ?? '', e.suffix ?? ''),
                     contactNumber: e.contactNumber,
                     role: e.role,
-                    accountStatus: e.accountStatus || (e.isArchived ? 'Archived' : (e.isDeactivated ? 'Deactivated' : (e.isActive ? 'Active' : 'Inactive'))),
+                    accountStatus: e.accountStatus || (e.isDeactivated ? 'Archived' : (e.isActive ? 'Active' : 'Inactive')),
                     presenceStatus: e.presenceStatus ?? 'Offline',
                     email: e.email ?? '',
                     departmentName: e.departmentName ?? e.DepartmentName ?? '',
@@ -5439,7 +5431,9 @@ export default function Dashboard() {
                     if (filters.status) {
                         const filterLower = filters.status.toLowerCase();
                         const statusLower = (e.accountStatus || '').toLowerCase();
-                        if (statusLower !== filterLower) {
+                        if (filterLower === 'archived' || filterLower === 'deactivated') {
+                            if (statusLower !== 'archived' && statusLower !== 'deactivated') return false;
+                        } else if (statusLower !== filterLower) {
                             return false;
                         }
                     }
@@ -5523,7 +5517,7 @@ export default function Dashboard() {
     const pageTitles: Record<NavTab, string> = {
         dashboard: 'Dashboard', employees: 'Manage Employee',
         delivery: 'Delivery Summary', pre_delivery: 'Pre-Delivery Validation', finance: 'FOMS Financial & Client Status', settings: 'Settings',
-        roles: 'Role Management', reports: 'Reports', announcements: 'Announcements', notifications: 'Notifications', sessions: 'Sessions', activity_logs: 'Activity Logs', profile: 'My Profile',
+        roles: 'Role Management', reports: 'Reports', announcements: 'Announcements', notifications: 'Notifications', activity_logs: 'Activity Logs', profile: 'My Profile',
         tasks: 'Task Manager',
         team: 'Team Management',
         'org-structure': 'Organizational Structure',
@@ -5693,12 +5687,6 @@ export default function Dashboard() {
                     </div>
                 )}
 
-                {activeTab === 'sessions' && (
-                    <div className="dashboard-content">
-                        <SessionsTab />
-                    </div>
-                )}
-
                 {activeTab === 'tasks' && (
                     <>
                         {tmDetailTask ? (
@@ -5854,6 +5842,7 @@ export default function Dashboard() {
                     <div className="dashboard-content">
                         <FomsFinancialMetricsView
                             onCreateTaskForEndorsement={handleCreateTaskFromEndorsement}
+                            onTaskCreated={() => { fetchManagerTasks(true); }}
                             onViewClientTasks={() => {
                                 handleNavChange('tasks');
                             }}
@@ -6064,16 +6053,16 @@ export default function Dashboard() {
                     </div>
                 )}
                 {activeTab === 'evaluation_templates' && (
-                    <div className="dashboard-content" style={{ padding: '24px 32px' }}>
-                        <div style={{ maxWidth: 1000, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
+                        <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <EvaluationTemplateTab departments={departments} />
                         </div>
                     </div>
                 )}
 
                 {activeTab === 'kpi_configuration' && (
-                    <div className="dashboard-content" style={{ padding: '24px 32px' }}>
-                        <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
+                        <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <KpiConfigurationTab departments={departments} />
                         </div>
                     </div>
@@ -6126,16 +6115,13 @@ export default function Dashboard() {
                     if (!archiveConfirmEmp) return;
                     setarchiveSubmitting(true);
                     try {
-                        let userId = archiveConfirmEmp.id;
-                        if (!userId) {
-                            const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(archiveConfirmEmp.employeeNumber)}`);
-                            const lookupData = lookupRes.data;
-                            userId = lookupData?.data?.id ?? lookupData?.id;
-                        }
+                        const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(archiveConfirmEmp.employeeNumber)}`);
+                        const lookupData = lookupRes.data;
+                        const userId = lookupData?.data?.id ?? lookupData?.id;
                         if (!userId) throw new Error('Employee not found.');
-                        await api.patch(`/api/User/${userId}/archive`);
+                        await api.patch(`/api/User/${userId}/deactivate`);
                         success(`${getEmployeeDisplayName(archiveConfirmEmp)} has been archived.`);
-                        const updatedEmp = { ...archiveConfirmEmp, accountStatus: 'Archived', isActive: false, isDeactivated: true, isArchived: true };
+                        const updatedEmp = { ...archiveConfirmEmp, accountStatus: 'Archived', isActive: false, isDeactivated: true };
                         setEmployees(prev => prev.map(e => e.employeeNumber === archiveConfirmEmp.employeeNumber ? updatedEmp : e));
                         setRecentEmployees(prev => prev.map(e => e.employeeNumber === archiveConfirmEmp.employeeNumber ? updatedEmp : e));
                     } catch (err: any) {

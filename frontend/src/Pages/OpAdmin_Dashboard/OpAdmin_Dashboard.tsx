@@ -984,8 +984,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         packageDescription: (initial as any)?.deliveryDetails?.packageDescription ?? (initial.taskTitle ?? ''),
         senderAddress: (initial as any)?.deliveryDetails?.senderAddress ?? 'STARS Operations Office',
         specialInstructions: (initial as any)?.deliveryDetails?.specialInstructions ?? '',
-        courierEmployeeId: (initial as any)?.deliveryDetails?.courierEmployeeId ?? '',
-        courierFullName: (initial as any)?.deliveryDetails?.courierFullName ?? (initial as any)?.driverName ?? '',
+        courierEmployeeId: /^unassigned$/i.test(((initial as any)?.deliveryDetails?.courierEmployeeId ?? '').trim()) ? '' : ((initial as any)?.deliveryDetails?.courierEmployeeId ?? ''),
+        courierFullName: /^unassigned$/i.test(((initial as any)?.deliveryDetails?.courierFullName ?? (initial as any)?.driverName ?? '').trim()) ? '' : ((initial as any)?.deliveryDetails?.courierFullName ?? (initial as any)?.driverName ?? ''),
         dmsOrderId: (initial as any)?.deliveryDetails?.dmsOrderId ?? undefined,
         dmsWaybillNo: (initial as any)?.deliveryDetails?.dmsWaybillNo ?? '',
         dmsStatus: (initial as any)?.deliveryDetails?.dmsStatus ?? '',
@@ -2000,17 +2000,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                                 <button
                                                     type="button"
                                                     onClick={() => {
-                                                        const recEmp = eligibleEmployees.find(e => e.accountId === recommendation.accountId);
                                                         setForm(prev => ({ ...prev, assignedTo: recommendation.accountId }));
-                                                        if (isPreDelivery) {
-                                                            setDeliveryForm(prev => ({
-                                                                ...prev,
-                                                                courierEmployeeId: recEmp?.employeeNumber || recommendation.employeeNumber || recommendation.employeeName || recommendation.accountId,
-                                                                courierFullName: isCourierUnmapped
-                                                                    ? (recEmp?.employeeName || recommendation.employeeName)
-                                                                    : (prev.courierFullName || recEmp?.employeeName || recommendation.employeeName),
-                                                            }));
-                                                        }
                                                         setErrors(prev => ({ ...prev, assignedTo: '' }));
                                                     }}
                                                     style={{
@@ -2079,15 +2069,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                                             onClick={() => {
                                                                 if (disabled) return;
                                                                 setForm(prev => ({ ...prev, assignedTo: e.accountId }));
-                                                                if (isPreDelivery) {
-                                                                    setDeliveryForm(prev => ({
-                                                                        ...prev,
-                                                                        courierEmployeeId: e.employeeNumber || e.employeeName || e.accountId,
-                                                                        courierFullName: isCourierUnmapped
-                                                                            ? e.employeeName
-                                                                            : (prev.courierFullName || e.employeeName),
-                                                                    }));
-                                                                }
                                                                 setErrors(prev => ({ ...prev, assignedTo: '' }));
                                                             }}
                                                         >
@@ -5752,17 +5733,13 @@ export const ReportsTab: React.FC<{
         });
         if (!needsEnrichment) return summaryData;
 
-        const [delRes, pendRes, userRes] = await Promise.allSettled([
+        const [delRes, userRes] = await Promise.allSettled([
             api.get('/api/dms-integration/deliveries'),
-            api.get('/api/dms-integration/pending-orders'),
             api.get('/api/User?pageNumber=1&pageSize=200'),
         ]);
 
         const deliveryList: any[] = delRes.status === 'fulfilled'
             ? (Array.isArray(delRes.value?.data?.data ?? delRes.value?.data) ? (delRes.value?.data?.data ?? delRes.value?.data) : [])
-            : [];
-        const pendingList: any[] = pendRes.status === 'fulfilled'
-            ? (Array.isArray(pendRes.value?.data?.data ?? pendRes.value?.data) ? (pendRes.value?.data?.data ?? pendRes.value?.data) : [])
             : [];
         const userList: any[] = userRes.status === 'fulfilled'
             ? (
@@ -5823,23 +5800,6 @@ export const ReportsTab: React.FC<{
             });
         }
 
-        pendingList.forEach(p => {
-            const wb = (p.waybillNo || '').toLowerCase().trim();
-            if (wb && !waybillToDeliveryMap.has(wb)) {
-                waybillToDeliveryMap.set(wb, {
-                    taskId: p.taskId,
-                    courierEmployeeId: p.driverEmployeeId || p.driverId,
-                    courierFullName: p.driverName || p.courierFullName,
-                    courierIsActive: p.driverIsActive,
-                });
-            }
-            const empId = (p.driverEmployeeId || p.driverId || '').toLowerCase().trim();
-            const fullName = (p.driverName || p.courierFullName || '').trim();
-            if (empId && fullName && fullName.toLowerCase() !== empId && !isDriverIdPlaceholder(fullName)) {
-                driverIdToNameMap.set(empId, { name: fullName, isActive: p.driverIsActive });
-            }
-        });
-
         deliveryList.forEach(d => {
             const wb = (d.dmsWaybillNo || d.waybillNo || '').toLowerCase().trim();
             if (wb) {
@@ -5851,6 +5811,49 @@ export const ReportsTab: React.FC<{
                 driverIdToNameMap.set(empId, { name: fullName, isActive: d.courierIsActive });
             }
         });
+
+        const hasUnresolvedRecords = summaryData.records.some((r: any) => {
+            const wbKey = (r.waybillNo || '').toLowerCase().trim();
+            const matchedDel = wbKey ? waybillToDeliveryMap.get(wbKey) : null;
+            const dId = (r.driverId || '').trim();
+            const dName = (r.driverName || '').trim();
+            const isGenuinelyUnassigned = (!dId || dId.toLowerCase() === 'unassigned') && (!dName || dName.toLowerCase() === 'unassigned');
+            const resolvedDriverId = ((!dId || dId.toLowerCase() === 'field courier' || dId.toLowerCase() === 'unassigned') && matchedDel?.courierEmployeeId)
+                ? String(matchedDel.courierEmployeeId).trim()
+                : dId;
+            const driverKey = resolvedDriverId.toLowerCase();
+            const hasResolvedName = isGenuinelyUnassigned
+                || (dName.length > 0 && dName !== dId && !isDriverIdPlaceholder(dName))
+                || Boolean(matchedDel?.courierFullName && !isDriverIdPlaceholder(matchedDel.courierFullName))
+                || Boolean(driverKey && driverIdToNameMap.has(driverKey));
+            const hasValidTaskId = Boolean((r.starsTaskId && String(r.starsTaskId).trim().length > 0) || matchedDel?.taskId);
+            return !hasResolvedName || !hasValidTaskId;
+        });
+
+        if (hasUnresolvedRecords) {
+            try {
+                const pendRes = await api.get('/api/dms-integration/pending-orders');
+                const pendingList: any[] = Array.isArray(pendRes?.data?.data ?? pendRes?.data) ? (pendRes?.data?.data ?? pendRes?.data) : [];
+                pendingList.forEach(p => {
+                    const wb = (p.waybillNo || '').toLowerCase().trim();
+                    if (wb && !waybillToDeliveryMap.has(wb)) {
+                        waybillToDeliveryMap.set(wb, {
+                            taskId: p.taskId,
+                            courierEmployeeId: p.driverEmployeeId || p.driverId,
+                            courierFullName: p.driverName || p.courierFullName,
+                            courierIsActive: p.driverIsActive,
+                        });
+                    }
+                    const empId = (p.driverEmployeeId || p.driverId || '').toLowerCase().trim();
+                    const fullName = (p.driverName || p.courierFullName || '').trim();
+                    if (empId && fullName && fullName.toLowerCase() !== empId && !isDriverIdPlaceholder(fullName)) {
+                        driverIdToNameMap.set(empId, { name: fullName, isActive: p.driverIsActive });
+                    }
+                });
+            } catch {
+                // Fallback enrichment is best-effort
+            }
+        }
 
         const augmentedRecords = summaryData.records.map((r: any) => {
             const wbKey = (r.waybillNo || '').toLowerCase().trim();
@@ -9518,13 +9521,25 @@ function ProfileTab() {
                         {!editingProfile && (
                             <button
                                 className="btn btn-primary"
-                                style={{ fontSize: 12, padding: '6px 14px', width: 'fit-content', flexShrink: 0, marginLeft: 'auto' }}
+                                style={{
+                                    fontSize: 12.5,
+                                    fontWeight: 700,
+                                    padding: '8px 16px',
+                                    width: 'fit-content',
+                                    flexShrink: 0,
+                                    marginLeft: 'auto',
+                                    background: 'var(--teal, #00A99D)',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: 10,
+                                    boxShadow: '0 4px 12px rgba(0, 169, 157, 0.3)',
+                                }}
                                 onClick={() => {
                                     setEditingProfile(true);
                                     ['firstName', 'middleName', 'lastName', 'email', 'contactNumber'].forEach(k => validateField(k, (profileForm as any)[k]));
                                 }}
                             >
-                                <Pencil size={12} /> Edit Profile
+                                <Pencil size={13} /> Edit Profile
                             </button>
                         )}
                     </div>
@@ -9693,20 +9708,34 @@ function ProfileTab() {
                     )}
                 </div>
 
-                {/* -- Security Card ------------------------------------------- */}
-                <div className="card">
-                    <div className="card-header-layout">
-                        <h3>Security Settings</h3>
-                        {!editingPassword && (
-                            <button
-                                className="btn btn-primary"
-                                style={{ fontSize: 12, padding: '6px 14px', width: 'fit-content', flexShrink: 0, marginLeft: 'auto' }}
-                                onClick={() => setEditingPassword(true)}
-                            >
-                                <Lock size={12} /> Change Password
-                            </button>
-                        )}
-                    </div>
+                {/* -- Right Column: Security + Account Overview -------------- */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--gap, 20px)' }}>
+                    {/* -- Security Card ------------------------------------------- */}
+                    <div className="card">
+                        <div className="card-header-layout">
+                            <h3>Security Settings</h3>
+                            {!editingPassword && (
+                                <button
+                                    className="btn btn-primary"
+                                    style={{
+                                        fontSize: 12.5,
+                                        fontWeight: 700,
+                                        padding: '8px 16px',
+                                        width: 'fit-content',
+                                        flexShrink: 0,
+                                        marginLeft: 'auto',
+                                        background: 'var(--primary, #4318ff)',
+                                        color: '#ffffff',
+                                        border: 'none',
+                                        borderRadius: 10,
+                                        boxShadow: '0 4px 12px rgba(67, 24, 255, 0.28)',
+                                    }}
+                                    onClick={() => setEditingPassword(true)}
+                                >
+                                    <Lock size={13} /> Change Password
+                                </button>
+                            )}
+                        </div>
 
                     {!editingPassword ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 0' }}>
@@ -9863,29 +9892,30 @@ function ProfileTab() {
                             </div>
                         </div>
                     )}
-                </div>
-            </div>
+                    </div>
 
-            {/* -- Account Overview ------------------------------------------- */}
-            <div className="card">
-                <div className="card-header-layout"><h3>Account Overview</h3></div>
-                <div className="system-status-list">
-                    {[
-                        { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
-                        { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
-                        { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
-                    ].map(({ icon: Icon, bg, name, detail }) => (
-                        <div key={name} className="system-status-item">
-                            <div className={`system-icon ${bg}`}><Icon size={16} /></div>
-                            <div className="system-info">
-                                <span className="system-name">{name}</span>
-                                <span className="system-detail">{detail}</span>
-                            </div>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)', background: '#eef2ff', padding: '4px 10px', borderRadius: 999, whiteSpace: 'nowrap' }}>
-                                Full Access
-                            </span>
+                    {/* -- Account Overview ------------------------------------------- */}
+                    <div className="card">
+                        <div className="card-header-layout"><h3>Account Overview</h3></div>
+                        <div className="system-status-list">
+                            {[
+                                { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
+                                { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
+                                { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
+                            ].map(({ icon: Icon, bg, name, detail }) => (
+                                <div key={name} className="system-status-item">
+                                    <div className={`system-icon ${bg}`}><Icon size={16} /></div>
+                                    <div className="system-info">
+                                        <span className="system-name">{name}</span>
+                                        <span className="system-detail">{detail}</span>
+                                    </div>
+                                    <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)', background: '#eef2ff', padding: '4px 10px', borderRadius: 999, whiteSpace: 'nowrap' }}>
+                                        Full Access
+                                    </span>
+                                </div>
+                            ))}
                         </div>
-                    ))}
+                    </div>
                 </div>
             </div>
         </div>
@@ -10251,8 +10281,8 @@ export const buildPreDeliveryTaskInitialData = (order: DmsPendingOrder) => {
             packageDescription: order.packageDescription,
             senderAddress: order.senderAddress || 'STARS Operations Office',
             specialInstructions: order.specialInstructions || '',
-            courierEmployeeId: order.driverEmployeeId || '',
-            courierFullName: (order as any).driverName || (order as any).courierFullName || '',
+            courierEmployeeId: /^unassigned$/i.test((order.driverEmployeeId || '').trim()) ? '' : (order.driverEmployeeId || ''),
+            courierFullName: /^unassigned$/i.test(((order as any).driverName || (order as any).courierFullName || '').trim()) ? '' : ((order as any).driverName || (order as any).courierFullName || ''),
             dmsOrderId: order.orderId,
             dmsWaybillNo: order.waybillNo,
             dmsStatus: order.status,
@@ -11929,7 +11959,7 @@ export default function OpsAdminDashboard() {
 
                 {activeTab === 'dashboard' && (
                     <>
-                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -12 }}>
+                        <div className="dashboard-content" style={{ paddingTop: 0, paddingBottom: 0, marginBottom: 0 }}>
                             <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => handleNavChange('announcements')} />
                         </div>
                         <DashboardTab
@@ -12283,6 +12313,7 @@ export default function OpsAdminDashboard() {
                     <div className="dashboard-content">
                         <FomsFinancialMetricsView
                             onCreateTaskForEndorsement={handleCreateTaskFromEndorsement}
+                            onTaskCreated={() => { fetchTasks(); }}
                             onViewClientTasks={() => {
                                 handleNavChange('tasks');
                                 setTaskTab('active');
@@ -12308,7 +12339,7 @@ export default function OpsAdminDashboard() {
                 )}
                 {activeTab === 'notification_settings' && <NotificationSettingsTab onTabChange={handleNavChange} />}
                 {activeTab === 'evaluation_templates' && (
-                    <div className="dashboard-content" style={{ padding: '24px 32px' }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
                         <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <SubTabNav
                                 tabs={[
@@ -12324,7 +12355,7 @@ export default function OpsAdminDashboard() {
                     </div>
                 )}
                 {activeTab === 'kpi_configuration' && (
-                    <div className="dashboard-content" style={{ padding: '24px 32px' }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
                         <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <SubTabNav
                                 tabs={[

@@ -232,6 +232,10 @@ public class DmsIntegrationService : IDmsIntegrationService
                 SpecialInstructions = dto.SpecialInstructions?.Trim(),
                 DmsOrderId = dto.DmsOrderId,
                 DmsWaybillNo = dto.DmsWaybillNo?.Trim(),
+                TaskType = !string.IsNullOrWhiteSpace(dto.TaskType) ? dto.TaskType.Trim() : null,
+                PackageType = !string.IsNullOrWhiteSpace(dto.PackageType) ? dto.PackageType.Trim() : null,
+                Weight = !string.IsNullOrWhiteSpace(dto.Weight) ? dto.Weight.Trim() : null,
+                ItemCount = dto.ItemCount.HasValue && dto.ItemCount > 0 ? dto.ItemCount.Value : null,
                 SyncStatus = "Pending",
                 CreatedAt = DateTime.UtcNow
             };
@@ -439,7 +443,7 @@ public class DmsIntegrationService : IDmsIntegrationService
         string? reviewerName = null;
         if (reviewerId.HasValue && reviewerId.Value != Guid.Empty)
         {
-            var revUser = await _db.Users.FirstOrDefaultAsync(u => u.Id == reviewerId.Value);
+            var revUser = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == reviewerId.Value);
             if (revUser != null)
                 reviewerName = $"{revUser.FirstName} {revUser.LastName}".Trim();
         }
@@ -481,6 +485,10 @@ public class DmsIntegrationService : IDmsIntegrationService
             deliveryAddress = detail.DeliveryAddress,
             area = string.IsNullOrWhiteSpace(detail.Area) ? "Manila" : detail.Area,
             packageDescription = string.IsNullOrWhiteSpace(detail.PackageDescription) ? task.Title : detail.PackageDescription,
+            taskType = string.IsNullOrWhiteSpace(detail.TaskType) ? "Delivery" : detail.TaskType.Trim(),
+            packageType = string.IsNullOrWhiteSpace(detail.PackageType) ? "Parcel" : detail.PackageType.Trim(),
+            weight = string.IsNullOrWhiteSpace(detail.Weight) ? "1.0 kg" : detail.Weight.Trim(),
+            itemCount = detail.ItemCount > 0 ? detail.ItemCount : 1,
             specialInstructions = specialInstructionsFormatted,
             encodedBy = creatorName,
             updatedBy = reviewerName ?? creatorName,
@@ -814,6 +822,21 @@ public class DmsIntegrationService : IDmsIntegrationService
             var orderId = root.TryGetProperty("orderId", out var oid) ? oid.GetInt32() : detail.DmsOrderId;
             var status = root.TryGetProperty("status", out var st) ? st.GetString() : (detail.DmsRawStatus ?? detail.DmsStatus ?? "Pending");
 
+            var prevWaybillNo = detail.DmsWaybillNo;
+            var prevOrderId = detail.DmsOrderId;
+            var prevStatus = detail.DmsStatus;
+            var prevRawStatus = detail.DmsRawStatus;
+            var prevSyncStatus = detail.SyncStatus;
+            var prevSyncError = detail.SyncError;
+            var prevCourierEmployeeId = detail.CourierEmployeeId;
+            var prevCourierFullName = detail.CourierFullName;
+            var prevTaskType = detail.TaskType;
+            var prevPackageType = detail.PackageType;
+            var prevWeight = detail.Weight;
+            var prevItemCount = detail.ItemCount;
+            var prevTaskStatus = task.Status;
+            var prevIsApproved = task.IsApproved;
+
             if (!string.IsNullOrWhiteSpace(waybillNo) && string.IsNullOrWhiteSpace(detail.DmsWaybillNo))
                 detail.DmsWaybillNo = waybillNo;
             else if (!string.IsNullOrWhiteSpace(waybillNo) && !string.Equals(detail.DmsWaybillNo, waybillNo, StringComparison.OrdinalIgnoreCase))
@@ -825,7 +848,26 @@ public class DmsIntegrationService : IDmsIntegrationService
             detail.DmsLastSyncedAt = DateTime.UtcNow;
             detail.SyncStatus = "Synced";
             detail.SyncError = null;
-            detail.UpdatedAt = DateTime.UtcNow;
+
+            if (root.TryGetProperty("taskType", out var ttProp) && ttProp.ValueKind == JsonValueKind.String)
+            {
+                var tt = ttProp.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(tt)) detail.TaskType = tt;
+            }
+            if (root.TryGetProperty("packageType", out var ptProp) && ptProp.ValueKind == JsonValueKind.String)
+            {
+                var pt = ptProp.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(pt)) detail.PackageType = pt;
+            }
+            if (root.TryGetProperty("weight", out var wtProp) && wtProp.ValueKind == JsonValueKind.String)
+            {
+                var wt = wtProp.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(wt)) detail.Weight = wt;
+            }
+            if (root.TryGetProperty("itemCount", out var icProp) && icProp.ValueKind == JsonValueKind.Number && icProp.TryGetInt32(out var ic) && ic > 0)
+            {
+                detail.ItemCount = ic;
+            }
 
             string? drvId = null;
             if (root.TryGetProperty("driverEmployeeId", out var deiProp) && deiProp.ValueKind == JsonValueKind.String)
@@ -890,6 +932,11 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
 
             // Sync Proof of Delivery (POD) if returned in DMS response
+            bool? dmsHasPod = root.TryGetProperty("hasPod", out var hpProp) &&
+                              (hpProp.ValueKind == JsonValueKind.True || hpProp.ValueKind == JsonValueKind.False)
+                ? hpProp.GetBoolean()
+                : null;
+
             string? podCandidate = null;
             if (root.TryGetProperty("podImage", out var podP) && podP.ValueKind == JsonValueKind.String)
                 podCandidate = podP.GetString();
@@ -898,6 +945,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             else if (root.TryGetProperty("potImage", out var potP) && potP.ValueKind == JsonValueKind.String)
                 podCandidate = potP.GetString();
 
+            bool podCreated = false;
             TaskAttachment? podAttachment = localPod;
             if (!string.IsNullOrWhiteSpace(podCandidate))
             {
@@ -921,10 +969,11 @@ public class DmsIntegrationService : IDmsIntegrationService
                         CreatedAt = DateTime.UtcNow
                     };
                     _db.TaskAttachments.Add(existingPod);
+                    podCreated = true;
                 }
                 podAttachment = existingPod;
             }
-            else if (podAttachment == null)
+            else if (podAttachment == null && dmsHasPod != false)
             {
                 podAttachment = await _db.TaskAttachments
                     .AsNoTracking()
@@ -933,17 +982,38 @@ public class DmsIntegrationService : IDmsIntegrationService
                     .FirstOrDefaultAsync();
             }
 
-            await _db.SaveChangesAsync();
-            _cache?.Remove(DmsPendingOrdersCacheKey);
+            bool hasMaterialChange =
+                podCreated ||
+                !string.Equals(prevWaybillNo, detail.DmsWaybillNo, StringComparison.Ordinal) ||
+                prevOrderId != detail.DmsOrderId ||
+                !string.Equals(prevStatus, detail.DmsStatus, StringComparison.Ordinal) ||
+                !string.Equals(prevRawStatus, detail.DmsRawStatus, StringComparison.Ordinal) ||
+                !string.Equals(prevSyncStatus, detail.SyncStatus, StringComparison.Ordinal) ||
+                !string.Equals(prevSyncError, detail.SyncError, StringComparison.Ordinal) ||
+                !string.Equals(prevCourierEmployeeId, detail.CourierEmployeeId, StringComparison.Ordinal) ||
+                !string.Equals(prevCourierFullName, detail.CourierFullName, StringComparison.Ordinal) ||
+                !string.Equals(prevTaskType, detail.TaskType, StringComparison.Ordinal) ||
+                !string.Equals(prevPackageType, detail.PackageType, StringComparison.Ordinal) ||
+                !string.Equals(prevWeight, detail.Weight, StringComparison.Ordinal) ||
+                prevItemCount != detail.ItemCount ||
+                prevTaskStatus != task.Status ||
+                prevIsApproved != task.IsApproved;
 
-            await _auditLogService.LogAsync(
-                triggeredByUserId ?? task.CreatedById,
-                AuditActionType.Update,
-                "DeliveryOrder",
-                taskId,
-                null,
-                $"DMS Delivery Order status synchronized: {status} (Waybill: {detail.DmsWaybillNo ?? waybillNo})",
-                "DmsIntegration");
+            if (hasMaterialChange)
+            {
+                detail.UpdatedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+                _cache?.Remove(DmsPendingOrdersCacheKey);
+
+                await _auditLogService.LogAsync(
+                    triggeredByUserId ?? task.CreatedById,
+                    AuditActionType.Update,
+                    "DeliveryOrder",
+                    taskId,
+                    null,
+                    $"DMS Delivery Order status synchronized: {status} (Waybill: {detail.DmsWaybillNo ?? waybillNo})",
+                    "DmsIntegration");
+            }
 
             return ApiResponseDTO<TaskDeliveryDetailResponseDTO>.Success(
                 MapToDTO(detail, driverUser, podAttachment), "Delivery status synchronized successfully from DMS");
@@ -3424,6 +3494,31 @@ public class DmsIntegrationService : IDmsIntegrationService
                     "DMS redelivery-decision returned {Status} for Waybill {WaybillNo}: {Body}",
                     (int)response.StatusCode, waybillNo, Truncate(responseBody));
                 return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(responseBody))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(responseBody);
+                    if (doc.RootElement.TryGetProperty("result", out var resultProp) && resultProp.ValueKind == JsonValueKind.String)
+                    {
+                        var dmsResult = resultProp.GetString()?.Trim();
+                        if (!string.IsNullOrEmpty(dmsResult) &&
+                            !string.Equals(dmsResult, "APPLIED", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(dmsResult, "DUPLICATE", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _logger.LogWarning(
+                                "DMS redelivery-decision returned non-applied result '{Result}' for Waybill {WaybillNo}: {Body}",
+                                dmsResult, waybillNo, Truncate(responseBody));
+                            return false;
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Legacy non-JSON or empty 200 OK responses are treated as success
+                }
             }
 
             _logger.LogInformation("Successfully sent redelivery decision '{Decision}' for Waybill {WaybillNo} to DMS.", decision, waybillNo);

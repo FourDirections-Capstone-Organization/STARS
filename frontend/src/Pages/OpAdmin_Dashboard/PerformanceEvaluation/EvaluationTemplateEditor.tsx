@@ -6,8 +6,11 @@ import {
     Trash2,
     ChevronDown,
     ChevronUp,
+    ChevronLeft,
+    ChevronRight,
     AlertCircle,
     CheckCircle2,
+    Check,
     Sliders,
     Bot,
     Percent,
@@ -117,12 +120,15 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
         initialData?.ratingBands?.length ? JSON.parse(JSON.stringify(initialData.ratingBands)) : DEFAULT_RATING_BANDS
     );
 
+    const isCreateMode = !initialData?.id;
+    const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
+
     // Accordion expand/collapse state: keyed by section index
     const [expandedSections, setExpandedSections] = useState<Record<number, boolean>>(() => {
         const init: Record<number, boolean> = {};
         const count = initialData?.sections?.length || DEFAULT_SECTIONS.length;
         for (let i = 0; i < count; i++) {
-            init[i] = true; // start expanded
+            init[i] = isCreateMode ? i === 0 : true;
         }
         return init;
     });
@@ -156,13 +162,17 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
         return Math.abs(totalSectionWeight - 100.0) <= 0.5;
     }, [totalSectionWeight]);
 
-    // Validation checks
-    const validate = (): string[] => {
+    // Step-level & full validation checks
+    const validateStep1 = (): string[] => {
         const errors: string[] = [];
         if (!title.trim()) {
             errors.push('Template title is required.');
         }
+        return errors;
+    };
 
+    const validateStep2 = (): string[] => {
+        const errors: string[] = [];
         if (sections.length === 0) {
             errors.push('At least one evaluation section is required.');
         }
@@ -205,7 +215,11 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
         if (kpiSectionCount > 1) {
             errors.push('At most one section can be marked as a KPI Section.');
         }
+        return errors;
+    };
 
+    const validateStep3 = (): string[] => {
+        const errors: string[] = [];
         if (ratingBands.length === 0) {
             errors.push('At least one rating band is required.');
         } else {
@@ -218,9 +232,40 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                 }
             });
         }
-
         return errors;
     };
+
+    const validate = (): string[] => {
+        return [...validateStep1(), ...validateStep2(), ...validateStep3()];
+    };
+
+    const goToStep = (targetStep: 1 | 2 | 3) => {
+        if (targetStep <= currentStep) {
+            setFormErrors([]);
+            setCurrentStep(targetStep);
+            return;
+        }
+        const errorsToCheck: string[] = [];
+        if (currentStep === 1 || targetStep > 1) {
+            errorsToCheck.push(...validateStep1());
+        }
+        if (targetStep === 3 && currentStep >= 2) {
+            errorsToCheck.push(...validateStep2());
+        } else if (targetStep === 3 && currentStep === 1 && errorsToCheck.length === 0) {
+            errorsToCheck.push(...validateStep2());
+        }
+        if (errorsToCheck.length > 0) {
+            setFormErrors(errorsToCheck);
+            return;
+        }
+        setFormErrors([]);
+        setCurrentStep(targetStep);
+    };
+
+    const totalCriteriaCount = useMemo(
+        () => sections.reduce((sum, s) => sum + (s.criteria?.length || 0), 0),
+        [sections]
+    );
 
     // --- Section Handlers ---
 
@@ -407,10 +452,10 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
             {/* Header */}
             <div className="pe-editor-header">
                 <h3>
-                    <Sliders size={20} color="var(--teal, #00A99D)" />
+                    <Sliders size={17} color="var(--teal, #00A99D)" />
                     {initialData?.id ? 'Edit Evaluation Template' : 'Create Evaluation Template'}
                 </h3>
-                <div style={{ display: 'flex', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
                     <button
                         type="button"
                         className="pe-btn pe-btn-secondary"
@@ -419,150 +464,224 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                     >
                         Cancel
                     </button>
-                    <button
-                        type="submit"
-                        className="pe-btn pe-btn-primary"
-                        disabled={isSaving}
-                    >
-                        <Save size={16} />
-                        {isSaving ? 'Saving Template...' : 'Save Template'}
-                    </button>
+                    {(!isCreateMode || currentStep === 3) && (
+                        <button
+                            type="submit"
+                            className="pe-btn pe-btn-primary"
+                            disabled={isSaving}
+                        >
+                            <Save size={14} />
+                            {isSaving ? 'Saving Template...' : 'Save Template'}
+                        </button>
+                    )}
                 </div>
             </div>
+
+            {/* Step-by-step Wizard Stepper (Create Mode) */}
+            {isCreateMode && (
+                <div className="pe-wizard-stepper" role="tablist" aria-label="Template creation steps">
+                    {[
+                        { step: 1 as const, title: '1. Template Details' },
+                        { step: 2 as const, title: '2. Sections & Criteria' },
+                        { step: 3 as const, title: '3. Rating Bands' }
+                    ].map((item, idx) => {
+                        const isActiveStep = currentStep === item.step;
+                        const isCompleted = currentStep > item.step;
+                        const statusLabel = isCompleted
+                            ? 'Completed'
+                            : isActiveStep
+                                ? 'In progress'
+                                : item.step === 3
+                                    ? 'Final step'
+                                    : 'Next step';
+                        return (
+                            <React.Fragment key={item.step}>
+                                {idx > 0 && (
+                                    <div className={`pe-wizard-connector ${currentStep > idx ? 'completed' : ''}`} />
+                                )}
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={isActiveStep}
+                                    className={`pe-wizard-step ${isActiveStep ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
+                                    onClick={() => goToStep(item.step)}
+                                >
+                                    <span className="pe-wizard-step-num">
+                                        {isCompleted ? <Check size={13} /> : item.step}
+                                    </span>
+                                    <span className="pe-wizard-step-text">
+                                        <span className="pe-wizard-step-title">{item.title}</span>
+                                        <span className="pe-wizard-step-sub">{statusLabel}</span>
+                                    </span>
+                                </button>
+                            </React.Fragment>
+                        );
+                    })}
+                </div>
+            )}
 
             {/* Error Banner */}
             {formErrors.length > 0 && (
                 <div className="pe-weight-banner pe-weight-banner-invalid" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <AlertCircle size={18} />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <AlertCircle size={15} />
                         <strong>Please resolve the following errors:</strong>
                     </div>
-                    <ul style={{ margin: '6px 0 0 20px', padding: 0 }}>
+                    <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
                         {formErrors.map((err, idx) => (
-                            <li key={idx} style={{ fontSize: '0.85rem' }}>{err}</li>
+                            <li key={idx} style={{ fontSize: '0.76rem' }}>{err}</li>
                         ))}
                     </ul>
                 </div>
             )}
 
-            {/* Section Weight-Sum Overall Banner */}
-            <div className={`pe-weight-banner ${isSectionWeightValid ? 'pe-weight-banner-valid' : 'pe-weight-banner-invalid'}`}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {isSectionWeightValid ? (
-                        <CheckCircle2 size={18} color="#05cd99" />
-                    ) : (
-                        <AlertCircle size={18} color="#ee5d50" />
-                    )}
-                    <span>
-                        {isSectionWeightValid
-                            ? 'Section weights are perfectly balanced (Total = 100%).'
-                            : `Total section weights must sum to 100±0.5%. Current sum is ${totalSectionWeight}%.`}
+            {/* Section Weight-Sum Overall Banner (Edit Mode top position) */}
+            {!isCreateMode && (
+                <div className={`pe-weight-banner ${isSectionWeightValid ? 'pe-weight-banner-valid' : 'pe-weight-banner-invalid'}`}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {isSectionWeightValid ? (
+                            <CheckCircle2 size={15} color="#05cd99" />
+                        ) : (
+                            <AlertCircle size={15} color="#ee5d50" />
+                        )}
+                        <span>
+                            {isSectionWeightValid
+                                ? 'Section weights are perfectly balanced (Total = 100%).'
+                                : `Total section weights must sum to 100±0.5%. Current sum is ${totalSectionWeight}%.`}
+                        </span>
+                    </div>
+                    <span className={`pe-weight-pill ${isSectionWeightValid ? 'pe-weight-pill-valid' : 'pe-weight-pill-invalid'}`}>
+                        {totalSectionWeight}% / 100%
                     </span>
                 </div>
-                <span className={`pe-weight-pill ${isSectionWeightValid ? 'pe-weight-pill-valid' : 'pe-weight-pill-invalid'}`}>
-                    {totalSectionWeight}% / 100%
-                </span>
-            </div>
+            )}
 
-            {/* Template Core Info */}
-            <div className="pe-form-row">
-                <div className="pe-form-group">
-                    <label>
-                        Template Title <span style={{ color: '#ee5d50' }}>*</span>
-                    </label>
-                    <input
-                        type="text"
-                        className="form-input"
-                        value={title}
-                        onChange={e => setTitle(e.target.value)}
-                        placeholder="e.g., Annual Courier Operational Review"
-                        required
-                    />
-                </div>
-                <div className="pe-form-group">
-                    <label>Target Role (Optional)</label>
-                    <input
-                        type="text"
-                        className="form-input"
-                        value={targetRole}
-                        onChange={e => setTargetRole(e.target.value)}
-                        placeholder="e.g., Courier, Operations Coordinator, Dispatcher"
-                    />
-                </div>
-                <div className="pe-form-group">
-                    <label>Department Scope (Optional)</label>
-                    <select
-                        className="form-input"
-                        value={departmentId}
-                        onChange={e => setDepartmentId(e.target.value)}
-                    >
-                        <option value="">All Departments (Company-wide)</option>
-                        {departments.map(dept => (
-                            <option key={dept.id} value={dept.id}>
-                                {dept.name}
-                            </option>
-                        ))}
-                    </select>
-                </div>
-            </div>
+            {/* Step 1: Template Core Info & Settings */}
+            {(!isCreateMode || currentStep === 1) && (
+                <>
+                    <div className="pe-form-row">
+                        <div className="pe-form-group">
+                            <label>
+                                Template Title <span style={{ color: '#ee5d50' }}>*</span>
+                            </label>
+                            <input
+                                type="text"
+                                className="form-input"
+                                value={title}
+                                onChange={e => setTitle(e.target.value)}
+                                placeholder="e.g., Annual Courier Operational Review"
+                                required
+                            />
+                        </div>
+                        <div className="pe-form-group">
+                            <label>Target Role (Optional)</label>
+                            <input
+                                type="text"
+                                className="form-input"
+                                value={targetRole}
+                                onChange={e => setTargetRole(e.target.value)}
+                                placeholder="e.g., Courier, Operations Coordinator, Dispatcher"
+                            />
+                        </div>
+                        <div className="pe-form-group">
+                            <label>Department Scope (Optional)</label>
+                            <select
+                                className="form-input"
+                                value={departmentId}
+                                onChange={e => setDepartmentId(e.target.value)}
+                            >
+                                <option value="">All Departments (Company-wide)</option>
+                                {departments.map(dept => (
+                                    <option key={dept.id} value={dept.id}>
+                                        {dept.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
 
-            <div className="pe-form-group">
-                <label>Description</label>
-                <textarea
-                    rows={2}
-                    className="form-input"
-                    value={description}
-                    onChange={e => setDescription(e.target.value)}
-                    placeholder="Provide guidelines, cycle context, or objectives for this performance template..."
-                />
-            </div>
+                    <div className="pe-form-group">
+                        <label>Description</label>
+                        <textarea
+                            rows={2}
+                            className="form-input"
+                            value={description}
+                            onChange={e => setDescription(e.target.value)}
+                            placeholder="Provide guidelines, cycle context, or objectives for this performance template..."
+                        />
+                    </div>
 
-            {/* Toggles: Active & AI Recommendation */}
-            <div className="pe-form-row">
-                <div className="pe-toggle-group">
-                    <input
-                        type="checkbox"
-                        id="pe-active-toggle"
-                        checked={isActive}
-                        onChange={e => setIsActive(e.target.checked)}
-                        style={{ width: 18, height: 18, cursor: 'pointer' }}
-                    />
-                    <label htmlFor="pe-active-toggle" className="pe-toggle-label" style={{ cursor: 'pointer' }}>
-                        Active Template
-                        <span className="pe-toggle-desc">Available for initiating new performance reviews</span>
-                    </label>
-                </div>
+                    {/* Toggles: Active & AI Recommendation */}
+                    <div className="pe-form-row">
+                        <div className="pe-toggle-group">
+                            <input
+                                type="checkbox"
+                                id="pe-active-toggle"
+                                checked={isActive}
+                                onChange={e => setIsActive(e.target.checked)}
+                                style={{ width: 15, height: 15, cursor: 'pointer' }}
+                            />
+                            <label htmlFor="pe-active-toggle" className="pe-toggle-label" style={{ cursor: 'pointer' }}>
+                                Active Template
+                                <span className="pe-toggle-desc">Available for initiating new performance reviews</span>
+                            </label>
+                        </div>
 
-                <div className="pe-toggle-group">
-                    <input
-                        type="checkbox"
-                        id="pe-ai-toggle"
-                        checked={isAiEnabled}
-                        onChange={e => setIsAiEnabled(e.target.checked)}
-                        style={{ width: 18, height: 18, cursor: 'pointer' }}
-                    />
-                    <label htmlFor="pe-ai-toggle" className="pe-toggle-label" style={{ cursor: 'pointer' }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <Bot size={16} color="var(--primary, #4318ff)" />
-                            Enable AI Recommendations
-                        </span>
-                        <span className="pe-toggle-desc">Synthesize strengths and development items via Groq LLM</span>
-                    </label>
-                </div>
-            </div>
+                        <div className="pe-toggle-group">
+                            <input
+                                type="checkbox"
+                                id="pe-ai-toggle"
+                                checked={isAiEnabled}
+                                onChange={e => setIsAiEnabled(e.target.checked)}
+                                style={{ width: 15, height: 15, cursor: 'pointer' }}
+                            />
+                            <label htmlFor="pe-ai-toggle" className="pe-toggle-label" style={{ cursor: 'pointer' }}>
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <Bot size={14} color="var(--primary, #4318ff)" />
+                                    Enable AI Recommendations
+                                </span>
+                                <span className="pe-toggle-desc">Synthesize strengths and development items via Groq LLM</span>
+                            </label>
+                        </div>
+                    </div>
+                </>
+            )}
 
-            {/* Sections Accordion Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border, #e2e8f0)', paddingTop: 18 }}>
+            {/* Step 2: Sections & Criteria */}
+            {(!isCreateMode || currentStep === 2) && (
+                <>
+                    {isCreateMode && (
+                        <div className={`pe-weight-banner ${isSectionWeightValid ? 'pe-weight-banner-valid' : 'pe-weight-banner-invalid'}`}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                {isSectionWeightValid ? (
+                                    <CheckCircle2 size={15} color="#05cd99" />
+                                ) : (
+                                    <AlertCircle size={15} color="#ee5d50" />
+                                )}
+                                <span>
+                                    {isSectionWeightValid
+                                        ? 'Section weights are perfectly balanced (Total = 100%).'
+                                        : `Total section weights must sum to 100±0.5%. Current sum is ${totalSectionWeight}%.`}
+                                </span>
+                            </div>
+                            <span className={`pe-weight-pill ${isSectionWeightValid ? 'pe-weight-pill-valid' : 'pe-weight-pill-invalid'}`}>
+                                {totalSectionWeight}% / 100%
+                            </span>
+                        </div>
+                    )}
+
+                    {/* Sections Accordion Header */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: isCreateMode ? 'none' : '1px solid var(--border, #e2e8f0)', paddingTop: isCreateMode ? 0 : 12, gap: 8, flexWrap: 'wrap' }}>
                 <div>
-                    <h4 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-primary, #1e293b)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <Layers size={18} color="var(--teal, #00A99D)" />
+                    <h4 style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-primary, #1e293b)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <Layers size={15} color="var(--teal, #00A99D)" />
                         Evaluation Sections & Criteria
                     </h4>
-                    <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: 'var(--text-secondary, #64748b)' }}>
+                    <p style={{ margin: '2px 0 0 0', fontSize: '0.74rem', color: 'var(--text-secondary, #64748b)' }}>
                         Define weighted evaluation sections. At most one section may be linked to automated KPI metrics.
                     </p>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 6 }}>
                     <button
                         type="button"
                         className="pe-btn pe-btn-secondary pe-btn-sm"
@@ -609,13 +728,13 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                                         <div className="pe-section-header-title">
                                             {section.title || `Untitled Section #${sIdx + 1}`}
                                         </div>
-                                        <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                                        <div style={{ display: 'flex', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
                                             <span className="pe-badge" style={{ background: '#f1f5f9', color: '#475569' }}>
                                                 Weight: {section.weight}%
                                             </span>
                                             {section.isKpiSection ? (
                                                 <span className="pe-badge pe-badge-kpi">
-                                                    <BarChart3 size={12} /> KPI Section
+                                                    <BarChart3 size={11} /> KPI Section
                                                 </span>
                                             ) : (
                                                 <span className="pe-badge" style={{ background: 'rgba(67, 24, 255, 0.08)', color: '#4318ff' }}>
@@ -637,7 +756,7 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                                         disabled={sections.length <= 1}
                                         style={{ color: '#ee5d50' }}
                                     >
-                                        <Trash2 size={16} />
+                                        <Trash2 size={14} />
                                     </button>
                                     <button
                                         type="button"
@@ -645,7 +764,7 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                                         onClick={() => toggleSection(sIdx)}
                                         title={isExpanded ? 'Collapse' : 'Expand'}
                                     >
-                                        {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                                     </button>
                                 </div>
                             </div>
@@ -699,11 +818,11 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                                             id={`kpi-sec-${sIdx}`}
                                             checked={!!section.isKpiSection}
                                             onChange={() => handleSetKpiSection(section.isKpiSection ? null : sIdx)}
-                                            style={{ width: 18, height: 18, cursor: 'pointer' }}
+                                            style={{ width: 15, height: 15, cursor: 'pointer' }}
                                         />
                                         <label htmlFor={`kpi-sec-${sIdx}`} className="pe-toggle-label" style={{ cursor: 'pointer' }}>
-                                            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                <BarChart3 size={15} color="var(--teal, #00A99D)" />
+                                            <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                                <BarChart3 size={14} color="var(--teal, #00A99D)" />
                                                 Designate as KPI Section (Auto-calculated via KPI Engine)
                                             </span>
                                             <span className="pe-toggle-desc">
@@ -713,12 +832,12 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                                     </div>
 
                                     {/* Criteria Weight Banner */}
-                                    <div className={`pe-weight-banner ${isCritValid ? 'pe-weight-banner-valid' : 'pe-weight-banner-invalid'}`} style={{ padding: '8px 12px' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.825rem' }}>
+                                    <div className={`pe-weight-banner ${isCritValid ? 'pe-weight-banner-valid' : 'pe-weight-banner-invalid'}`} style={{ padding: '6px 10px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem' }}>
                                             {isCritValid ? (
-                                                <CheckCircle2 size={15} color="#05cd99" />
+                                                <CheckCircle2 size={14} color="#05cd99" />
                                             ) : (
-                                                <AlertCircle size={15} color="#ee5d50" />
+                                                <AlertCircle size={14} color="#ee5d50" />
                                             )}
                                             <span>
                                                 {isCritValid
@@ -832,15 +951,33 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                     );
                 })}
             </div>
+                </>
+            )}
 
-            {/* Rating Bands Section */}
-            <div style={{ borderTop: '1px solid var(--border, #e2e8f0)', paddingTop: 20 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            {/* Step 3: Rating Bands & Review */}
+            {(!isCreateMode || currentStep === 3) && (
+                <>
+                    {isCreateMode && (
+                        <div className="pe-wizard-summary-strip">
+                            <span>
+                                Template: <strong>{title || 'Untitled Template'}</strong>
+                                {targetRole ? ` • Role: ${targetRole}` : ''}
+                                {departmentId ? ` • Dept: ${departments.find(d => d.id === departmentId)?.name || 'Selected'}` : ' • All Departments'}
+                            </span>
+                            <span>
+                                <strong>{sections.length}</strong> Sections • <strong>{totalCriteriaCount}</strong> Criteria • {isAiEnabled ? 'AI Enabled' : 'AI Disabled'}
+                            </span>
+                        </div>
+                    )}
+
+                    {/* Rating Bands Section */}
+                    <div style={{ borderTop: isCreateMode ? 'none' : '1px solid var(--border, #e2e8f0)', paddingTop: isCreateMode ? 0 : 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
                     <div>
-                        <h4 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-primary, #1e293b)' }}>
+                        <h4 style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-primary, #1e293b)' }}>
                             Performance Rating Bands
                         </h4>
-                        <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: 'var(--text-secondary, #64748b)' }}>
+                        <p style={{ margin: '2px 0 0 0', fontSize: '0.74rem', color: 'var(--text-secondary, #64748b)' }}>
                             Maps overall normalized scores (0 to 100) to qualitative rating labels and color indicators.
                         </p>
                     </div>
@@ -849,7 +986,7 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                         className="pe-btn pe-btn-secondary pe-btn-sm"
                         onClick={handleAddRatingBand}
                     >
-                        <Plus size={13} /> Add Rating Band
+                        <Plus size={12} /> Add Rating Band
                     </button>
                 </div>
 
@@ -910,14 +1047,14 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                                         />
                                     </td>
                                     <td>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                                             <input
                                                 type="color"
                                                 value={band.color || '#4318ff'}
                                                 onChange={e => handleRatingBandChange(bIdx, 'color', e.target.value)}
-                                                style={{ width: 32, height: 32, padding: 0, border: 'none', cursor: 'pointer' }}
+                                                style={{ width: 24, height: 24, padding: 0, border: 'none', cursor: 'pointer' }}
                                             />
-                                            <span style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}>
+                                            <span style={{ fontSize: '0.7rem', fontFamily: 'monospace' }}>
                                                 {band.color || '#4318ff'}
                                             </span>
                                         </div>
@@ -950,6 +1087,8 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                     </table>
                 </div>
             </div>
+                </>
+            )}
 
             {/* Footer Actions */}
             <div className="pe-editor-footer">
@@ -961,14 +1100,36 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                 >
                     Cancel
                 </button>
-                <button
-                    type="submit"
-                    className="pe-btn pe-btn-primary"
-                    disabled={isSaving}
-                >
-                    <Save size={16} />
-                    {isSaving ? 'Saving Template...' : 'Save Template'}
-                </button>
+                {isCreateMode && currentStep > 1 && (
+                    <button
+                        type="button"
+                        className="pe-btn pe-btn-secondary"
+                        onClick={() => goToStep((currentStep - 1) as 1 | 2 | 3)}
+                        disabled={isSaving}
+                    >
+                        <ChevronLeft size={14} />
+                        Back
+                    </button>
+                )}
+                {isCreateMode && currentStep < 3 ? (
+                    <button
+                        type="button"
+                        className="pe-btn pe-btn-primary"
+                        onClick={() => goToStep((currentStep + 1) as 1 | 2 | 3)}
+                    >
+                        {currentStep === 1 ? 'Next: Sections & Criteria' : 'Next: Rating Bands'}
+                        <ChevronRight size={14} />
+                    </button>
+                ) : (
+                    <button
+                        type="submit"
+                        className="pe-btn pe-btn-primary"
+                        disabled={isSaving}
+                    >
+                        <Save size={14} />
+                        {isSaving ? 'Saving Template...' : 'Save Template'}
+                    </button>
+                )}
             </div>
         </form>
     );

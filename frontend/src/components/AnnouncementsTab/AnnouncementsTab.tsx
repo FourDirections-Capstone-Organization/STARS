@@ -6,7 +6,6 @@ import {
     AlertTriangle, Globe, Lock, UserCheck, Copy, Check, Sparkles, Flame,
     ChevronDown, ChevronUp, Bell, ArrowUpRight, Search, Archive, RotateCcw
 } from 'lucide-react';
-import StatusCard from '../StatusCard/StatusCard';
 import FormModal from '../FormModal/FormModal';
 import api from '../../api';
 import AnnouncementDetailModal, { AnnouncementItem } from './AnnouncementDetailModal';
@@ -54,12 +53,6 @@ const formatFileSize = (bytes?: number) => {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
-
-const isExpiringSoon = (d?: string) => {
-    if (!d) return false;
-    const diff = new Date(d).getTime() - Date.now();
-    return diff > 0 && diff < 3 * 24 * 60 * 60 * 1000;
 };
 
 export const isAnnouncementExpired = (expiryDate?: string): boolean => {
@@ -163,7 +156,7 @@ const renderFormattedText = (text: string) => {
         }
         if (line.startsWith('- ') || line.startsWith('* ')) {
             return (
-                <div key={idx} style={{ display: 'flex', gap: 6, margin: '3px 0 3px 8px' }}>
+                <div key={idx} style={{ display: 'flex', gap: 6, margin: '2px 0 2px 6px' }}>
                     <span style={{ color: 'var(--primary, #4318ff)', fontWeight: 'bold' }}>•</span>
                     <span>{line.slice(2)}</span>
                 </div>
@@ -172,17 +165,30 @@ const renderFormattedText = (text: string) => {
         const numMatch = line.match(/^(\d+)\.\s+(.*)/);
         if (numMatch) {
             return (
-                <div key={idx} style={{ display: 'flex', gap: 6, margin: '3px 0 3px 8px' }}>
-                    <span style={{ color: 'var(--primary, #4318ff)', fontWeight: 600, minWidth: 18 }}>{numMatch[1]}.</span>
+                <div key={idx} style={{ display: 'flex', gap: 6, margin: '2px 0 2px 6px' }}>
+                    <span style={{ color: 'var(--primary, #4318ff)', fontWeight: 600, minWidth: 16 }}>{numMatch[1]}.</span>
                     <span>{numMatch[2]}</span>
                 </div>
             );
         }
         if (line.trim() === '') {
-            return <div key={idx} style={{ height: 8 }} />;
+            return <div key={idx} style={{ height: 4 }} />;
         }
-        return <div key={idx} style={{ marginBottom: 4 }}>{line}</div>;
+        return <div key={idx} style={{ marginBottom: 2 }}>{line}</div>;
     });
+};
+
+const isLocalMockAnnouncementsEnabled = (): boolean =>
+    Boolean(
+        import.meta.env.DEV &&
+        import.meta.env.MODE !== 'test' &&
+        import.meta.env.VITE_LOCAL_MOCK_ANNOUNCEMENTS === 'true'
+    );
+
+const getLocalMockAnnouncementsData = () => {
+    if (!isLocalMockAnnouncementsEnabled()) return null;
+    const mods = (import.meta as any).glob('./announcementsLocalMockData.ts', { eager: true }) as Record<string, any>;
+    return mods['./announcementsLocalMockData.ts'] ?? null;
 };
 
 export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate }) => {
@@ -195,6 +201,7 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
     const [sendingComment, setSendingComment] = useState<Record<string, boolean>>({});
     const [acknowledging, setAcknowledging] = useState<Record<string, boolean>>({});
     const [filterPriority, setFilterPriority] = useState<string>('All');
+    const [sortBy, setSortBy] = useState<'default' | 'newest' | 'priority' | 'expiring'>('default');
     const [searchTerm, setSearchTerm] = useState<string>('');
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
@@ -204,6 +211,12 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
         setLoading(true);
         setError('');
         try {
+            const localMock = getLocalMockAnnouncementsData();
+            if (Array.isArray(localMock?.LOCAL_MOCK_ANNOUNCEMENTS)) {
+                setAnnouncements(localMock.LOCAL_MOCK_ANNOUNCEMENTS);
+                return;
+            }
+
             const res = await api.get('/api/Announcement/active');
             const json = res.data;
             const activeList: AnnouncementItem[] = (json?.isSuccess && Array.isArray(json?.data)) ? json.data : [];
@@ -243,6 +256,25 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
     const handleAcknowledge = async (id: string) => {
         setAcknowledging(prev => ({ ...prev, [id]: true }));
         try {
+            if (isLocalMockAnnouncementsEnabled()) {
+                const nowIso = new Date().toISOString();
+                setAnnouncements(prev => prev.map(item => {
+                    if (item.id !== id || item.isAcknowledged) return item;
+                    const ackEntry = {
+                        userId: currentUserId || 'local-user',
+                        fullName: 'You (Local Preview)',
+                        role: currentUserRole || 'Manager',
+                        acknowledgedAt: nowIso,
+                    };
+                    return {
+                        ...item,
+                        isAcknowledged: true,
+                        acknowledgmentCount: item.acknowledgmentCount + 1,
+                        acknowledgments: [ackEntry, ...(item.acknowledgments || [])],
+                    };
+                }));
+                return;
+            }
             await api.post(`/api/Announcement/${id}/acknowledge`);
             await fetchAnnouncements();
         } catch {
@@ -259,6 +291,23 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
 
         setSendingComment(prev => ({ ...prev, [id]: true }));
         try {
+            if (isLocalMockAnnouncementsEnabled()) {
+                const newComment = {
+                    id: `mock-c-${Date.now()}`,
+                    userId: currentUserId || 'local-user',
+                    fullName: 'You (Local Preview)',
+                    role: currentUserRole || 'Manager',
+                    content: text,
+                    createdAt: new Date().toISOString(),
+                };
+                setAnnouncements(prev => prev.map(item => (
+                    item.id === id
+                        ? { ...item, comments: [...(item.comments || []), newComment] }
+                        : item
+                )));
+                setCommentText(prev => ({ ...prev, [id]: '' }));
+                return;
+            }
             await api.post(`/api/Announcement/${id}/comments`, { content: text });
             setCommentText(prev => ({ ...prev, [id]: '' }));
             await fetchAnnouncements();
@@ -340,6 +389,13 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
         if (archivingToAll[id]) return;
         setArchivingToAll(prev => ({ ...prev, [id]: true }));
         try {
+            if (isLocalMockAnnouncementsEnabled()) {
+                setAnnouncements(prev => prev.map(item => (
+                    item.id === id ? { ...item, isArchived: true, archivedAt: new Date().toISOString() } : item
+                )));
+                window.dispatchEvent(new CustomEvent('stars:announcement-archived', { detail: { id } }));
+                return;
+            }
             const res = await api.post(`/api/Announcement/${id}/archive-all`);
             if (res?.data?.isSuccess) {
                 setAnnouncements(prev => prev.map(item => (
@@ -366,28 +422,11 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
         return announcements.filter(a => isGloballyArchivedOrExpired(a) || archivedIds.includes(a.id));
     }, [announcements, archivedIds]);
 
-    // Summary statistics for KPIs (based on active bulletins)
-    const stats = useMemo(() => {
-        const total = activeAnnouncements.length;
-        const urgentCount = activeAnnouncements.filter(a => a.priority === 'Urgent').length;
-        const importantCount = activeAnnouncements.filter(a => a.priority === 'Important').length;
-        const acknowledgedCount = activeAnnouncements.filter(a => a.isAcknowledged).length;
-        const expiringSoonCount = activeAnnouncements.filter(a => isExpiringSoon(a.expiryDate)).length;
-
-        return {
-            total,
-            urgentAndImportant: urgentCount + importantCount,
-            acknowledged: acknowledgedCount,
-            expiringSoon: expiringSoonCount,
-            archivedCount: archivedAnnouncements.length,
-        };
-    }, [activeAnnouncements, archivedAnnouncements]);
-
-    // Filter Logic
+    // Filter & Sort Logic
     const filteredAnnouncements = useMemo(() => {
         const sourceList = filterPriority === 'Archived' ? archivedAnnouncements : activeAnnouncements;
 
-        return sourceList.filter(a => {
+        const filtered = sourceList.filter(a => {
             let matchesFilter = true;
             if (filterPriority === 'Urgent') matchesFilter = a.priority === 'Urgent';
             else if (filterPriority === 'Important') matchesFilter = a.priority === 'Important';
@@ -404,45 +443,29 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
 
             return matchesFilter && matchesSearch;
         });
-    }, [activeAnnouncements, archivedAnnouncements, filterPriority, searchTerm]);
+
+        if (sortBy === 'default') return filtered;
+
+        const priorityWeight = (p?: string) => (p === 'Urgent' ? 3 : p === 'Important' ? 2 : 1);
+
+        return [...filtered].sort((a, b) => {
+            if (sortBy === 'priority') {
+                const diff = priorityWeight(b.priority) - priorityWeight(a.priority);
+                if (diff !== 0) return diff;
+            } else if (sortBy === 'expiring') {
+                const aExp = a.expiryDate ? new Date(a.expiryDate).getTime() : Number.MAX_SAFE_INTEGER;
+                const bExp = b.expiryDate ? new Date(b.expiryDate).getTime() : Number.MAX_SAFE_INTEGER;
+                if (aExp !== bExp) return aExp - bExp;
+            }
+            return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        });
+    }, [activeAnnouncements, archivedAnnouncements, filterPriority, searchTerm, sortBy]);
 
     return (
         <div className="ann-container">
-            {/* ── Summary Cards Top Row ── */}
-            <div className="ann-stats-grid">
-                <StatusCard
-                    icon={<Megaphone size={20} strokeWidth={2.3} />}
-                    variant="teal"
-                    label="TOTAL NOTICES"
-                    value={stats.total}
-                    subtext="Active bulletins"
-                />
-                <StatusCard
-                    icon={<Flame size={20} strokeWidth={2.3} />}
-                    variant="danger"
-                    label="PRIORITY NOTICES"
-                    value={stats.urgentAndImportant}
-                    subtext="Urgent & Important"
-                />
-                <StatusCard
-                    icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
-                    variant="success"
-                    label="ACKNOWLEDGED"
-                    value={stats.acknowledged}
-                    subtext="Signed by you"
-                />
-                <StatusCard
-                    icon={<Clock size={20} strokeWidth={2.3} />}
-                    variant="warning"
-                    label="EXPIRING SOON"
-                    value={stats.expiringSoon}
-                    subtext="Within 3 days"
-                />
-            </div>
-
             {/* ── Header Controls & Search Card ── */}
             <div className="ann-controls-card">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, flexWrap: 'wrap', minWidth: 260 }}>
+                <div className="ann-controls-top">
                     <div className="ann-search-wrap">
                         <Search size={15} className="ann-search-icon" />
                         <input
@@ -464,6 +487,24 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
                         )}
                     </div>
 
+                    <div className="ann-controls-actions">
+                        <span className="ann-results-count">
+                            {filteredAnnouncements.length} {filteredAnnouncements.length === 1 ? 'notice' : 'notices'}
+                        </span>
+
+                        {canCreate && (
+                            <button
+                                type="button"
+                                className="ann-btn-create"
+                                onClick={() => setShowCreate(true)}
+                            >
+                                <Plus size={16} /> New Announcement
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                <div className="ann-controls-bottom">
                     <div className="ann-filter-chips">
                         {[
                             { key: 'All', label: 'All Notices' },
@@ -489,18 +530,22 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
                             </button>
                         ))}
                     </div>
-                </div>
 
-                {canCreate && (
-                    <button
-                        type="button"
-                        className="ann-btn-create"
-                        onClick={() => setShowCreate(true)}
-                        style={{ marginLeft: 'auto', flexShrink: 0 }}
-                    >
-                        <Plus size={16} /> New Announcement
-                    </button>
-                )}
+                    <div className="ann-sort-wrap">
+                        <label htmlFor="ann-sort-select" className="ann-sort-label">Sort:</label>
+                        <select
+                            id="ann-sort-select"
+                            className="ann-sort-select"
+                            value={sortBy}
+                            onChange={e => setSortBy(e.target.value as 'default' | 'newest' | 'priority' | 'expiring')}
+                        >
+                            <option value="default">Default Order</option>
+                            <option value="newest">Newest First</option>
+                            <option value="priority">Priority First</option>
+                            <option value="expiring">Expiring Soon</option>
+                        </select>
+                    </div>
+                </div>
             </div>
 
             {/* ── Error Banner ── */}

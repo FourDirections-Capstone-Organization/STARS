@@ -2796,7 +2796,7 @@ export default function EmployeeDashboard() {
 
                 {activeTab === 'dashboard' && (
                     <>
-                        <div className="dashboard-content" style={{ paddingBottom: 0, marginBottom: -12 }}>
+                        <div className="dashboard-content" style={{ paddingTop: 0, paddingBottom: 0, marginBottom: 0 }}>
                             <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => setActiveTab('announcements')} />
                         </div>
                         <DashboardTab
@@ -2880,7 +2880,7 @@ export default function EmployeeDashboard() {
                     </div>
                 )}
                 {activeTab === 'notifications' && (
-                    <div className="dashboard-content" style={{ padding: '0 28px 28px' }}>
+                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
                         <NotificationsTab
                             extraNotifications={mergedHeaderNotifications as any}
                             onViewTask={(taskId) => {

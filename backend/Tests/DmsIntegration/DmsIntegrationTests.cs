@@ -3496,4 +3496,240 @@ public class DmsIntegrationTests : IDisposable
         Assert.Equal(200100, result.Data[0].OrderId);
         Assert.True(sw.ElapsedMilliseconds < 2000, $"Expected < 2000ms, took {sw.ElapsedMilliseconds}ms");
     }
+
+    [Fact]
+    public async Task UpsertDeliveryDetailAsync_PersistsMetadataFieldsOnCreationAndUpdate()
+    {
+        var taskId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            Title = "Metadata Upsert Task",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var service = CreateService();
+
+        var createDto = new UpsertTaskDeliveryDetailDTO
+        {
+            RecipientName = "Alice",
+            RecipientContact = "09171112222",
+            DeliveryAddress = "Makati",
+            TaskType = "Pickup",
+            PackageType = "Fragile Box",
+            Weight = "3.5 kg",
+            ItemCount = 4
+        };
+        var created = await service.UpsertDeliveryDetailAsync(taskId, createDto, userId);
+        Assert.True(created.IsSuccess);
+        Assert.Equal("Pickup", created.Data!.TaskType);
+        Assert.Equal("Fragile Box", created.Data.PackageType);
+        Assert.Equal("3.5 kg", created.Data.Weight);
+        Assert.Equal(4, created.Data.ItemCount);
+
+        var updateDto = new UpsertTaskDeliveryDetailDTO
+        {
+            RecipientName = "Alice",
+            RecipientContact = "09171112222",
+            DeliveryAddress = "Makati",
+            TaskType = "Return",
+            PackageType = "Crate",
+            Weight = "10.0 kg",
+            ItemCount = 7
+        };
+        var updated = await service.UpsertDeliveryDetailAsync(taskId, updateDto, userId);
+        Assert.True(updated.IsSuccess);
+        Assert.Equal("Return", updated.Data!.TaskType);
+        Assert.Equal("Crate", updated.Data.PackageType);
+        Assert.Equal("10.0 kg", updated.Data.Weight);
+        Assert.Equal(7, updated.Data.ItemCount);
+    }
+
+    [Fact]
+    public async Task CreateDeliveryOrderForTaskAsync_SendsMetadataFieldsToDms()
+    {
+        var taskId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = userId,
+            EmployeeNumber = "EMP-META-1",
+            FirstName = "Meta",
+            LastName = "Reviewer",
+            Email = "meta@test.local",
+            Username = "meta_reviewer",
+            PasswordHash = "hash",
+            Role = UserRole.Courier
+        });
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            Title = "Outbound Metadata Task",
+            Status = Backend.Models.Enums.TaskStatus.Completed,
+            IsApproved = true,
+            CreatedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Bob",
+            RecipientContact = "09172223333",
+            DeliveryAddress = "BGC, Taguig",
+            TaskType = "Pickup",
+            PackageType = "Fragile Box",
+            Weight = "2.5 kg",
+            ItemCount = 3
+        });
+        await _db.SaveChangesAsync();
+
+        string? capturedBody = null;
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.Method == HttpMethod.Post && req.RequestUri!.ToString().Contains("/api/integration/stars/delivery-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>(async (req, _) =>
+            {
+                capturedBody = await req.Content!.ReadAsStringAsync();
+            })
+            .ReturnsAsync(new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.Created,
+                Content = JsonContent.Create(new { waybillNo = "WB-META-01", orderId = 9001 })
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+        var result = await service.CreateDeliveryOrderForTaskAsync(taskId, userId);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.NotNull(capturedBody);
+        Assert.Contains("\"taskType\":\"Pickup\"", capturedBody);
+        Assert.Contains("\"packageType\":\"Fragile Box\"", capturedBody);
+        Assert.Contains("\"weight\":\"2.5 kg\"", capturedBody);
+        Assert.Contains("\"itemCount\":3", capturedBody);
+    }
+
+    [Fact]
+    public async Task SyncDeliveryStatusForTaskAsync_BackfillsMetadata_SkipsWritesOnUnchangedPoll_AndSkipsPodQueryWhenHasPodFalse()
+    {
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            Title = "Sync Metadata Task",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            CreatedAt = DateTime.UtcNow
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Charlie",
+            RecipientContact = "09173334444",
+            DeliveryAddress = "Ortigas, Pasig",
+            DmsWaybillNo = "WB-SYNC-META-01",
+            DmsStatus = "Pending",
+            SyncStatus = "Synced"
+        });
+        await _db.SaveChangesAsync();
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.Method == HttpMethod.Get && req.RequestUri!.ToString().Contains("/api/integration/stars/delivery-orders/")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = JsonContent.Create(new
+                {
+                    waybillNo = "WB-SYNC-META-01",
+                    orderId = 9002,
+                    status = "In Transit",
+                    taskType = "Exchange",
+                    packageType = "Document Pouch",
+                    weight = "0.8 kg",
+                    itemCount = 2,
+                    hasPod = false
+                })
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+
+        // First poll: material change (status + metadata backfilled)
+        var first = await service.SyncDeliveryStatusForTaskAsync(taskId);
+        Assert.True(first.IsSuccess);
+        Assert.Equal("Exchange", first.Data!.TaskType);
+        Assert.Equal("Document Pouch", first.Data.PackageType);
+        Assert.Equal("0.8 kg", first.Data.Weight);
+        Assert.Equal(2, first.Data.ItemCount);
+        Assert.Null(first.Data.PodUrl);
+
+        _mockAudit.Verify(
+            a => a.LogAsync(
+                It.IsAny<Guid?>(),
+                It.IsAny<AuditActionType>(),
+                It.IsAny<string>(),
+                It.IsAny<Guid?>(),
+                It.IsAny<string?>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>()),
+            Times.Once);
+
+        // Second poll: identical response -> no material change -> no extra audit log write
+        var second = await service.SyncDeliveryStatusForTaskAsync(taskId);
+        Assert.True(second.IsSuccess);
+        _mockAudit.Verify(
+            a => a.LogAsync(
+                It.IsAny<Guid?>(),
+                It.IsAny<AuditActionType>(),
+                It.IsAny<string>(),
+                It.IsAny<Guid?>(),
+                It.IsAny<string?>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task SendRedeliveryDecisionToDmsAsync_ReturnsFalseOnIgnoredStale_AndTrueOnAppliedOrDuplicate()
+    {
+        var nextResult = "IGNORED_STALE";
+
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(req => req.Method == HttpMethod.Post && req.RequestUri!.ToString().Contains("/redelivery-decision")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = JsonContent.Create(new { result = nextResult })
+            });
+
+        var service = CreateService(new HttpClient(mockHandler.Object));
+
+        var stale = await service.SendRedeliveryDecisionToDmsAsync("WB-REDELIV-01", "APPROVE", DateTime.UtcNow, "reason", "notes");
+        Assert.False(stale);
+
+        nextResult = "APPLIED";
+        var applied = await service.SendRedeliveryDecisionToDmsAsync("WB-REDELIV-01", "APPROVE", DateTime.UtcNow, "reason", "notes");
+        Assert.True(applied);
+
+        nextResult = "DUPLICATE";
+        var duplicate = await service.SendRedeliveryDecisionToDmsAsync("WB-REDELIV-01", "APPROVE", DateTime.UtcNow, "reason", "notes");
+        Assert.True(duplicate);
+    }
 }

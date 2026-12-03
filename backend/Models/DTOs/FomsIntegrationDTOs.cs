@@ -459,6 +459,24 @@ public class FomsLiquidationCorrectionRequestDTO
 
     public decimal? Amount { get; set; }
 
+    public decimal? TotalLiquidatedAmount { get; set; }
+
+    public decimal? LeftoverCashReturned { get; set; }
+
+    public decimal? ReimbursementDue { get; set; }
+
+    [MaxLength(1000)]
+    public string? ExpenseSummary { get; set; }
+
+    [MaxLength(1000)]
+    public string? Purpose { get; set; }
+
+    [MaxLength(1000)]
+    public string? SupportingNotes { get; set; }
+
+    [MaxLength(100)]
+    public string? VoucherReference { get; set; }
+
     [MaxLength(1000)]
     public string? Remarks { get; set; }
 }
