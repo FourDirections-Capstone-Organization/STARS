@@ -2994,7 +2994,6 @@ const DashboardTab: React.FC<{
 
                             {dashboardViewMode === 'overview' ? (
                                 <>
-                                    <div className="coord-dash-grid-2">
                                         <div className="card coord-dash-completion-card">
                                             <div style={{ position: 'relative', width: 88, height: 88, flexShrink: 0 }}>
                                                 <svg viewBox="0 0 88 88" style={{ transform: 'rotate(-90deg)' }}>
@@ -3030,32 +3029,6 @@ const DashboardTab: React.FC<{
                                                 </div>
                                             </div>
                                         </div>
-
-                                        <div className="card">
-                                            <div className="card-header-layout" style={{ margin: 0, marginBottom: 12 }}>
-                                                <h3 style={{ fontSize: 13 }}>Quick Summary</h3>
-                                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Live snapshot</span>
-                                            </div>
-                                            <div className="coord-dash-summary-grid">
-                                                {[
-                                                    { label: 'Total Tasks', value: total, color: 'var(--primary)' },
-                                                    { label: 'Employees', value: workloads.length, color: '#6366f1' },
-                                                    { label: 'Avg / Staff', value: avgPerEmployee, color: '#0ea5e9' },
-                                                    { label: 'In Progress', value: inProgress, color: 'var(--status-pending)' },
-                                                    { label: 'Not Started', value: notStarted, color: 'var(--text-secondary)' },
-                                                    { label: 'On Hold', value: onHold, color: 'var(--status-failed)' },
-                                                ].map(s => (
-                                                    <div key={s.label} className="coord-dash-summary-tile">
-                                                        <span className="coord-dash-summary-label">
-                                                            <span className="coord-dash-summary-dot" style={{ background: s.color }} />
-                                                            {s.label}
-                                                        </span>
-                                                        <span className="coord-dash-summary-val">{s.value}</span>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
 
                                     <div className="coord-dash-grid-2">
                                         <div className="card">
