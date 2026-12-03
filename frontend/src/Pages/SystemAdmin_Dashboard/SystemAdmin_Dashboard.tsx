@@ -6340,6 +6340,110 @@ export default function Dashboard() {
                                     </div>
                                 </div>
                             </div>
+
+                            {/* ── Supporting Document ── */}
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Attachment</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
+                                    {newTaskForm.supportingEvidenceUrl && newTaskSupportingEvidence.length === 0 && (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
+                                            <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {(newTaskForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
+                                            </span>
+                                        </div>
+                                    )}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                                        <input ref={newTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
+                                            onChange={e => {
+                                                const files = Array.from(e.target.files ?? []);
+                                                if (newTaskFileRef.current) newTaskFileRef.current.value = '';
+                                                if (files.length === 0) return;
+                                                const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
+                                                for (const file of files) {
+                                                    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+                                                    if (!allowed.includes(ext)) { setNewTaskApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
+                                                    if (file.size > 20 * 1024 * 1024) { setNewTaskApiError('File size must not exceed 20MB.'); return; }
+                                                }
+                                                setNewTaskApiError('');
+                                                const existingKeys = new Set(newTaskSupportingEvidence.map(f => `${f.name}-${f.size}`));
+                                                const newUnique = files.filter(f => !existingKeys.has(`${f.name}-${f.size}`));
+                                                setNewTaskSupportingEvidence(prev => [...prev, ...newUnique]);
+                                            }}
+                                            style={{ display: newTaskSupportingEvidence.length > 0 ? 'none' : 'block', flex: 1, fontSize: 13 }} />
+                                    </div>
+                                    {newTaskSupportingEvidence.length > 0 && (
+                                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                                {newTaskSupportingEvidence.map((file, idx) => (
+                                                    <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
+                                                        <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                            ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const next = newTaskSupportingEvidence.filter((_, i) => i !== idx);
+                                                                setNewTaskSupportingEvidence(next);
+                                                            }}
+                                                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
+                                                            aria-label={`Remove ${file.name}`}
+                                                        >
+                                                            <X size={14} />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => newTaskFileRef.current?.click()}
+                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', fontSize: 12, fontWeight: 600, color: 'var(--primary, #0284c7)', background: 'rgba(2, 132, 199, 0.08)', border: '1px dashed rgba(2, 132, 199, 0.4)', borderRadius: 6, cursor: 'pointer' }}
+                                                >
+                                                    <Plus size={13} /> Upload more
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setNewTaskSupportingEvidence([]);
+                                                        if (newTaskFileRef.current) newTaskFileRef.current.value = '';
+                                                    }}
+                                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4, fontSize: 11, fontWeight: 600 }}
+                                                >
+                                                    Clear all
+                                                </button>
+                                            </div>
+                                            <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                                                {newTaskSupportingEvidence.length} file{newTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
+                                            </span>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Visibility</h5>
+                                <label className={`conf-card${newTaskForm.isConfidential ? ' active' : ''}`}>
+                                    <input type="checkbox" checked={newTaskForm.isConfidential}
+                                        onChange={e => setNewTaskForm(p => ({ ...p, isConfidential: e.target.checked }))} />
+                                    <div className="conf-card-body">
+                                        <div className="conf-label-row">
+                                            <span className="conf-icon">
+                                                <Lock size={14} color={newTaskForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
+                                            </span>
+                                            <span className="conf-title">Confidential Task</span>
+                                            {newTaskForm.isConfidential && <span className="conf-badge">Restricted</span>}
+                                        </div>
+                                        <span className="conf-desc">
+                                            {newTaskForm.isConfidential ? (
+                                                <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
+                                            ) : (
+                                                'Restrict visibility to Coordinators and Manager only'
+                                            )}
+                                        </span>
+                                    </div>
+                                </label>
+                            </div>
                         </div>
                         <div className="fm-col">
                             <div className="fm-section fm-section-card">
@@ -6514,110 +6618,6 @@ export default function Dashboard() {
                                         )}
                                     </div>
                                 )}
-                            </div>
-
-                            {/* ── Supporting Document ── */}
-                            <div className="fm-section fm-section-card">
-                                <h5 className="fm-section-title">Attachment</h5>
-                                <div className="fm-field">
-                                    <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
-                                    {newTaskForm.supportingEvidenceUrl && newTaskSupportingEvidence.length === 0 && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
-                                            <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                {(newTaskForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
-                                            </span>
-                                        </div>
-                                    )}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                                        <input ref={newTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
-                                            onChange={e => {
-                                                const files = Array.from(e.target.files ?? []);
-                                                if (newTaskFileRef.current) newTaskFileRef.current.value = '';
-                                                if (files.length === 0) return;
-                                                const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
-                                                for (const file of files) {
-                                                    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-                                                    if (!allowed.includes(ext)) { setNewTaskApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
-                                                    if (file.size > 20 * 1024 * 1024) { setNewTaskApiError('File size must not exceed 20MB.'); return; }
-                                                }
-                                                setNewTaskApiError('');
-                                                const existingKeys = new Set(newTaskSupportingEvidence.map(f => `${f.name}-${f.size}`));
-                                                const newUnique = files.filter(f => !existingKeys.has(`${f.name}-${f.size}`));
-                                                setNewTaskSupportingEvidence(prev => [...prev, ...newUnique]);
-                                            }}
-                                            style={{ display: newTaskSupportingEvidence.length > 0 ? 'none' : 'block', flex: 1, fontSize: 13 }} />
-                                    </div>
-                                    {newTaskSupportingEvidence.length > 0 && (
-                                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                                {newTaskSupportingEvidence.map((file, idx) => (
-                                                    <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
-                                                        <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                            ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                const next = newTaskSupportingEvidence.filter((_, i) => i !== idx);
-                                                                setNewTaskSupportingEvidence(next);
-                                                            }}
-                                                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
-                                                            aria-label={`Remove ${file.name}`}
-                                                        >
-                                                            <X size={14} />
-                                                        </button>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => newTaskFileRef.current?.click()}
-                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', fontSize: 12, fontWeight: 600, color: 'var(--primary, #0284c7)', background: 'rgba(2, 132, 199, 0.08)', border: '1px dashed rgba(2, 132, 199, 0.4)', borderRadius: 6, cursor: 'pointer' }}
-                                                >
-                                                    <Plus size={13} /> Upload more
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setNewTaskSupportingEvidence([]);
-                                                        if (newTaskFileRef.current) newTaskFileRef.current.value = '';
-                                                    }}
-                                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4, fontSize: 11, fontWeight: 600 }}
-                                                >
-                                                    Clear all
-                                                </button>
-                                            </div>
-                                            <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                                                {newTaskSupportingEvidence.length} file{newTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
-                                            </span>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div className="fm-section fm-section-card">
-                                <h5 className="fm-section-title">Visibility</h5>
-                                <label className={`conf-card${newTaskForm.isConfidential ? ' active' : ''}`}>
-                                    <input type="checkbox" checked={newTaskForm.isConfidential}
-                                        onChange={e => setNewTaskForm(p => ({ ...p, isConfidential: e.target.checked }))} />
-                                    <div className="conf-card-body">
-                                        <div className="conf-label-row">
-                                            <span className="conf-icon">
-                                                <Lock size={14} color={newTaskForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
-                                            </span>
-                                            <span className="conf-title">Confidential Task</span>
-                                            {newTaskForm.isConfidential && <span className="conf-badge">Restricted</span>}
-                                        </div>
-                                        <span className="conf-desc">
-                                            {newTaskForm.isConfidential ? (
-                                                <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
-                                            ) : (
-                                                'Restrict visibility to Coordinators and Manager only'
-                                            )}
-                                        </span>
-                                    </div>
-                                </label>
                             </div>
 
                             {/* ── DMS Delivery Details Card (Optional) ── */}

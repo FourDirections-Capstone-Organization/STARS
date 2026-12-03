@@ -19,6 +19,7 @@ import { LiquidationTaskItem, LiquidationCorrectionsViewProps } from './types';
 import LiquidationTasksList from './LiquidationTasksList';
 import SubmitCorrectionModal from './SubmitCorrectionModal';
 import TaskDetailModal from '../TaskDetailModal/TaskDetailModal';
+import FormModal from '../FormModal/FormModal';
 import api from '../../api';
 import { useToast } from '../Toast/Toast';
 import StatusCard from '../StatusCard/StatusCard';
@@ -648,104 +649,19 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
 
             {/* Create STARS Task Modal */}
             {taskModalItem && (
-                <div className="liq-modal-overlay" onClick={() => !creatingTask && setTaskModalItem(null)} data-testid="create-liquidation-task-modal">
-                    <div className="liq-modal-dialog" onClick={e => e.stopPropagation()} style={{ maxWidth: 540 }}>
-                        <div className="liq-modal-header">
-                            <div className="liq-modal-title">
-                                <PlusCircle size={18} color="#00A99D" />
-                                <span>Create STARS Liquidation Task</span>
-                            </div>
-                            <button
-                                type="button"
-                                className="liq-modal-close"
-                                onClick={() => !creatingTask && setTaskModalItem(null)}
-                                aria-label="Close"
-                            >
-                                <X size={16} />
-                            </button>
-                        </div>
-                        <form onSubmit={handleSubmitCreateTask} style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                            {(() => {
-                                const meta = extractLiquidationDetails(taskModalItem);
-                                return (
-                                    <div style={{ fontSize: '0.8rem', color: '#475569', background: '#f8fafc', padding: '0.75rem 0.85rem', borderRadius: 8, border: '1px solid #e2e8f0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem 0.75rem' }}>
-                                        <div><strong>Voucher / Trip Ref:</strong> {meta.voucherReference}</div>
-                                        <div><strong>Total Liquidated:</strong> {meta.totalLiquidatedFormatted}</div>
-                                        <div><strong>Leftover Cash Returned:</strong> {meta.leftoverCashFormatted}</div>
-                                        <div><strong>Reimbursement Due:</strong> {meta.reimbursementDueFormatted}</div>
-                                        <div style={{ gridColumn: '1 / -1' }}><strong>Purpose / Expense Summary:</strong> {meta.expenseSummary}</div>
-                                        <div style={{ gridColumn: '1 / -1' }}><strong>Supporting Notes / Receipt Remarks:</strong> {meta.supportingNotes}</div>
-                                    </div>
-                                );
-                            })()}
-
-                            <div>
-                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Task Title</label>
-                                <input
-                                    type="text"
-                                    className="table-card-search-input"
-                                    style={{ width: '100%', paddingLeft: '0.75rem' }}
-                                    value={taskTitle}
-                                    onChange={e => setTaskTitle(e.target.value)}
-                                    required
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Assign To (Active STARS Employee) *</label>
-                                {loadingUsers ? (
-                                    <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <Loader2 size={13} className="spin" /> Loading employees...
-                                    </div>
-                                ) : (
-                                    <select
-                                        className="dt-filter-select"
-                                        style={{ width: '100%' }}
-                                        value={selectedAssigneeId}
-                                        onChange={e => setSelectedAssigneeId(e.target.value)}
-                                        required
-                                    >
-                                        <option value="">-- Select Assignee --</option>
-                                        {assignableUsers.map(u => (
-                                            <option key={u.id} value={u.id}>
-                                                {u.fullName} ({u.role})
-                                            </option>
-                                        ))}
-                                    </select>
-                                )}
-                            </div>
-
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Priority</label>
-                                    <select
-                                        className="dt-filter-select"
-                                        style={{ width: '100%' }}
-                                        value={taskPriority}
-                                        onChange={e => setTaskPriority(e.target.value as any)}
-                                    >
-                                        <option value="Urgent">Urgent</option>
-                                        <option value="High">High</option>
-                                        <option value="Medium">Medium</option>
-                                        <option value="Low">Low</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: 4 }}>Due Date</label>
-                                    <input
-                                        type="date"
-                                        className="dt-filter-select"
-                                        style={{ width: '100%' }}
-                                        value={taskDeadline}
-                                        onChange={e => setTaskDeadline(e.target.value)}
-                                    />
-                                </div>
-                            </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <div data-testid="create-liquidation-task-modal">
+                    <FormModal
+                        isOpen={!!taskModalItem}
+                        onClose={() => !creatingTask && setTaskModalItem(null)}
+                        title={`Create STARS Liquidation Task — ${taskModalItem.requestId}`}
+                        subtitle={`${taskModalItem.requester} • Configure task details and assign an active STARS employee`}
+                        size="xl"
+                        onSubmit={handleSubmitCreateTask}
+                        footer={
+                            <div className="fm-footer" style={{ marginTop: 0 }}>
                                 <button
                                     type="button"
-                                    className="liq-btn liq-btn-outline"
+                                    className="fm-btn fm-btn-cancel"
                                     onClick={() => setTaskModalItem(null)}
                                     disabled={creatingTask}
                                 >
@@ -753,16 +669,181 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                 </button>
                                 <button
                                     type="submit"
-                                    className="liq-btn liq-btn-primary"
-                                    style={{ background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' }}
+                                    className="fm-btn fm-btn-primary"
                                     disabled={creatingTask || !selectedAssigneeId}
                                     data-testid="confirm-create-liquidation-task-btn"
                                 >
                                     {creatingTask ? 'Creating Task...' : 'Create & Assign Task'}
                                 </button>
                             </div>
-                        </form>
-                    </div>
+                        }
+                    >
+                        {(() => {
+                            const meta = extractLiquidationDetails(taskModalItem);
+                            return (
+                                <div className="mgr-modal-hierarchy fm-two-col">
+                                    <div className="fm-col">
+                                        <div className="fm-section fm-section-card">
+                                            <h5 className="fm-section-title">Task Information</h5>
+                                            <div className="fm-field">
+                                                <label className="fm-label">Task Title</label>
+                                                <input
+                                                    type="text"
+                                                    className="fm-input"
+                                                    value={taskTitle}
+                                                    onChange={e => setTaskTitle(e.target.value)}
+                                                    required
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ marginBottom: 0 }}>
+                                                <label className="fm-label">Description</label>
+                                                <textarea
+                                                    className="fm-input"
+                                                    rows={5}
+                                                    value={taskDescription}
+                                                    onChange={e => setTaskDescription(e.target.value)}
+                                                    required
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="fm-section fm-section-card">
+                                            <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                            <div className="fm-field-grid">
+                                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                                    <label className="fm-label">Priority</label>
+                                                    <select
+                                                        className="fm-select"
+                                                        value={taskPriority}
+                                                        onChange={e => setTaskPriority(e.target.value as any)}
+                                                    >
+                                                        <option value="Urgent">Urgent</option>
+                                                        <option value="High">High</option>
+                                                        <option value="Medium">Medium</option>
+                                                        <option value="Low">Low</option>
+                                                    </select>
+                                                </div>
+                                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                                    <label className="fm-label">Due Date</label>
+                                                    <input
+                                                        type="date"
+                                                        className="fm-input"
+                                                        value={taskDeadline}
+                                                        onChange={e => setTaskDeadline(e.target.value)}
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="fm-col">
+                                        <div className="fm-section fm-section-card">
+                                            <h5 className="fm-section-title">Assignment</h5>
+                                            <div className="fm-field" style={{ marginBottom: 0 }}>
+                                                <label className="fm-label">
+                                                    Assign To (Active STARS Employee) <span style={{ color: '#dc2626' }}>*</span>
+                                                </label>
+                                                {loadingUsers ? (
+                                                    <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6, padding: '8px 0' }}>
+                                                        <Loader2 size={13} className="spin" /> Loading employees...
+                                                    </div>
+                                                ) : (
+                                                    <select
+                                                        className="fm-select"
+                                                        value={selectedAssigneeId}
+                                                        onChange={e => setSelectedAssigneeId(e.target.value)}
+                                                        required
+                                                    >
+                                                        <option value="">-- Select Assignee --</option>
+                                                        {assignableUsers.map(u => (
+                                                            <option key={u.id} value={u.id}>
+                                                                {u.fullName} ({u.role})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* ── FOMS Liquidation Details Card ── */}
+                                        <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
+                                                    <Receipt size={15} color="var(--primary, #0284c7)" />
+                                                    <span>FOMS Liquidation Details</span>
+                                                </div>
+                                                <span style={{ fontSize: 10, background: 'rgba(2,132,199,0.1)', color: '#0284c7', padding: '2px 6px', borderRadius: 4, fontWeight: 600 }}>
+                                                    From FOMS
+                                                </span>
+                                            </div>
+                                            <p style={{ margin: '3px 0 0 23px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                                Pre-filled liquidation breakdown and expense remarks synced from FOMS.
+                                            </p>
+
+                                            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                                    <div className="fm-field" style={{ margin: 0 }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Request ID</label>
+                                                        <input className="fm-input" value={taskModalItem.requestId} readOnly style={{ fontSize: 12, background: '#f8fafc', fontWeight: 600 }} />
+                                                    </div>
+                                                    <div className="fm-field" style={{ margin: 0 }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Voucher / Trip Ref</label>
+                                                        <input className="fm-input" value={meta.voucherReference} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                    </div>
+                                                </div>
+
+                                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                                    <div className="fm-field" style={{ margin: 0 }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Requester</label>
+                                                        <input
+                                                            className="fm-input"
+                                                            value={`${taskModalItem.requester}${taskModalItem.requesterEmployeeId ? ` (${taskModalItem.requesterEmployeeId})` : ''}`}
+                                                            readOnly
+                                                            style={{ fontSize: 12, background: '#f8fafc' }}
+                                                        />
+                                                    </div>
+                                                    <div className="fm-field" style={{ margin: 0 }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Liquidation Status</label>
+                                                        <input className="fm-input" value={taskModalItem.liquidationStatus} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                    </div>
+                                                </div>
+
+                                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                                                    <div className="fm-field" style={{ margin: 0 }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Total Liquidated</label>
+                                                        <input className="fm-input" value={meta.totalLiquidatedFormatted} readOnly style={{ fontSize: 12, background: '#f8fafc', fontWeight: 600 }} />
+                                                    </div>
+                                                    <div className="fm-field" style={{ margin: 0 }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Leftover Cash</label>
+                                                        <input className="fm-input" value={meta.leftoverCashFormatted} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                    </div>
+                                                    <div className="fm-field" style={{ margin: 0 }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Reimbursement Due</label>
+                                                        <input className="fm-input" value={meta.reimbursementDueFormatted} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                    </div>
+                                                </div>
+
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Correction Reason</label>
+                                                    <input className="fm-input" value={taskModalItem.correctionReason || '—'} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                </div>
+
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Purpose / Expense Summary</label>
+                                                    <input className="fm-input" value={meta.expenseSummary} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                </div>
+
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Supporting Notes / Receipt Remarks</label>
+                                                    <textarea className="fm-input" rows={2} value={meta.supportingNotes} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                    </FormModal>
                 </div>
             )}
 
