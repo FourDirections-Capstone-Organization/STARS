@@ -147,6 +147,12 @@ public class TaskWorkflowService : ITaskWorkflowService
                 if (fomsService != null)
                 {
                     await fomsService.SendInvoiceEndorsementCompletionAsync(taskId, userId);
+
+                    if (await _db.TaskFomsLiquidationDetails.AsNoTracking()
+                        .AnyAsync(d => d.TaskId == taskId && d.FomsSyncStatus != "CallbackSuccess"))
+                    {
+                        await fomsService.SendLiquidationCorrectionCallbackAsync(taskId, userId);
+                    }
                 }
             }
             catch
@@ -292,13 +298,19 @@ public class TaskWorkflowService : ITaskWorkflowService
                 _logger?.LogError(ex, "Unexpected error dispatching Task {TaskId} to DMS during approval", taskId);
             }
 
-            // Trigger FOMS Integration 1: Task Completion -> Invoice Endorsement Completion Callback
+            // Trigger FOMS Integration 1 & 5: Task Completion -> Invoice Endorsement / Liquidation Correction Callback
             try
             {
                 var fomsService = _serviceProvider.GetService<Backend.Modules.FomsIntegration.IFomsIntegrationService>();
                 if (fomsService != null && fomsService.IsConfigured)
                 {
                     await fomsService.SendInvoiceEndorsementCompletionAsync(taskId, reviewerId);
+
+                    if (await _db.TaskFomsLiquidationDetails.AsNoTracking()
+                        .AnyAsync(d => d.TaskId == taskId && d.FomsSyncStatus != "CallbackSuccess"))
+                    {
+                        await fomsService.SendLiquidationCorrectionCallbackAsync(taskId, reviewerId);
+                    }
                 }
             }
             catch

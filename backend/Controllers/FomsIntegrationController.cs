@@ -142,13 +142,10 @@ public class FomsIntegrationController : ControllerBase
         var hasValidApiKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
         var showTest = includeTestData || hasValidApiKey;
 
-        var result = await _db.TaskFomsInvoiceDetails
+        var rawResult = await _db.TaskFomsInvoiceDetails
             .AsNoTracking()
             .Where(d => showTest ||
                         (!d.ClientName.Contains("[INTEGRATION-TEST]") &&
-                         !d.InvoiceNumber.StartsWith("INV-2026-LIVE-") &&
-                         !d.InvoiceNumber.StartsWith("INV-DISP-LIVE-") &&
-                         !d.InvoiceNumber.StartsWith("INV-INACT-") &&
                          !d.InvoiceNumber.StartsWith("PROBE-")))
             .OrderByDescending(d => d.CreatedAt)
             .Select(d => new
@@ -184,6 +181,10 @@ public class FomsIntegrationController : ControllerBase
             })
             .ToListAsync();
 
+        var result = showTest
+            ? rawResult
+            : rawResult.Where(d => !FomsIntegrationService.IsTestMockFomsRecord(null, d.clientName, d.invoiceNumber)).ToList();
+
         // Also include any tasks with Endorsement in title that don't yet have a TaskFomsInvoiceDetail
         var existingTaskIds = result.Select(i => i.taskId).ToHashSet();
         var extraEndorseTasks = await _db.Tasks
@@ -192,7 +193,7 @@ public class FomsIntegrationController : ControllerBase
                         !t.Title.Contains("[Collection Follow-up]") &&
                         !t.Title.Contains("[Liquidation Correction]") &&
                         (t.Title.Contains("Endorsement") || t.Title.Contains("[FOMS")) &&
-                        (showTest || (!t.Title.Contains("[INTEGRATION-TEST]") && !t.Title.Contains("INV-2026-LIVE-"))))
+                        (showTest || !t.Title.Contains("[INTEGRATION-TEST]")))
             .OrderByDescending(t => t.CreatedAt)
             .Select(t => new
             {
@@ -274,13 +275,10 @@ public class FomsIntegrationController : ControllerBase
         var hasValidApiKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
         var showTest = includeTestData || hasValidApiKey;
 
-        var items = await _db.TaskFomsCollectionDetails
+        var rawItems = await _db.TaskFomsCollectionDetails
             .AsNoTracking()
             .Where(c => showTest ||
                         (!c.ClientName.Contains("[INTEGRATION-TEST]") &&
-                         !c.InvoiceNumber.StartsWith("INV-2026-LIVE-") &&
-                         !c.InvoiceNumber.StartsWith("INV-DISP-LIVE-") &&
-                         !c.InvoiceNumber.StartsWith("INV-INACT-") &&
                          !c.InvoiceNumber.StartsWith("PROBE-")))
             .OrderByDescending(c => c.RoutedAt)
             .Select(c => new
@@ -313,20 +311,22 @@ public class FomsIntegrationController : ControllerBase
             })
             .ToListAsync();
 
+        var items = showTest
+            ? rawItems
+            : rawItems.Where(c => !FomsIntegrationService.IsTestMockFomsRecord(c.clientAccountId, c.clientName, c.invoiceNumber)).ToList();
+
         var result = items.ToList();
 
         // Also include any tasks with Collection Follow-up in title that don't yet have a TaskFomsCollectionDetail
-        var existingCollectionTaskIds = items.Select(i => i.starsTaskId).ToHashSet();
+        var existingCollectionTaskIds = rawItems.Select(i => i.starsTaskId).ToHashSet();
         var extraCollectionTasks = await _db.Tasks
             .AsNoTracking()
             .Where(t => !existingCollectionTaskIds.Contains(t.Id) &&
+                        !_db.TaskFomsCollectionDetails.Any(c => c.TaskId == t.Id) &&
                         (t.Title.Contains("Collection") || t.Title.Contains("Follow-up")) &&
                         (showTest ||
                          (!t.Title.Contains("[INTEGRATION-TEST]") &&
-                          !t.Title.Contains("INV-2026-LIVE-") &&
-                          !t.Title.Contains("INV-DISP-LIVE-") &&
-                          !t.Title.Contains("INV-INACT-") &&
-                          !t.Title.Contains("PROBE-"))))
+                          !t.Title.StartsWith("PROBE-"))))
             .OrderByDescending(t => t.CreatedAt)
             .Select(t => new
             {
@@ -352,16 +352,13 @@ public class FomsIntegrationController : ControllerBase
             var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(t.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
             if (string.IsNullOrEmpty(invoiceNo)) invoiceNo = $"INV-{t.TaskNumber}";
 
-            if (!showTest && (invoiceNo.StartsWith("INV-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                              invoiceNo.StartsWith("INV-DISP-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                              invoiceNo.StartsWith("INV-INACT-", StringComparison.OrdinalIgnoreCase) ||
-                              invoiceNo.StartsWith("PROBE-", StringComparison.OrdinalIgnoreCase)))
+            var titleParts = t.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
+            var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
+
+            if (!showTest && FomsIntegrationService.IsTestMockFomsRecord(null, clientName, invoiceNo, t.Title))
             {
                 continue;
             }
-
-            var titleParts = t.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
-            var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
 
             var amtMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Amount\s*Due|Amount):\s*(?:PHP|₱)?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var parsedAmount = amtMatch.Success && decimal.TryParse(amtMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsedAmt)

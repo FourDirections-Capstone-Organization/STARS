@@ -1135,6 +1135,17 @@ public class FomsIntegrationService : IFomsIntegrationService
                             var status = el.TryGetProperty("status", out var pStat) ? pStat.GetString()
                                 : (el.TryGetProperty("currentStatus", out var pCurStat) ? pCurStat.GetString() : null);
                             status = string.IsNullOrWhiteSpace(status) ? "Pending" : status;
+                            var paymentStatus = el.TryGetProperty("paymentStatus", out var pPayStat) ? pPayStat.GetString() : null;
+                            var dueStatus = el.TryGetProperty("dueStatus", out var pDueStat) ? pDueStat.GetString() : null;
+                            var agingBucket = el.TryGetProperty("agingBucket", out var pAging) ? pAging.GetString() : null;
+
+                            if (string.IsNullOrWhiteSpace(paymentStatus))
+                            {
+                                paymentStatus = outBal <= 0m || string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase)
+                                    ? "Paid"
+                                    : (paidAmt > 0m ? "PartiallyPaid" : "Unpaid");
+                            }
+
                             DateTime? due = null;
                             var hasDue = el.TryGetProperty("dueDate", out var pDue) || el.TryGetProperty("nextDueDate", out pDue);
                             if (hasDue && pDue.ValueKind == JsonValueKind.String)
@@ -1151,6 +1162,9 @@ public class FomsIntegrationService : IFomsIntegrationService
                                     ClientName = clientName,
                                     InvoiceNumber = invNo,
                                     CurrentStatus = status,
+                                    PaymentStatus = paymentStatus,
+                                    DueStatus = dueStatus ?? (string.Equals(status, "Overdue", StringComparison.OrdinalIgnoreCase) ? "Overdue" : "Current"),
+                                    AgingBucket = agingBucket ?? string.Empty,
                                     TotalAmount = invAmount,
                                     AmountPaid = paidAmt,
                                     OutstandingBalance = outBal,
@@ -1164,9 +1178,26 @@ public class FomsIntegrationService : IFomsIntegrationService
                             }
                             else
                             {
+                                // Do not regress a fresher Paid webhook record back to Unpaid/Open
+                                var alreadyPaid = string.Equals(existing.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                                  string.Equals(existing.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase);
+                                var incomingPaid = string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                                   string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                                   outBal <= 0m;
+                                if (alreadyPaid && !incomingPaid)
+                                {
+                                    continue;
+                                }
+
+                                var resolvedDueStatus = dueStatus ?? existing.DueStatus;
+                                var resolvedAgingBucket = agingBucket ?? existing.AgingBucket;
+
                                 if (!string.Equals(existing.ClientAccountId, clientCode, StringComparison.Ordinal) ||
                                     !string.Equals(existing.ClientName, clientName, StringComparison.Ordinal) ||
                                     !string.Equals(existing.CurrentStatus, status, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.PaymentStatus, paymentStatus, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.DueStatus, resolvedDueStatus, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.AgingBucket, resolvedAgingBucket, StringComparison.Ordinal) ||
                                     existing.TotalAmount != invAmount ||
                                     existing.AmountPaid != paidAmt ||
                                     existing.OutstandingBalance != outBal ||
@@ -1175,6 +1206,9 @@ public class FomsIntegrationService : IFomsIntegrationService
                                     existing.ClientAccountId = clientCode;
                                     existing.ClientName = clientName;
                                     existing.CurrentStatus = status;
+                                    existing.PaymentStatus = paymentStatus;
+                                    existing.DueStatus = resolvedDueStatus;
+                                    existing.AgingBucket = resolvedAgingBucket;
                                     existing.TotalAmount = invAmount;
                                     existing.AmountPaid = paidAmt;
                                     existing.OutstandingBalance = outBal;
@@ -1458,12 +1492,51 @@ public class FomsIntegrationService : IFomsIntegrationService
             .Take(20)
             .ToList();
 
-        var totalOutstanding = records.Sum(r => r.OutstandingBalance);
-        var totalOverdue = records.Where(r => string.Equals(r.CurrentStatus, "Overdue", StringComparison.OrdinalIgnoreCase)).Sum(r => r.OutstandingBalance);
-        var overdueCount = records.Count(r => string.Equals(r.CurrentStatus, "Overdue", StringComparison.OrdinalIgnoreCase));
-        var paidCount = records.Count(r => string.Equals(r.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase));
-        var pendingCount = records.Count(r => string.Equals(r.CurrentStatus, "Sent", StringComparison.OrdinalIgnoreCase) ||
-                                              string.Equals(r.CurrentStatus, "Approved", StringComparison.OrdinalIgnoreCase));
+        var totalOutstanding = 0m;
+        var totalOverdue = 0m;
+        var overdueCount = 0;
+        var paidCount = 0;
+        var dueSoonCount = 0;
+        var disputedCount = 0;
+        var pendingCount = 0;
+
+        foreach (var r in records)
+        {
+            totalOutstanding += r.OutstandingBalance;
+            var cur = r.CurrentStatus ?? string.Empty;
+            var pay = r.PaymentStatus ?? string.Empty;
+            var due = r.DueStatus ?? string.Empty;
+
+            if (string.Equals(cur, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pay, "Paid", StringComparison.OrdinalIgnoreCase))
+            {
+                paidCount++;
+            }
+            else if (string.Equals(cur, "Disputed", StringComparison.OrdinalIgnoreCase))
+            {
+                disputedCount++;
+            }
+            else if (string.Equals(cur, "Overdue", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(due, "Overdue", StringComparison.OrdinalIgnoreCase))
+            {
+                totalOverdue += r.OutstandingBalance;
+                overdueCount++;
+            }
+            else if (string.Equals(due, "DueSoon", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(due, "Due Soon", StringComparison.OrdinalIgnoreCase))
+            {
+                dueSoonCount++;
+                pendingCount++;
+            }
+            else if (string.Equals(cur, "Sent", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Approved", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Open", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Pending", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Unpaid", StringComparison.OrdinalIgnoreCase))
+            {
+                pendingCount++;
+            }
+        }
 
         // Add task invoices not in records
         foreach (var inv in taskInvoices)
@@ -1535,7 +1608,28 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
         }
 
-        var totalInvoices = Math.Max(records.Count, overdueCount + paidCount + pendingCount);
+        var recentInvoices = records
+            .OrderByDescending(r => r.LastUpdatedFromFoms)
+            .Take(100)
+            .Select(r => new FomsRecentInvoiceItemDTO
+            {
+                InvoiceNumber = r.InvoiceNumber,
+                ClientAccountId = r.ClientAccountId,
+                ClientName = r.ClientName,
+                InvoiceStatus = r.CurrentStatus,
+                PaymentStatus = string.IsNullOrWhiteSpace(r.PaymentStatus)
+                    ? (string.Equals(r.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ? "Paid" : "Unpaid")
+                    : r.PaymentStatus,
+                DueStatus = r.DueStatus ?? string.Empty,
+                AgingBucket = r.AgingBucket ?? string.Empty,
+                OutstandingBalance = r.OutstandingBalance,
+                TotalAmount = r.TotalAmount,
+                DueDate = r.NextDueDate,
+                Timestamp = r.LastUpdatedFromFoms
+            })
+            .ToList();
+
+        var totalInvoices = Math.Max(records.Count, overdueCount + paidCount + pendingCount + disputedCount);
 
         var summary = new FomsDashboardFinancialSummaryDTO
         {
@@ -1545,7 +1639,10 @@ public class FomsIntegrationService : IFomsIntegrationService
             OverdueInvoicesCount = overdueCount,
             PaidInvoicesCount = paidCount,
             PendingInvoicesCount = pendingCount,
+            DisputedInvoicesCount = disputedCount,
+            DueSoonInvoicesCount = dueSoonCount,
             TopOutstandingClients = topClients,
+            RecentInvoices = recentInvoices,
             LastUpdatedAt = DateTime.UtcNow
         };
 
@@ -2571,6 +2668,21 @@ public class FomsIntegrationService : IFomsIntegrationService
             detail.CorrectionStatus = "Corrected";
         }
 
+        if (string.IsNullOrWhiteSpace(detail.CorrectedReceiptsUrl))
+        {
+            var latestAttachmentPath = await _db.TaskAttachments
+                .AsNoTracking()
+                .Where(a => a.TaskId == taskId)
+                .OrderByDescending(a => a.CreatedAt)
+                .Select(a => a.FilePath)
+                .FirstOrDefaultAsync();
+
+            if (!string.IsNullOrWhiteSpace(latestAttachmentPath))
+            {
+                detail.CorrectedReceiptsUrl = latestAttachmentPath;
+            }
+        }
+
         // FSM Progression: Complete task (FR-022, FR-024)
         task.Status = Models.Enums.TaskStatus.Completed;
         task.UpdatedAt = DateTime.UtcNow;
@@ -2778,25 +2890,58 @@ public class FomsIntegrationService : IFomsIntegrationService
         return ApiResponseDTO<object>.Success(items);
     }
 
-    private static bool IsTestMockFomsRecord(string? accountId, string? clientName, string? invoiceNo, string? title = null)
+    internal static bool IsTestMockFomsRecord(string? accountId, string? clientName, string? invoiceNo, string? title = null)
     {
-        static bool HasTestMarker(string? s)
+        static bool HasExplicitTestMarker(string? s)
         {
             if (string.IsNullOrWhiteSpace(s)) return false;
             var v = s.Trim();
             return v.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("INV-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("INV-DISP-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("INV-INACT-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("PROBE-", StringComparison.OrdinalIgnoreCase) ||
                    v.StartsWith("CLI-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("BATCH-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("CLI-OVERDUE-", StringComparison.OrdinalIgnoreCase) ||
                    v.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("BATCH-LIVE-", StringComparison.OrdinalIgnoreCase) ||
                    v.StartsWith("LIQ-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("LIQ-REJ-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("PROBE-", StringComparison.OrdinalIgnoreCase);
+                   v.StartsWith("LIQ-REJ-", StringComparison.OrdinalIgnoreCase);
         }
 
-        return HasTestMarker(accountId) || HasTestMarker(clientName) || HasTestMarker(invoiceNo) || HasTestMarker(title);
+        static bool HasSyntheticLiveInvoicePrefix(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            var v = s.Trim();
+            return v.StartsWith("INV-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("INV-DISP-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("INV-INACT-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsSyntheticTestClient(string? accId, string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(accId)) return true;
+            var n = (name ?? string.Empty).Trim();
+            var a = (accId ?? string.Empty).Trim();
+            return n.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Horizon Retail Holdings", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Trans-Pacific Express Cargo", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Inactive Defunct Trading", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Security Test", StringComparison.OrdinalIgnoreCase) ||
+                   a.StartsWith("CLI-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   a.StartsWith("CLI-OVERDUE-", StringComparison.OrdinalIgnoreCase) ||
+                   a.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (HasExplicitTestMarker(accountId) || HasExplicitTestMarker(clientName) || HasExplicitTestMarker(invoiceNo) || HasExplicitTestMarker(title))
+        {
+            return true;
+        }
+
+        if ((HasSyntheticLiveInvoicePrefix(invoiceNo) || HasSyntheticLiveInvoicePrefix(title)) &&
+            IsSyntheticTestClient(accountId, clientName))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private static string Truncate(string s) => s.Length <= 300 ? s : s[..300];

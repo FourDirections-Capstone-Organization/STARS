@@ -2092,5 +2092,202 @@ public class FomsIntegrationTests : IDisposable
         // Second call with identical data should be a no-op save
         var secondResult = await service.GetDashboardFinancialSummaryAsync(null, UserRole.Manager);
         Assert.True(secondResult.IsSuccess);
+        Assert.NotNull(secondResult.Data?.RecentInvoices);
+        Assert.Equal(100, secondResult.Data!.RecentInvoices.Count);
+    }
+
+    [Fact]
+    public async Task GetDashboardFinancialSummaryAsync_AllowsRealClientsWithLiveInvoicePrefix_AndFiltersSyntheticClients()
+    {
+        var handlerMock = new Mock<HttpMessageHandler>();
+        var arItems = new[]
+        {
+            new
+            {
+                invoiceNumber = "INV-2026-LIVE-7577",
+                clientName = "Shopee Xpress Official",
+                clientCode = "ACC-001",
+                invoiceAmount = 10000m,
+                paidAmount = 0m,
+                outstandingBalance = 10000m,
+                agingBucket = "Current",
+                status = "Open",
+                dueDate = DateTime.UtcNow.AddDays(10)
+            },
+            new
+            {
+                invoiceNumber = "INV-2026-LIVE-9999",
+                clientName = "Horizon Retail Holdings Inc.",
+                clientCode = "ACC-999",
+                invoiceAmount = 99999m,
+                paidAmount = 0m,
+                outstandingBalance = 99999m,
+                agingBucket = "Current",
+                status = "Open",
+                dueDate = DateTime.UtcNow.AddDays(10)
+            }
+        };
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { isSuccess = true, items = arItems });
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var client = new HttpClient(handlerMock.Object) { BaseAddress = new Uri("https://foms.test.local") };
+        var service = CreateService(client);
+
+        var result = await service.GetDashboardFinancialSummaryAsync(null, UserRole.Manager, includeTestData: false);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Equal(1, result.Data.TotalInvoicesTracked);
+        Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-2026-LIVE-7577" && i.ClientName == "Shopee Xpress Official");
+        Assert.DoesNotContain(result.Data.RecentInvoices, i => i.ClientName == "Horizon Retail Holdings Inc.");
+    }
+
+    [Fact]
+    public async Task GetDashboardFinancialSummaryAsync_PopulatesRecentInvoices_AndAccurateStatusCounts()
+    {
+        var handlerMock = new Mock<HttpMessageHandler>();
+        var arItems = new[]
+        {
+            new
+            {
+                invoiceNumber = "INV-2026-LIVE-7577",
+                clientName = "Shopee Xpress Official",
+                clientCode = "ACC-SHP",
+                invoiceAmount = 15000m,
+                paidAmount = 0m,
+                outstandingBalance = 15000m,
+                agingBucket = "Current",
+                status = "Open",
+                dueDate = DateTime.UtcNow.AddDays(10)
+            },
+            new
+            {
+                invoiceNumber = "INV-DMS-WB-LIVE-938377",
+                clientName = "LBC Express",
+                clientCode = "ACC-LBC",
+                invoiceAmount = 5000m,
+                paidAmount = 5000m,
+                outstandingBalance = 0m,
+                agingBucket = "Paid",
+                status = "Paid",
+                dueDate = DateTime.UtcNow.AddDays(-5)
+            }
+        };
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { isSuccess = true, items = arItems });
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var client = new HttpClient(handlerMock.Object) { BaseAddress = new Uri("https://foms.test.local") };
+        var service = CreateService(client);
+
+        var result = await service.GetDashboardFinancialSummaryAsync(null, UserRole.Manager, includeTestData: false);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.Equal(2, result.Data.TotalInvoicesTracked);
+        Assert.Equal(1, result.Data.PaidInvoicesCount);
+        Assert.Equal(1, result.Data.PendingInvoicesCount);
+        Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-2026-LIVE-7577" && i.ClientName == "Shopee Xpress Official");
+        Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-DMS-WB-LIVE-938377" && i.PaymentStatus == "Paid");
+    }
+
+    [Fact]
+    public async Task TaskWorkflowService_CompleteTask_DispatchesLiquidationCallback_WithAttachmentFallback()
+    {
+        var handlerMock = new Mock<HttpMessageHandler>();
+        string? capturedBody = null;
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>(async (req, _) =>
+            {
+                if (req.Content != null)
+                    capturedBody = await req.Content.ReadAsStringAsync();
+            })
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"isSuccess\":true}", System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var client = new HttpClient(handlerMock.Object) { BaseAddress = new Uri("https://foms.test.local") };
+        var fomsService = CreateService(client);
+
+        var taskId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        _db.Users.Add(new User
+        {
+            Id = userId,
+            Email = "staff@stars.test",
+            FirstName = "Test",
+            LastName = "Staff",
+            Role = UserRole.Coordinator,
+            PasswordHash = "hash"
+        });
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            TaskNumber = "AJ3JG2QJ",
+            Title = "[Liquidation Correction] LIQ-20261202-D787",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            PriorityLevel = PriorityLevel.High,
+            CreatedById = userId
+        });
+        _db.TaskFomsLiquidationDetails.Add(new TaskFomsLiquidationDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            LiquidationId = 94,
+            RequestId = "LIQ-20261202-D787",
+            FomsSyncStatus = "Pending",
+            CorrectedReceiptsUrl = null
+        });
+        _db.TaskAttachments.Add(new TaskAttachment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            FileName = "receipt.pdf",
+            FilePath = "https://stars.blob.test/receipts/receipt.pdf",
+            UploadedById = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var serviceProviderMock = new Mock<IServiceProvider>();
+        serviceProviderMock.Setup(sp => sp.GetService(typeof(IFomsIntegrationService))).Returns(fomsService);
+
+        var workflowService = new TaskWorkflowService(
+            _db,
+            _mockNotification.Object,
+            _mockAudit.Object,
+            serviceProviderMock.Object,
+            Mock.Of<ILogger<TaskWorkflowService>>());
+
+        var updateResult = await workflowService.UpdateStatusAsync(
+            taskId,
+            new TaskStatusUpdateDTO { NewStatus = Backend.Models.Enums.TaskStatus.Completed },
+            userId);
+
+        Assert.True(updateResult.IsSuccess);
+        Assert.NotNull(capturedBody);
+        Assert.Contains("https://stars.blob.test/receipts/receipt.pdf", capturedBody);
     }
 }
