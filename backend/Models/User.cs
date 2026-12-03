@@ -59,6 +59,10 @@ public class User
     // Status flags
     public bool IsActive { get; set; } = true;
     public bool IsDeactivated { get; set; } = false;
+    public int FailedLoginAttempts { get; set; } = 0;
+    public DateTime? LockedOutAt { get; set; }
+    [MaxLength(100)]
+    public string? LockoutReason { get; set; }
     public bool IsArchived { get; set; } = false;
     public DateTime? ArchivedAt { get; set; }
     public bool IsEmailVerified { get; set; } = false;

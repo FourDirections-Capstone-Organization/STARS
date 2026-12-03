@@ -253,7 +253,7 @@ export default function Login() {
 
     const sendCancelBeacon = useCallback((requestId: string, approvalToken: string) => {
         const payload = JSON.stringify({ requestId, approvalToken });
-        const baseUrl = (api.defaults.baseURL || '').replace(/\/$/, '');
+        const baseUrl = ((api as any).defaults?.baseURL || '').replace(/\/$/, '');
         const url = `${baseUrl}/api/Auth/login-approval/cancel`;
         if (typeof fetch === 'function') {
             void fetch(url, {
@@ -452,7 +452,18 @@ export default function Login() {
 
             await completeLogin(d);
 
-        } catch {
+        } catch (err: any) {
+            if (err?.response?.status === 429) {
+                const retryAfter = err?.response?.headers?.['retry-after'];
+                const rateLimitMsg =
+                    err?.response?.data?.message ||
+                    err?.response?.data?.Message ||
+                    (retryAfter
+                        ? `Too many login attempts. Please wait ${retryAfter} seconds before trying again.`
+                        : 'Too many requests. Please try again in a few moments.');
+                updateStatus(rateLimitMsg, 'error');
+                return;
+            }
             updateStatus('System not available at the moment. Please try again later.', 'error');
         } finally {
             setIsLoading(false);

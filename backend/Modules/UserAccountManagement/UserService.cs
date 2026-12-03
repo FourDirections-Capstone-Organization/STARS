@@ -714,6 +714,9 @@ public class UserService : IUserService
         // Reactivate
         user.IsDeactivated = false;
         user.IsActive = true;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
@@ -842,6 +845,9 @@ public class UserService : IUserService
         user.IsPasswordChanged = false;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
         user.UpdatedAt = now;
 
         await _db.SaveChangesAsync();
@@ -1083,6 +1089,9 @@ public class UserService : IUserService
         public string? JobPositionName { get; init; }
         public bool IsActive { get; init; }
         public bool IsDeactivated { get; init; }
+        public int FailedLoginAttempts { get; init; }
+        public DateTime? LockedOutAt { get; init; }
+        public string? LockoutReason { get; init; }
         public bool IsArchived { get; init; }
         public DateTime? ArchivedAt { get; init; }
         public bool IsEmailVerified { get; init; }
@@ -1117,6 +1126,9 @@ public class UserService : IUserService
             JobPositionName = u.JobPosition != null ? u.JobPosition.Name : null,
             IsActive = u.IsActive,
             IsDeactivated = u.IsDeactivated,
+            FailedLoginAttempts = u.FailedLoginAttempts,
+            LockedOutAt = u.LockedOutAt,
+            LockoutReason = u.LockoutReason,
             IsArchived = u.IsArchived,
             ArchivedAt = u.ArchivedAt,
             IsEmailVerified = u.IsEmailVerified,
@@ -1152,6 +1164,9 @@ public class UserService : IUserService
             JobPositionName = u.JobPositionName,
             IsActive = u.IsActive,
             IsDeactivated = u.IsDeactivated,
+            FailedLoginAttempts = u.FailedLoginAttempts,
+            LockedOutAt = u.LockedOutAt,
+            LockoutReason = u.LockoutReason,
             IsArchived = u.IsArchived,
             ArchivedAt = u.ArchivedAt,
             AccountStatus = u.IsArchived
@@ -1197,6 +1212,9 @@ public class UserService : IUserService
             JobPositionName = user.JobPosition?.Name,
             IsActive = user.IsActive,
             IsDeactivated = user.IsDeactivated,
+            FailedLoginAttempts = user.FailedLoginAttempts,
+            LockedOutAt = user.LockedOutAt,
+            LockoutReason = user.LockoutReason,
             IsArchived = user.IsArchived,
             ArchivedAt = user.ArchivedAt,
             AccountStatus = user.IsArchived

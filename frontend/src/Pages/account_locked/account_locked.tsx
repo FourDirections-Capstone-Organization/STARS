@@ -54,7 +54,6 @@ function getReasonMeta(reason: string): {
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 export default function AccountLocked() {
-    const navigate = useNavigate();
     const location = useLocation();
     const params = new URLSearchParams(location.search);
 
