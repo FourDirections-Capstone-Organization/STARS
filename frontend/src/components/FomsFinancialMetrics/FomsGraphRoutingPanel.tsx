@@ -196,10 +196,12 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                 const directItems: any[] = directData.isSuccess && Array.isArray(directData.data)
                     ? directData.data
                     : [];
-                setAlerts(directItems as FomsOverdueAlertItem[]);
-                return;
+                if (directItems.length > 0) {
+                    setAlerts(directItems as FomsOverdueAlertItem[]);
+                    return;
+                }
             } catch {
-                // Fallback to /api/Task only when primary endpoint errors
+                // Fallback to /api/Task when primary endpoint errors or returns empty
             }
 
             // Priority 2: Fallback Query Tasks matching [Collection Follow-up]
