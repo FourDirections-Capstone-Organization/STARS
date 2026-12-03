@@ -423,7 +423,10 @@ app.MapGet("/api/health/live", () => Results.Json(new
 }));
 
 // Readiness Probe with 10-second memory cache to shield DB pool during traffic surges
-app.MapGet("/api/health", async (AppDbContext db, Microsoft.Extensions.Caching.Memory.IMemoryCache cache) =>
+app.MapGet("/api/health", async (
+    AppDbContext db,
+    Microsoft.Extensions.Caching.Memory.IMemoryCache cache,
+    Microsoft.Extensions.Options.IOptions<FomsIntegrationSettings> fomsOptions) =>
 {
     const string cacheKey = "SystemHealthProbeStatus";
     if (cache.TryGetValue(cacheKey, out object? cachedResult) && cachedResult != null)
@@ -434,21 +437,28 @@ app.MapGet("/api/health", async (AppDbContext db, Microsoft.Extensions.Caching.M
     try
     {
         var canConnect = await db.Database.CanConnectAsync();
-        var fomsReady = false;
+        var dbReady = false;
         if (canConnect)
         {
             try
             {
-                var count = await db.FomsClientFinancialStatuses.CountAsync();
-                fomsReady = true;
+                _ = await db.FomsClientFinancialStatuses.AnyAsync();
+                dbReady = true;
             }
             catch { /* not yet ready */ }
         }
+
+        var fomsSettings = fomsOptions.Value;
+        var fomsOutboundConfigured = fomsSettings.CanCallFoms;
+        var fomsInboundConfigured = !string.IsNullOrWhiteSpace(fomsSettings.InboundApiKey);
+        var fomsReady = dbReady && fomsOutboundConfigured && fomsInboundConfigured;
 
         var result = Results.Json(new
         {
             status = canConnect ? "healthy" : "database_unreachable",
             database = canConnect ? "connected" : "cannot_connect",
+            fomsOutboundConfigured,
+            fomsInboundConfigured,
             fomsIntegrationReady = fomsReady,
             timestamp = DateTime.UtcNow
         });

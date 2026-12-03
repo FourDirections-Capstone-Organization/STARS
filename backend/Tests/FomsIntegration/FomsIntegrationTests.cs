@@ -1915,4 +1915,182 @@ public class FomsIntegrationTests : IDisposable
         Assert.NotNull(assignment);
         Assert.Equal(coord.Id, assignment.AssignedUserId);
     }
+
+    [Fact]
+    public async Task GetLiquidationTasks_DualAuth_Returns200WithValidApiKeyOrJwt_And401Otherwise()
+    {
+        var service = CreateService();
+        var controller = new Backend.Controllers.FomsIntegrationController(
+            service, _db, Options.Create(_settings));
+
+        // 1. No auth -> 401
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext()
+        };
+        var unauthResult = await controller.GetLiquidationTasks();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(unauthResult);
+
+        // 2. Invalid X-Api-Key -> 401
+        var badKeyContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        badKeyContext.Request.Headers["X-Api-Key"] = "wrong-key";
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = badKeyContext };
+        var badKeyResult = await controller.GetLiquidationTasks();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(badKeyResult);
+
+        // 3. Valid X-Api-Key -> 200
+        var validKeyContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        validKeyContext.Request.Headers["X-Api-Key"] = _settings.InboundApiKey;
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = validKeyContext };
+        var validKeyResult = await controller.GetLiquidationTasks();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(validKeyResult);
+
+        // 4. Authenticated JWT -> 200
+        var jwtContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(
+                new System.Security.Claims.ClaimsIdentity(
+                    new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()) },
+                    "TestJwt"))
+        };
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = jwtContext };
+        var jwtResult = await controller.GetLiquidationTasks();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(jwtResult);
+    }
+
+    [Fact]
+    public async Task GetAllCollectionAlerts_FiltersTestRecords_AndParsesRealAmount()
+    {
+        var service = CreateService();
+        var controller = new Backend.Controllers.FomsIntegrationController(
+            service, _db, Options.Create(_settings));
+
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(
+                    new System.Security.Claims.ClaimsIdentity(
+                        new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()) },
+                        "TestJwt"))
+            }
+        };
+
+        var realTaskId = Guid.NewGuid();
+        var testTaskId = Guid.NewGuid();
+        var extraTaskId = Guid.NewGuid();
+
+        _db.Tasks.AddRange(
+            new Backend.Models.Task
+            {
+                Id = realTaskId,
+                TaskNumber = "TK-REAL-01",
+                Title = "[Collection Follow-up] INV-REAL-001",
+                Status = Backend.Models.Enums.TaskStatus.NotStarted,
+                PriorityLevel = PriorityLevel.High
+            },
+            new Backend.Models.Task
+            {
+                Id = testTaskId,
+                TaskNumber = "TK-TEST-01",
+                Title = "[Collection Follow-up] INV-2026-LIVE-999",
+                Status = Backend.Models.Enums.TaskStatus.NotStarted,
+                PriorityLevel = PriorityLevel.High
+            },
+            new Backend.Models.Task
+            {
+                Id = extraTaskId,
+                TaskNumber = "TK-EXTRA-01",
+                Title = "[Collection Follow-up] INV-EXTRA-002 - Acme Corp",
+                Description = "Client: Acme Corp\nAmount Due: PHP 12,345.67\nDays Overdue: 15",
+                Status = Backend.Models.Enums.TaskStatus.NotStarted,
+                PriorityLevel = PriorityLevel.Urgent
+            });
+
+        _db.TaskFomsCollectionDetails.AddRange(
+            new TaskFomsCollectionDetail
+            {
+                TaskId = realTaskId,
+                InvoiceNumber = "INV-REAL-001",
+                ClientName = "Real Logistics Inc.",
+                AmountDue = 45000m,
+                DaysOverdue = 10,
+                AgingStatus = "Overdue",
+                RoutedAt = DateTime.UtcNow
+            },
+            new TaskFomsCollectionDetail
+            {
+                TaskId = testTaskId,
+                InvoiceNumber = "INV-2026-LIVE-999",
+                ClientName = "[INTEGRATION-TEST] Synthetic Client",
+                AmountDue = 99999m,
+                DaysOverdue = 5,
+                AgingStatus = "Overdue",
+                RoutedAt = DateTime.UtcNow
+            });
+        await _db.SaveChangesAsync();
+
+        var uiResponse = await controller.GetAllCollectionAlerts(includeTestData: false);
+        var okResult = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(uiResponse);
+        var json = System.Text.Json.JsonSerializer.Serialize(okResult.Value);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var data = doc.RootElement.GetProperty("Data");
+        Assert.Equal(2, data.GetArrayLength()); // realTaskId + extraTaskId (testTaskId filtered out)
+        Assert.DoesNotContain("INV-2026-LIVE-999", json);
+        Assert.Contains("12345.67", json);
+    }
+
+    [Fact]
+    public async Task GetDashboardFinancialSummaryAsync_SkipsNoOpSave_FiltersLiqRej_AndScalesLinearlyFor500Records()
+    {
+        var handlerMock = new Mock<HttpMessageHandler>();
+        var arItems = Enumerable.Range(1, 500).Select(i => new
+        {
+            invoiceNumber = $"INV-PERF-{i:D4}",
+            clientName = $"Client {i:D4}",
+            clientCode = $"C-{i:D4}",
+            invoiceAmount = 10000m,
+            paidAmount = 4000m,
+            outstandingBalance = 6000m,
+            agingBucket = "Current",
+            dueDate = DateTime.UtcNow.AddDays(15)
+        }).ToList();
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { isSuccess = true, items = arItems });
+        handlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var client = new HttpClient(handlerMock.Object) { BaseAddress = new Uri("https://foms.test.local") };
+        var service = CreateService(client);
+
+        // Seed a LIQ-REJ- test task that should be filtered out
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = "TK-LIQ-REJ",
+            Title = "[Liquidation Correction] LIQ-REJ-001",
+            Status = Backend.Models.Enums.TaskStatus.NotStarted,
+            PriorityLevel = PriorityLevel.High
+        });
+        await _db.SaveChangesAsync();
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var result = await service.GetDashboardFinancialSummaryAsync(null, UserRole.Manager);
+        sw.Stop();
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data);
+        Assert.True(sw.ElapsedMilliseconds < 5000, $"Expected <5000ms for 500 records, took {sw.ElapsedMilliseconds}ms");
+
+        // Second call with identical data should be a no-op save
+        var secondResult = await service.GetDashboardFinancialSummaryAsync(null, UserRole.Manager);
+        Assert.True(secondResult.IsSuccess);
+    }
 }

@@ -189,7 +189,20 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
     // ── Fetch Collection Tasks from STARS DB ──
     const fetchExistingCollectionTasks = useCallback(async () => {
         try {
-            // Priority 1: Query Tasks matching [Collection Follow-up]
+            // Priority 1: Direct structured records from STARS database
+            try {
+                const directRes = await api.get('/api/foms-integration/collection-alerts');
+                const directData = directRes.data;
+                const directItems: any[] = directData.isSuccess && Array.isArray(directData.data)
+                    ? directData.data
+                    : [];
+                setAlerts(directItems as FomsOverdueAlertItem[]);
+                return;
+            } catch {
+                // Fallback to /api/Task only when primary endpoint errors
+            }
+
+            // Priority 2: Fallback Query Tasks matching [Collection Follow-up]
             let items: any[] = [];
             try {
                 const res = await api.get('/api/Task?search=[Collection Follow-up]&pageSize=20');
@@ -201,23 +214,6 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                         : [];
             } catch {
                 items = [];
-            }
-
-            // Priority 2: Direct structured records from STARS database
-            if (items.length === 0) {
-                try {
-                    const directRes = await api.get('/api/foms-integration/collection-alerts');
-                    const directData = directRes.data;
-                    const directItems: any[] = directData.isSuccess && Array.isArray(directData.data)
-                        ? directData.data
-                        : [];
-                    if (directItems.length > 0) {
-                        setAlerts(directItems as FomsOverdueAlertItem[]);
-                        return;
-                    }
-                } catch {
-                    // ignore
-                }
             }
 
             if (items.length > 0) {
@@ -232,7 +228,7 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                     const addressMatch = desc.match(/Address:\s*([^\n]+)/i);
 
                     const invoiceNo = invoiceMatch ? invoiceMatch[1].trim() : (t.title.match(/Invoice\s+([A-Z0-9-]+)/i)?.[1] || 'INV-FOMS');
-                    const cleanAmount = amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) || 50000 : 75000;
+                    const cleanAmount = amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) || 0 : 0;
                     const assignee = t.assignees && t.assignees.length > 0 ? t.assignees[0].fullName : 'Optimal Coordinator';
 
                     const titleParts = (t.title || '').split(/\s+-\s+/);

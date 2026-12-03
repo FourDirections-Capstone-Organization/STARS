@@ -30,6 +30,7 @@ public class FomsIntegrationService : IFomsIntegrationService
 
     private const string FomsArSyncCooldownKey = "foms_ar_sync_cooldown";
     private static readonly TimeSpan FomsSyncCooldown = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan FomsSyncFailureCooldown = TimeSpan.FromSeconds(15);
 
     public FomsIntegrationService(
         AppDbContext db,
@@ -1073,10 +1074,11 @@ public class FomsIntegrationService : IFomsIntegrationService
         // If configured and not in cooldown, fetch live AR records from FOMS to synchronize STARS dashboard (Integration 2 / FR-038)
         if (shouldSyncFoms)
         {
+            var syncSucceeded = false;
             try
             {
                 var client = _http.CreateClient(HttpClientName);
-                client.Timeout = TimeSpan.FromSeconds(4);
+                client.Timeout = TimeSpan.FromSeconds(8);
                 var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/accounts-receivable";
                 using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
                 req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
@@ -1084,6 +1086,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 var res = await client.SendAsync(req);
                 if (res.IsSuccessStatusCode)
                 {
+                    syncSucceeded = true;
                     var content = await res.Content.ReadAsStringAsync();
                     using var doc = JsonDocument.Parse(content);
                     JsonElement arrayEl = default;
@@ -1109,6 +1112,12 @@ public class FomsIntegrationService : IFomsIntegrationService
                     if (hasArray)
                     {
                         var nowUtc = DateTime.UtcNow;
+                        var recordByInvoice = records
+                            .Where(r => !string.IsNullOrWhiteSpace(r.InvoiceNumber))
+                            .GroupBy(r => r.InvoiceNumber, StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                        var hasChanges = false;
+
                         foreach (var el in arrayEl.EnumerateArray())
                         {
                             var invNo = el.TryGetProperty("invoiceNumber", out var pInvNo) ? pInvNo.GetString() : null;
@@ -1133,8 +1142,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                                 if (DateTime.TryParse(pDue.GetString(), out var parsedDue)) due = DateTime.SpecifyKind(parsedDue, DateTimeKind.Utc);
                             }
 
-                            var existing = records.FirstOrDefault(r => string.Equals(r.InvoiceNumber, invNo, StringComparison.OrdinalIgnoreCase));
-                            if (existing == null)
+                            if (!recordByInvoice.TryGetValue(invNo, out var existing))
                             {
                                 existing = new FomsClientFinancialStatus
                                 {
@@ -1151,20 +1159,36 @@ public class FomsIntegrationService : IFomsIntegrationService
                                 };
                                 _db.FomsClientFinancialStatuses.Add(existing);
                                 records.Add(existing);
+                                recordByInvoice[invNo] = existing;
+                                hasChanges = true;
                             }
                             else
                             {
-                                existing.ClientAccountId = clientCode;
-                                existing.ClientName = clientName;
-                                existing.CurrentStatus = status;
-                                existing.TotalAmount = invAmount;
-                                existing.AmountPaid = paidAmt;
-                                existing.OutstandingBalance = outBal;
-                                existing.NextDueDate = due;
-                                existing.LastUpdatedFromFoms = nowUtc;
+                                if (!string.Equals(existing.ClientAccountId, clientCode, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.ClientName, clientName, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.CurrentStatus, status, StringComparison.Ordinal) ||
+                                    existing.TotalAmount != invAmount ||
+                                    existing.AmountPaid != paidAmt ||
+                                    existing.OutstandingBalance != outBal ||
+                                    existing.NextDueDate != due)
+                                {
+                                    existing.ClientAccountId = clientCode;
+                                    existing.ClientName = clientName;
+                                    existing.CurrentStatus = status;
+                                    existing.TotalAmount = invAmount;
+                                    existing.AmountPaid = paidAmt;
+                                    existing.OutstandingBalance = outBal;
+                                    existing.NextDueDate = due;
+                                    existing.LastUpdatedFromFoms = nowUtc;
+                                    hasChanges = true;
+                                }
                             }
                         }
-                        await _db.SaveChangesAsync();
+
+                        if (hasChanges)
+                        {
+                            await _db.SaveChangesAsync();
+                        }
                     }
                 }
             }
@@ -1174,7 +1198,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
             finally
             {
-                _cache?.Set(FomsArSyncCooldownKey, true, FomsSyncCooldown);
+                _cache?.Set(FomsArSyncCooldownKey, true, syncSucceeded ? FomsSyncCooldown : FomsSyncFailureCooldown);
             }
         }
         var taskInvoices = await _db.TaskFomsInvoiceDetails.AsNoTracking().ToListAsync();
@@ -1182,6 +1206,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         var generalFomsTasks = await _db.Tasks
             .AsNoTracking()
             .Where(t => t.Title.Contains("Endorsement") || t.Title.Contains("Collection") || t.Title.Contains("[FOMS"))
+            .Select(t => new { t.Id, t.TaskNumber, t.Title, t.Description, t.Status, t.Deadline })
             .ToListAsync();
 
         if (!includeTestData)
@@ -1265,6 +1290,13 @@ public class FomsIntegrationService : IFomsIntegrationService
         }
 
         var clientMap = new Dictionary<string, FomsClientFinancialSummaryItemDTO>(StringComparer.OrdinalIgnoreCase);
+        var clientByName = new Dictionary<string, FomsClientFinancialSummaryItemDTO>(StringComparer.OrdinalIgnoreCase);
+        var clientByAccountId = new Dictionary<string, FomsClientFinancialSummaryItemDTO>(StringComparer.OrdinalIgnoreCase);
+        var recordInvoiceSet = new HashSet<string>(
+            records.Where(r => !string.IsNullOrWhiteSpace(r.InvoiceNumber)).Select(r => r.InvoiceNumber),
+            StringComparer.OrdinalIgnoreCase);
+        var trackedTaskIds = new HashSet<Guid>(
+            taskInvoices.Select(ti => ti.TaskId).Concat(overdueCollections.Select(oc => oc.TaskId)));
 
         // Incorporate records from FomsClientFinancialStatuses
         foreach (var r in records)
@@ -1284,6 +1316,8 @@ public class FomsIntegrationService : IFomsIntegrationService
                     NextDueDate = r.NextDueDate
                 };
                 clientMap[key] = item;
+                if (!string.IsNullOrWhiteSpace(r.ClientName)) clientByName.TryAdd(r.ClientName, item);
+                if (!string.IsNullOrWhiteSpace(r.ClientAccountId)) clientByAccountId.TryAdd(r.ClientAccountId, item);
             }
 
             item.OutstandingBalance += r.OutstandingBalance;
@@ -1307,10 +1341,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             var isOverdue = inv.DueDate.HasValue && inv.DueDate.Value < DateTime.UtcNow && inv.EndorsementStatus != "Completed";
             var balance = inv.EndorsementStatus == "Completed" ? 0m : inv.InvoiceAmount;
 
-            var item = clientMap.Values.FirstOrDefault(v =>
-                string.Equals(v.ClientName, inv.ClientName, StringComparison.OrdinalIgnoreCase));
-
-            if (item == null && !clientMap.TryGetValue(key, out item))
+            if (!clientByName.TryGetValue(inv.ClientName, out var item) && !clientMap.TryGetValue(key, out item))
             {
                 item = new FomsClientFinancialSummaryItemDTO
                 {
@@ -1322,9 +1353,10 @@ public class FomsIntegrationService : IFomsIntegrationService
                     NextDueDate = inv.DueDate
                 };
                 clientMap[key] = item;
+                clientByName.TryAdd(inv.ClientName, item);
             }
 
-            if (!records.Any(r => string.Equals(r.InvoiceNumber, inv.InvoiceNumber, StringComparison.OrdinalIgnoreCase)))
+            if (!recordInvoiceSet.Contains(inv.InvoiceNumber))
             {
                 item.OutstandingBalance += balance;
                 if (isOverdue)
@@ -1341,11 +1373,15 @@ public class FomsIntegrationService : IFomsIntegrationService
             var key = !string.IsNullOrWhiteSpace(col.ClientAccountId) ? col.ClientAccountId : col.ClientName;
             if (string.IsNullOrWhiteSpace(key)) continue;
 
-            var item = clientMap.Values.FirstOrDefault(v =>
-                (!string.IsNullOrWhiteSpace(col.ClientAccountId) && string.Equals(v.ClientAccountId, col.ClientAccountId, StringComparison.OrdinalIgnoreCase)) ||
-                (!string.IsNullOrWhiteSpace(col.ClientName) && string.Equals(v.ClientName, col.ClientName, StringComparison.OrdinalIgnoreCase)));
+            FomsClientFinancialSummaryItemDTO? item = null;
+            if (!string.IsNullOrWhiteSpace(col.ClientAccountId))
+                clientByAccountId.TryGetValue(col.ClientAccountId, out item);
+            if (item == null && !string.IsNullOrWhiteSpace(col.ClientName))
+                clientByName.TryGetValue(col.ClientName, out item);
+            if (item == null)
+                clientMap.TryGetValue(key, out item);
 
-            if (item == null && !clientMap.TryGetValue(key, out item))
+            if (item == null)
             {
                 item = new FomsClientFinancialSummaryItemDTO
                 {
@@ -1357,9 +1393,11 @@ public class FomsIntegrationService : IFomsIntegrationService
                     NextDueDate = col.DueDate
                 };
                 clientMap[key] = item;
+                if (!string.IsNullOrWhiteSpace(col.ClientName)) clientByName.TryAdd(col.ClientName, item);
+                if (!string.IsNullOrWhiteSpace(col.ClientAccountId)) clientByAccountId.TryAdd(col.ClientAccountId, item);
             }
 
-            if (!records.Any(r => string.Equals(r.InvoiceNumber, col.InvoiceNumber, StringComparison.OrdinalIgnoreCase)))
+            if (!recordInvoiceSet.Contains(col.InvoiceNumber))
             {
                 item.OutstandingBalance += col.AmountDue;
                 item.OverdueInvoicesCount++;
@@ -1370,7 +1408,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         // Incorporate general tasks matching Endorsement or Collection Follow-up
         foreach (var gt in generalFomsTasks)
         {
-            if (taskInvoices.Any(ti => ti.TaskId == gt.Id) || overdueCollections.Any(oc => oc.TaskId == gt.Id))
+            if (trackedTaskIds.Contains(gt.Id))
                 continue;
 
             var desc = gt.Description ?? "";
@@ -1381,13 +1419,15 @@ public class FomsIntegrationService : IFomsIntegrationService
             var titleParts = gt.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
             var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
 
+            var amtMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Amount\s*Due|Amount):\s*(?:PHP|₱)?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var amount = amtMatch.Success && decimal.TryParse(amtMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsedAmt)
+                ? parsedAmt
+                : 0m;
+
             var isCompleted = gt.Status == Models.Enums.TaskStatus.Completed;
             var isOverdue = !isCompleted && gt.Deadline < DateTime.UtcNow;
 
-            var item = clientMap.Values.FirstOrDefault(v =>
-                string.Equals(v.ClientName, clientName, StringComparison.OrdinalIgnoreCase));
-
-            if (item == null && !clientMap.TryGetValue(clientName, out item))
+            if (!clientByName.TryGetValue(clientName, out var item) && !clientMap.TryGetValue(clientName, out item))
             {
                 item = new FomsClientFinancialSummaryItemDTO
                 {
@@ -1399,11 +1439,12 @@ public class FomsIntegrationService : IFomsIntegrationService
                     NextDueDate = gt.Deadline
                 };
                 clientMap[clientName] = item;
+                clientByName.TryAdd(clientName, item);
             }
 
             if (!isCompleted)
             {
-                item.OutstandingBalance += 75000m;
+                item.OutstandingBalance += amount;
                 if (isOverdue)
                 {
                     item.OverdueInvoicesCount++;
@@ -1427,7 +1468,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         // Add task invoices not in records
         foreach (var inv in taskInvoices)
         {
-            if (records.Any(r => string.Equals(r.InvoiceNumber, inv.InvoiceNumber, StringComparison.OrdinalIgnoreCase)))
+            if (recordInvoiceSet.Contains(inv.InvoiceNumber))
                 continue;
 
             var isOverdue = inv.DueDate.HasValue && inv.DueDate.Value < DateTime.UtcNow && inv.EndorsementStatus != "Completed";
@@ -1452,7 +1493,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         // Add overdue collections not in records
         foreach (var col in overdueCollections)
         {
-            if (records.Any(r => string.Equals(r.InvoiceNumber, col.InvoiceNumber, StringComparison.OrdinalIgnoreCase)))
+            if (recordInvoiceSet.Contains(col.InvoiceNumber))
                 continue;
 
             totalOutstanding += col.AmountDue;
@@ -1463,12 +1504,17 @@ public class FomsIntegrationService : IFomsIntegrationService
         // Add general tasks not in records or taskInvoices/overdueCollections
         foreach (var gt in generalFomsTasks)
         {
-            if (taskInvoices.Any(ti => ti.TaskId == gt.Id) || overdueCollections.Any(oc => oc.TaskId == gt.Id))
+            if (trackedTaskIds.Contains(gt.Id))
                 continue;
+
+            var desc = gt.Description ?? "";
+            var amtMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Amount\s*Due|Amount):\s*(?:PHP|₱)?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var amount = amtMatch.Success && decimal.TryParse(amtMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsedAmt)
+                ? parsedAmt
+                : 0m;
 
             var isCompleted = gt.Status == Models.Enums.TaskStatus.Completed;
             var isOverdue = !isCompleted && gt.Deadline < DateTime.UtcNow;
-            var amount = 75000m;
 
             if (isCompleted)
             {
@@ -2690,6 +2736,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             .AsNoTracking()
             .Where(d => includeTestData ||
                         (!d.RequestId.StartsWith("LIQ-2026-LIVE-") &&
+                         !d.RequestId.StartsWith("LIQ-REJ-") &&
                          !d.RequestId.StartsWith("PROBE-") &&
                          !d.Requester.Contains("[INTEGRATION-TEST]")))
             .OrderByDescending(d => d.CreatedAt)
@@ -2745,6 +2792,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                    v.StartsWith("BATCH-LIVE-", StringComparison.OrdinalIgnoreCase) ||
                    v.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase) ||
                    v.StartsWith("LIQ-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("LIQ-REJ-", StringComparison.OrdinalIgnoreCase) ||
                    v.StartsWith("PROBE-", StringComparison.OrdinalIgnoreCase);
         }
 

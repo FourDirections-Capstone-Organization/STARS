@@ -78,6 +78,9 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
     beforeEach(() => {
         vi.clearAllMocks();
         (api.get as any).mockImplementation((url: string) => {
+            if (url.includes('/api/foms-integration/endorsements')) {
+                return Promise.reject(new Error('Fallback to /api/Task in unit test'));
+            }
             if (url.includes('[FOMS Endorsement]')) {
                 return Promise.resolve({
                     data: {
