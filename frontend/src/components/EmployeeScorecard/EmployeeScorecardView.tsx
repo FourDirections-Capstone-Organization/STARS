@@ -13,9 +13,19 @@ import {
     ChevronDown,
     ChevronUp,
     X,
-    Loader2
+    Loader2,
+    Trophy,
+    Target,
+    Star,
+    User,
+    Briefcase,
+    Scale,
+    BarChart3,
+    TrendingUp,
+    ClipboardList,
 } from 'lucide-react';
 import { useToast } from '../Toast/Toast';
+import StatusCard from '../StatusCard/StatusCard';
 import {
     EmployeeKpiEvaluationResultDTO,
     KpiMetricValueDTO,
@@ -96,6 +106,19 @@ export const getRatingIcon = (rating: TrafficLightRating | string, size: number 
     }
 };
 
+const isLocalMockEmployeeScorecardEnabled = (): boolean =>
+    Boolean(
+        import.meta.env.DEV &&
+        import.meta.env.MODE !== 'test' &&
+        import.meta.env.VITE_LOCAL_MOCK_EMPLOYEE_SCORECARD === 'true'
+    );
+
+const getLocalMockEmployeeScorecard = () => {
+    if (!isLocalMockEmployeeScorecardEnabled()) return null;
+    const mods = (import.meta as any).glob('./employeeScorecardLocalMockData.ts', { eager: true }) as Record<string, any>;
+    return mods['./employeeScorecardLocalMockData.ts'] ?? null;
+};
+
 export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
     employeeId,
     title = 'My KPI Scorecard'
@@ -127,6 +150,15 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
 
     // Fetch scorecard
     const loadScorecard = useCallback(async (start: string, end: string) => {
+        if (!employeeId) {
+            const localMock = getLocalMockEmployeeScorecard();
+            if (localMock?.getLocalMockEmployeeScorecardData) {
+                setData(localMock.getLocalMockEmployeeScorecardData(start, end));
+                setApiError(null);
+                setLoading(false);
+                return;
+            }
+        }
         setLoading(true);
         setApiError(null);
         try {
@@ -332,121 +364,212 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
             )}
 
             {/* Scorecard Body */}
-            {!loading && data && (
+            {!loading && data && (() => {
+                const completionPct = data.totalAssignedTasks > 0
+                    ? Math.round((data.completedTasksCount / data.totalAssignedTasks) * 100)
+                    : 0;
+                const onTimePct = data.totalAssignedTasks > 0
+                    ? Math.round((data.onTimeTasksCount / data.totalAssignedTasks) * 100)
+                    : 0;
+                const clampedScore = Math.max(0, Math.min(100, data.overallScore));
+                const arcLength = Math.PI * 58;
+                const arcOffset = arcLength * (1 - clampedScore / 100);
+                const formatShortPeriod = (s: string, e: string) => {
+                    try {
+                        const ds = new Date(s + 'T00:00:00');
+                        const de = new Date(e + 'T00:00:00');
+                        if (!Number.isNaN(ds.getTime()) && !Number.isNaN(de.getTime())) {
+                            return `${ds.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${de.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+                        }
+                    } catch { /* fallback */ }
+                    return `${s} – ${e}`;
+                };
+
+                return (
                 <div className="scorecard-content-body">
-                    {/* Performance Score Hero Card */}
-                    <div className="scorecard-hero-card" data-testid="scorecard-hero-card">
-                        <div className="scorecard-hero-left">
-                            <div className="scorecard-score-box">
-                                <span className="scorecard-score-value" data-testid="scorecard-overall-score">
+                    {/* 4 Global StatusCard KPI Cards */}
+                    <div className="stats-row sc-stats-row">
+                        <StatusCard
+                            icon={<Trophy size={20} strokeWidth={2.3} />}
+                            variant={data.overallRating === 'Green' ? 'success' : data.overallRating === 'Amber' ? 'warning' : 'danger'}
+                            label="Overall Score"
+                            value={`${data.overallScore.toFixed(1)}%`}
+                            subtext={`${getRatingLabel(data.overallRating)} (${data.overallRating})`}
+                        />
+                        <StatusCard
+                            icon={<Target size={20} strokeWidth={2.3} />}
+                            variant="info"
+                            label="Target Achievement"
+                            value={`${completionPct}%`}
+                            subtext={`${data.completedTasksCount} of ${data.totalAssignedTasks} completed`}
+                        />
+                        <StatusCard
+                            icon={<Star size={20} strokeWidth={2.3} />}
+                            variant="teal"
+                            label="On-Time Rate"
+                            value={`${onTimePct}%`}
+                            subtext={`${data.onTimeTasksCount}/${data.totalAssignedTasks} on-time tasks`}
+                        />
+                        <StatusCard
+                            icon={<Calendar size={20} strokeWidth={2.3} />}
+                            variant="warning"
+                            label="Evaluation Period"
+                            value={formatShortPeriod(data.periodStart || startDate, data.periodEnd || endDate)}
+                            subtext="Active timeframe"
+                        />
+                    </div>
+
+                    {/* Performance Score Hero Card (Gauge + Status + Employee Info + Role/Rule) */}
+                    <div className="scorecard-hero-card sc-hero-modern" data-testid="scorecard-hero-card">
+                        <div className="sc-hero-gauge-col">
+                            <div className="sc-gauge-wrap">
+                                <svg viewBox="0 0 140 82" className="sc-gauge-svg" aria-hidden="true">
+                                    <defs>
+                                        <linearGradient id="scGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                            <stop offset="0%" stopColor="#6366f1" />
+                                            <stop offset="55%" stopColor="#8b5cf6" />
+                                            <stop offset="100%" stopColor="#00a99d" />
+                                        </linearGradient>
+                                    </defs>
+                                    <path
+                                        d="M 12 70 A 58 58 0 0 1 128 70"
+                                        fill="none"
+                                        stroke="#e2e8f0"
+                                        strokeWidth="12"
+                                        strokeLinecap="round"
+                                    />
+                                    <path
+                                        d="M 12 70 A 58 58 0 0 1 128 70"
+                                        fill="none"
+                                        stroke="url(#scGaugeGrad)"
+                                        strokeWidth="12"
+                                        strokeLinecap="round"
+                                        strokeDasharray={arcLength}
+                                        strokeDashoffset={arcOffset}
+                                        style={{ transition: 'stroke-dashoffset 0.6s ease' }}
+                                    />
+                                </svg>
+                                <div className="sc-gauge-value" data-testid="scorecard-overall-score">
                                     {data.overallScore.toFixed(1)}%
-                                </span>
-                                <span className="scorecard-score-caption">Overall Performance Score</span>
+                                </div>
+                            </div>
+                            <span className="scorecard-score-caption">OVERALL PERFORMANCE SCORE</span>
+                        </div>
+
+                        <div className="scorecard-status-box sc-hero-status-col">
+                            <div className="scorecard-status-pill-group">
+                                <div
+                                    className={`scorecard-rating-pill ${getRatingBadgeClass(data.overallRating)}`}
+                                    data-testid="scorecard-overall-rating"
+                                    aria-label={`Overall Status: ${getRatingLabel(data.overallRating)}`}
+                                >
+                                    {getRatingIcon(data.overallRating, 16)}
+                                    <span className="rating-pill-text">{getRatingLabel(data.overallRating)}</span>
+                                    <span className="rating-pill-sub">({data.overallRating})</span>
+                                </div>
+
+                                <div className="scorecard-tooltip-container">
+                                    <button
+                                        type="button"
+                                        className="scorecard-info-btn"
+                                        onClick={() => setShowThresholdTooltip((prev) => !prev)}
+                                        title="View status threshold details"
+                                        aria-label="View status threshold details"
+                                        data-testid="scorecard-threshold-info-btn"
+                                    >
+                                        <Info size={15} />
+                                    </button>
+                                    {showThresholdTooltip && (
+                                        <div
+                                            className="scorecard-tooltip-popup"
+                                            role="tooltip"
+                                            data-testid="scorecard-threshold-tooltip"
+                                        >
+                                            <div className="tooltip-header">
+                                                <strong>Threshold Scale</strong>
+                                                <button
+                                                    type="button"
+                                                    className="tooltip-close-btn"
+                                                    onClick={() => setShowThresholdTooltip(false)}
+                                                    aria-label="Close tooltip"
+                                                >
+                                                    <X size={14} />
+                                                </button>
+                                            </div>
+                                            <ul className="tooltip-scale-list">
+                                                <li>
+                                                    <CheckCircle2 size={13} className="rating-icon-green" />
+                                                    <span><strong>On Target (Green):</strong> &ge; {greenThreshold}% overall score</span>
+                                                </li>
+                                                <li>
+                                                    <Clock size={13} className="rating-icon-amber" />
+                                                    <span><strong>Needs Attention (Amber):</strong> {amberThreshold}% to {(greenThreshold - 0.1).toFixed(1)}% score</span>
+                                                </li>
+                                                <li>
+                                                    <AlertCircle size={13} className="rating-icon-red" />
+                                                    <span><strong>Below Target (Red):</strong> &lt; {amberThreshold}% score or critical breach</span>
+                                                </li>
+                                            </ul>
+                                            <div className="tooltip-footer">
+                                                Source: {data.configurationTitle || 'Active KPI Rule'}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
                             </div>
 
-                            <div className="scorecard-status-box">
-                                <div className="scorecard-status-pill-group">
-                                    <div
-                                        className={`scorecard-rating-pill ${getRatingBadgeClass(data.overallRating)}`}
-                                        data-testid="scorecard-overall-rating"
-                                        aria-label={`Overall Status: ${getRatingLabel(data.overallRating)}`}
-                                    >
-                                        {getRatingIcon(data.overallRating, 16)}
-                                        <span className="rating-pill-text">{getRatingLabel(data.overallRating)}</span>
-                                        <span className="rating-pill-sub">({data.overallRating})</span>
-                                    </div>
+                            <div className="scorecard-status-basis" data-testid="scorecard-status-basis">
+                                <span className="basis-item">
+                                    Score: <strong>{data.overallScore.toFixed(1)}%</strong>
+                                </span>
+                                <span className="basis-sep">&bull;</span>
+                                <span className="basis-item">
+                                    Target: <strong>&ge; {greenThreshold}%</strong>
+                                </span>
+                            </div>
 
-                                    {/* Tooltip trigger for short explanation */}
-                                    <div className="scorecard-tooltip-container">
-                                        <button
-                                            type="button"
-                                            className="scorecard-info-btn"
-                                            onClick={() => setShowThresholdTooltip((prev) => !prev)}
-                                            title="View status threshold details"
-                                            aria-label="View status threshold details"
-                                            data-testid="scorecard-threshold-info-btn"
-                                        >
-                                            <Info size={15} />
-                                        </button>
-                                        {showThresholdTooltip && (
-                                            <div
-                                                className="scorecard-tooltip-popup"
-                                                role="tooltip"
-                                                data-testid="scorecard-threshold-tooltip"
-                                            >
-                                                <div className="tooltip-header">
-                                                    <strong>Threshold Scale</strong>
-                                                    <button
-                                                        type="button"
-                                                        className="tooltip-close-btn"
-                                                        onClick={() => setShowThresholdTooltip(false)}
-                                                        aria-label="Close tooltip"
-                                                    >
-                                                        <X size={14} />
-                                                    </button>
-                                                </div>
-                                                <ul className="tooltip-scale-list">
-                                                    <li>
-                                                        <CheckCircle2 size={13} className="rating-icon-green" />
-                                                        <span><strong>On Target (Green):</strong> &ge; {greenThreshold}% overall score</span>
-                                                    </li>
-                                                    <li>
-                                                        <Clock size={13} className="rating-icon-amber" />
-                                                        <span><strong>Needs Attention (Amber):</strong> {amberThreshold}% to {(greenThreshold - 0.1).toFixed(1)}% score</span>
-                                                    </li>
-                                                    <li>
-                                                        <AlertCircle size={13} className="rating-icon-red" />
-                                                        <span><strong>Below Target (Red):</strong> &lt; {amberThreshold}% score or critical breach</span>
-                                                    </li>
-                                                </ul>
-                                                <div className="tooltip-footer">
-                                                    Source: {data.configurationTitle || 'Active KPI Rule'}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Metric value and target basis */}
-                                <div className="scorecard-status-basis" data-testid="scorecard-status-basis">
-                                    <span className="basis-item">
-                                        Score: <strong>{data.overallScore.toFixed(1)}%</strong>
-                                    </span>
-                                    <span className="basis-sep">&bull;</span>
-                                    <span className="basis-item">
-                                        Target: <strong>&ge; {greenThreshold}%</strong>
-                                    </span>
-                                </div>
-
+                            <div className={`sc-rating-banner sc-rating-banner--${data.overallRating.toLowerCase()}`}>
+                                {getRatingIcon(data.overallRating, 15)}
                                 <p className="scorecard-rating-desc">{getRatingDescription(data.overallRating)}</p>
                             </div>
                         </div>
 
-                        <div className="scorecard-hero-meta">
-                            <div className="scorecard-meta-row">
-                                <span className="meta-label">Employee:</span>
-                                <span className="meta-val font-semibold">{data.employeeName}</span>
+                        <div className="sc-hero-divider" />
+
+                        <div className="sc-hero-identity-col">
+                            <div className="sc-hero-avatar">
+                                <User size={22} />
                             </div>
-                            <div className="scorecard-meta-row">
-                                <span className="meta-label">Employee ID:</span>
-                                <span className="meta-val">#{data.employeeNumber}</span>
-                            </div>
-                            {data.departmentName && (
-                                <div className="scorecard-meta-row">
-                                    <span className="meta-label">Department:</span>
-                                    <span className="meta-val">{data.departmentName}</span>
+                            <div className="sc-hero-identity-text">
+                                <div className="sc-hero-emp-name">{data.employeeName}</div>
+                                <div className="sc-hero-emp-sub">
+                                    Employee ID: <span>#{data.employeeNumber}</span>
                                 </div>
-                            )}
+                                {data.departmentName && (
+                                    <div className="sc-hero-emp-sub">
+                                        Department: <span>{data.departmentName}</span>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="sc-hero-rule-col">
                             {data.role && (
-                                <div className="scorecard-meta-row">
-                                    <span className="meta-label">Target Role:</span>
-                                    <span className="meta-val">{data.role}</span>
+                                <div className="sc-hero-rule-item">
+                                    <span className="sc-rule-icon sc-rule-icon--blue"><Briefcase size={13} /></span>
+                                    <div>
+                                        <div className="sc-rule-label">Target Role:</div>
+                                        <div className="sc-rule-val">{data.role}</div>
+                                    </div>
                                 </div>
                             )}
                             {data.configurationTitle && (
-                                <div className="scorecard-meta-row">
-                                    <span className="meta-label">Evaluation Rule:</span>
-                                    <span className="meta-val text-muted text-xs">{data.configurationTitle}</span>
+                                <div className="sc-hero-rule-item">
+                                    <span className="sc-rule-icon sc-rule-icon--indigo"><Scale size={13} /></span>
+                                    <div>
+                                        <div className="sc-rule-label">Evaluation Rule:</div>
+                                        <div className="sc-rule-val">{data.configurationTitle}</div>
+                                    </div>
                                 </div>
                             )}
                         </div>
@@ -468,128 +591,83 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                         </div>
                     )}
 
-                    {/* Traffic Light Thresholds Guide & Scale (Full Explanation) */}
-                    <div className="scorecard-guide-card" data-testid="scorecard-guide-card">
-                        <button
-                            type="button"
-                            className="scorecard-guide-header"
-                            onClick={() => setIsGuideOpen((prev) => !prev)}
-                            aria-expanded={isGuideOpen}
-                            data-testid="scorecard-guide-toggle"
-                        >
-                            <div className="guide-header-title">
-                                <HelpCircle size={18} className="guide-title-icon" />
-                                <div className="guide-title-text">
-                                    <h3 className="scorecard-section-title">How is your Scorecard calculated?</h3>
-                                    <span className="guide-subtitle">
-                                        Traffic-light scale and operational performance standards
-                                    </span>
+                    {/* Performance Summary Horizontal Strip */}
+                    <div className="sc-perf-summary-strip" data-testid="scorecard-snapshot-grid">
+                        <div className="sc-perf-strip-lead">
+                            <span className="sc-perf-lead-icon"><ClipboardList size={16} /></span>
+                            <div>
+                                <div className="sc-perf-lead-title">Performance Summary</div>
+                                <div className="sc-perf-lead-sub">Your performance across key areas.</div>
+                            </div>
+                        </div>
+
+                        <div className="sc-perf-metrics-row">
+                            <div className="sc-perf-item">
+                                <span className="sc-perf-dot sc-dot-teal"><CheckCircle2 size={14} /></span>
+                                <div>
+                                    <div className="sc-perf-val">{data.totalAssignedTasks}</div>
+                                    <div className="sc-perf-lbl">Assigned Tasks</div>
                                 </div>
                             </div>
-                            <div className="guide-header-toggle">
-                                <span className="guide-toggle-text">{isGuideOpen ? 'Hide Guide' : 'Show Guide'}</span>
-                                {isGuideOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                            </div>
-                        </button>
-
-                        {isGuideOpen && (
-                            <div className="scorecard-guide-body" data-testid="scorecard-guide-body">
-                                <p className="guide-intro">
-                                    Your scorecard measures execution quality and delivery speed across all tasks assigned to you during the selected period.
-                                    Each task metric is weighted according to company rules (<strong>{data.configurationTitle || 'Active KPI Configuration'}</strong>).
-                                </p>
-
-                                <div className="guide-scale-grid">
-                                    {/* Green Tier Card */}
-                                    <div className="guide-tier-card tier-green" data-testid="guide-tier-green">
-                                        <div className="tier-header">
-                                            <CheckCircle2 size={18} className="rating-icon-green" />
-                                            <h4 className="tier-name">On Target (Green)</h4>
-                                        </div>
-                                        <div className="tier-range">
-                                            Overall Score: <strong>&ge; {greenThreshold}%</strong>
-                                        </div>
-                                        <p className="tier-desc">
-                                            Meeting or exceeding operational targets. All assigned tasks meet SLA deadlines and quality checks with no critical errors.
-                                        </p>
-                                    </div>
-
-                                    {/* Amber Tier Card */}
-                                    <div className="guide-tier-card tier-amber" data-testid="guide-tier-amber">
-                                        <div className="tier-header">
-                                            <Clock size={18} className="rating-icon-amber" />
-                                            <h4 className="tier-name">Needs Attention (Amber)</h4>
-                                        </div>
-                                        <div className="tier-range">
-                                            Overall Score: <strong>{amberThreshold}% – {(greenThreshold - 0.1).toFixed(1)}%</strong>
-                                        </div>
-                                        <p className="tier-desc">
-                                            Approaching threshold limits. One or more metrics are slightly below goal. Review the metrics breakdown below to get back on target.
-                                        </p>
-                                    </div>
-
-                                    {/* Red Tier Card */}
-                                    <div className="guide-tier-card tier-red" data-testid="guide-tier-red">
-                                        <div className="tier-header">
-                                            <AlertCircle size={18} className="rating-icon-red" />
-                                            <h4 className="tier-name">Below Target (Red)</h4>
-                                        </div>
-                                        <div className="tier-range">
-                                            Overall Score: <strong>&lt; {amberThreshold}%</strong> (or critical metric breach)
-                                        </div>
-                                        <p className="tier-desc">
-                                            Performance is below minimum operational requirements. Work closely with your coordinator or lead to address task delays or quality reworks.
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <div className="guide-footer-note">
-                                    <span className="font-semibold">Scale rule:</span> For percentage metrics (OTIF, Order Accuracy, Completion Rate), a higher percentage is better (&ge; Green threshold). For duration metrics (Average Handling Time), faster/lower hours is better (&le; Green threshold). Values exactly on the threshold qualify for that tier.
+                            <div className="sc-perf-item">
+                                <span className="sc-perf-dot sc-dot-green"><CheckCircle2 size={14} /></span>
+                                <div>
+                                    <div className="sc-perf-val text-success">{data.completedTasksCount}</div>
+                                    <div className="sc-perf-lbl">Completed Tasks</div>
                                 </div>
                             </div>
-                        )}
-                    </div>
-
-                    {/* Task Quality & Volume Snapshot */}
-                    <div className="scorecard-snapshot-grid" data-testid="scorecard-snapshot-grid">
-                        <div className="scorecard-stat-card">
-                            <span className="stat-label">Assigned Tasks</span>
-                            <span className="stat-num">{data.totalAssignedTasks}</span>
-                        </div>
-                        <div className="scorecard-stat-card">
-                            <span className="stat-label">Completed Tasks</span>
-                            <span className="stat-num text-success">{data.completedTasksCount}</span>
-                        </div>
-                        <div className="scorecard-stat-card">
-                            <span className="stat-label">On-Time Deliveries</span>
-                            <span className="stat-num">{data.onTimeTasksCount}</span>
-                        </div>
-                        <div className="scorecard-stat-card">
-                            <span className="stat-label">In-Full Deliveries</span>
-                            <span className="stat-num">{data.inFullTasksCount}</span>
-                        </div>
-                        <div className="scorecard-stat-card">
-                            <span className="stat-label">OTIF Tasks</span>
-                            <span className="stat-num">{data.otifTasksCount}</span>
-                        </div>
-                        <div className="scorecard-stat-card">
-                            <span className="stat-label">Pushbacks / Reworks</span>
-                            <span className="stat-num text-warning">{data.reworkTasksCount}</span>
-                        </div>
-                        <div className="scorecard-stat-card">
-                            <span className="stat-label">Handling Hours</span>
-                            <span className="stat-num">{data.totalHandlingHours.toFixed(1)} hrs</span>
+                            <div className="sc-perf-item">
+                                <span className="sc-perf-dot sc-dot-purple"><Clock size={14} /></span>
+                                <div>
+                                    <div className="sc-perf-val">{data.onTimeTasksCount}</div>
+                                    <div className="sc-perf-lbl">On-Time Deliveries</div>
+                                </div>
+                            </div>
+                            <div className="sc-perf-item">
+                                <span className="sc-perf-dot sc-dot-indigo"><TrendingUp size={14} /></span>
+                                <div>
+                                    <div className="sc-perf-val">{data.inFullTasksCount}</div>
+                                    <div className="sc-perf-lbl">In-Full Deliveries</div>
+                                </div>
+                            </div>
+                            <div className="sc-perf-item">
+                                <span className="sc-perf-dot sc-dot-teal"><Star size={14} /></span>
+                                <div>
+                                    <div className="sc-perf-val">{data.otifTasksCount}</div>
+                                    <div className="sc-perf-lbl">OTIF Tasks</div>
+                                </div>
+                            </div>
+                            <div className="sc-perf-item">
+                                <span className="sc-perf-dot sc-dot-amber"><AlertCircle size={14} /></span>
+                                <div>
+                                    <div className="sc-perf-val text-warning">{data.reworkTasksCount}</div>
+                                    <div className="sc-perf-lbl">Pushbacks / Reworks</div>
+                                </div>
+                            </div>
+                            <div className="sc-perf-item">
+                                <span className="sc-perf-dot sc-dot-slate"><Clock size={14} /></span>
+                                <div>
+                                    <div className="sc-perf-val">{data.totalHandlingHours.toFixed(1)} hrs</div>
+                                    <div className="sc-perf-lbl">Handling Hours</div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
-                    {/* Metric Breakdown Table */}
+                    {/* KPI Details Table Card */}
                     <div className="scorecard-table-card" data-testid="scorecard-metrics-card">
                         <div className="scorecard-table-heading">
-                            <div className="scorecard-table-title-group">
-                                <h3 className="scorecard-section-title">Weighted KPI Metrics Breakdown</h3>
-                                <span className="scorecard-metric-count">
-                                    {data.metrics?.length || 0} active evaluation metrics
-                                </span>
+                            <div className="sc-table-title-wrap">
+                                <span className="sc-table-title-icon"><BarChart3 size={17} /></span>
+                                <div>
+                                    <div className="scorecard-table-title-group">
+                                        <h3 className="scorecard-section-title">KPI Details</h3>
+                                        <span className="scorecard-metric-count">
+                                            {data.metrics?.length || 0} active evaluation metrics
+                                        </span>
+                                    </div>
+                                    <p className="sc-table-subtitle">Detailed breakdown of your weighted KPI performance.</p>
+                                </div>
                             </div>
                             <div className="scorecard-table-legend-hint text-xs text-muted">
                                 <span>Thresholds reflect management KPI rules</span>
@@ -600,32 +678,44 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                             <table className="table-card-data-table scorecard-table" data-testid="scorecard-metrics-table">
                                 <thead>
                                     <tr>
-                                        <th>Metric Name</th>
+                                        <th>KPI Category</th>
                                         <th className="text-center">Weight</th>
                                         <th className="text-center">Target</th>
                                         <th className="text-center">Actual Value</th>
-                                        <th className="text-center">Weighted Score</th>
+                                        <th className="text-center">Score</th>
                                         <th className="text-center">Status</th>
+                                        <th>Progress</th>
                                         <th className="text-center">Threshold Scale</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {(data.metrics || []).map((m: KpiMetricValueDTO) => (
+                                    {(data.metrics || []).map((m: KpiMetricValueDTO, idx: number) => {
+                                        const progressPct = m.isLowerBetter
+                                            ? Math.max(10, Math.min(100, Math.round((m.targetValue / Math.max(0.1, m.actualValue)) * 100)))
+                                            : Math.max(0, Math.min(100, Math.round(m.actualValue)));
+                                        const iconTone = m.rating === 'Green' ? 'green' : m.rating === 'Amber' ? 'amber' : 'red';
+                                        const barTone = m.rating === 'Green' ? 'bar-green' : m.rating === 'Amber' ? 'bar-amber' : 'bar-red';
+                                        return (
                                         <tr key={m.metricCode} data-testid={`scorecard-metric-row-${m.metricCode.toLowerCase()}`}>
                                             <td>
-                                                <div className="metric-info-cell">
-                                                    <span className="metric-name font-semibold">{m.name}</span>
-                                                    <span className="metric-code text-muted text-xs">[{m.metricCode}]</span>
-                                                    {m.isCustomFormula && m.customFormula && (
-                                                        <div className="metric-custom-formula">
-                                                            <code>Formula: {m.customFormula}</code>
-                                                        </div>
-                                                    )}
+                                                <div className="sc-metric-cell-wrap">
+                                                    <span className={`sc-metric-row-icon sc-metric-row-icon--${iconTone}`}>
+                                                        {idx % 3 === 0 ? <ClipboardList size={15} /> : idx % 3 === 1 ? <Clock size={15} /> : <TrendingUp size={15} />}
+                                                    </span>
+                                                    <div className="metric-info-cell">
+                                                        <span className="metric-name font-semibold">{m.name}</span>
+                                                        <span className="metric-code text-muted text-xs">[{m.metricCode}]</span>
+                                                        {m.isCustomFormula && m.customFormula && (
+                                                            <div className="metric-custom-formula">
+                                                                <code>Formula: {m.customFormula}</code>
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </td>
                                             <td className="text-center">{m.weight}%</td>
                                             <td className="text-center">
-                                                {m.targetValue} {m.unit}
+                                                {m.isLowerBetter ? '≤ ' : '≥ '}{m.targetValue} {m.unit}
                                             </td>
                                             <td className="text-center font-bold">
                                                 {m.actualValue.toFixed(1)} {m.unit}
@@ -645,6 +735,17 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                                                     <span className="metric-status-subtext text-xs text-muted">
                                                         {m.actualValue.toFixed(1)} / {m.targetValue} {m.unit}
                                                     </span>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <div className="sc-progress-cell">
+                                                    <div className="sc-progress-track">
+                                                        <div
+                                                            className={`sc-progress-fill ${barTone}`}
+                                                            style={{ width: `${progressPct}%` }}
+                                                        />
+                                                    </div>
+                                                    <span className="sc-progress-pct">{progressPct}%</span>
                                                 </div>
                                             </td>
                                             <td className="text-center">
@@ -681,13 +782,94 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                                                 </div>
                                             </td>
                                         </tr>
-                                    ))}
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>
                     </div>
+
+                    {/* Traffic Light Thresholds Guide & Scale (Full Explanation) */}
+                    <div className="scorecard-guide-card" data-testid="scorecard-guide-card">
+                        <button
+                            type="button"
+                            className="scorecard-guide-header"
+                            onClick={() => setIsGuideOpen((prev) => !prev)}
+                            aria-expanded={isGuideOpen}
+                            data-testid="scorecard-guide-toggle"
+                        >
+                            <div className="guide-header-title">
+                                <HelpCircle size={18} className="guide-title-icon" />
+                                <div className="guide-title-text">
+                                    <h3 className="scorecard-section-title">How is your Scorecard calculated?</h3>
+                                    <span className="guide-subtitle">
+                                        Traffic-light scale and operational performance standards
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="guide-header-toggle">
+                                <span className="guide-toggle-text">{isGuideOpen ? 'Hide Guide' : 'Show Guide'}</span>
+                                {isGuideOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                            </div>
+                        </button>
+
+                        {isGuideOpen && (
+                            <div className="scorecard-guide-body" data-testid="scorecard-guide-body">
+                                <p className="guide-intro">
+                                    Your scorecard measures execution quality and delivery speed across all tasks assigned to you during the selected period.
+                                    Each task metric is weighted according to company rules (<strong>{data.configurationTitle || 'Active KPI Configuration'}</strong>).
+                                </p>
+
+                                <div className="guide-scale-grid">
+                                    <div className="guide-tier-card tier-green" data-testid="guide-tier-green">
+                                        <div className="tier-header">
+                                            <CheckCircle2 size={18} className="rating-icon-green" />
+                                            <h4 className="tier-name">On Target (Green)</h4>
+                                        </div>
+                                        <div className="tier-range">
+                                            Overall Score: <strong>&ge; {greenThreshold}%</strong>
+                                        </div>
+                                        <p className="tier-desc">
+                                            Meeting or exceeding operational targets. All assigned tasks meet SLA deadlines and quality checks with no critical errors.
+                                        </p>
+                                    </div>
+
+                                    <div className="guide-tier-card tier-amber" data-testid="guide-tier-amber">
+                                        <div className="tier-header">
+                                            <Clock size={18} className="rating-icon-amber" />
+                                            <h4 className="tier-name">Needs Attention (Amber)</h4>
+                                        </div>
+                                        <div className="tier-range">
+                                            Overall Score: <strong>{amberThreshold}% – {(greenThreshold - 0.1).toFixed(1)}%</strong>
+                                        </div>
+                                        <p className="tier-desc">
+                                            Approaching threshold limits. One or more metrics are slightly below goal. Review the metrics breakdown above to get back on target.
+                                        </p>
+                                    </div>
+
+                                    <div className="guide-tier-card tier-red" data-testid="guide-tier-red">
+                                        <div className="tier-header">
+                                            <AlertCircle size={18} className="rating-icon-red" />
+                                            <h4 className="tier-name">Below Target (Red)</h4>
+                                        </div>
+                                        <div className="tier-range">
+                                            Overall Score: <strong>&lt; {amberThreshold}%</strong> (or critical metric breach)
+                                        </div>
+                                        <p className="tier-desc">
+                                            Performance is below minimum operational requirements. Work closely with your coordinator or lead to address task delays or quality reworks.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="guide-footer-note">
+                                    <span className="font-semibold">Scale rule:</span> For percentage metrics (OTIF, Order Accuracy, Completion Rate), a higher percentage is better (&ge; Green threshold). For duration metrics (Average Handling Time), faster/lower hours is better (&le; Green threshold). Values exactly on the threshold qualify for that tier.
+                                </div>
+                            </div>
+                        )}
+                    </div>
                 </div>
-            )}
+                );
+            })()}
         </div>
     );
 };

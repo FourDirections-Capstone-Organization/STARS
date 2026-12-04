@@ -172,6 +172,9 @@ interface TaskViewProps {
     onUpdate?: (updatedTask: TaskViewTask) => void;
     onNavigateToDmsTracker?: (waybillNo?: string, taskId?: string) => void;
     onNavigateToDeliveryTracker?: (taskId: string, waybillNo?: string) => void;
+    hideEditButton?: boolean;
+    isEmployeeView?: boolean;
+    employeeProgressContent?: React.ReactNode;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -667,6 +670,9 @@ const TaskView: React.FC<TaskViewProps> = ({
     onUpdate,
     onNavigateToDmsTracker,
     onNavigateToDeliveryTracker,
+    hideEditButton = false,
+    isEmployeeView = false,
+    employeeProgressContent,
 }) => {
     const [reopening, setReopening] = useState(false);
     const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
@@ -1658,11 +1664,11 @@ const TaskView: React.FC<TaskViewProps> = ({
                         itemCount,
                     });
                 }
-            } else if (!silent) {
+            } else if (!silent && !(task as any)?.deliveryDetails) {
                 setDeliveryDetail(null);
             }
         } catch {
-            if (!silent) setDeliveryDetail(null);
+            if (!silent && !(task as any)?.deliveryDetails) setDeliveryDetail(null);
         } finally {
             if (!silent) setDeliveryLoading(false);
         }
@@ -2032,17 +2038,8 @@ const TaskView: React.FC<TaskViewProps> = ({
             await syncDmsTaskCompleted(task.taskId);
             await fetchDeliveryDetail();
 
-            // When approving a FOMS endorsement task, ensure FOMS completion callback is transmitted (without fake placeholder URLs)
+            // Refresh FOMS endorsement status after approval (backend ReviewTaskAsync already triggers completion callback)
             if (fomsEndorsement && task.taskId) {
-                try {
-                    await api.post('/api/foms-integration/tasks/link-endorsement', {
-                        taskId: task.taskId,
-                        invoiceNumber: fomsEndorsement.invoiceNumber,
-                        clientName: endorsementDetail?.clientName || fomsEndorsement.clientName,
-                        invoiceAmount: endorsementDetail?.invoiceAmount,
-                    }).catch(() => { });
-                    await api.post(`/api/foms-integration/tasks/${task.taskId}/resend`, {});
-                } catch { }
                 await fetchEndorsementDetail();
             }
 
@@ -2229,9 +2226,11 @@ const TaskView: React.FC<TaskViewProps> = ({
                             <MessageSquare size={13} />
                             <span>Comments & Recommendations</span>
                         </button>
-                        <button className="tv-btn tv-btn-primary" onClick={onEdit}>
-                            <Pencil size={13} /> Edit
-                        </button>
+                        {!hideEditButton && (
+                            <button className="tv-btn tv-btn-primary" onClick={onEdit}>
+                                <Pencil size={13} /> Edit
+                            </button>
+                        )}
                         {isCoordOrManager && effectiveStatus !== 'Completed' && effectiveStatus !== 'Cancelled' && effectiveStatus !== 'On Hold' && (
                             <button className="tv-btn tv-btn-outline" onClick={() => setShowHold(true)}>
                                 <Clock size={13} /> Hold
@@ -2339,14 +2338,16 @@ const TaskView: React.FC<TaskViewProps> = ({
                                             </span>
                                         </span>
                                     </div>
-                                    <div className="tv-meta-chip">
-                                        <span className="tv-meta-label">Scope</span>
-                                        <span style={{ fontSize: 11, fontWeight: 600 }}>
-                                            {task.assignmentScope !== undefined
-                                                ? (['Single', 'Team', 'Department'][task.assignmentScope] ?? '—')
-                                                : '—'}
-                                        </span>
-                                    </div>
+                                    {!isEmployeeView && (
+                                        <div className="tv-meta-chip">
+                                            <span className="tv-meta-label">Scope</span>
+                                            <span style={{ fontSize: 11, fontWeight: 600 }}>
+                                                {task.assignmentScope !== undefined
+                                                    ? (['Single', 'Team', 'Department'][task.assignmentScope] ?? '—')
+                                                    : '—'}
+                                            </span>
+                                        </div>
+                                    )}
                                 </div>
 
                                 {effectiveStatus === 'Cancelled' && (localCancellationReason || task.cancellationReason) && (
@@ -2363,7 +2364,8 @@ const TaskView: React.FC<TaskViewProps> = ({
                                     </div>
                                 )}
 
-                                {/* Assigned to + Visibility + Remarks */}
+                                {/* Assigned to + Visibility */}
+                                {!isEmployeeView && (
                                 <div className="tv-info-grid">
                                     <div className="tv-section">
                                         <span className="tv-section-label">
@@ -2449,6 +2451,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         </label>
                                     </div>
                                 </div>
+                                )}
 
                                 {/* Description */}
                                 <div className="tv-section">
@@ -2468,6 +2471,78 @@ const TaskView: React.FC<TaskViewProps> = ({
                                     </div>
                                 )}
                             </div>
+                            {isEmployeeView && (
+                                <>
+                                    {/* Activity Timeline */}
+                                    <div className="tv-card">
+                                        <div className="tv-card-header">
+                                            <div className="tv-card-title">
+                                                <Zap size={15} color="#f59e0b" />
+                                                <span>Activity Timeline</span>
+                                            </div>
+                                        </div>
+                                        <div className="tv-timeline">
+                                            <div className="tv-timeline-item">
+                                                <span className="tv-timeline-dot" />
+                                                <span className="tv-timeline-text">
+                                                    Task created by {task.createdByEmployee || 'Manager'} · {task.createdAt ? fmtDateTime(task.createdAt) : '—'}
+                                                </span>
+                                            </div>
+                                            {task.dueAt && (
+                                                <div className="tv-timeline-item">
+                                                    <span className={`tv-timeline-dot${od ? ' tv-dot-red' : ' tv-dot-blue'}`} />
+                                                    <span className="tv-timeline-text">Due · {fmtDateTime(task.dueAt)}</span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Attachments */}
+                                    <div className="tv-card">
+                                        <div className="tv-card-header">
+                                            <div className="tv-card-title">
+                                                <Paperclip size={15} color="#0284c7" />
+                                                <span>Attachments</span>
+                                                {(task.attachmentCount ?? 0) > 0 && (
+                                                    <span className="tv-attach-count">{task.attachmentCount}</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        {attachmentsLoading ? (
+                                            <div className="tv-text-box" style={{ color: 'var(--sidebar-text)', fontSize: 12 }}>
+                                                Loading attachments…
+                                            </div>
+                                        ) : attachments.length === 0 ? (
+                                            <div className="tv-attach-empty-box">
+                                                <Upload size={20} color="#94a3b8" />
+                                                <span style={{ fontWeight: 600, color: '#475569' }}>No attachments yet</span>
+                                                <span style={{ fontSize: 11, color: '#94a3b8' }}>Supporting files uploaded for this task will appear here.</span>
+                                            </div>
+                                        ) : (
+                                            <div className="tv-attach-list">
+                                                {attachments.map(a => (
+                                                    <div key={a.id} className="tv-attach-item">
+                                                        <FileText size={15} className="tv-attach-icon" />
+                                                        <div className="tv-attach-info">
+                                                            <span className="tv-attach-name" title={a.fileName}>{a.fileName}</span>
+                                                            <span className="tv-attach-meta">
+                                                                {formatFileSize(a.fileSize)}
+                                                                {a.uploadedByName && <> · by {a.uploadedByName}</>}
+                                                            </span>
+                                                        </div>
+                                                        <div className="tv-attach-actions">
+                                                            <button className="tv-icon-btn tv-attach-btn" title="Download"
+                                                                onClick={() => handleDownload(a.id, a.fileName)}>
+                                                                <Download size={13} />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </>
+                            )}
                         </div>
 
                         <div className="tv-full-span">
@@ -2640,155 +2715,155 @@ const TaskView: React.FC<TaskViewProps> = ({
 
                                                 {/* ── Resolve Follow-up Action Card (Section A) ── */}
                                                 {!isFollowUpApproved && (
-                                                <div className="tv-dms-resolve-card" data-testid="tv-dms-resolve-card">
-                                                    <div className="tv-dms-resolve-header">
-                                                        <div className="tv-dms-resolve-title">
-                                                            <CheckCircle2 size={16} color="#0284c7" />
-                                                            <span>Resolve Follow-up</span>
+                                                    <div className="tv-dms-resolve-card" data-testid="tv-dms-resolve-card">
+                                                        <div className="tv-dms-resolve-header">
+                                                            <div className="tv-dms-resolve-title">
+                                                                <CheckCircle2 size={16} color="#0284c7" />
+                                                                <span>Resolve Follow-up</span>
+                                                            </div>
+                                                            <span className="tv-dms-resolve-badge">Coordinator Decision</span>
                                                         </div>
-                                                        <span className="tv-dms-resolve-badge">Coordinator Decision</span>
-                                                    </div>
 
-                                                    {effectiveAttemptCount >= 3 && (
-                                                        <div className="tv-dms-resolve-rts-notice" data-testid="resolve-rts-prohibited-notice">
-                                                            <AlertTriangle size={13} color="#dc2626" />
-                                                            <span>Redelivery prohibited (maximum failure limit reached: 3 attempts). Package must be Returned to Sender.</span>
-                                                        </div>
-                                                    )}
-
-                                                    {/* Decision Option Buttons */}
-                                                    <div className="tv-dms-resolve-options" role="radiogroup" aria-label="Resolve Follow-up Options">
-                                                        <button
-                                                            type="button"
-                                                            className={`tv-dms-option-btn ${decisionOption === 'Approved' ? 'active-approve' : ''} ${effectiveAttemptCount >= 3 ? 'disabled' : ''}`}
-                                                            disabled={effectiveAttemptCount >= 3}
-                                                            onClick={() => {
-                                                                if (effectiveAttemptCount < 3) {
-                                                                    setDecisionOption('Approved');
-                                                                    setDecisionError(null);
-                                                                }
-                                                            }}
-                                                            data-testid="decision-option-approve"
-                                                            title={effectiveAttemptCount >= 3 ? 'Redelivery prohibited after 3 failed attempts' : 'Approve Redelivery'}
-                                                        >
-
-                                                            <Calendar size={14} style={{ flexShrink: 0 }} />
-                                                            <span>Approve</span>
-                                                        </button>
-
-                                                        <button
-                                                            type="button"
-                                                            className={`tv-dms-option-btn ${decisionOption === 'Rejected' ? 'active-reject' : ''}`}
-                                                            onClick={() => {
-                                                                setDecisionOption('Rejected');
-                                                                setDecisionError(null);
-                                                            }}
-                                                            data-testid="decision-option-reject"
-                                                        >
-                                                            <XCircle size={14} style={{ flexShrink: 0 }} />
-                                                            <span>Reject</span>
-                                                        </button>
-
-                                                        <button
-                                                            type="button"
-                                                            className={`tv-dms-option-btn ${decisionOption === 'Return to Sender' ? 'active-rts' : ''}`}
-                                                            onClick={() => {
-                                                                setDecisionOption('Return to Sender');
-                                                                setDecisionError(null);
-                                                            }}
-                                                            data-testid="decision-option-rts"
-                                                        >
-
-                                                            <RotateCcw size={14} style={{ flexShrink: 0 }} />
-                                                            <span>Return to Sender</span>
-                                                        </button>
-                                                    </div>
-
-                                                    {/* Conditional Fields based on Option */}
-                                                    <div className="tv-dms-resolve-fields">
-                                                        {decisionOption === 'Approved' && (
-                                                            <div className="tv-dms-field-group">
-                                                                <label htmlFor="tv-redelivery-date" className="tv-dms-field-label">
-                                                                    Scheduled Redelivery Date <span style={{ color: '#dc2626' }}>*</span>
-                                                                    <span className="tv-dms-field-sub"> (strictly after today)</span>
-                                                                </label>
-                                                                <input
-                                                                    id="tv-redelivery-date"
-                                                                    type="date"
-                                                                    className="tv-input tv-dms-date-picker"
-                                                                    min={getTomorrowDateStr()}
-                                                                    value={redeliveryDate}
-                                                                    onChange={e => {
-                                                                        setRedeliveryDate(e.target.value);
-                                                                        setDecisionError(null);
-                                                                    }}
-                                                                    data-testid="redelivery-date-picker"
-                                                                />
+                                                        {effectiveAttemptCount >= 3 && (
+                                                            <div className="tv-dms-resolve-rts-notice" data-testid="resolve-rts-prohibited-notice">
+                                                                <AlertTriangle size={13} color="#dc2626" />
+                                                                <span>Redelivery prohibited (maximum failure limit reached: 3 attempts). Package must be Returned to Sender.</span>
                                                             </div>
                                                         )}
 
-                                                        <div className="tv-dms-field-group">
-                                                            <label htmlFor="tv-decision-remarks" className="tv-dms-field-label">
-                                                                Decision Remarks
-                                                            </label>
-                                                            <textarea
-                                                                id="tv-decision-remarks"
-                                                                className="tv-textarea tv-dms-remarks-input"
-                                                                rows={2}
-                                                                placeholder={
-                                                                    decisionOption === 'Approved'
-                                                                        ? 'Client confirmed available Friday afternoon'
-                                                                        : decisionOption === 'Rejected'
-                                                                            ? 'Client address out of reachable delivery coverage'
-                                                                            : 'Customer requested package return'
-                                                                }
-                                                                value={decisionRemarks}
-                                                                onChange={e => setDecisionRemarks(e.target.value)}
-                                                                data-testid="decision-remarks-input"
-                                                            />
-                                                        </div>
-
-                                                        {decisionError && (
-                                                            <div className="tv-dms-resolve-error" data-testid="decision-error-message">
-                                                                <AlertCircle size={14} />
-                                                                <span>{decisionError}</span>
-                                                            </div>
-                                                        )}
-
-                                                        {decisionSuccess && (
-                                                            <div className="tv-dms-resolve-success" data-testid="decision-success-message">
-                                                                <CheckCircle2 size={14} />
-                                                                <span>{decisionSuccess}</span>
-                                                            </div>
-                                                        )}
-
-                                                        <div className="tv-dms-resolve-submit-row">
+                                                        {/* Decision Option Buttons */}
+                                                        <div className="tv-dms-resolve-options" role="radiogroup" aria-label="Resolve Follow-up Options">
                                                             <button
                                                                 type="button"
-                                                                className={`tv-btn tv-btn-sm ${decisionOption === 'Approved'
-                                                                    ? 'tv-btn-primary'
-                                                                    : decisionOption === 'Rejected'
-                                                                        ? 'tv-btn-danger'
-                                                                        : 'tv-btn-warning'
-                                                                    }`}
-                                                                onClick={handleResolveFollowUp}
-                                                                disabled={submittingDecision || (decisionOption === 'Approved' && effectiveAttemptCount >= 3)}
-                                                                data-testid="submit-decision-btn"
+                                                                className={`tv-dms-option-btn ${decisionOption === 'Approved' ? 'active-approve' : ''} ${effectiveAttemptCount >= 3 ? 'disabled' : ''}`}
+                                                                disabled={effectiveAttemptCount >= 3}
+                                                                onClick={() => {
+                                                                    if (effectiveAttemptCount < 3) {
+                                                                        setDecisionOption('Approved');
+                                                                        setDecisionError(null);
+                                                                    }
+                                                                }}
+                                                                data-testid="decision-option-approve"
+                                                                title={effectiveAttemptCount >= 3 ? 'Redelivery prohibited after 3 failed attempts' : 'Approve Redelivery'}
                                                             >
-                                                                {submittingDecision ? (
-                                                                    <>
-                                                                        <Loader2 size={13} className="spin" />
-                                                                        <span>Submitting to DMS...</span>
-                                                                    </>
-                                                                ) : (
-                                                                    <span>
-                                                                        Confirm Decision: {decisionOption}
-                                                                    </span>
-                                                                )}
+
+                                                                <Calendar size={14} style={{ flexShrink: 0 }} />
+                                                                <span>Approve</span>
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                className={`tv-dms-option-btn ${decisionOption === 'Rejected' ? 'active-reject' : ''}`}
+                                                                onClick={() => {
+                                                                    setDecisionOption('Rejected');
+                                                                    setDecisionError(null);
+                                                                }}
+                                                                data-testid="decision-option-reject"
+                                                            >
+                                                                <XCircle size={14} style={{ flexShrink: 0 }} />
+                                                                <span>Reject</span>
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                className={`tv-dms-option-btn ${decisionOption === 'Return to Sender' ? 'active-rts' : ''}`}
+                                                                onClick={() => {
+                                                                    setDecisionOption('Return to Sender');
+                                                                    setDecisionError(null);
+                                                                }}
+                                                                data-testid="decision-option-rts"
+                                                            >
+
+                                                                <RotateCcw size={14} style={{ flexShrink: 0 }} />
+                                                                <span>Return to Sender</span>
                                                             </button>
                                                         </div>
+
+                                                        {/* Conditional Fields based on Option */}
+                                                        <div className="tv-dms-resolve-fields">
+                                                            {decisionOption === 'Approved' && (
+                                                                <div className="tv-dms-field-group">
+                                                                    <label htmlFor="tv-redelivery-date" className="tv-dms-field-label">
+                                                                        Scheduled Redelivery Date <span style={{ color: '#dc2626' }}>*</span>
+                                                                        <span className="tv-dms-field-sub"> (strictly after today)</span>
+                                                                    </label>
+                                                                    <input
+                                                                        id="tv-redelivery-date"
+                                                                        type="date"
+                                                                        className="tv-input tv-dms-date-picker"
+                                                                        min={getTomorrowDateStr()}
+                                                                        value={redeliveryDate}
+                                                                        onChange={e => {
+                                                                            setRedeliveryDate(e.target.value);
+                                                                            setDecisionError(null);
+                                                                        }}
+                                                                        data-testid="redelivery-date-picker"
+                                                                    />
+                                                                </div>
+                                                            )}
+
+                                                            <div className="tv-dms-field-group">
+                                                                <label htmlFor="tv-decision-remarks" className="tv-dms-field-label">
+                                                                    Decision Remarks
+                                                                </label>
+                                                                <textarea
+                                                                    id="tv-decision-remarks"
+                                                                    className="tv-textarea tv-dms-remarks-input"
+                                                                    rows={2}
+                                                                    placeholder={
+                                                                        decisionOption === 'Approved'
+                                                                            ? 'Client confirmed available Friday afternoon'
+                                                                            : decisionOption === 'Rejected'
+                                                                                ? 'Client address out of reachable delivery coverage'
+                                                                                : 'Customer requested package return'
+                                                                    }
+                                                                    value={decisionRemarks}
+                                                                    onChange={e => setDecisionRemarks(e.target.value)}
+                                                                    data-testid="decision-remarks-input"
+                                                                />
+                                                            </div>
+
+                                                            {decisionError && (
+                                                                <div className="tv-dms-resolve-error" data-testid="decision-error-message">
+                                                                    <AlertCircle size={14} />
+                                                                    <span>{decisionError}</span>
+                                                                </div>
+                                                            )}
+
+                                                            {decisionSuccess && (
+                                                                <div className="tv-dms-resolve-success" data-testid="decision-success-message">
+                                                                    <CheckCircle2 size={14} />
+                                                                    <span>{decisionSuccess}</span>
+                                                                </div>
+                                                            )}
+
+                                                            <div className="tv-dms-resolve-submit-row">
+                                                                <button
+                                                                    type="button"
+                                                                    className={`tv-btn tv-btn-sm ${decisionOption === 'Approved'
+                                                                        ? 'tv-btn-primary'
+                                                                        : decisionOption === 'Rejected'
+                                                                            ? 'tv-btn-danger'
+                                                                            : 'tv-btn-warning'
+                                                                        }`}
+                                                                    onClick={handleResolveFollowUp}
+                                                                    disabled={submittingDecision || (decisionOption === 'Approved' && effectiveAttemptCount >= 3)}
+                                                                    data-testid="submit-decision-btn"
+                                                                >
+                                                                    {submittingDecision ? (
+                                                                        <>
+                                                                            <Loader2 size={13} className="spin" />
+                                                                            <span>Submitting to DMS...</span>
+                                                                        </>
+                                                                    ) : (
+                                                                        <span>
+                                                                            Confirm Decision: {decisionOption}
+                                                                        </span>
+                                                                    )}
+                                                                </button>
+                                                            </div>
+                                                        </div>
                                                     </div>
-                                                </div>
                                                 )}
                                             </div>
                                         </div>
@@ -3526,503 +3601,506 @@ const TaskView: React.FC<TaskViewProps> = ({
                             )}
 
                             {/* ── DMS Delivery Details & Tracking Card (Integration 1) ── */}
-                            {!isFomsTask && (
-                            <div className="tv-section tv-dms-section">
-                                <div className="tv-dms-header">
-                                    <div className="tv-dms-header-title">
-                                        <Truck size={15} className="tv-dms-icon" />
-                                        <span>Delivery Management & Waybill (DMS)</span>
+                            {!isFomsTask && (!isEmployeeView || Boolean(deliveryDetail?.dmsWaybillNo || deliveryDetail?.recipientName || deliveryDetail?.syncStatus === 'Failed' || dmsFollowUp)) && (
+                                <div className="tv-section tv-dms-section">
+                                    <div className="tv-dms-header">
+                                        <div className="tv-dms-header-title">
+                                            <Truck size={15} className="tv-dms-icon" />
+                                            <span>Delivery Management & Waybill (DMS)</span>
+                                        </div>
+                                        <div className="tv-dms-header-status">
+                                            {deliveryDetail?.dmsWaybillNo ? (
+                                                <span className="tv-dms-pill tv-dms-pill-synced">
+                                                    <Check size={11} /> Synced to DMS
+                                                </span>
+                                            ) : deliveryDetail?.syncStatus === 'Failed' ? (
+                                                <span className="tv-dms-pill tv-dms-pill-failed">
+                                                    <AlertCircle size={11} /> Sync Failed
+                                                </span>
+                                            ) : deliveryDetail?.recipientName ? (
+                                                <span className="tv-dms-pill tv-dms-pill-pending">
+                                                    <Clock size={11} /> Ready for Dispatch
+                                                </span>
+                                            ) : (
+                                                <span className="tv-dms-pill tv-dms-pill-empty">
+                                                    Optional Delivery Info
+                                                </span>
+                                            )}
+                                        </div>
                                     </div>
-                                    <div className="tv-dms-header-status">
-                                        {deliveryDetail?.dmsWaybillNo ? (
-                                            <span className="tv-dms-pill tv-dms-pill-synced">
-                                                <Check size={11} /> Synced to DMS
-                                            </span>
-                                        ) : deliveryDetail?.syncStatus === 'Failed' ? (
-                                            <span className="tv-dms-pill tv-dms-pill-failed">
-                                                <AlertCircle size={11} /> Sync Failed
-                                            </span>
-                                        ) : deliveryDetail?.recipientName ? (
-                                            <span className="tv-dms-pill tv-dms-pill-pending">
-                                                <Clock size={11} /> Ready for Dispatch
-                                            </span>
-                                        ) : (
-                                            <span className="tv-dms-pill tv-dms-pill-empty">
-                                                Optional Delivery Info
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
 
-                                {deliveryLoading ? (
-                                    <div className="tv-text-box" style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <Loader2 size={12} className="spin" /> Loading delivery information…
-                                    </div>
-                                ) : deliveryDetail?.dmsWaybillNo ? (
-                                    <div className="tv-dms-card tv-dms-card-active">
-                                        <div className="tv-dms-waybill-banner">
-                                            <div className="tv-dms-waybill-info">
-                                                <span className="tv-dms-waybill-label">DMS WAYBILL NUMBER</span>
-                                                <span className="tv-dms-waybill-val">{deliveryDetail.dmsWaybillNo}</span>
-                                            </div>
-                                            <div className="tv-dms-waybill-actions">
-                                                {!isInvoiceTask && !isLiquidationTask && (
+                                    {deliveryLoading ? (
+                                        <div className="tv-text-box" style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <Loader2 size={12} className="spin" /> Loading delivery information…
+                                        </div>
+                                    ) : deliveryDetail?.dmsWaybillNo ? (
+                                        <div className="tv-dms-card tv-dms-card-active">
+                                            <div className="tv-dms-waybill-banner">
+                                                <div className="tv-dms-waybill-info">
+                                                    <span className="tv-dms-waybill-label">DMS WAYBILL NUMBER</span>
+                                                    <span className="tv-dms-waybill-val">{deliveryDetail.dmsWaybillNo}</span>
+                                                </div>
+                                                <div className="tv-dms-waybill-actions">
+                                                    {!isInvoiceTask && !isLiquidationTask && (
+                                                        <button
+                                                            type="button"
+                                                            className="tv-btn tv-btn-primary tv-btn-sm tv-dms-tracker-btn"
+                                                            data-testid="tv-dms-tracker-btn"
+                                                            onClick={handleNavigateToDmsTracker}
+                                                            title="Open Live Delivery Tracker in DMS Tab"
+                                                        >
+                                                            <Truck size={12} />
+                                                            <span>Live Delivery Tracker</span>
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
-                                                        className="tv-btn tv-btn-primary tv-btn-sm tv-dms-tracker-btn"
-                                                        data-testid="tv-dms-tracker-btn"
-                                                        onClick={handleNavigateToDmsTracker}
-                                                        title="Open Live Delivery Tracker in DMS Tab"
+                                                        className="tv-btn tv-btn-outline-sm tv-dms-copy-btn"
+                                                        onClick={() => handleCopyWaybill(deliveryDetail.dmsWaybillNo!)}
+                                                        title="Copy Waybill Number"
                                                     >
-                                                        <Truck size={12} />
-                                                        <span>Live Delivery Tracker</span>
+                                                        {copiedWaybill ? <Check size={12} color="#059669" /> : <Copy size={12} />}
+                                                        {copiedWaybill ? 'Copied!' : 'Copy Waybill'}
                                                     </button>
-                                                )}
-                                                <button
-                                                    type="button"
-                                                    className="tv-btn tv-btn-outline-sm tv-dms-copy-btn"
-                                                    onClick={() => handleCopyWaybill(deliveryDetail.dmsWaybillNo!)}
-                                                    title="Copy Waybill Number"
-                                                >
-                                                    {copiedWaybill ? <Check size={12} color="#059669" /> : <Copy size={12} />}
-                                                    {copiedWaybill ? 'Copied!' : 'Copy Waybill'}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="tv-btn tv-btn-outline-sm tv-dms-sync-btn"
-                                                    data-testid="tv-dms-sync-btn"
-                                                    disabled={resendingDms}
-                                                    onClick={handleResendDms}
-                                                    title="Re-sync Delivery Status with DMS"
-                                                >
-                                                    <RefreshCw size={12} className={resendingDms ? 'spin' : ''} />
-                                                    <span>{resendingDms ? 'Syncing…' : 'Re-sync'}</span>
-                                                </button>
-                                                {deliveryDetail.dmsStatus && (
-                                                    <span
-                                                        className={`tv-dms-status-tag ${deliveryDetail.dmsStatus.toLowerCase() === 'cancelled' ? 'tv-dms-status-cancelled' : ''}`}
-                                                        data-testid="tv-dms-status-badge"
-                                                    >
-                                                        Status: <strong className={deliveryDetail.dmsStatus.toLowerCase() === 'cancelled' ? 'tv-badge-cancelled' : ''}>{formatDeliveryStatus(deliveryDetail.dmsStatus)}</strong>
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        {/* ── 6-Stage Delivery Stepper (Consistent with DMS) ── */}
-                                        <div className="tv-dms-stepper-wrap">
-                                            {(() => {
-                                                const stages = [
-                                                    { key: 'pending', label: 'PENDING' },
-                                                    { key: 'assigned', label: 'ASSIGNED' },
-                                                    { key: 'picked_up', label: 'PICKED UP' },
-                                                    { key: 'in_transit', label: 'IN TRANSIT' },
-                                                    { key: 'out_for_delivery', label: 'OUT FOR DELIVERY' },
-                                                    { key: 'delivered', label: 'DELIVERED' },
-                                                ];
-                                                const s = `${deliveryDetail.dmsRawStatus || ''} ${deliveryDetail.dmsStatus || ''}`.toLowerCase();
-                                                let activeIdx = 0;
-                                                if (!s.includes('pending') && (s.includes('delivered') || s.includes('completed'))) activeIdx = 5;
-                                                else if (s.includes('out for delivery') || s.includes('doorstep')) activeIdx = 4;
-                                                else if (s.includes('transit')) activeIdx = 3;
-                                                else if (s.includes('picked up') || s.includes('pickup') || s.includes('pickedup')) activeIdx = 2;
-                                                else if (s.includes('assigned') || s.includes('driver')) activeIdx = 1;
-                                                else activeIdx = 0;
-
-                                                const isCancelled = s.includes('cancelled') || s.includes('canceled');
-                                                const isAllDelivered = activeIdx === 5;
-                                                const progressPct = isCancelled ? 0 : (Math.max(0, activeIdx) / (stages.length - 1)) * 100;
-                                                const formattedTime = deliveryDetail.dmsLastSyncedAt
-                                                    ? new Date(deliveryDetail.dmsLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                                                    : 'Now';
-
-                                                return (
-                                                    <div className={`tv-dms-stepper-container ${isCancelled ? 'tv-dms-stepper-cancelled' : ''}`}>
-                                                        {isCancelled && (
-                                                            <div className="tv-dms-cancelled-stepper-notice" data-testid="tv-dms-cancelled-notice">
-                                                                <span className="tv-dms-cancelled-pill">
-                                                                    <X size={12} strokeWidth={2.5} /> Cancelled in DMS
-                                                                </span>
-                                                                <span className="tv-dms-cancelled-subtext">
-                                                                    Logistical order cancelled in DMS. Primary task operational status is preserved in STARS.
-                                                                </span>
-                                                            </div>
-                                                        )}
-                                                        <div className="tv-dms-stepper-inner">
-                                                            <div className="tv-dms-stepper-track">
-                                                                <div
-                                                                    className={`tv-dms-stepper-progress ${isCancelled ? 'cancelled' : ''}`}
-                                                                    style={{ width: `${progressPct}%` }}
-                                                                />
-                                                            </div>
-                                                            <div className="tv-dms-stepper">
-                                                                {stages.map((step, idx) => {
-                                                                    const isDone = isAllDelivered ? true : idx < activeIdx;
-                                                                    const isCurrent = !isAllDelivered && idx === activeIdx;
-
-                                                                    return (
-                                                                        <div
-                                                                            key={step.key}
-                                                                            className={`tv-dms-step ${isCancelled && isCurrent ? 'cancelled-current current' : isCancelled && idx > activeIdx ? 'cancelled-upcoming' : ''} ${isDone ? 'done' : ''} ${isCurrent && !isCancelled ? 'current' : ''}`}
-                                                                        >
-                                                                            <div className="tv-dms-step-dot">
-                                                                                {isCancelled && isCurrent ? (
-                                                                                    <X size={12} strokeWidth={2.8} />
-                                                                                ) : isDone ? (
-                                                                                    <Check size={13} strokeWidth={2.8} />
-                                                                                ) : isCurrent ? (
-                                                                                    <Clock size={13} strokeWidth={2.5} />
-                                                                                ) : idx === stages.length - 1 ? (
-                                                                                    <MapPin size={12} />
-                                                                                ) : (
-                                                                                    <span>{idx + 1}</span>
-                                                                                )}
-                                                                            </div>
-                                                                            <span className="tv-dms-step-label" title={step.label}>{step.label}</span>
-                                                                            {isCurrent && (
-                                                                                <span className={`tv-dms-step-time ${isCancelled ? 'cancelled' : ''}`}>{formattedTime}</span>
-                                                                            )}
-                                                                        </div>
-                                                                    );
-                                                                })}
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })()}
-                                        </div>
-
-                                        {deliveryDetail.dmsFailureReason && !['delivered', 'completed'].includes((deliveryDetail.dmsStatus || '').toLowerCase()) && (
-                                            <div
-                                                className={`tv-dms-error-box ${deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled' ? 'tv-dms-cancelled-box' : ''}`}
-                                                style={{ margin: '4px 0' }}
-                                                data-testid="tv-dms-failure-box"
-                                            >
-                                                <AlertCircle size={14} className="tv-dms-error-icon" />
-                                                <div style={{ flex: 1 }}>
-                                                    <div className="tv-dms-error-title">
-                                                        {deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled'
-                                                            ? 'Delivery Order Cancelled in DMS'
-                                                            : 'Delivery Issue Reported'}
-                                                    </div>
-                                                    <div className="tv-dms-error-msg" data-testid="tv-dms-failure-reason">{deliveryDetail.dmsFailureReason}</div>
-                                                </div>
-                                                {deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled' && (
                                                     <button
                                                         type="button"
-                                                        className="tv-btn tv-btn-sm tv-btn-outline-sm tv-dms-view-remarks-btn"
-                                                        onClick={() => setActiveTab('comments')}
-                                                        style={{ marginLeft: 'auto', alignSelf: 'center', whiteSpace: 'nowrap' }}
+                                                        className="tv-btn tv-btn-outline-sm tv-dms-sync-btn"
+                                                        data-testid="tv-dms-sync-btn"
+                                                        disabled={resendingDms}
+                                                        onClick={handleResendDms}
+                                                        title="Re-sync Delivery Status with DMS"
                                                     >
-                                                        View Remarks
+                                                        <RefreshCw size={12} className={resendingDms ? 'spin' : ''} />
+                                                        <span>{resendingDms ? 'Syncing…' : 'Re-sync'}</span>
                                                     </button>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {renderDeliveryDetailsLayout(false)}
-                                        <div className="tv-dms-grid" style={{ marginTop: 8 }}>
-                                            {deliveryDetail.dmsOrderId && (
-                                                <div className="tv-dms-grid-item">
-                                                    <span className="tv-dms-grid-label">DMS Order ID</span>
-                                                    <span className="tv-dms-grid-value">#{deliveryDetail.dmsOrderId}</span>
-                                                </div>
-                                            )}
-                                            {deliveryDetail.dmsLastSyncedAt && (
-                                                <div className="tv-dms-grid-item">
-                                                    <span className="tv-dms-grid-label">Last Synced</span>
-                                                    <span className="tv-dms-grid-value">{fmtDateTime(deliveryDetail.dmsLastSyncedAt)}</span>
-                                                </div>
-                                            )}
-                                            {deliveryDetail.updatedAt && (
-                                                <div className="tv-dms-grid-item" data-testid="tv-dms-updated-at">
-                                                    <span className="tv-dms-grid-label">Last Updated</span>
-                                                    <span className="tv-dms-grid-value">{fmtDateTime(deliveryDetail.updatedAt)}</span>
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        {isCoordOrManager && (
-                                            <div className="tv-dms-card-footer">
-                                                <button
-                                                    type="button"
-                                                    className="tv-btn tv-btn-outline-sm"
-                                                    onClick={() => setShowEditDeliveryModal(true)}
-                                                >
-                                                    <Pencil size={11} /> Edit Recipient Details
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="tv-btn tv-btn-outline-sm"
-                                                    onClick={handleResendDms}
-                                                    disabled={resendingDms}
-                                                    title="Re-sync order with DMS"
-                                                >
-                                                    {resendingDms ? <Loader2 size={11} className="spin" /> : <RefreshCw size={11} />}
-                                                    {resendingDms ? 'Syncing…' : 'Re-sync DMS'}
-                                                </button>
-                                            </div>
-                                        )}
-
-                                        {(podLoading || effectivePod || podError) && (
-                                            <div
-                                                className="tv-pod-section"
-                                                data-testid="tv-pod-section"
-                                                style={{
-                                                    marginTop: 12,
-                                                    padding: '10px 12px',
-                                                    borderRadius: 8,
-                                                    border: '1px solid var(--border)',
-                                                    background: 'var(--bg-secondary, #f8fafc)',
-                                                }}
-                                            >
-                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                                                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                                        <FileText size={13} /> Proof of Delivery (POD)
-                                                    </span>
-                                                    {effectivePod?.uploadedAt && (
-                                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                                            {fmtDateTime(effectivePod.uploadedAt)}
+                                                    {deliveryDetail.dmsStatus && (
+                                                        <span
+                                                            className={`tv-dms-status-tag ${deliveryDetail.dmsStatus.toLowerCase() === 'cancelled' ? 'tv-dms-status-cancelled' : ''}`}
+                                                            data-testid="tv-dms-status-badge"
+                                                        >
+                                                            Status: <strong className={deliveryDetail.dmsStatus.toLowerCase() === 'cancelled' ? 'tv-badge-cancelled' : ''}>{formatDeliveryStatus(deliveryDetail.dmsStatus)}</strong>
                                                         </span>
                                                     )}
                                                 </div>
-                                                {podLoading ? (
-                                                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                        <Loader2 size={12} className="spin" /> Loading Proof of Delivery…
+                                            </div>
+
+                                            {/* ── 6-Stage Delivery Stepper (Consistent with DMS) ── */}
+                                            <div className="tv-dms-stepper-wrap">
+                                                {(() => {
+                                                    const stages = [
+                                                        { key: 'pending', label: 'PENDING' },
+                                                        { key: 'assigned', label: 'ASSIGNED' },
+                                                        { key: 'picked_up', label: 'PICKED UP' },
+                                                        { key: 'in_transit', label: 'IN TRANSIT' },
+                                                        { key: 'out_for_delivery', label: 'OUT FOR DELIVERY' },
+                                                        { key: 'delivered', label: 'DELIVERED' },
+                                                    ];
+                                                    const s = `${deliveryDetail.dmsRawStatus || ''} ${deliveryDetail.dmsStatus || ''}`.toLowerCase();
+                                                    let activeIdx = 0;
+                                                    if (!s.includes('pending') && (s.includes('delivered') || s.includes('completed'))) activeIdx = 5;
+                                                    else if (s.includes('out for delivery') || s.includes('doorstep')) activeIdx = 4;
+                                                    else if (s.includes('transit')) activeIdx = 3;
+                                                    else if (s.includes('picked up') || s.includes('pickup') || s.includes('pickedup')) activeIdx = 2;
+                                                    else if (s.includes('assigned') || s.includes('driver')) activeIdx = 1;
+                                                    else activeIdx = 0;
+
+                                                    const isCancelled = s.includes('cancelled') || s.includes('canceled');
+                                                    const isAllDelivered = activeIdx === 5;
+                                                    const progressPct = isCancelled ? 0 : (Math.max(0, activeIdx) / (stages.length - 1)) * 100;
+                                                    const formattedTime = deliveryDetail.dmsLastSyncedAt
+                                                        ? new Date(deliveryDetail.dmsLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                                        : 'Now';
+
+                                                    return (
+                                                        <div className={`tv-dms-stepper-container ${isCancelled ? 'tv-dms-stepper-cancelled' : ''}`}>
+                                                            {isCancelled && (
+                                                                <div className="tv-dms-cancelled-stepper-notice" data-testid="tv-dms-cancelled-notice">
+                                                                    <span className="tv-dms-cancelled-pill">
+                                                                        <X size={12} strokeWidth={2.5} /> Cancelled in DMS
+                                                                    </span>
+                                                                    <span className="tv-dms-cancelled-subtext">
+                                                                        Logistical order cancelled in DMS. Primary task operational status is preserved in STARS.
+                                                                    </span>
+                                                                </div>
+                                                            )}
+                                                            <div className="tv-dms-stepper-inner">
+                                                                <div className="tv-dms-stepper-track">
+                                                                    <div
+                                                                        className={`tv-dms-stepper-progress ${isCancelled ? 'cancelled' : ''}`}
+                                                                        style={{ width: `${progressPct}%` }}
+                                                                    />
+                                                                </div>
+                                                                <div className="tv-dms-stepper">
+                                                                    {stages.map((step, idx) => {
+                                                                        const isDone = isAllDelivered ? true : idx < activeIdx;
+                                                                        const isCurrent = !isAllDelivered && idx === activeIdx;
+
+                                                                        return (
+                                                                            <div
+                                                                                key={step.key}
+                                                                                className={`tv-dms-step ${isCancelled && isCurrent ? 'cancelled-current current' : isCancelled && idx > activeIdx ? 'cancelled-upcoming' : ''} ${isDone ? 'done' : ''} ${isCurrent && !isCancelled ? 'current' : ''}`}
+                                                                            >
+                                                                                <div className="tv-dms-step-dot">
+                                                                                    {isCancelled && isCurrent ? (
+                                                                                        <X size={12} strokeWidth={2.8} />
+                                                                                    ) : isDone ? (
+                                                                                        <Check size={13} strokeWidth={2.8} />
+                                                                                    ) : isCurrent ? (
+                                                                                        <Clock size={13} strokeWidth={2.5} />
+                                                                                    ) : idx === stages.length - 1 ? (
+                                                                                        <MapPin size={12} />
+                                                                                    ) : (
+                                                                                        <span>{idx + 1}</span>
+                                                                                    )}
+                                                                                </div>
+                                                                                <span className="tv-dms-step-label" title={step.label}>{step.label}</span>
+                                                                                {isCurrent && (
+                                                                                    <span className={`tv-dms-step-time ${isCancelled ? 'cancelled' : ''}`}>{formattedTime}</span>
+                                                                                )}
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })()}
+                                            </div>
+
+                                            {deliveryDetail.dmsFailureReason && !['delivered', 'completed'].includes((deliveryDetail.dmsStatus || '').toLowerCase()) && (
+                                                <div
+                                                    className={`tv-dms-error-box ${deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled' ? 'tv-dms-cancelled-box' : ''}`}
+                                                    style={{ margin: '4px 0' }}
+                                                    data-testid="tv-dms-failure-box"
+                                                >
+                                                    <AlertCircle size={14} className="tv-dms-error-icon" />
+                                                    <div style={{ flex: 1 }}>
+                                                        <div className="tv-dms-error-title">
+                                                            {deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled'
+                                                                ? 'Delivery Order Cancelled in DMS'
+                                                                : 'Delivery Issue Reported'}
+                                                        </div>
+                                                        <div className="tv-dms-error-msg" data-testid="tv-dms-failure-reason">{deliveryDetail.dmsFailureReason}</div>
                                                     </div>
-                                                ) : podError ? (
-                                                    <div style={{ fontSize: 12, color: 'var(--status-failed, #dc2626)' }}>{podError}</div>
-                                                ) : effectivePod ? (
-                                                    <div data-testid="tv-pod-card" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                                                        {(() => {
-                                                            const isImg = isImageFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
-                                                            const displayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
-                                                            if (isImg && displayUrl && !podImageError) {
+                                                    {deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled' && (
+                                                        <button
+                                                            type="button"
+                                                            className="tv-btn tv-btn-sm tv-btn-outline-sm tv-dms-view-remarks-btn"
+                                                            onClick={() => setActiveTab('comments')}
+                                                            style={{ marginLeft: 'auto', alignSelf: 'center', whiteSpace: 'nowrap' }}
+                                                        >
+                                                            View Remarks
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            {renderDeliveryDetailsLayout(false)}
+                                            <div className="tv-dms-grid" style={{ marginTop: 8 }}>
+                                                {deliveryDetail.dmsOrderId && (
+                                                    <div className="tv-dms-grid-item">
+                                                        <span className="tv-dms-grid-label">DMS Order ID</span>
+                                                        <span className="tv-dms-grid-value">#{deliveryDetail.dmsOrderId}</span>
+                                                    </div>
+                                                )}
+                                                {deliveryDetail.dmsLastSyncedAt && (
+                                                    <div className="tv-dms-grid-item">
+                                                        <span className="tv-dms-grid-label">Last Synced</span>
+                                                        <span className="tv-dms-grid-value">{fmtDateTime(deliveryDetail.dmsLastSyncedAt)}</span>
+                                                    </div>
+                                                )}
+                                                {deliveryDetail.updatedAt && (
+                                                    <div className="tv-dms-grid-item" data-testid="tv-dms-updated-at">
+                                                        <span className="tv-dms-grid-label">Last Updated</span>
+                                                        <span className="tv-dms-grid-value">{fmtDateTime(deliveryDetail.updatedAt)}</span>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {isCoordOrManager && (
+                                                <div className="tv-dms-card-footer">
+                                                    <button
+                                                        type="button"
+                                                        className="tv-btn tv-btn-outline-sm"
+                                                        onClick={() => setShowEditDeliveryModal(true)}
+                                                    >
+                                                        <Pencil size={11} /> Edit Recipient Details
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="tv-btn tv-btn-outline-sm"
+                                                        onClick={handleResendDms}
+                                                        disabled={resendingDms}
+                                                        title="Re-sync order with DMS"
+                                                    >
+                                                        {resendingDms ? <Loader2 size={11} className="spin" /> : <RefreshCw size={11} />}
+                                                        {resendingDms ? 'Syncing…' : 'Re-sync DMS'}
+                                                    </button>
+                                                </div>
+                                            )}
+
+                                            {(podLoading || effectivePod || podError) && (
+                                                <div
+                                                    className="tv-pod-section"
+                                                    data-testid="tv-pod-section"
+                                                    style={{
+                                                        marginTop: 12,
+                                                        padding: '10px 12px',
+                                                        borderRadius: 8,
+                                                        border: '1px solid var(--border)',
+                                                        background: 'var(--bg-secondary, #f8fafc)',
+                                                    }}
+                                                >
+                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                                                        <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                                            <FileText size={13} /> Proof of Delivery (POD)
+                                                        </span>
+                                                        {effectivePod?.uploadedAt && (
+                                                            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                                                {fmtDateTime(effectivePod.uploadedAt)}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {podLoading ? (
+                                                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                            <Loader2 size={12} className="spin" /> Loading Proof of Delivery…
+                                                        </div>
+                                                    ) : podError ? (
+                                                        <div style={{ fontSize: 12, color: 'var(--status-failed, #dc2626)' }}>{podError}</div>
+                                                    ) : effectivePod ? (
+                                                        <div data-testid="tv-pod-card" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                                                            {(() => {
+                                                                const isImg = isImageFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
+                                                                const displayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                                                if (isImg && displayUrl && !podImageError) {
+                                                                    return (
+                                                                        <img
+                                                                            src={displayUrl}
+                                                                            alt="Proof of Delivery"
+                                                                            onClick={() => setShowPodModal(true)}
+                                                                            onError={() => setPodImageError(true)}
+                                                                            style={{
+                                                                                width: 72,
+                                                                                height: 72,
+                                                                                objectFit: 'cover',
+                                                                                borderRadius: 6,
+                                                                                border: '1px solid var(--border)',
+                                                                                cursor: 'pointer',
+                                                                                flexShrink: 0,
+                                                                            }}
+                                                                            title="Click to preview Proof of Delivery"
+                                                                        />
+                                                                    );
+                                                                }
                                                                 return (
-                                                                    <img
-                                                                        src={displayUrl}
-                                                                        alt="Proof of Delivery"
+                                                                    <div
                                                                         onClick={() => setShowPodModal(true)}
-                                                                        onError={() => setPodImageError(true)}
                                                                         style={{
-                                                                            width: 72,
-                                                                            height: 72,
-                                                                            objectFit: 'cover',
+                                                                            width: 56,
+                                                                            height: 56,
                                                                             borderRadius: 6,
                                                                             border: '1px solid var(--border)',
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            background: '#fff',
                                                                             cursor: 'pointer',
                                                                             flexShrink: 0,
                                                                         }}
-                                                                        title="Click to preview Proof of Delivery"
-                                                                    />
+                                                                    >
+                                                                        <FileText size={22} color="var(--primary)" />
+                                                                    </div>
                                                                 );
-                                                            }
-                                                            return (
-                                                                <div
-                                                                    onClick={() => setShowPodModal(true)}
-                                                                    style={{
-                                                                        width: 56,
-                                                                        height: 56,
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid var(--border)',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        background: '#fff',
-                                                                        cursor: 'pointer',
-                                                                        flexShrink: 0,
-                                                                    }}
-                                                                >
-                                                                    <FileText size={22} color="var(--primary)" />
+                                                            })()}
+                                                            <div style={{ flex: 1, minWidth: 160 }}>
+                                                                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
+                                                                    {effectivePod.fileName}
                                                                 </div>
-                                                            );
-                                                        })()}
-                                                        <div style={{ flex: 1, minWidth: 160 }}>
-                                                            <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
-                                                                {effectivePod.fileName}
+                                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                                                                    {effectivePod.fileSize ? `${formatFileSize(effectivePod.fileSize)} • ` : ''}
+                                                                    {effectivePod.uploadedByName || 'Courier'}
+                                                                </div>
+                                                                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="tv-btn tv-btn-outline-sm"
+                                                                        data-testid="tv-pod-view-btn"
+                                                                        onClick={() => setShowPodModal(true)}
+                                                                    >
+                                                                        <Eye size={11} /> Preview
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="tv-btn tv-btn-outline-sm"
+                                                                        data-testid="tv-pod-download-btn"
+                                                                        onClick={() => handleDownloadPod(false)}
+                                                                        disabled={podDownloading}
+                                                                    >
+                                                                        {podDownloading ? <Loader2 size={11} className="spin" /> : <Download size={11} />}
+                                                                        Download
+                                                                    </button>
+                                                                </div>
                                                             </div>
-                                                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                                                                {effectivePod.fileSize ? `${formatFileSize(effectivePod.fileSize)} • ` : ''}
-                                                                {effectivePod.uploadedByName || 'Courier'}
-                                                            </div>
-                                                            <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                                                        </div>
+                                                    ) : null}
+                                                </div>
+                                            )}
+
+                                            {showPodModal && effectivePod && (
+                                                <div
+                                                    className="tv-modal-overlay"
+                                                    data-testid="tv-pod-preview-modal"
+                                                    onClick={() => setShowPodModal(false)}
+                                                    style={{
+                                                        position: 'fixed',
+                                                        inset: 0,
+                                                        background: 'rgba(15, 23, 42, 0.72)',
+                                                        zIndex: 10050,
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        padding: 20,
+                                                    }}
+                                                >
+                                                    <div
+                                                        onClick={e => e.stopPropagation()}
+                                                        style={{
+                                                            background: '#fff',
+                                                            borderRadius: 12,
+                                                            maxWidth: 760,
+                                                            width: '100%',
+                                                            maxHeight: '90vh',
+                                                            overflow: 'hidden',
+                                                            display: 'flex',
+                                                            flexDirection: 'column',
+                                                            boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
+                                                        }}
+                                                    >
+                                                        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                            <span style={{ fontWeight: 700, fontSize: 14 }}>
+                                                                Proof of Delivery — {effectivePod.waybillNo || effectivePod.fileName}
+                                                            </span>
+                                                            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                                                                 <button
                                                                     type="button"
                                                                     className="tv-btn tv-btn-outline-sm"
-                                                                    data-testid="tv-pod-view-btn"
-                                                                    onClick={() => setShowPodModal(true)}
-                                                                >
-                                                                    <Eye size={11} /> Preview
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="tv-btn tv-btn-outline-sm"
-                                                                    data-testid="tv-pod-download-btn"
                                                                     onClick={() => handleDownloadPod(false)}
                                                                     disabled={podDownloading}
                                                                 >
-                                                                    {podDownloading ? <Loader2 size={11} className="spin" /> : <Download size={11} />}
-                                                                    Download
+                                                                    <Download size={12} /> Download
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    className="tv-btn tv-btn-outline-sm"
+                                                                    data-testid="tv-pod-modal-close-btn"
+                                                                    onClick={() => setShowPodModal(false)}
+                                                                >
+                                                                    <X size={14} />
                                                                 </button>
                                                             </div>
                                                         </div>
-                                                    </div>
-                                                ) : null}
-                                            </div>
-                                        )}
-
-                                        {showPodModal && effectivePod && (
-                                            <div
-                                                className="tv-modal-overlay"
-                                                data-testid="tv-pod-preview-modal"
-                                                onClick={() => setShowPodModal(false)}
-                                                style={{
-                                                    position: 'fixed',
-                                                    inset: 0,
-                                                    background: 'rgba(15, 23, 42, 0.72)',
-                                                    zIndex: 10050,
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                    padding: 20,
-                                                }}
-                                            >
-                                                <div
-                                                    onClick={e => e.stopPropagation()}
-                                                    style={{
-                                                        background: '#fff',
-                                                        borderRadius: 12,
-                                                        maxWidth: 760,
-                                                        width: '100%',
-                                                        maxHeight: '90vh',
-                                                        overflow: 'hidden',
-                                                        display: 'flex',
-                                                        flexDirection: 'column',
-                                                        boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
-                                                    }}
-                                                >
-                                                    <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                        <span style={{ fontWeight: 700, fontSize: 14 }}>
-                                                            Proof of Delivery — {effectivePod.waybillNo || effectivePod.fileName}
-                                                        </span>
-                                                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                                                            <button
-                                                                type="button"
-                                                                className="tv-btn tv-btn-outline-sm"
-                                                                onClick={() => handleDownloadPod(false)}
-                                                                disabled={podDownloading}
-                                                            >
-                                                                <Download size={12} /> Download
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                className="tv-btn tv-btn-outline-sm"
-                                                                data-testid="tv-pod-modal-close-btn"
-                                                                onClick={() => setShowPodModal(false)}
-                                                            >
-                                                                <X size={14} />
-                                                            </button>
+                                                        <div style={{ padding: 16, overflow: 'auto', textAlign: 'center', background: '#f8fafc' }}>
+                                                            {(() => {
+                                                                const displayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
+                                                                const isPdf = isPdfFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
+                                                                if (isPdf && displayUrl) {
+                                                                    return <iframe src={displayUrl} title="Proof of Delivery PDF" style={{ width: '100%', height: '65vh', border: 'none' }} />;
+                                                                }
+                                                                if (displayUrl && !podImageError) {
+                                                                    return <img src={displayUrl} alt="Proof of Delivery" style={{ maxWidth: '100%', maxHeight: '68vh', borderRadius: 8 }} />;
+                                                                }
+                                                                return <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>Preview unavailable. Use Download to view the file.</p>;
+                                                            })()}
                                                         </div>
                                                     </div>
-                                                    <div style={{ padding: 16, overflow: 'auto', textAlign: 'center', background: '#f8fafc' }}>
-                                                        {(() => {
-                                                            const displayUrl = podPreviewUrl || effectivePod.fileUrl || effectivePod.podUrl || effectivePod.downloadUrl;
-                                                            const isPdf = isPdfFile(effectivePod.fileName, effectivePod.fileType || effectivePod.contentType);
-                                                            if (isPdf && displayUrl) {
-                                                                return <iframe src={displayUrl} title="Proof of Delivery PDF" style={{ width: '100%', height: '65vh', border: 'none' }} />;
-                                                            }
-                                                            if (displayUrl && !podImageError) {
-                                                                return <img src={displayUrl} alt="Proof of Delivery" style={{ maxWidth: '100%', maxHeight: '68vh', borderRadius: 8 }} />;
-                                                            }
-                                                            return <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>Preview unavailable. Use Download to view the file.</p>;
-                                                        })()}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div className="tv-dms-card tv-dms-card-inactive">
+                                            {deliveryDetail?.syncStatus === 'Failed' && !['delivered', 'completed'].includes((deliveryDetail?.dmsStatus || '').toLowerCase()) && (
+                                                <div className="tv-dms-error-box">
+                                                    <AlertCircle size={14} className="tv-dms-error-icon" />
+                                                    <div>
+                                                        <div className="tv-dms-error-title">DMS Transmission Failed</div>
+                                                        <div className="tv-dms-error-msg">{deliveryDetail.syncError || 'Unable to communicate with DMS service.'}</div>
                                                     </div>
                                                 </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="tv-dms-card tv-dms-card-inactive">
-                                        {deliveryDetail?.syncStatus === 'Failed' && !['delivered', 'completed'].includes((deliveryDetail?.dmsStatus || '').toLowerCase()) && (
-                                            <div className="tv-dms-error-box">
-                                                <AlertCircle size={14} className="tv-dms-error-icon" />
-                                                <div>
-                                                    <div className="tv-dms-error-title">DMS Transmission Failed</div>
-                                                    <div className="tv-dms-error-msg">{deliveryDetail.syncError || 'Unable to communicate with DMS service.'}</div>
+                                            )}
+
+                                            {deliveryDetail?.recipientName ? (
+                                                renderDeliveryDetailsLayout(true)
+                                            ) : (
+                                                <div className="tv-dms-empty-hint">
+                                                    <Truck size={24} style={{ opacity: 0.35, marginBottom: 4 }} />
+                                                    <p style={{ margin: 0, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                                                        Delivery details will be automatically synthesized from the task title on completion.
+                                                    </p>
+                                                    <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
+                                                        You can also pre-specify custom recipient name, contact number, and drop-off address.
+                                                    </p>
                                                 </div>
-                                            </div>
-                                        )}
+                                            )}
 
-                                        {deliveryDetail?.recipientName ? (
-                                            renderDeliveryDetailsLayout(true)
-                                        ) : (
-                                            <div className="tv-dms-empty-hint">
-                                                <Truck size={24} style={{ opacity: 0.35, marginBottom: 4 }} />
-                                                <p style={{ margin: 0, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
-                                                    Delivery details will be automatically synthesized from the task title on completion.
-                                                </p>
-                                                <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
-                                                    You can also pre-specify custom recipient name, contact number, and drop-off address.
-                                                </p>
-                                            </div>
-                                        )}
-
-                                        {isCoordOrManager && (
-                                            <div className="tv-dms-card-footer">
-                                                <button
-                                                    type="button"
-                                                    className="tv-btn tv-btn-outline-sm"
-                                                    onClick={() => {
-                                                        if (!deliveryDetail || !deliveryDetail.recipientName) {
-                                                            setEditingDelivery({
-                                                                recipientName: task.assignedEmployee || '',
-                                                                recipientContact: '',
-                                                                deliveryAddress: '',
-                                                                area: '',
-                                                                packageDescription: task.taskTitle || '',
-                                                                courierEmployeeId: '',
-                                                            });
-                                                        }
-                                                        setShowEditDeliveryModal(true);
-                                                    }}
-                                                >
-                                                    {deliveryDetail?.recipientName ? <Pencil size={11} /> : <Plus size={11} />} {deliveryDetail?.recipientName ? 'Edit Delivery Details' : 'Attach / Configure Delivery Details'}
-                                                </button>
-                                                {deliveryDetail?.recipientName && (
+                                            {isCoordOrManager && (
+                                                <div className="tv-dms-card-footer">
                                                     <button
                                                         type="button"
-                                                        className="tv-btn tv-btn-primary tv-btn-sm"
-                                                        onClick={handleResendDms}
-                                                        disabled={resendingDms}
+                                                        className="tv-btn tv-btn-outline-sm"
+                                                        onClick={() => {
+                                                            if (!deliveryDetail || !deliveryDetail.recipientName) {
+                                                                setEditingDelivery({
+                                                                    recipientName: task.assignedEmployee || '',
+                                                                    recipientContact: '',
+                                                                    deliveryAddress: '',
+                                                                    area: '',
+                                                                    packageDescription: task.taskTitle || '',
+                                                                    courierEmployeeId: '',
+                                                                });
+                                                            }
+                                                            setShowEditDeliveryModal(true);
+                                                        }}
                                                     >
-                                                        {resendingDms ? <Loader2 size={11} className="spin" /> : <Send size={11} />}
-                                                        {resendingDms ? 'Dispatching…' : 'Dispatch Order to DMS Now'}
+                                                        {deliveryDetail?.recipientName ? <Pencil size={11} /> : <Plus size={11} />} {deliveryDetail?.recipientName ? 'Edit Delivery Details' : 'Attach / Configure Delivery Details'}
                                                     </button>
-                                                )}
-                                                {!isInvoiceTask && !isLiquidationTask && (
-                                                    <button
-                                                        type="button"
-                                                        className="tv-btn tv-btn-outline-sm tv-dms-tracker-btn"
-                                                        data-testid="tv-dms-pending-tracker-btn"
-                                                        onClick={handleNavigateToDmsTracker}
-                                                        title="Open in Live Delivery Tracker"
-                                                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                                                    >
-                                                        <Truck size={11} />
-                                                        <span>Live Delivery Tracker</span>
-                                                        <ExternalLink size={10} />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
+                                                    {deliveryDetail?.recipientName && (
+                                                        <button
+                                                            type="button"
+                                                            className="tv-btn tv-btn-primary tv-btn-sm"
+                                                            onClick={handleResendDms}
+                                                            disabled={resendingDms}
+                                                        >
+                                                            {resendingDms ? <Loader2 size={11} className="spin" /> : <Send size={11} />}
+                                                            {resendingDms ? 'Dispatching…' : 'Dispatch Order to DMS Now'}
+                                                        </button>
+                                                    )}
+                                                    {!isInvoiceTask && !isLiquidationTask && (
+                                                        <button
+                                                            type="button"
+                                                            className="tv-btn tv-btn-outline-sm tv-dms-tracker-btn"
+                                                            data-testid="tv-dms-pending-tracker-btn"
+                                                            onClick={handleNavigateToDmsTracker}
+                                                            title="Open in Live Delivery Tracker"
+                                                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                                        >
+                                                            <Truck size={11} />
+                                                            <span>Live Delivery Tracker</span>
+                                                            <ExternalLink size={10} />
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
                             )}
 
                         </div>
 
                         <div className="tv-col-right">
+                            {employeeProgressContent}
+                            {!isEmployeeView && (
+                            <>
                             {/* Activity Timeline */}
                             <div className="tv-card">
                                 <div className="tv-card-header">
@@ -4163,6 +4241,8 @@ const TaskView: React.FC<TaskViewProps> = ({
                                     </div>
                                 )}
                             </div>
+                            </>
+                            )}
                         </div>
                     </div>
 

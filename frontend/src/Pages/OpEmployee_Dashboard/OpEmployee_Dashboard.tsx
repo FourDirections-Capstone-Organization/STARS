@@ -44,6 +44,7 @@ import {
     Kanban,
     Truck,
     MapPin,
+    Calendar,
 } from 'lucide-react';
 import { formatDeadlineWithRemaining, getDeadlineDiffDays } from '../../utils/dateUtils';
 import './OpEmployee_Dashboard.css';
@@ -70,6 +71,10 @@ import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import { EmployeeScorecardView } from '../../components/EmployeeScorecard/EmployeeScorecardView';
 import { BarChart2 } from 'lucide-react';
 import DateRangePicker from '../../components/ui/DateRangePicker';
+import TaskView, { TaskViewTask } from '../../components/TaskView/TaskView';
+import TaskCalendarView from '../../components/TaskManager/TaskCalendarView';
+import type { TMTask } from '../../components/TaskManager/TaskManager';
+import '../../components/TaskManager/TaskManager.css';
 
 // --- Helpers ------------------------------------------------------------------
 
@@ -433,7 +438,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, onUpdate, onClose }) => {
                     }
                 }
             })
-            .catch(() => {});
+            .catch(() => { });
         return () => { cancelled = true; };
     }, [task.id]);
 
@@ -851,6 +856,218 @@ const ProgressModal: React.FC<ProgressModalProps> = ({ task, onSave, onClose }) 
     );
 };
 
+// --- Employee Progress Card (Embedded in TaskView) ----------------------------
+
+const taskToTaskViewTask = (task: Task, user: UserProfile): TaskViewTask => {
+    const es = effectiveStatus(task);
+    const statusMap: Record<TaskStatus, TaskViewTask['taskStatus']> = {
+        pending: 'Not Started',
+        assigned: 'Not Started',
+        'in-progress': 'In Progress',
+        'pending-review': 'Done/Pending Review',
+        done: 'Done/Pending Review',
+        completed: 'Completed',
+        'on-hold': 'On Hold',
+        overdue: 'Overdue',
+        cancelled: 'Cancelled',
+    };
+    const prioMap: Record<Priority, TaskViewTask['priority']> = {
+        urgent: 'Urgent',
+        high: 'High',
+        medium: 'Medium',
+        low: 'Low',
+    };
+
+    return {
+        taskId: task.id,
+        taskTitle: task.name,
+        taskDescription: task.description,
+        priority: prioMap[task.priority] ?? 'Medium',
+        dueAt: task.deadline || null,
+        taskStatus: statusMap[es] ?? 'Not Started',
+        cancellationReason: task.cancellationReason,
+        taskRemarks: task.remarks,
+        assignedEmployee: user.fullName || 'Employee',
+        createdByEmployee: task.assignedBy || 'Coordinator',
+        assignedTo: user.fullName || 'Employee',
+        createdAt: task.createdAt || '',
+        isConfidential: task.isConfidential,
+        taskReferenceNumber: task.referenceNumber,
+        deliveryDetails: (task as any).deliveryDetails,
+        assignees: [
+            {
+                employeeName: user.fullName || 'You',
+                employeeNumber: user.employeeId || undefined,
+                completionPercentage: task.progress,
+            },
+        ],
+    } as TaskViewTask;
+};
+
+interface EmployeeProgressCardProps {
+    task: Task;
+    onSave: (id: string, status: TaskStatus, progress: number, remarks: string) => Promise<void>;
+}
+
+const EmployeeProgressCard: React.FC<EmployeeProgressCardProps> = ({ task, onSave }) => {
+    const baseStatus = task.status === 'overdue' ? 'in-progress' : task.status;
+    const [status, setStatus] = useState<TaskStatus>(baseStatus);
+    const [progress, setProgress] = useState(task.progress);
+    const [remarks, setRemarks] = useState(task.remarks ?? '');
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState('');
+    const [fsmError, setFsmError] = useState('');
+    const [savedMsg, setSavedMsg] = useState('');
+
+    useEffect(() => {
+        const nextBase = task.status === 'overdue' ? 'in-progress' : task.status;
+        setStatus(nextBase);
+        setProgress(task.progress);
+        setRemarks(task.remarks ?? '');
+        setError('');
+        setFsmError('');
+    }, [task.id, task.status, task.progress, task.remarks]);
+
+    const validNext = FSM_EMPLOYEE_TRANSITIONS[baseStatus] ?? [];
+    const statusOptions: { value: TaskStatus; label: string }[] = validNext.map(s => ({
+        value: s,
+        label: statusMeta[s]?.label ?? s,
+    }));
+
+    const handleStatusChange = (s: TaskStatus) => {
+        if (!validNext.includes(s)) {
+            setFsmError(`Invalid transition: cannot move from "${statusMeta[baseStatus]?.label ?? baseStatus}" to "${statusMeta[s]?.label ?? s}".`);
+            return;
+        }
+        setFsmError('');
+        setSavedMsg('');
+        setStatus(s);
+        if (s === 'pending-review') setProgress(100);
+        if (s === 'in-progress' && progress === 0) setProgress(25);
+    };
+
+    const handleSave = async () => {
+        if (status === baseStatus && progress === task.progress && (!remarks.trim() || remarks.trim() === (task.remarks ?? '').trim())) {
+            setFsmError('No changes detected. Update the status, progress, or remarks to proceed.');
+            return;
+        }
+        setError('');
+        setFsmError('');
+        setSavedMsg('');
+        setSaving(true);
+        try {
+            await onSave(task.id, validNext.length > 0 ? status : baseStatus, progress, remarks);
+            setSavedMsg('Progress updated.');
+        } catch (err: any) {
+            setError(err?.message ?? 'Failed to save. Please try again.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div className="tv-card">
+            <div className="tv-card-header">
+                <div className="tv-card-title">
+                    <Activity size={15} color="#00A99D" />
+                    <span>Update My Progress</span>
+                </div>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--teal, #00A99D)' }}>{progress}%</span>
+            </div>
+
+            {error && (
+                <div className="form-api-error" style={{ marginBottom: 10 }}>
+                    <AlertCircle size={14} /><span>{error}</span>
+                </div>
+            )}
+            {fsmError && (
+                <div className="form-api-error" style={{ marginBottom: 10 }}>
+                    <AlertCircle size={14} /><span>{fsmError}</span>
+                </div>
+            )}
+            {savedMsg && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', borderRadius: 8, background: '#ecfdf5', color: '#047857', fontSize: 12, fontWeight: 600, marginBottom: 10 }}>
+                    <CheckCircle2 size={14} /><span>{savedMsg}</span>
+                </div>
+            )}
+
+            {validNext.length === 0 ? (
+                <div style={{ padding: '10px 0', color: 'var(--text-secondary)', fontSize: 12.5 }}>
+                    This task is in <strong>{statusMeta[baseStatus]?.label ?? baseStatus}</strong> status and cannot be updated further.
+                </div>
+            ) : (
+                <>
+                    <div className="field" style={{ marginBottom: 12 }}>
+                        <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                            Status (current: {statusMeta[baseStatus]?.label ?? baseStatus})
+                        </label>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {statusOptions.map(opt => (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    className={`filter-pill${status === opt.value ? ' active' : ''}`}
+                                    onClick={() => handleStatusChange(opt.value)}
+                                >
+                                    {statusMeta[opt.value].icon} {opt.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="field" style={{ marginBottom: 12 }}>
+                        <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                            Progress — {progress}%
+                        </label>
+                        <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={progress}
+                            onChange={e => { setProgress(Number(e.target.value)); setSavedMsg(''); }}
+                            style={{ width: '100%', accentColor: 'var(--teal, #00A99D)' }}
+                        />
+                        <div className="tc-bar" style={{ marginTop: 6, height: 8 }}>
+                            <div
+                                className={`tc-fill ${priorityMeta[task.priority].bar}`}
+                                style={{ width: `${progress}%`, transition: 'width 0.2s' }}
+                            />
+                        </div>
+                    </div>
+                </>
+            )}
+
+            <div className="field" style={{ marginBottom: 12 }}>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                    Remarks <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>
+                </label>
+                <textarea
+                    className="leave-reason-textarea"
+                    rows={3}
+                    maxLength={300}
+                    placeholder="Add any notes about your progress…"
+                    value={remarks}
+                    onChange={e => { setRemarks(e.target.value); setSavedMsg(''); }}
+                />
+                <div className="leave-char-count">{remarks.length} / 300</div>
+            </div>
+
+            {validNext.length > 0 && (
+                <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={handleSave}
+                    disabled={saving}
+                    style={{ width: '100%', justifyContent: 'center', height: 34, borderRadius: 'var(--btn-radius, 8px)', background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' }}
+                >
+                    {saving ? <><Loader2 size={13} className="spin" /> Saving…</> : <><Save size={13} /> Save Progress</>}
+                </button>
+            )}
+        </div>
+    );
+};
+
 // --- Task Card ----------------------------------------------------------------
 
 interface TaskCardProps {
@@ -861,32 +1078,67 @@ interface TaskCardProps {
 
 const TaskCard: React.FC<TaskCardProps> = ({ task, onView, onUpdate }) => {
     const es = effectiveStatus(task);
-    const sm = statusMeta[es];
-    const pm = priorityMeta[task.priority];
+    const sm = statusMeta[es] || statusMeta['pending'];
     const od = es === 'overdue';
+    const isHold = task.status === 'on-hold';
+    const isCompleted = task.status === 'completed';
+    const isPendingReview = task.status === 'pending-review' || task.status === 'done';
     const daysLeft = getDeadlineDiffDays(task.deadline);
+
+    const cardToneClass = isCompleted
+        ? 'task-card--done'
+        : isPendingReview
+            ? 'task-card--review'
+            : task.status === 'in-progress' || od
+                ? 'task-card--in-progress'
+                : 'task-card--todo';
 
     return (
         <div
-            className={`task-card task-card-clickable${od ? ' task-card-overdue' : ''}`}
+            className={`task-card ${cardToneClass} task-card-clickable${od ? ' task-card-overdue' : ''}${isHold ? ' on-hold' : ''}`}
             onClick={() => onView(task.id)}
-            role="button" tabIndex={0}
+            role="button"
+            tabIndex={0}
             onKeyDown={e => e.key === 'Enter' && onView(task.id)}
         >
-            <div className="tc-top">
-                <span className={`prio-strip ${pm.cls}`} />
-                <div className="tc-header">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                            #{task.referenceNumber || task.id.slice(0, 8).toUpperCase()}
+            <div className="kanban-card-header">
+                <span className="kanban-card-ref">#{task.referenceNumber || task.id.slice(0, 8).toUpperCase()}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {task.isConfidential && (
+                        <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--status-failed)', background: 'rgba(238,93,80,0.08)', padding: '1px 5px', borderRadius: 3, whiteSpace: 'nowrap' }}>
+                            CONFIDENTIAL
                         </span>
-                        <h4 className="tc-name">{task.name}</h4>
-                    </div>
-                    {task.isConfidential && <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--status-failed)', background: 'rgba(238,93,80,0.08)', padding: '1px 5px', borderRadius: 3, marginLeft: 6, whiteSpace: 'nowrap' }}>CONFIDENTIAL</span>}
-                    <span className={`badge ${sm.cls}`}>{sm.icon}{sm.label}</span>
+                    )}
+                    <span className={`badge ${sm.cls}`} style={{ fontSize: 10, padding: '2px 7px' }}>
+                        {sm.icon} {sm.label}
+                    </span>
                 </div>
             </div>
-            <p className="tc-desc">{task.description}</p>
+
+            <h4 className="task-card-title">{task.name}</h4>
+            {task.description && <p className="tc-desc">{task.description}</p>}
+
+            {task.pushBackComment && task.status === 'in-progress' && (
+                <div className="kanban-card-pushback">
+                    <span style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 3 }}>
+                        <RefreshCw size={10} /> Returned for Revision:
+                    </span>
+                    <span>"{task.pushBackComment}"</span>
+                </div>
+            )}
+
+            {isPendingReview && (
+                <div className="kanban-card-review">
+                    <Eye size={12} /> Awaiting Coordinator Review
+                </div>
+            )}
+
+            {isCompleted && (
+                <div className="kanban-card-approved">
+                    <CheckCircle2 size={12} /> Approved & Completed
+                </div>
+            )}
+
             {task.status === 'on-hold' && task.holdReason && (
                 <div style={{ fontSize: 11.5, color: '#64748b', background: 'rgba(100, 116, 139, 0.08)', padding: '6px 10px', borderRadius: 6, border: '1px solid var(--border)' }}>
                     <strong style={{ color: '#475569' }}>Hold Reason:</strong> {task.holdReason}
@@ -897,22 +1149,39 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onView, onUpdate }) => {
                     <strong style={{ color: '#991b1b' }}>Cancellation Reason:</strong> {task.cancellationReason}
                 </div>
             )}
-            <div className="tc-meta">
-                <span className={`tc-deadline${od ? ' overdue-text' : daysLeft !== null && daysLeft <= 2 ? ' warning-text' : ''}`}>
-                    {formatDeadlineWithRemaining(task.deadline, { isEffectivelyOverdue: od, isCompleted: task.status === 'completed' || task.status === 'done' })}
-                </span>
-            </div>
 
-            {task.status === 'completed' && (
-                <div className="tc-actions">
-                    <span className="completed-pill"><CheckCircle2 size={12} /> Done</span>
-                </div>
-            )}
+            <div className="kanban-card-meta" style={{ marginTop: 'auto', paddingTop: 8 }}>
+                <span className={`tc-deadline${od ? ' overdue-text' : daysLeft !== null && daysLeft <= 2 ? ' warning-text' : ''}`} style={{ fontSize: 11 }}>
+                    {formatDeadlineWithRemaining(task.deadline, { isEffectivelyOverdue: od, isCompleted })}
+                </span>
+                <button
+                    className="btn btn-sm btn-primary"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onUpdate(task.id);
+                    }}
+                >
+                    Update
+                </button>
+            </div>
         </div>
     );
 };
 
 // --- Dashboard Tab ------------------------------------------------------------
+
+const isLocalMockEmployeeDashboardEnabled = (): boolean =>
+    Boolean(
+        import.meta.env.DEV &&
+        import.meta.env.MODE !== 'test' &&
+        import.meta.env.VITE_LOCAL_MOCK_EMPLOYEE_DASHBOARD === 'true'
+    );
+
+const getLocalMockEmployeeDashboard = () => {
+    if (!isLocalMockEmployeeDashboardEnabled()) return null;
+    const mods = (import.meta as any).glob('./employeeDashboardLocalMockData.ts', { eager: true }) as Record<string, any>;
+    return mods['./employeeDashboardLocalMockData.ts'] ?? null;
+};
 
 interface DashboardTabProps {
     tasks: Task[];
@@ -920,9 +1189,17 @@ interface DashboardTabProps {
     onView: (id: string) => void;
     onUpdate: (id: string) => void;
     onGoTasks: () => void;
+    isLocalMock?: boolean;
 }
 
-const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpdate, onGoTasks }) => {
+const getTimeGreeting = (): string => {
+    const hour = new Date().getHours();
+    if (hour < 12) return 'Good morning';
+    if (hour < 18) return 'Good afternoon';
+    return 'Good evening';
+};
+
+const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpdate, onGoTasks, isLocalMock = false }) => {
     // My Progress card - paginated, newest first
     const [progressSearch, setProgressSearch] = useState('');
     const [progressStatus, setProgressStatus] = useState('');
@@ -932,17 +1209,28 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpda
     const [urgentStatus, setUrgentStatus] = useState('');
     const [urgentPage, setUrgentPage] = useState(1);
 
-    const URGENT_PAGE_SIZE = 6;
+    const URGENT_PAGE_SIZE = 7;
     const PROGRESS_PAGE_SIZE = 8;
 
     const activeAndCompletedTasks = tasks.filter(t => t.status !== 'cancelled' && t.status !== 'on-hold');
     const total = activeAndCompletedTasks.length;
     const done = activeAndCompletedTasks.filter(t => t.status === 'completed').length;
     const inProg = activeAndCompletedTasks.filter(t => t.status === 'in-progress').length;
+    const pendingReview = activeAndCompletedTasks.filter(t => t.status === 'pending-review' || t.status === 'done').length;
+    const onHold = tasks.filter(t => t.status === 'on-hold').length;
     const overdue = activeAndCompletedTasks.filter(t => effectiveStatus(t) === 'overdue').length;
     const pct = total ? Math.round(done / total * 100) : 0;
+    const avgProgress = total
+        ? Math.round(activeAndCompletedTasks.reduce((sum, t) => sum + (Number(t.progress) || 0), 0) / total)
+        : 0;
     const firstName = user.fullName ? user.fullName.split(' ')[0] : 'Employee';
     const initials = getInitials(user.fullName);
+    const todayLabel = new Date().toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+    });
 
     // My Progress - always newest first, searchable + status filter, paginated.
     const progressSource = [...tasks.filter(t => t.status !== 'cancelled')].sort((a, b) =>
@@ -966,24 +1254,40 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpda
     const statusFilterOptions = Object.entries(statusMeta).filter(([key]) => key !== 'done');
 
     const cardSearchInputStyle: React.CSSProperties = {
-        width: '100%', height: 32, borderRadius: 8, border: '1px solid #dbe3f0',
-        padding: '0 10px 0 30px', fontSize: 12, outline: 'none', boxSizing: 'border-box',
+        width: '100%', height: 34, borderRadius: 8, border: '1px solid #dbe3f0',
+        padding: '0 10px 0 32px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box',
         background: '#f8fafc', color: 'var(--text-primary)', fontFamily: 'inherit',
     };
     const cardSelectStyle: React.CSSProperties = {
-        height: 32, borderRadius: 8, border: '1px solid #dbe3f0', padding: '0 6px',
-        fontSize: 12, outline: 'none', cursor: 'pointer', background: '#fff',
+        height: 34, borderRadius: 8, border: '1px solid #dbe3f0', padding: '0 10px',
+        fontSize: 12.5, outline: 'none', cursor: 'pointer', background: '#fff',
         color: 'var(--text-primary)', fontFamily: 'inherit',
     };
 
     return (
-        <div className="tab-content">
+        <div className="tab-content emp-dashboard-tab">
             <div className="welcome-banner">
                 <div className="wb-left">
                     <div className="wb-avatar">{initials}</div>
-                    <div>
-                        <h2 className="wb-name">Good day, {firstName}!</h2>
-                        <p className="wb-sub">{toDisplayRole(user.role)}</p>
+                    <div className="wb-identity">
+                        <div className="wb-title-row">
+                            <h2 className="wb-name">{getTimeGreeting()}, {firstName}!</h2>
+                            <span className={`wb-health-pill ${overdue > 0 ? 'alert' : pct >= 50 ? 'good' : 'neutral'}`}>
+                                {overdue > 0 ? `${overdue} Overdue` : pct >= 50 ? 'On Track' : 'Active'}
+                            </span>
+                            {isLocalMock && (
+                                <span className="wb-mock-pill">Local Preview Data</span>
+                            )}
+                        </div>
+                        <div className="wb-meta-row">
+                            {toDisplayRole(user.role) && (
+                                <>
+                                    <span className="wb-sub">{toDisplayRole(user.role)}</span>
+                                    <span className="wb-dot">•</span>
+                                </>
+                            )}
+                            <span className="wb-date">{todayLabel}</span>
+                        </div>
                     </div>
                 </div>
                 <div className="wb-right">
@@ -1003,34 +1307,47 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpda
                     </div>
                     <div className="wb-stats">
                         <div className="wb-stat"><span className="wbs-val">{total}</span><span className="wbs-label">Total</span></div>
-                        <div className="wb-stat"><span className="wbs-val green">{done}</span><span className="wbs-label">Done</span></div>
                         <div className="wb-stat"><span className="wbs-val amber">{inProg}</span><span className="wbs-label">Active</span></div>
+                        <div className="wb-stat"><span className="wbs-val sky">{pendingReview}</span><span className="wbs-label">Review</span></div>
+                        <div className="wb-stat"><span className="wbs-val green">{done}</span><span className="wbs-label">Done</span></div>
                         <div className="wb-stat"><span className="wbs-val red">{overdue}</span><span className="wbs-label">Overdue</span></div>
                     </div>
+                    <button type="button" className="wb-cta-btn" onClick={onGoTasks}>
+                        My Tasks <ChevronRight size={14} />
+                    </button>
                 </div>
             </div>
 
-            <div className="stats-row">
+            <div className="emp-stats-row-5">
                 {[
-                    { label: 'My Tasks', value: total, icon: <ClipboardList size={20} strokeWidth={2.3} />, variant: 'teal', subtext: 'Assigned to me' },
+                    { label: 'My Tasks', value: total, icon: <ClipboardList size={20} strokeWidth={2.3} />, variant: 'teal', subtext: 'Active & completed' },
                     { label: 'In Progress', value: inProg, icon: <Loader2 size={20} strokeWidth={2.3} />, variant: 'warning', subtext: 'Currently active' },
-                    { label: 'Completed', value: done, icon: <CheckCircle2 size={20} strokeWidth={2.3} />, variant: 'success', subtext: 'Finished tasks' },
-                    { label: 'Overdue', value: overdue, icon: <AlertCircle size={20} strokeWidth={2.3} />, variant: 'danger', subtext: 'Needs attention' },
+                    { label: 'Pending Review', value: pendingReview, icon: <Eye size={20} strokeWidth={2.3} />, variant: 'info', subtext: 'Awaiting coordinator' },
+                    { label: 'Completed', value: done, icon: <CheckCircle2 size={20} strokeWidth={2.3} />, variant: 'success', subtext: `${pct}% completion rate` },
+                    { label: 'Overdue', value: overdue, icon: <AlertCircle size={20} strokeWidth={2.3} />, variant: 'danger', subtext: overdue > 0 ? 'Needs attention' : 'All on schedule' },
                 ].map(s => (
                     <StatusCard key={s.label} icon={s.icon} variant={s.variant} label={s.label} value={s.value} subtext={s.subtext} />
                 ))}
             </div>
 
             <div className="dashboard-grid">
-                <div className="card">
-                    <div className="card-header-layout">
-                        <h3>High Priority Tasks <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>({urgentFiltered.length})</span></h3>
+                <div className="card emp-dash-card">
+                    <div className="card-header-layout emp-card-header">
+                        <div className="emp-card-title-group">
+                            <span className="emp-card-icon-badge urgent">
+                                <AlertCircle size={15} />
+                            </span>
+                            <div>
+                                <h3>High Priority Tasks <span className="emp-count-pill">{urgentFiltered.length}</span></h3>
+                                <p className="emp-card-sub">Urgent and high-priority items requiring action</p>
+                            </div>
+                        </div>
                         <button className="link-btn" onClick={onGoTasks}>All tasks <ChevronRight size={13} /></button>
                     </div>
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-                        <div style={{ position: 'relative', flex: 1, minWidth: 140 }}>
-                            <Search size={12} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-                            <input type="text" placeholder="Search tasks..." value={urgentSearch}
+                    <div className="emp-card-toolbar">
+                        <div style={{ position: 'relative', flex: 1, minWidth: 160 }}>
+                            <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                            <input type="text" placeholder="Search priority tasks..." value={urgentSearch}
                                 onChange={e => { setUrgentSearch(e.target.value); setUrgentPage(1); }}
                                 style={cardSearchInputStyle} />
                         </div>
@@ -1041,48 +1358,90 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpda
                             ))}
                         </select>
                     </div>
-                    {urgentItems.length === 0 ? (
-                        <div className="empty-state"><CheckCircle2 size={22} /><p>No urgent tasks - great work!</p></div>
-                    ) : urgentItems.map(t => (
-                        <div key={t.id} className="dash-task-row" onClick={() => onView(t.id)}>
-                            <div className="dtr-left">
-                                <span className={`prio-dot ${priorityMeta[t.priority].cls}`} />
-                                <div>
-                                    <div className="dtr-name">{t.name}</div>
-                                    <div className="dtr-date">{formatDeadlineWithRemaining(t.deadline, { isEffectivelyOverdue: effectiveStatus(t) === 'overdue', isCompleted: t.status === 'completed' || t.status === 'done' })}</div>
+                    <div className="emp-urgent-list">
+                        {urgentItems.length === 0 ? (
+                            <div className="empty-state"><CheckCircle2 size={22} /><p>No urgent tasks - great work!</p></div>
+                        ) : urgentItems.map(t => {
+                            const es = effectiveStatus(t);
+                            const isOverdueItem = es === 'overdue';
+                            const rowTone = isOverdueItem
+                                ? 'tone-overdue'
+                                : es === 'pending-review' || es === 'done'
+                                    ? 'tone-review'
+                                    : es === 'in-progress'
+                                        ? 'tone-progress'
+                                        : t.priority === 'urgent'
+                                            ? 'tone-urgent'
+                                            : 'tone-assigned';
+                            return (
+                                <div
+                                    key={t.id}
+                                    className={`dash-task-row ${rowTone}`}
+                                    onClick={() => onView(t.id)}
+                                >
+                                    <div className="dtr-left">
+                                        <span className={`prio-dot ${priorityMeta[t.priority].cls}`} />
+                                        <div className="dtr-info">
+                                            <div className="dtr-name-row">
+                                                {t.referenceNumber && (
+                                                    <span className="dtr-ref">#{t.referenceNumber}</span>
+                                                )}
+                                                <span className="dtr-name">{t.name}</span>
+                                            </div>
+                                            <div className="dtr-meta">
+                                                <span className={`dtr-date${isOverdueItem ? ' overdue-text' : ''}`}>
+                                                    {formatDeadlineWithRemaining(t.deadline, { isEffectivelyOverdue: isOverdueItem, isCompleted: t.status === 'completed' || t.status === 'done' })}
+                                                </span>
+                                                {t.category && (
+                                                    <span className="dtr-cat-chip">{t.category}</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="dtr-right">
+                                        <span className={`badge ${statusMeta[es].cls}`}>
+                                            {statusMeta[es].label}
+                                        </span>
+                                        {t.status !== 'completed' && t.status !== 'on-hold' && (
+                                            <button
+                                                className="btn btn-sm btn-primary"
+                                                onClick={e => { e.stopPropagation(); onUpdate(t.id); }}
+                                            >
+                                                Update
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
-                            </div>
-                            <div className="dtr-right">
-                                <span className={`badge ${statusMeta[effectiveStatus(t)].cls}`}>
-                                    {statusMeta[effectiveStatus(t)].label}
-                                </span>
-                                {t.status !== 'completed' && t.status !== 'on-hold' && (
-                                    <button
-                                        className="btn btn-xs btn-primary"
-                                        onClick={e => { e.stopPropagation(); onUpdate(t.id); }}
-                                    >
-                                        Update
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                    ))}
-                    {urgentTotalPages > 1 && (
-                        <div style={{ marginTop: 10 }}>
+                            );
+                        })}
+                    </div>
+                    {urgentFiltered.length > 0 && (
+                        <div className="emp-card-pagination-bar">
+                            <span className="emp-page-info">
+                                Page {safeUrgentPage} of {urgentTotalPages} · {urgentFiltered.length} task{urgentFiltered.length !== 1 ? 's' : ''}
+                            </span>
                             <Pagination currentPage={safeUrgentPage} totalPages={urgentTotalPages}
                                 onPageChange={setUrgentPage} />
                         </div>
                     )}
                 </div>
 
-                <div className="card">
-                    <div className="card-header-layout">
-                        <h3>My Progress <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>({progressFiltered.length})</span></h3>
+                <div className="card emp-dash-card">
+                    <div className="card-header-layout emp-card-header">
+                        <div className="emp-card-title-group">
+                            <span className="emp-card-icon-badge progress">
+                                <Activity size={15} />
+                            </span>
+                            <div>
+                                <h3>My Progress <span className="emp-count-pill">{progressFiltered.length}</span></h3>
+                                <p className="emp-card-sub">Avg completion: {avgProgress}%</p>
+                            </div>
+                        </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                    <div className="emp-card-toolbar">
                         <div style={{ position: 'relative', flex: 1, minWidth: 140 }}>
-                            <Search size={12} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-                            <input type="text" placeholder="Search tasks..." value={progressSearch}
+                            <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                            <input type="text" placeholder="Search progress..." value={progressSearch}
                                 onChange={e => { setProgressSearch(e.target.value); setProgressPage(1); }}
                                 style={cardSearchInputStyle} />
                         </div>
@@ -1096,20 +1455,30 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpda
                     <div className="progress-summary">
                         {progressItems.length === 0 ? (
                             <div className="empty-state"><ClipboardList size={22} /><p>No tasks to show.</p></div>
-                        ) : progressItems.map(t => (
-                            <div key={t.id} className="ps-item" onClick={() => onView(t.id)}>
-                                <div className="ps-info">
-                                    <span className="ps-name">{t.name}</span>
-                                    <span className="ps-pct">{t.progress}%</span>
+                        ) : progressItems.map(t => {
+                            const es = effectiveStatus(t);
+                            return (
+                                <div key={t.id} className="ps-item" onClick={() => onView(t.id)}>
+                                    <div className="ps-info">
+                                        <span className="ps-name">{t.name}</span>
+                                        <span className="ps-pct">{t.progress}%</span>
+                                    </div>
+                                    <div className="ps-bar">
+                                        <div className={`ps-fill ${priorityMeta[t.priority].bar}`} style={{ width: `${t.progress}%` }} />
+                                    </div>
+                                    <div className="ps-sub-row">
+                                        <span className="ps-ref">{t.referenceNumber ? `#${t.referenceNumber}` : 'Task'}</span>
+                                        <span className={`ps-status-label ${es}`}>{statusMeta[es].label}</span>
+                                    </div>
                                 </div>
-                                <div className="ps-bar">
-                                    <div className={`ps-fill ${priorityMeta[t.priority].bar}`} style={{ width: `${t.progress}%` }} />
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
-                    {progressTotalPages > 1 && (
-                        <div style={{ marginTop: 10 }}>
+                    {progressFiltered.length > 0 && (
+                        <div className="emp-card-pagination-bar">
+                            <span className="emp-page-info">
+                                Page {safeProgressPage} of {progressTotalPages} · {progressFiltered.length} task{progressFiltered.length !== 1 ? 's' : ''}
+                            </span>
                             <Pagination currentPage={safeProgressPage} totalPages={progressTotalPages}
                                 onPageChange={setProgressPage} />
                         </div>
@@ -1118,12 +1487,20 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ tasks, user, onView, onUpda
             </div>
 
             {/* ── My Analytics ─────────────────────────────────────────── */}
-            <div className="card">
-                <div className="analytics-section-header">
-                    <BarChart2 size={18} style={{ color: 'var(--primary)', flexShrink: 0 }} />
-                    <div>
-                        <h3 className="analytics-section-title">My Analytics</h3>
-                        <p className="analytics-section-sub">Visual overview of your task data</p>
+            <div className="card emp-dash-card">
+                <div className="analytics-section-header emp-analytics-header">
+                    <div className="emp-card-title-group">
+                        <span className="emp-card-icon-badge analytics">
+                            <BarChart2 size={16} />
+                        </span>
+                        <div>
+                            <h3 className="analytics-section-title">My Analytics</h3>
+                            <p className="analytics-section-sub">Visual breakdown of your assigned tasks and deadlines</p>
+                        </div>
+                    </div>
+                    <div className="emp-analytics-pills">
+                        <span className="emp-analytics-pill">{pct}% completion</span>
+                        <span className="emp-analytics-pill">{onHold} on hold</span>
                     </div>
                 </div>
                 <TaskCharts tasks={tasks} />
@@ -1157,9 +1534,17 @@ const KanbanCard: React.FC<KanbanCardProps> = ({ task, onView, onUpdate, onDragS
 
     const daysLeft = getDeadlineDiffDays(task.deadline);
 
+    const cardToneClass = isCompleted
+        ? 'kanban-card--done'
+        : isPendingReview
+            ? 'kanban-card--review'
+            : task.status === 'in-progress' || od
+                ? 'kanban-card--in-progress'
+                : 'kanban-card--todo';
+
     return (
         <div
-            className={`kanban-card${isDragging ? ' dragging' : ''}${od ? ' overdue' : ''}${isHold ? ' on-hold' : ''}`}
+            className={`kanban-card ${cardToneClass}${isDragging ? ' dragging' : ''}${od ? ' overdue' : ''}${isHold ? ' on-hold' : ''}`}
             draggable={canDrag}
             onDragStart={(e) => onDragStart(e, task)}
             onDragEnd={onDragEnd}
@@ -1219,8 +1604,7 @@ const KanbanCard: React.FC<KanbanCardProps> = ({ task, onView, onUpdate, onDragS
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                     {canDrag && <GripVertical size={13} style={{ color: 'var(--text-muted)' }} title="Drag to move status" />}
                     <button
-                        className="btn btn-secondary"
-                        style={{ height: 24, padding: '0 8px', fontSize: 11, borderRadius: 5 }}
+                        className="btn btn-sm btn-primary"
                         onClick={(e) => {
                             e.stopPropagation();
                             onUpdate(task.id);
@@ -1318,7 +1702,7 @@ const EmployeeKanbanBoard: React.FC<EmployeeKanbanBoardProps> = ({ tasks, onView
                 return (
                     <div
                         key={col.key}
-                        className={`kanban-column${isOver ? ' drag-over' : ''}`}
+                        className={`kanban-column kanban-col--${col.key}${isOver ? ' drag-over' : ''}`}
                         onDragOver={(e) => handleDragOver(e, col.key)}
                         onDragLeave={() => handleDragLeave(col.key)}
                         onDrop={(e) => handleDrop(e, col.key)}
@@ -1362,6 +1746,9 @@ const EmployeeKanbanBoard: React.FC<EmployeeKanbanBoardProps> = ({ tasks, onView
 
 interface MyTasksTabProps {
     tasks: Task[];
+    user: UserProfile;
+    viewMode: 'board' | 'grid' | 'calendar';
+    onViewModeChange: (mode: 'board' | 'grid' | 'calendar') => void;
     loading: boolean;
     error: string;
     onView: (id: string) => void;
@@ -1370,8 +1757,7 @@ interface MyTasksTabProps {
     onRetry: () => void;
 }
 
-const MyTasksTab: React.FC<MyTasksTabProps> = ({ tasks, loading, error, onView, onUpdate, onKanbanMove, onRetry }) => {
-    const [viewMode, setViewMode] = useState<'board' | 'grid'>('board');
+const MyTasksTab: React.FC<MyTasksTabProps> = ({ tasks, user, viewMode, onViewModeChange, loading, error, onView, onUpdate, onKanbanMove, onRetry }) => {
     const [filter, setFilter] = useState<'all' | TaskStatus>('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [priorityFilter, setPriorityFilter] = useState<string>('all');
@@ -1405,7 +1791,45 @@ const MyTasksTab: React.FC<MyTasksTabProps> = ({ tasks, loading, error, onView, 
     useEffect(() => { setPage(1); }, [filter, searchQuery, priorityFilter]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const safePage = Math.min(page, totalPages);
+    const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+    const calendarTasks = useMemo<TMTask[]>(() => {
+        const statusToTM: Record<TaskStatus, TMTask['status']> = {
+            pending: 'To do',
+            assigned: 'To do',
+            'in-progress': 'In progress',
+            overdue: 'In progress',
+            'pending-review': 'In review',
+            done: 'In review',
+            completed: 'Done',
+            'on-hold': 'To do',
+            cancelled: 'Cancelled',
+        };
+        const prioToTM: Record<Priority, TMTask['priority']> = {
+            urgent: 'Urgent',
+            high: 'High',
+            medium: 'Medium',
+            low: 'Low',
+        };
+        const empName = user.fullName || 'You';
+        const empInitials = getInitials(empName);
+        return filtered.map(t => ({
+            id: t.id,
+            name: t.name,
+            title: t.name,
+            description: t.description,
+            referenceNumber: t.referenceNumber,
+            taskNumber: t.referenceNumber,
+            status: statusToTM[effectiveStatus(t)] ?? 'To do',
+            priority: prioToTM[t.priority] ?? 'Medium',
+            dueDate: t.deadline || undefined,
+            createdAt: t.createdAt,
+            assignee: { id: user.employeeId || 'emp', name: empName, initials: empInitials },
+            assignees: [{ id: user.employeeId || 'emp', name: empName, initials: empInitials }],
+            isConfidential: t.isConfidential,
+        } as unknown as TMTask));
+    }, [filtered, user.fullName, user.employeeId]);
 
     if (loading) {
         return (
@@ -1437,9 +1861,9 @@ const MyTasksTab: React.FC<MyTasksTabProps> = ({ tasks, loading, error, onView, 
     }
 
     return (
-        <div className="tab-content">
+        <div className="tab-content emp-my-tasks-tab">
             {/* Top Toolbar: Filter Pills and View Mode Switcher */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+            <div className="emp-my-tasks-top-bar">
                 <div className="filter-pills">
                     {filters.map(f => (
                         <button
@@ -1452,31 +1876,39 @@ const MyTasksTab: React.FC<MyTasksTabProps> = ({ tasks, loading, error, onView, 
                     ))}
                 </div>
 
-                {/* View Switcher: Board vs Grid (only available on tabs where board is allowed) */}
-                {!isBoardDisallowed && (
-                    <div className="tm-view-toggle-group">
+                {/* View Switcher: Board vs Grid vs Calendar */}
+                <div className="tm-view-toggle-group" style={{ flexShrink: 0 }}>
+                    {!isBoardDisallowed && (
                         <button
                             type="button"
                             className={`tm-view-toggle-btn ${viewMode === 'board' ? 'active' : ''}`}
-                            onClick={() => setViewMode('board')}
+                            onClick={() => onViewModeChange('board')}
                             title="Board View"
                         >
                             <Kanban size={13} /> Board
                         </button>
-                        <button
-                            type="button"
-                            className={`tm-view-toggle-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                            onClick={() => setViewMode('grid')}
-                            title="Grid View"
-                        >
-                            <LayoutGrid size={13} /> Grid
-                        </button>
-                    </div>
-                )}
+                    )}
+                    <button
+                        type="button"
+                        className={`tm-view-toggle-btn ${viewMode === 'grid' || (isBoardDisallowed && viewMode === 'board') ? 'active' : ''}`}
+                        onClick={() => onViewModeChange('grid')}
+                        title="Grid View"
+                    >
+                        <LayoutGrid size={13} /> Grid
+                    </button>
+                    <button
+                        type="button"
+                        className={`tm-view-toggle-btn ${viewMode === 'calendar' ? 'active' : ''}`}
+                        onClick={() => onViewModeChange('calendar')}
+                        title="Calendar View"
+                    >
+                        <Calendar size={13} /> Calendar
+                    </button>
+                </div>
             </div>
 
             {/* Search by title + urgency filter */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <div style={{ position: 'relative', flex: 1, minWidth: 220, maxWidth: 340 }}>
                     <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
                     <input
@@ -1533,12 +1965,18 @@ const MyTasksTab: React.FC<MyTasksTabProps> = ({ tasks, loading, error, onView, 
                         <ClipboardList size={22} />
                         <p>
                             {filter === 'on-hold' ? 'No tasks on hold' :
-                             filter === 'completed' ? 'No completed tasks' :
-                             filter === 'cancelled' ? 'No cancelled tasks' :
-                             'No tasks match your filters'}
+                                filter === 'completed' ? 'No completed tasks' :
+                                    filter === 'cancelled' ? 'No cancelled tasks' :
+                                        'No tasks match your filters'}
                         </p>
                     </div>
                 </div>
+            ) : viewMode === 'calendar' ? (
+                <TaskCalendarView
+                    tasks={calendarTasks}
+                    onView={onView}
+                    onViewAllTable={() => onViewModeChange('grid')}
+                />
             ) : showBoard ? (
                 <EmployeeKanbanBoard
                     tasks={filtered}
@@ -1953,11 +2391,11 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                                                 type={showPwd[k] ? 'text' : 'password'}
                                                 value={pwd[k]}
                                                 onChange={e => setPwd(p => ({ ...p, [k]: e.target.value }))}
-                                                    placeholder={
-                                                        i === 0 ? 'Enter current password'
-                                                            : i === 1 ? 'At least 15 characters'
-                                                                : 'Re-enter new password'
-                                                    }
+                                                placeholder={
+                                                    i === 0 ? 'Enter current password'
+                                                        : i === 1 ? 'At least 15 characters'
+                                                            : 'Re-enter new password'
+                                                }
                                             />
                                             <button className="pwd-toggle" onClick={() => toggleShow(k)} tabIndex={-1}>
                                                 {showPwd[k] ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -2133,9 +2571,57 @@ const TaskProgressReviewTab: React.FC<{
     onUpdate: (id: string) => void;
     onRetry: () => void;
 }> = ({ tasks, loading, error, onView, onUpdate, onRetry }) => {
+    const [reviewSubTab, setReviewSubTab] = useState<'all' | 'pending' | 'approved' | 'revision'>('all');
+    const [searchQuery, setSearchQuery] = useState('');
+    const [categoryFilter, setCategoryFilter] = useState('all');
+    const [selectedPreviewId, setSelectedPreviewId] = useState<string | null>(null);
+    const [pendingPage, setPendingPage] = useState(1);
+    const [revisionPage, setRevisionPage] = useState(1);
+    const [approvedPage, setApprovedPage] = useState(1);
+    const TPR_PAGE_SIZE = 5;
+
     const pendingReview = tasks.filter(t => t.status === 'pending-review' || t.status === 'done');
     const pushedBack = tasks.filter(t => t.status === 'in-progress' && !!t.pushBackComment);
     const completed = tasks.filter(t => t.status === 'completed');
+    const totalReviewTasks = pendingReview.length + pushedBack.length + completed.length;
+
+    const categories = useMemo(() => {
+        const set = new Set<string>();
+        [...pendingReview, ...pushedBack, ...completed].forEach(t => {
+            if (t.category) set.add(t.category);
+        });
+        return Array.from(set).sort();
+    }, [pendingReview, pushedBack, completed]);
+
+    const matchesFilter = (t: Task): boolean => {
+        const q = searchQuery.trim().toLowerCase();
+        const matchesSearch = !q
+            || t.name.toLowerCase().includes(q)
+            || (t.referenceNumber || '').toLowerCase().includes(q);
+        const matchesCat = categoryFilter === 'all' || t.category === categoryFilter;
+        return matchesSearch && matchesCat;
+    };
+
+    const filteredPending = pendingReview.filter(matchesFilter);
+    const filteredRevision = pushedBack.filter(matchesFilter);
+    const filteredApproved = completed.filter(matchesFilter);
+
+    const pendingTotalPages = Math.max(1, Math.ceil(filteredPending.length / TPR_PAGE_SIZE));
+    const safePendingPage = Math.min(pendingPage, pendingTotalPages);
+    const pagedPending = filteredPending.slice((safePendingPage - 1) * TPR_PAGE_SIZE, safePendingPage * TPR_PAGE_SIZE);
+
+    const revisionTotalPages = Math.max(1, Math.ceil(filteredRevision.length / TPR_PAGE_SIZE));
+    const safeRevisionPage = Math.min(revisionPage, revisionTotalPages);
+    const pagedRevision = filteredRevision.slice((safeRevisionPage - 1) * TPR_PAGE_SIZE, safeRevisionPage * TPR_PAGE_SIZE);
+
+    const approvedTotalPages = Math.max(1, Math.ceil(filteredApproved.length / TPR_PAGE_SIZE));
+    const safeApprovedPage = Math.min(approvedPage, approvedTotalPages);
+    const pagedApproved = filteredApproved.slice((safeApprovedPage - 1) * TPR_PAGE_SIZE, safeApprovedPage * TPR_PAGE_SIZE);
+
+    const allSubmitted = useMemo(() => [...pendingReview, ...pushedBack, ...completed], [pendingReview, pushedBack, completed]);
+    const selectedPreviewTask = selectedPreviewId
+        ? (allSubmitted.find(t => t.id === selectedPreviewId) ?? null)
+        : null;
 
     if (loading) {
         return (
@@ -2166,8 +2652,7 @@ const TaskProgressReviewTab: React.FC<{
         );
     }
 
-    const allEmpty = pendingReview.length === 0 && pushedBack.length === 0 && completed.length === 0;
-    if (allEmpty) {
+    if (totalReviewTasks === 0) {
         return (
             <div className="tab-content">
                 <div className="card">
@@ -2180,66 +2665,83 @@ const TaskProgressReviewTab: React.FC<{
         );
     }
 
-    const SectionCard: React.FC<{
-        title: string;
-        icon: React.ReactNode;
-        count: number;
-        badgeCls: string;
-        children: React.ReactNode;
-    }> = ({ title, icon, count, badgeCls, children }) => (
-        <div className="card" style={{ marginBottom: 20 }}>
-            <div className="card-header-layout" style={{ marginBottom: 12 }}>
-                <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
-                    {icon}
-                    {title}
-                </h3>
-                <span className={`badge ${badgeCls}`}>{count}</span>
-            </div>
-            {children}
-        </div>
-    );
+    const showPending = (reviewSubTab === 'all' || reviewSubTab === 'pending') && filteredPending.length > 0;
+    const showRevision = (reviewSubTab === 'all' || reviewSubTab === 'revision') && filteredRevision.length > 0;
+    const showApproved = (reviewSubTab === 'all' || reviewSubTab === 'approved') && filteredApproved.length > 0;
 
-    const renderTaskRow = (t: Task, extra?: React.ReactNode) => {
+    const renderReviewRow = (t: Task, tone: 'pending' | 'revision' | 'approved') => {
         const es = effectiveStatus(t);
-        const sm = statusMeta[es];
-        const pm = priorityMeta[t.priority];
-        const od = es === 'overdue';
+        const sm = statusMeta[es] || statusMeta['pending'];
+        const isSelected = selectedPreviewId === t.id;
         return (
             <div
                 key={t.id}
-                className="dash-task-row"
-                onClick={() => onView(t.id)}
-                style={{ cursor: 'pointer', padding: '10px 0', borderBottom: '1px solid var(--border)' }}
+                className={`tpr-row tpr-row--${tone}${isSelected ? ' is-selected' : ''}`}
+                onClick={() => setSelectedPreviewId(t.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={e => e.key === 'Enter' && setSelectedPreviewId(t.id)}
             >
-                <div className="dtr-left">
-                    <span className={`prio-dot ${pm.cls}`} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="dtr-name" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            {t.name}
+                <div className="tpr-row-left">
+                    <span className={`tpr-row-icon tpr-row-icon--${tone}`}>
+                        {tone === 'approved' ? <CheckCircle2 size={16} /> : tone === 'revision' ? <RefreshCw size={15} /> : <ClipboardList size={16} />}
+                    </span>
+                    <div className="tpr-row-info">
+                        <div className="tpr-row-title">
+                            <span>{t.name}</span>
                             {t.isConfidential && (
                                 <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--status-failed)', background: 'rgba(238,93,80,0.08)', padding: '1px 5px', borderRadius: 3, whiteSpace: 'nowrap' }}>
                                     CONFIDENTIAL
                                 </span>
                             )}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                {t.referenceNumber ? `#${t.referenceNumber}` : ''}
-                            </span>
-                            {extra}
+                        <div className="tpr-row-sub">
+                            <span className="tpr-row-ref">#{t.referenceNumber || t.id.slice(0, 8).toUpperCase()}</span>
+                            <span>•</span>
+                            <span>{t.category || 'Operations'}</span>
+                            {t.deadline && (
+                                <>
+                                    <span>•</span>
+                                    <span>Due {new Date(t.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                                </>
+                            )}
                         </div>
+                        {tone === 'revision' && t.pushBackComment && (
+                            <div className="tpr-row-note">
+                                Revision note: "{t.pushBackComment}"
+                            </div>
+                        )}
+                        {tone === 'approved' && t.reviewRemarks && (
+                            <div className="tpr-row-note tpr-row-note--approved">
+                                Coordinator: "{t.reviewRemarks}"
+                            </div>
+                        )}
                     </div>
                 </div>
-                <div className="dtr-right" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span className={`badge ${sm.cls}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                        {sm.icon}{sm.label}
-                    </span>
-                    {t.status !== 'completed' && t.status !== 'on-hold' && (
+                <div className="tpr-row-right">
+                    <div className="tpr-row-status-col">
+                        <span className={`badge ${sm.cls}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            {sm.icon} {tone === 'approved' ? 'Approved' : sm.label}
+                        </span>
+                        <span className="tpr-row-status-sub">
+                            {tone === 'approved' ? 'Reviewed & closed' : tone === 'revision' ? 'Needs update' : 'Coordinator review'}
+                        </span>
+                    </div>
+                    {t.status !== 'completed' && t.status !== 'on-hold' ? (
                         <button
-                            className="btn btn-xs btn-primary"
+                            type="button"
+                            className="btn btn-sm btn-primary tpr-update-btn"
                             onClick={e => { e.stopPropagation(); onUpdate(t.id); }}
                         >
                             Update
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            className="btn btn-sm tpr-view-btn"
+                            onClick={e => { e.stopPropagation(); onView(t.id); }}
+                        >
+                            View Details <ChevronRight size={13} />
                         </button>
                     )}
                 </div>
@@ -2248,50 +2750,302 @@ const TaskProgressReviewTab: React.FC<{
     };
 
     return (
-        <div className="tab-content">
+        <div className="tab-content emp-tpr-tab">
+            {/* ── Global StatusCard KPI Row ── */}
+            <div className="stats-row">
+                <StatusCard
+                    icon={<ClipboardList size={20} strokeWidth={2.3} />}
+                    variant="teal"
+                    label="Total Submitted"
+                    value={totalReviewTasks}
+                    subtext="All review items"
+                />
+                <StatusCard
+                    icon={<Clock size={20} strokeWidth={2.3} />}
+                    variant="info"
+                    label="Pending Review"
+                    value={pendingReview.length}
+                    subtext="Awaiting coordinator"
+                />
+                <StatusCard
+                    icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
+                    variant="success"
+                    label="Approved"
+                    value={completed.length}
+                    subtext="Reviewed & closed"
+                />
+                <StatusCard
+                    icon={<RefreshCw size={20} strokeWidth={2.3} />}
+                    variant="warning"
+                    label="Needs Revision"
+                    value={pushedBack.length}
+                    subtext={pushedBack.length > 0 ? 'Returned for update' : 'None returned'}
+                />
+            </div>
 
-            {/* -- Pending Review -- */}
-            {pendingReview.length > 0 && (
-                <SectionCard title="Pending Review" icon={<Eye size={16} />} count={pendingReview.length} badgeCls="badge-purple">
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>
-                        These tasks are waiting for your coordinator's review.
-                    </p>
-                    {pendingReview.map(t => renderTaskRow(t))}
-                </SectionCard>
-            )}
+            {/* ── Search & Filter Toolbar ── */}
+            <div className="tpr-toolbar">
+                <div className="tpr-search-wrap">
+                    <Search size={14} className="tpr-search-icon" />
+                    <input
+                        type="text"
+                        placeholder="Search tasks by name or ID..."
+                        value={searchQuery}
+                        onChange={e => {
+                            setSearchQuery(e.target.value);
+                            setPendingPage(1);
+                            setRevisionPage(1);
+                            setApprovedPage(1);
+                        }}
+                        className="tpr-search-input"
+                    />
+                </div>
+                <select
+                    value={categoryFilter}
+                    onChange={e => {
+                        setCategoryFilter(e.target.value);
+                        setPendingPage(1);
+                        setRevisionPage(1);
+                        setApprovedPage(1);
+                    }}
+                    className="tpr-filter-select"
+                    aria-label="Filter by category"
+                >
+                    <option value="all">All Categories</option>
+                    {categories.map(c => (
+                        <option key={c} value={c}>{c}</option>
+                    ))}
+                </select>
+            </div>
 
-            {/* -- Pushed Back -- */}
-            {pushedBack.length > 0 && (
-                <SectionCard title="Pushed Back / Needs Revision" icon={<RefreshCw size={16} />} count={pushedBack.length} badgeCls="badge-amber">
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>
-                        Your coordinator returned these tasks for revision. See their comments below.
-                    </p>
-                    {pushedBack.map(t =>
-                        <div key={t.id}>
-                            {renderTaskRow(t, t.pushBackComment ? (
-                                <span style={{ fontSize: 11, color: 'var(--status-failed)', fontStyle: 'italic', maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}>
-                                    " {t.pushBackComment} "
+            {/* ── Sub-tabs ── */}
+            <div className="tpr-subtabs">
+                <button
+                    type="button"
+                    className={`tpr-subtab${reviewSubTab === 'all' ? ' active' : ''}`}
+                    onClick={() => setReviewSubTab('all')}
+                >
+                    <LayoutGrid size={14} /> All ({totalReviewTasks})
+                </button>
+                <button
+                    type="button"
+                    className={`tpr-subtab${reviewSubTab === 'pending' ? ' active' : ''}`}
+                    onClick={() => setReviewSubTab('pending')}
+                >
+                    <Clock size={14} style={{ color: '#7c3aed' }} /> Pending Review ({pendingReview.length})
+                </button>
+                <button
+                    type="button"
+                    className={`tpr-subtab${reviewSubTab === 'approved' ? ' active' : ''}`}
+                    onClick={() => setReviewSubTab('approved')}
+                >
+                    <CheckCircle2 size={14} style={{ color: '#059669' }} /> Approved ({completed.length})
+                </button>
+                <button
+                    type="button"
+                    className={`tpr-subtab${reviewSubTab === 'revision' ? ' active' : ''}`}
+                    onClick={() => setReviewSubTab('revision')}
+                >
+                    <RefreshCw size={14} style={{ color: '#d97706' }} /> Needs Revision ({pushedBack.length})
+                </button>
+            </div>
+
+            {/* ── Workspace: List + Optional Right Details Preview ── */}
+            <div className={`tpr-workspace${selectedPreviewTask ? ' has-preview' : ''}`}>
+                <div className="tpr-main-col">
+                    {showPending && (
+                        <div className="tpr-section-card tpr-section--pending">
+                            <div className="tpr-section-header">
+                                <div className="tpr-section-title-group">
+                                    <span className="tpr-section-badge tpr-section-badge--pending">
+                                        <Clock size={16} />
+                                    </span>
+                                    <div>
+                                        <h3>Awaiting Review</h3>
+                                        <p>{filteredPending.length} task{filteredPending.length === 1 ? '' : 's'} waiting for coordinator review</p>
+                                    </div>
+                                </div>
+                                <span className="tpr-section-count tpr-section-count--pending">
+                                    {filteredPending.length} Task{filteredPending.length === 1 ? '' : 's'}
                                 </span>
-                            ) : undefined)}
+                            </div>
+                            <div className="tpr-rows-list">
+                                {pagedPending.map(t => renderReviewRow(t, 'pending'))}
+                            </div>
+                            <div className="tpr-section-footer">
+                                <span className="emp-page-info">
+                                    Showing {pagedPending.length} of {filteredPending.length} · Page {safePendingPage} of {pendingTotalPages}
+                                </span>
+                                <Pagination currentPage={safePendingPage} totalPages={pendingTotalPages} onPageChange={setPendingPage} />
+                            </div>
                         </div>
                     )}
-                </SectionCard>
-            )}
 
-            {/* -- Approved / Completed -- */}
-            {completed.length > 0 && (
-                <SectionCard title="Approved / Completed" icon={<CheckCircle2 size={16} />} count={completed.length} badgeCls="badge-green">
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>
-                        These tasks have been reviewed and approved.
-                    </p>
-                    {completed.map(t => renderTaskRow(t, t.reviewRemarks ? (
-                        <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontStyle: 'italic', maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}>
-                            Remarks: {t.reviewRemarks}
-                        </span>
-                    ) : undefined))}
-                </SectionCard>
-            )}
+                    {showRevision && (
+                        <div className="tpr-section-card tpr-section--revision">
+                            <div className="tpr-section-header">
+                                <div className="tpr-section-title-group">
+                                    <span className="tpr-section-badge tpr-section-badge--revision">
+                                        <RefreshCw size={16} />
+                                    </span>
+                                    <div>
+                                        <h3>Needs Revision</h3>
+                                        <p>Returned by your coordinator for updates</p>
+                                    </div>
+                                </div>
+                                <span className="tpr-section-count tpr-section-count--revision">
+                                    {filteredRevision.length} Task{filteredRevision.length === 1 ? '' : 's'}
+                                </span>
+                            </div>
+                            <div className="tpr-rows-list">
+                                {pagedRevision.map(t => renderReviewRow(t, 'revision'))}
+                            </div>
+                            <div className="tpr-section-footer">
+                                <span className="emp-page-info">
+                                    Showing {pagedRevision.length} of {filteredRevision.length} · Page {safeRevisionPage} of {revisionTotalPages}
+                                </span>
+                                <Pagination currentPage={safeRevisionPage} totalPages={revisionTotalPages} onPageChange={setRevisionPage} />
+                            </div>
+                        </div>
+                    )}
 
+                    {showApproved && (
+                        <div className="tpr-section-card tpr-section--approved">
+                            <div className="tpr-section-header tpr-section-header--approved">
+                                <div className="tpr-section-title-group">
+                                    <span className="tpr-section-badge tpr-section-badge--approved">
+                                        <CheckCircle2 size={16} />
+                                    </span>
+                                    <div>
+                                        <h3>Approved Tasks</h3>
+                                        <p>{filteredApproved.length} task{filteredApproved.length === 1 ? '' : 's'} have been approved</p>
+                                    </div>
+                                </div>
+                                <span className="tpr-section-count tpr-section-count--approved">
+                                    {filteredApproved.length} Task{filteredApproved.length === 1 ? '' : 's'}
+                                </span>
+                            </div>
+                            <div className="tpr-rows-list">
+                                {pagedApproved.map(t => renderReviewRow(t, 'approved'))}
+                            </div>
+                            <div className="tpr-section-footer">
+                                <span className="emp-page-info">
+                                    Showing {pagedApproved.length} of {filteredApproved.length} · Page {safeApprovedPage} of {approvedTotalPages}
+                                </span>
+                                <Pagination currentPage={safeApprovedPage} totalPages={approvedTotalPages} onPageChange={setApprovedPage} />
+                            </div>
+                        </div>
+                    )}
+
+                    {!showPending && !showRevision && !showApproved && (
+                        <div className="card">
+                            <div className="empty-state">
+                                <ClipboardList size={22} />
+                                <p>No tasks match your current filters.</p>
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                {selectedPreviewTask && (
+                    <aside className="tpr-detail-panel">
+                        <div className="tpr-detail-header">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <span className="tpr-detail-icon">
+                                    <FileText size={16} />
+                                </span>
+                                <div>
+                                    <h4>Task Details</h4>
+                                    <span className={`badge ${statusMeta[effectiveStatus(selectedPreviewTask)]?.cls || 'badge-purple'}`} style={{ fontSize: 10, padding: '1px 7px' }}>
+                                        {selectedPreviewTask.status === 'completed' ? 'Approved' : statusMeta[effectiveStatus(selectedPreviewTask)]?.label}
+                                    </span>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                className="icon-btn"
+                                onClick={() => setSelectedPreviewId(null)}
+                                aria-label="Close task details"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+
+                        <div className="tpr-detail-title">{selectedPreviewTask.name}</div>
+                        <div className="tpr-detail-id">
+                            Task ID: #{selectedPreviewTask.referenceNumber || selectedPreviewTask.id.slice(0, 8).toUpperCase()}
+                        </div>
+
+                        <div className="tpr-detail-section">
+                            <div className="tpr-detail-section-label">Submission Information</div>
+                            <div className="tpr-detail-kv">
+                                <span>Due Date</span>
+                                <strong>{selectedPreviewTask.deadline ? new Date(selectedPreviewTask.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</strong>
+                            </div>
+                            <div className="tpr-detail-kv">
+                                <span>Category</span>
+                                <strong>{selectedPreviewTask.category || 'Operations'}</strong>
+                            </div>
+                            <div className="tpr-detail-kv">
+                                <span>Assigned By</span>
+                                <strong>{selectedPreviewTask.assignedBy || 'Coordinator'}</strong>
+                            </div>
+                        </div>
+
+                        <div className="tpr-detail-section">
+                            <div className="tpr-detail-section-label">Review Timeline</div>
+                            <div className="tpr-timeline">
+                                <div className="tpr-tl-item done">
+                                    <span className="tpr-tl-dot" />
+                                    <div>
+                                        <div className="tpr-tl-title">Task Assigned</div>
+                                        <div className="tpr-tl-sub">Task was assigned to you.</div>
+                                    </div>
+                                </div>
+                                <div className="tpr-tl-item done">
+                                    <span className="tpr-tl-dot" />
+                                    <div>
+                                        <div className="tpr-tl-title">Progress Submitted ({selectedPreviewTask.progress}%)</div>
+                                        <div className="tpr-tl-sub">You submitted your work for review.</div>
+                                    </div>
+                                </div>
+                                <div className={`tpr-tl-item ${selectedPreviewTask.status === 'completed' ? 'done' : 'waiting'}`}>
+                                    <span className="tpr-tl-dot" />
+                                    <div>
+                                        <div className="tpr-tl-title">
+                                            {selectedPreviewTask.status === 'completed' ? 'Approved & Completed' : 'Awaiting Coordinator Review'}
+                                        </div>
+                                        <div className="tpr-tl-sub">
+                                            {selectedPreviewTask.status === 'completed'
+                                                ? (selectedPreviewTask.reviewRemarks || 'Approved by coordinator.')
+                                                : 'Waiting for approval or feedback.'}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="tpr-detail-actions">
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-primary tpr-update-btn"
+                                style={{ width: '100%', justifyContent: 'center', height: 34 }}
+                                onClick={() => onView(selectedPreviewTask.id)}
+                            >
+                                {selectedPreviewTask.status !== 'completed' ? 'Open & Update Task' : 'Open Full Task View'}
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-sm tpr-view-btn"
+                                style={{ width: '100%', justifyContent: 'center', height: 34 }}
+                                onClick={() => setSelectedPreviewId(null)}
+                            >
+                                Close Details
+                            </button>
+                        </div>
+                    </aside>
+                )}
+            </div>
         </div>
     );
 };
@@ -2303,32 +3057,33 @@ export default function EmployeeDashboard() {
     usePreventBackNav();
 
     const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+    const [myTasksViewMode, setMyTasksViewMode] = useState<'board' | 'grid' | 'calendar'>('board');
     const SIDEBAR_NAV_GROUPS = React.useMemo(() => [
         {
-        label: null,
-        items: [
-        {
-        label: 'Task Allocation and Review System',
-        icon: 'ti ti-clipboard-list',
-        subItems: [
-        { label: 'Dashboard', onClick: () => setActiveTab('dashboard'), active: activeTab === 'dashboard' },
-        { label: 'My Tasks', onClick: () => setActiveTab('my-tasks'), active: activeTab === 'my-tasks' },
-        { label: 'Task Progress Review', onClick: () => setActiveTab('task-progress-review'), active: activeTab === 'task-progress-review' },
-        { label: 'My Scorecard', onClick: () => setActiveTab('scorecard'), active: activeTab === 'scorecard' },
-        { label: 'Activity Logs', onClick: () => setActiveTab('activity_logs'), active: activeTab === 'activity_logs' },
-        { label: 'Announcements', onClick: () => setActiveTab('announcements'), active: activeTab === 'announcements' },
-        { label: 'Notifications', onClick: () => setActiveTab('notifications'), active: activeTab === 'notifications' },
-        ],
-        },
-        {
-        label: 'General',
-        icon: 'ti ti-settings',
-        subItems: [
-        { label: 'Profile', onClick: () => setActiveTab('profile'), active: activeTab === 'profile' },
-        { label: 'Sessions', onClick: () => setActiveTab('sessions'), active: activeTab === 'sessions' },
-        ],
-        },
-        ],
+            label: null,
+            items: [
+                {
+                    label: 'Task Allocation and Review System',
+                    icon: 'ti ti-clipboard-list',
+                    subItems: [
+                        { label: 'Dashboard', onClick: () => setActiveTab('dashboard'), active: activeTab === 'dashboard' },
+                        { label: 'My Tasks', onClick: () => setActiveTab('my-tasks'), active: activeTab === 'my-tasks' },
+                        { label: 'Task Progress Review', onClick: () => setActiveTab('task-progress-review'), active: activeTab === 'task-progress-review' },
+                        { label: 'My Scorecard', onClick: () => setActiveTab('scorecard'), active: activeTab === 'scorecard' },
+                        { label: 'Activity Logs', onClick: () => setActiveTab('activity_logs'), active: activeTab === 'activity_logs' },
+                        { label: 'Announcements', onClick: () => setActiveTab('announcements'), active: activeTab === 'announcements' },
+                        { label: 'Notifications', onClick: () => setActiveTab('notifications'), active: activeTab === 'notifications' },
+                    ],
+                },
+                {
+                    label: 'General',
+                    icon: 'ti ti-settings',
+                    subItems: [
+                        { label: 'Profile', onClick: () => setActiveTab('profile'), active: activeTab === 'profile' },
+                        { label: 'Sessions', onClick: () => setActiveTab('sessions'), active: activeTab === 'sessions' },
+                    ],
+                },
+            ],
         },
     ], [activeTab, setActiveTab]);
     const [tasks, setTasks] = useState<Task[]>([]);
@@ -2356,7 +3111,7 @@ export default function EmployeeDashboard() {
             TaskAssigned: 'info', TaskUpdated: 'info', TaskOverdue: 'alert', DeadlineWarning: 'alert',
             TaskCancelled: 'system', TaskCompleted: 'success',
         };
-        const type = typeof n.type === 'number' ? ['TaskAssigned','TaskUpdated','TaskOverdue','DeadlineWarning','PushBack','TaskCancelled','TaskResumed','TaskOnHold','TaskCompleted','TemplateTaskUnassigned'][n.type] || 'Unknown' : n.type || '';
+        const type = typeof n.type === 'number' ? ['TaskAssigned', 'TaskUpdated', 'TaskOverdue', 'DeadlineWarning', 'PushBack', 'TaskCancelled', 'TaskResumed', 'TaskOnHold', 'TaskCompleted', 'TemplateTaskUnassigned'][n.type] || 'Unknown' : n.type || '';
         const createdAt = n.createdAt ?? '';
         const createdDate = new Date(createdAt);
         const now = new Date();
@@ -2535,6 +3290,13 @@ export default function EmployeeDashboard() {
     };
 
     const fetchTasks = async () => {
+        const localMock = getLocalMockEmployeeDashboard();
+        if (localMock?.LOCAL_MOCK_EMPLOYEE_DASHBOARD_TASKS) {
+            setTasks(localMock.LOCAL_MOCK_EMPLOYEE_DASHBOARD_TASKS);
+            setTasksError('');
+            setTasksLoading(false);
+            return;
+        }
         setTasksLoading(true);
         setTasksError('');
         try {
@@ -2552,7 +3314,13 @@ export default function EmployeeDashboard() {
     useEffect(() => {
         const token = localStorage.getItem('authToken');
         const employeeId = localStorage.getItem('employeeId');
-        if (!token || !employeeId) { setLoadingUser(false); return; }
+        if (!token || !employeeId) {
+            setLoadingUser(false);
+            if (isLocalMockEmployeeDashboardEnabled()) {
+                fetchTasks();
+            }
+            return;
+        }
 
         const hasCachedProfile = Boolean(
             localStorage.getItem('firstName') &&
@@ -2658,6 +3426,11 @@ export default function EmployeeDashboard() {
             remarks: remarks.trim() || t.remarks,
         } : t));
 
+        if (isLocalMockEmployeeDashboardEnabled()) {
+            toast.success('Progress updated (Local Preview)');
+            return;
+        }
+
         try {
             if (isStatusChanging) {
                 // Single-request status + completionPercentage update
@@ -2746,8 +3519,18 @@ export default function EmployeeDashboard() {
         }
     };
 
-    const viewingTask = viewingId != null ? tasks.find(t => t.id === viewingId) ?? null : null;
-    const updatingTask = updatingId != null ? tasks.find(t => t.id === updatingId) ?? null : null;
+    const localMockDashboard = getLocalMockEmployeeDashboard();
+    const isUsingLocalDashboardMock = Boolean(localMockDashboard?.LOCAL_MOCK_EMPLOYEE_DASHBOARD_TASKS);
+    const dashboardTasks: Task[] = tasks.length > 0
+        ? tasks
+        : (isUsingLocalDashboardMock ? localMockDashboard.LOCAL_MOCK_EMPLOYEE_DASHBOARD_TASKS : []);
+
+    const activeTaskId = viewingId ?? updatingId;
+    const selectedTask = activeTaskId != null
+        ? (tasks.find(t => t.id === activeTaskId) ?? dashboardTasks.find(t => t.id === activeTaskId) ?? null)
+        : null;
+    const viewingTask = null;
+    const updatingTask = null;
     const initials = getInitials(user.fullName);
 
     const pageTitles: Record<NavTab, string> = {
@@ -2823,33 +3606,69 @@ export default function EmployeeDashboard() {
                     }}
                 />
 
-                {activeTab === 'dashboard' && (
-                    <>
-                        <div className="dashboard-content" style={{ paddingTop: 0, paddingBottom: 0, marginBottom: 0 }}>
-                            <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => setActiveTab('announcements')} />
-                        </div>
-                        <DashboardTab
-                            tasks={tasks} user={user}
-                            onView={setViewingId} onUpdate={setUpdatingId}
-                            onGoTasks={() => setActiveTab('my-tasks')}
+                {selectedTask && (activeTab === 'dashboard' || activeTab === 'my-tasks' || activeTab === 'task-progress-review') ? (
+                    <div className="tab-content">
+                        <TaskView
+                            task={taskToTaskViewTask(selectedTask, user)}
+                            backLabel={
+                                activeTab === 'dashboard'
+                                    ? 'Back to Dashboard'
+                                    : activeTab === 'task-progress-review'
+                                        ? 'Back to Task Progress Review'
+                                        : 'Back to My Tasks'
+                            }
+                            breadcrumbRoot={
+                                activeTab === 'dashboard'
+                                    ? 'Dashboard'
+                                    : activeTab === 'task-progress-review'
+                                        ? 'Task Progress Review'
+                                        : 'My Tasks'
+                            }
+                            hideEditButton={true}
+                            isEmployeeView={true}
+                            onClose={() => { setViewingId(null); setUpdatingId(null); }}
+                            employeeProgressContent={
+                                <EmployeeProgressCard
+                                    task={selectedTask}
+                                    onSave={handleSaveProgress}
+                                />
+                            }
                         />
-                    </>
-                )}
+                    </div>
+                ) : (
+                    <>
+                        {activeTab === 'dashboard' && (
+                            <>
+                                <div className="dashboard-content" style={{ paddingTop: 0, paddingBottom: 0, marginBottom: 0 }}>
+                                    <AnnouncementBanner variant="strip" onNavigateToAnnouncements={() => setActiveTab('announcements')} />
+                                </div>
+                                <DashboardTab
+                                    tasks={dashboardTasks} user={user}
+                                    onView={setViewingId} onUpdate={setUpdatingId}
+                                    onGoTasks={() => setActiveTab('my-tasks')}
+                                    isLocalMock={isUsingLocalDashboardMock}
+                                />
+                            </>
+                        )}
 
-                {activeTab === 'my-tasks' && (
-                    <MyTasksTab
-                        tasks={tasks} loading={tasksLoading} error={tasksError}
-                        onView={setViewingId} onUpdate={setUpdatingId}
-                        onKanbanMove={handleKanbanMove}
-                        onRetry={fetchTasks}
-                    />
-                )}
-                {activeTab === 'task-progress-review' && (
-                    <TaskProgressReviewTab
-                        tasks={tasks} loading={tasksLoading} error={tasksError}
-                        onView={setViewingId} onUpdate={setUpdatingId}
-                        onRetry={fetchTasks}
-                    />
+                        {activeTab === 'my-tasks' && (
+                            <MyTasksTab
+                                tasks={tasks} user={user}
+                                viewMode={myTasksViewMode} onViewModeChange={setMyTasksViewMode}
+                                loading={tasksLoading} error={tasksError}
+                                onView={setViewingId} onUpdate={setUpdatingId}
+                                onKanbanMove={handleKanbanMove}
+                                onRetry={fetchTasks}
+                            />
+                        )}
+                        {activeTab === 'task-progress-review' && (
+                            <TaskProgressReviewTab
+                                tasks={tasks} loading={tasksLoading} error={tasksError}
+                                onView={setViewingId} onUpdate={setUpdatingId}
+                                onRetry={fetchTasks}
+                            />
+                        )}
+                    </>
                 )}
                 {activeTab === 'scorecard' && (
                     <EmployeeScorecardView />
@@ -2858,7 +3677,7 @@ export default function EmployeeDashboard() {
                     <ProfileTab user={user} onUpdateUser={setUser} />
                 )}
                 {activeTab === 'activity_logs' && (
-                    <div className="dashboard-content" style={{ padding: '0 28px 28px' }}>
+                    <div className="dashboard-content" style={{ padding: '20px 28px 28px' }}>
                         <DataTable
                             title=""
                             headers={['User ID', 'Action', 'Timestamp', 'Activity Description', 'Affected Record', 'IP Address']}
@@ -3006,12 +3825,12 @@ export default function EmployeeDashboard() {
                     </div>
                 )}
                 {activeTab === 'announcements' && (
-                    <div className="dashboard-content" style={{ padding: '0 28px 28px' }}>
+                    <div className="dashboard-content" style={{ padding: '20px 28px 28px' }}>
                         <AnnouncementsTab canCreate={false} />
                     </div>
                 )}
                 {activeTab === 'notifications' && (
-                    <div className="dashboard-content" style={{ padding: '16px 20px' }}>
+                    <div className="dashboard-content" style={{ padding: '20px 28px 28px' }}>
                         <NotificationsTab
                             extraNotifications={mergedHeaderNotifications as any}
                             onViewTask={(taskId) => {
@@ -3024,8 +3843,8 @@ export default function EmployeeDashboard() {
                     </div>
                 )}
                 {activeTab === 'sessions' && (
-                    <div className="dashboard-content" style={{ padding: '0 28px 28px' }}>
-                        <SessionsTab />
+                    <div className="dashboard-content" style={{ padding: '20px 28px 28px' }}>
+                        <SessionsTab hideStatusCards={true} />
                     </div>
                 )}
             </main>
