@@ -855,20 +855,20 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                         </td>
                                         <td>
                                             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--tp, #0F172A)' }}>
-                                                {item.billingDate ? new Date(item.billingDate).toLocaleDateString() : 'Recent'}
+                                                Billing Date: {item.billingDate ? new Date(item.billingDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' }) : '—'}
                                             </div>
                                             <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)' }}>
                                                 {item.calculatedPaymentDueDate ? (
                                                     <span className="foms-term-highlight" data-testid="payment-due-date-preview">
-                                                        <Sparkles size={10} /> Due: {new Date(item.calculatedPaymentDueDate).toLocaleDateString()}
+                                                        <Sparkles size={10} /> Payment Due (received+30): {new Date(item.calculatedPaymentDueDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' })}
                                                     </span>
                                                 ) : (
-                                                    'Due: 30 days upon receipt'
+                                                    'Payment Due (received+30): 30 days upon receipt'
                                                 )}
                                             </div>
                                             {item.dueDate && (
                                                 <div style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
-                                                    FOMS Due: {new Date(item.dueDate).toLocaleDateString()}
+                                                    FOMS Due Date: {new Date(item.dueDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' })}
                                                 </div>
                                             )}
                                         </td>
