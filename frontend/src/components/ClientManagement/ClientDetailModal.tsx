@@ -62,7 +62,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
     const isActive = String(client.status).toLowerCase() === 'active';
     const isUnassigned = !client.assignedCoordinatorId || !client.assignedCoordinatorName || client.assignedCoordinatorName === 'Unassigned';
-    const hasUnrecognizedHandler = Boolean(client.accountHandlerEmployeeNumber && !client.accountHandlerUserId);
 
     return (
         <div className="drawer-backdrop" onClick={onClose} data-testid="client-detail-backdrop">
@@ -151,27 +150,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         <div className="client-inactive-error-banner" data-testid="inactive-account-banner" style={{ width: '100%', margin: 0 }}>
                             <AlertTriangle size={16} />
                             <span>Client account is inactive in FOMS. Tasks cannot be created for inactive accounts.</span>
-                        </div>
-                    )}
-
-                    {/* Unrecognized Handler Alert */}
-                    {hasUnrecognizedHandler && (
-                        <div style={{
-                            width: '100%',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                            padding: '0.75rem 1rem',
-                            background: '#fffbeb',
-                            border: '1px solid #fef3c7',
-                            borderRadius: '8px',
-                            color: '#b45309',
-                            fontSize: '0.8rem',
-                        }}>
-                            <AlertTriangle size={16} color="#d97706" />
-                            <span>
-                                Client {client.clientAccountId} was synchronized with unrecognized account handler &apos;{client.accountHandlerEmployeeNumber}&apos;. Employee number was not resolved in STARS registry.
-                            </span>
                         </div>
                     )}
 
@@ -265,15 +243,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-                                    FOMS Account Handler
-                                </label>
-                                <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0f172a' }}>
-                                    {client.accountHandlerName || (client.accountHandlerEmployeeNumber ? `EMP: ${client.accountHandlerEmployeeNumber}` : 'None Assigned')}
-                                </span>
-                            </div>
-
-                            <div>
-                                <label style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
                                     Assigned Coordinator (FR-011)
                                 </label>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: 4 }}>
@@ -318,6 +287,40 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                     </span>
                                 </div>
                             </div>
+
+                            {client.createdAt && (
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Record Created
+                                    </label>
+                                    <span style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                                        {new Date(client.createdAt).toLocaleString('en-US', {
+                                            month: 'short',
+                                            day: 'numeric',
+                                            year: 'numeric',
+                                            hour: '2-digit',
+                                            minute: '2-digit',
+                                        })}
+                                    </span>
+                                </div>
+                            )}
+
+                            {client.updatedAt && (
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Last Updated
+                                    </label>
+                                    <span style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                                        {new Date(client.updatedAt).toLocaleString('en-US', {
+                                            month: 'short',
+                                            day: 'numeric',
+                                            year: 'numeric',
+                                            hour: '2-digit',
+                                            minute: '2-digit',
+                                        })}
+                                    </span>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>

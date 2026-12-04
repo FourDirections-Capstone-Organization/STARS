@@ -556,6 +556,8 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                 </div>
             )}
 
+            <div className={!isCreateMode ? 'kpi-editor-two-col' : undefined}>
+                <div className={!isCreateMode ? 'kpi-editor-col-left' : undefined}>
             {/* Step 1: Role, Scope & Validity Period */}
             {(!isCreateMode || currentStep === 1) && (
                 <>
@@ -858,6 +860,8 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                 </>
             )}
 
+                </div>
+                <div className={!isCreateMode ? 'kpi-editor-col-right' : undefined}>
             {/* Step 3: KPI Selection, Weights & Thresholds */}
             {(!isCreateMode || currentStep === 3) && (
                 <div>
@@ -1199,6 +1203,8 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     )}
                 </div>
             )}
+                </div>
+            </div>
 
             {/* Bottom Actions */}
             <div className="kpi-editor-actions">

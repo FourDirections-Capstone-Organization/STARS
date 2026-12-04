@@ -28,6 +28,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     currentUserId,
     onOpenTask,
     showHeader = true,
+    fallbackClients = [],
 }) => {
     const [clients, setClients] = useState<FomsClientAccount[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
@@ -64,14 +65,31 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
             // api.get(url, params) already wraps the 2nd argument in { params }
             const res = await api.get('/api/foms-integration/clients', queryParams);
 
-            const data = res.data?.data || res.data || [];
-            if (Array.isArray(data)) {
-                setClients(data);
+            const rawData = res.data?.data?.items ?? res.data?.data ?? res.data?.items ?? res.data ?? [];
+            if (Array.isArray(rawData)) {
+                // Deduplicate client numbers (clientAccountId) keeping the most recently updated/synced record
+                const dedupedMap = new Map<string, FomsClientAccount>();
+                for (const item of rawData) {
+                    const key = String(item.clientAccountId ?? item.id ?? '').trim().toUpperCase();
+                    if (!key) continue;
+                    const existing = dedupedMap.get(key);
+                    if (!existing) {
+                        dedupedMap.set(key, item);
+                    } else {
+                        const existingTime = new Date(existing.updatedAt || existing.lastSyncedAt || 0).getTime();
+                        const itemTime = new Date(item.updatedAt || item.lastSyncedAt || 0).getTime();
+                        if (itemTime > existingTime) {
+                            dedupedMap.set(key, item);
+                        }
+                    }
+                }
+                const deduped = Array.from(dedupedMap.values());
+                setClients(deduped);
                 setError(null);
 
                 // If initialClientAccountId was passed (e.g. from notification click), auto-select it
                 if (initialClientAccountId) {
-                    const match = data.find(c => c.clientAccountId === initialClientAccountId);
+                    const match = deduped.find(c => c.clientAccountId === initialClientAccountId);
                     if (match) {
                         setSelectedDetailClient(match);
                     }
@@ -79,7 +97,9 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
             }
         } catch (err: any) {
             console.warn('[FOMS] Failed to fetch client accounts:', err);
-            setError(err.response?.data?.message || 'Failed to load client accounts from FOMS integration.');
+            if (fallbackClients.length === 0) {
+                setError(err.response?.data?.message || 'Failed to load client accounts from FOMS integration.');
+            }
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -98,7 +118,10 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
         }
     };
 
-    const effectiveClients = clients;
+    const effectiveClients = useMemo(
+        () => (clients.length > 0 ? clients : fallbackClients),
+        [clients, fallbackClients]
+    );
 
     // KPI Metrics calculation
     const kpiMetrics = useMemo(() => {
