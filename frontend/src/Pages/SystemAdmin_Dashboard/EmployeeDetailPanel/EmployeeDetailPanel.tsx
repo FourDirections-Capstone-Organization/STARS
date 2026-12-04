@@ -405,10 +405,38 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
         onClose();
     };
 
+    const validatePanelField = (key: keyof typeof form, value: string): string | undefined => {
+        const v = value.trim();
+        switch (key) {
+            case 'firstName':
+                if (!v) return 'First name is required.';
+                if (!/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return undefined;
+            case 'middleName':
+                if (v && !/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return undefined;
+            case 'lastName':
+                if (!v) return 'Last name is required.';
+                if (!/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return undefined;
+            case 'contactNumber':
+                if (!v) return 'Contact number is required.';
+                if (!/^09\d{9}$/.test(v)) return 'Enter a valid PH mobile number (09123456789).';
+                return undefined;
+            default:
+                return undefined;
+        }
+    };
+
     const setField = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-        setForm(prev => ({ ...prev, [key]: e.target.value }));
+        const value = e.target.value;
+        setForm(prev => ({ ...prev, [key]: value }));
         setApiError('');
-        if (errors[key]) setErrors(prev => ({ ...prev, [key]: undefined }));
+        const fieldErr = validatePanelField(key, value);
+        setErrors(prev => ({ ...prev, [key]: fieldErr }));
     };
 
     const doSave = async () => {
@@ -507,8 +535,14 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
 
     const handleStartSave = () => {
         const errs: Record<string, string | undefined> = {};
-        if (!form.firstName.trim()) errs.firstName = 'First name is required.';
-        if (!form.lastName.trim()) errs.lastName = 'Last name is required.';
+        const firstErr = validatePanelField('firstName', form.firstName);
+        if (firstErr) errs.firstName = firstErr;
+        const middleErr = validatePanelField('middleName', form.middleName);
+        if (middleErr) errs.middleName = middleErr;
+        const lastErr = validatePanelField('lastName', form.lastName);
+        if (lastErr) errs.lastName = lastErr;
+        const contactErr = validatePanelField('contactNumber', form.contactNumber);
+        if (contactErr) errs.contactNumber = contactErr;
         if (!form.targetSystems || form.targetSystems.length === 0) {
             errs.targetSystems = 'Please select at least one operational system.';
         }
@@ -667,6 +701,7 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                             <div className="fm-field">
                                 <label className="fm-label">Middle Initial <span className="optional">(optional)</span></label>
                                 <input type="text" value={form.middleName} onChange={setField('middleName')} className="fm-input" maxLength={50} placeholder="e.g. S" />
+                                {errors.middleName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.middleName}</span>}
                             </div>
                             <div className="fm-field">
                                 <label className="fm-label">Last Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
@@ -693,8 +728,9 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                                 />
                             </div>
                             <div className="fm-field">
-                                <label className="fm-label">Contact Number</label>
-                                <input type="tel" value={form.contactNumber} onChange={setField('contactNumber')} className="fm-input" />
+                                <label className="fm-label">Contact Number <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                <input type="tel" value={form.contactNumber} onChange={setField('contactNumber')} className="fm-input" maxLength={11} placeholder="e.g. 09123456789" />
+                                {errors.contactNumber && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.contactNumber}</span>}
                             </div>
                         </div>
                     </div>
