@@ -167,7 +167,9 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> CompleteOnboarding([FromBody] CompleteOnboardingDTO dto)
     {
-        var result = await _authService.CompleteOnboardingAsync(dto);
+        var ipAddress = GetIpAddress();
+        var userAgent = Request.Headers.UserAgent.ToString();
+        var result = await _authService.CompleteOnboardingAsync(dto, ipAddress, userAgent);
         if (!result.IsSuccess)
             return BadRequest(result);
 
@@ -240,7 +242,8 @@ public class AuthController : ControllerBase
         if (!userId.HasValue)
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
 
-        var result = await _authService.GetPendingLoginApprovalsAsync(userId.Value);
+        var sessionId = GetSessionIdFromClaims();
+        var result = await _authService.GetPendingLoginApprovalsAsync(userId.Value, sessionId);
         return Ok(result);
     }
 
