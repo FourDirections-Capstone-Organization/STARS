@@ -183,8 +183,20 @@ export function clearAuthStorage(): void {
 export async function performLogout(options?: { redirectToPortal?: boolean; fallbackUrl?: string; reason?: string }): Promise<void> {
     markVoluntaryLogout();
     const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
+    const reason = options?.reason || 'logged_out';
+    const isForcedLogout = reason === 'inactivity' || reason === 'session_expired';
 
-    if (token) {
+    const employeeIdToHandoff = typeof window !== 'undefined' ? (localStorage.getItem('employeeId') || '') : '';
+    const allowedSystemsToHandoff = typeof window !== 'undefined' ? (localStorage.getItem('allowedSystems') || '') : '';
+    const systemsList = allowedSystemsToHandoff
+        .split(',')
+        .map(s => s.trim().toUpperCase())
+        .filter(Boolean);
+    const isSingleSystem = (systemsList.length === 1 || (systemsList.length === 0 && employeeIdToHandoff !== '0000')) && employeeIdToHandoff !== '0000';
+
+    const shouldRevokeServerSession = isSingleSystem || isForcedLogout || options?.redirectToPortal === false;
+
+    if (token && shouldRevokeServerSession) {
         try {
             const logoutUrl = options?.reason
                 ? `/api/Auth/logout?reason=${encodeURIComponent(options.reason)}`
@@ -198,25 +210,16 @@ export async function performLogout(options?: { redirectToPortal?: boolean; fall
     if (typeof window !== 'undefined') {
         const loginUrl = getCentralLoginUrl();
         const portalUrl = getSystemPortalUrl();
-        const reason = options?.reason || 'logged_out';
 
         const tokenToHandoff = localStorage.getItem('authToken') || '';
         const refreshTokenToHandoff = localStorage.getItem('refreshToken') || '';
         const roleToHandoff = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
-        const employeeIdToHandoff = localStorage.getItem('employeeId') || '';
         const employeeNameToHandoff = localStorage.getItem('employeeName') || '';
-        const allowedSystemsToHandoff = localStorage.getItem('allowedSystems') || '';
 
         // Clear local subsystem auth/session storage
         clearAuthStorage();
 
-        const systemsList = allowedSystemsToHandoff
-            .split(',')
-            .map(s => s.trim().toUpperCase())
-            .filter(Boolean);
-        const isSingleSystem = (systemsList.length === 1 || (systemsList.length === 0 && employeeIdToHandoff !== '0000')) && employeeIdToHandoff !== '0000';
-
-        if (reason === 'inactivity' || reason === 'session_expired') {
+        if (isForcedLogout) {
             // Force return to Central Login on actual session timeout
             window.location.href = `${loginUrl}?action=logout&reason=${encodeURIComponent(reason)}&system=stars`;
         } else if (isSingleSystem) {

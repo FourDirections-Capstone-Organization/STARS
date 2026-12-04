@@ -80,7 +80,11 @@ public class AuthService : IAuthService
         {
             if (string.Equals(user.LockoutReason, "FailedLoginAttempts", StringComparison.OrdinalIgnoreCase))
             {
-                if (user.Role == UserRole.Manager)
+                var hasStarsAccess = (user.AllowedSystems ?? "STARS")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Any(s => string.Equals(s, "STARS", StringComparison.OrdinalIgnoreCase));
+
+                if (user.Role == UserRole.Manager && hasStarsAccess)
                 {
                     user.IsDeactivated = false;
                     user.IsActive = true;
@@ -124,7 +128,7 @@ public class AuthService : IAuthService
         // Verify password using PBKDF2 (PasswordHasher)
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
         {
-            if (user.Role == UserRole.Manager)
+            if (user.Role == UserRole.Manager && allowedSystems.Contains("STARS"))
             {
                 return ApiResponseDTO<AuthResponseDTO>.Failure(
                     "Invalid credentials",
@@ -448,46 +452,54 @@ public class AuthService : IAuthService
 
         var fullName = GetFullName(user);
 
-        // Cross-system Password Synchronization: if employee exists in DMS, sync new password to DMS
-        if (_dmsService != null && _dmsService.IsConfigured)
+        var allowedSystems = (user.AllowedSystems ?? "STARS")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => s.ToUpperInvariant())
+            .ToList();
+
+        var passwordSyncTasks = new List<System.Threading.Tasks.Task>(2);
+
+        if (allowedSystems.Contains("DMS") && _dmsService != null && _dmsService.IsConfigured)
         {
-            try
+            passwordSyncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
             {
-                var dmsCheck = await _dmsService.CheckEmployeeExistsInDmsAsync(user.EmployeeNumber);
-                if (dmsCheck.IsSuccess && dmsCheck.Data)
+                try
                 {
                     await _dmsService.ProvisionEmployeeAsync(
                         user.EmployeeNumber,
                         fullName,
-                        null,
+                        user.DmsRole ?? "Encoder",
                         null,
                         dto.NewPassword,
                         null);
                     _logger.LogInformation("Password reset successfully synchronized to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to synchronize password reset to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to synchronize password reset to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
         }
 
-        // Cross-system Password Synchronization: if employee exists in FOMS, sync new password to FOMS
-        if (_fomsService != null && _fomsService.IsConfigured)
+        if (allowedSystems.Contains("FOMS") && _fomsService != null && _fomsService.IsConfigured)
         {
-            try
+            passwordSyncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
             {
-                var fomsCheck = await _fomsService.CheckUserExistsInFomsAsync(user.Email, user.EmployeeNumber);
-                if (fomsCheck.IsSuccess && fomsCheck.Data)
+                try
                 {
                     await _fomsService.SyncPasswordAsync(user.EmployeeNumber, dto.NewPassword);
                     _logger.LogInformation("Password reset successfully synchronized to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to synchronize password reset to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to synchronize password reset to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
+        }
+
+        if (passwordSyncTasks.Count > 0)
+        {
+            await System.Threading.Tasks.Task.WhenAll(passwordSyncTasks);
         }
 
         _logger.LogInformation("Password reset completed for employee {EmployeeNumber} ({Email})", user.EmployeeNumber, user.Email);
@@ -541,46 +553,54 @@ public class AuthService : IAuthService
 
         var fullName = GetFullName(user);
 
-        // Cross-system Password Synchronization: if employee exists in DMS, sync new password to DMS
-        if (_dmsService != null && _dmsService.IsConfigured)
+        var allowedSystems = (user.AllowedSystems ?? "STARS")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => s.ToUpperInvariant())
+            .ToList();
+
+        var passwordSyncTasks = new List<System.Threading.Tasks.Task>(2);
+
+        if (allowedSystems.Contains("DMS") && _dmsService != null && _dmsService.IsConfigured)
         {
-            try
+            passwordSyncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
             {
-                var dmsCheck = await _dmsService.CheckEmployeeExistsInDmsAsync(user.EmployeeNumber);
-                if (dmsCheck.IsSuccess && dmsCheck.Data)
+                try
                 {
                     await _dmsService.ProvisionEmployeeAsync(
                         user.EmployeeNumber,
                         fullName,
-                        null,
+                        user.DmsRole ?? "Encoder",
                         null,
                         dto.NewPassword,
                         null);
                     _logger.LogInformation("Password change successfully synchronized to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to synchronize password change to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to synchronize password change to DMS for employee {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
         }
 
-        // Cross-system Password Synchronization: if employee exists in FOMS, sync new password to FOMS
-        if (_fomsService != null && _fomsService.IsConfigured)
+        if (allowedSystems.Contains("FOMS") && _fomsService != null && _fomsService.IsConfigured)
         {
-            try
+            passwordSyncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
             {
-                var fomsCheck = await _fomsService.CheckUserExistsInFomsAsync(user.Email, user.EmployeeNumber);
-                if (fomsCheck.IsSuccess && fomsCheck.Data)
+                try
                 {
                     await _fomsService.SyncPasswordAsync(user.EmployeeNumber, dto.NewPassword);
                     _logger.LogInformation("Password change successfully synchronized to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to synchronize password change to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
-            }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to synchronize password change to FOMS for employee {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
+        }
+
+        if (passwordSyncTasks.Count > 0)
+        {
+            await System.Threading.Tasks.Task.WhenAll(passwordSyncTasks);
         }
 
         _logger.LogInformation("Password changed for user: {UserId}", userId);
@@ -1085,7 +1105,7 @@ public class AuthService : IAuthService
                 await _dmsService.ProvisionEmployeeAsync(
                     user.EmployeeNumber,
                     fullName,
-                    null,
+                    user.DmsRole ?? "Encoder",
                     null,
                     dto.NewPassword,
                     null);
@@ -1850,7 +1870,8 @@ public class AuthService : IAuthService
             return;
 
         var fullName = GetFullName(user);
-        var roleName = user.Role.ToString();
+        var dmsRole = string.IsNullOrWhiteSpace(user.DmsRole) ? "Encoder" : user.DmsRole;
+        var fomsRole = string.IsNullOrWhiteSpace(user.FomsRole) ? "Accountant" : user.FomsRole;
         var syncTasks = new List<System.Threading.Tasks.Task>(2);
 
         if (syncDms)
@@ -1862,11 +1883,11 @@ public class AuthService : IAuthService
                     await _dmsService!.ProvisionEmployeeAsync(
                         user.EmployeeNumber,
                         fullName,
-                        roleName,
-                        user.AllowedSystems,
+                        dmsRole,
                         null,
                         null,
-                        status: "Deactivated");
+                        null,
+                        status: "Locked");
                 }
                 catch (Exception ex)
                 {
@@ -1883,11 +1904,11 @@ public class AuthService : IAuthService
                 {
                     await _fomsService!.ProvisionUserAsync(
                         user.EmployeeNumber,
-                        user.Email,
+                        user.EmployeeNumber,
                         fullName,
                         user.Email,
                         null,
-                        roleName,
+                        fomsRole,
                         user.ContactNumber,
                         status: "Inactive");
                 }
