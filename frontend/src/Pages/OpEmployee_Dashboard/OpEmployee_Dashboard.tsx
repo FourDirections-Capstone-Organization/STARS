@@ -416,7 +416,32 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, onUpdate, onClose }) => {
     const [attachments, setAttachments] = useState<{ id: string; fileName: string; fileSize: number; uploadedByName?: string }[]>([]);
     const [attachmentsLoading, setAttachmentsLoading] = useState(true);
     const [downloadError, setDownloadError] = useState('');
+    const [previewAttachment, setPreviewAttachment] = useState<{
+        id: string;
+        url: string;
+        fileName: string;
+        mimeType: string;
+        isImage: boolean;
+    } | null>(null);
+    const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
     const token = localStorage.getItem('authToken') ?? '';
+
+    const inferAttachmentMimeType = (fileName: string): string => {
+        const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+        const map: Record<string, string> = {
+            png: 'image/png',
+            jpg: 'image/jpeg',
+            jpeg: 'image/jpeg',
+            gif: 'image/gif',
+            webp: 'image/webp',
+            svg: 'image/svg+xml',
+            pdf: 'application/pdf',
+            txt: 'text/plain',
+            csv: 'text/csv',
+            json: 'application/json',
+        };
+        return map[ext] || 'application/octet-stream';
+    };
 
     // ── DMS Delivery Details (Integration 1) ──
     const [deliveryDetail, setDeliveryDetail] = useState<{
@@ -478,14 +503,22 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, onUpdate, onClose }) => {
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     };
 
+    const fetchAttachmentBlob = async (attachmentId: string, fileName: string): Promise<{ blob: Blob; mimeType: string }> => {
+        const res = await api.get(`/api/attachments/${attachmentId}/download`, undefined, {
+            responseType: 'blob',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        const rawBlob: Blob = res.data instanceof Blob ? res.data : new Blob([res.data]);
+        const inferred = inferAttachmentMimeType(fileName);
+        const mimeType = rawBlob.type && rawBlob.type !== 'application/octet-stream' ? rawBlob.type : inferred;
+        const typedBlob = rawBlob.type === mimeType ? rawBlob : new Blob([rawBlob], { type: mimeType });
+        return { blob: typedBlob, mimeType };
+    };
+
     const handleDownloadAttachment = async (attachmentId: string, fileName: string) => {
         setDownloadError('');
         try {
-            const res = await axios.get(`/api/attachments/${attachmentId}/download`, {
-                responseType: 'blob',
-                headers: { Authorization: `Bearer ${token}` },
-            });
-            const blob = res.data;
+            const { blob } = await fetchAttachmentBlob(attachmentId, fileName);
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -493,10 +526,37 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, onUpdate, onClose }) => {
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
         } catch {
             setDownloadError('Unable to download attachment. The file may no longer be available.');
         }
+    };
+
+    const handleViewAttachment = async (attachmentId: string, fileName: string) => {
+        setDownloadError('');
+        setLoadingPreviewId(attachmentId);
+        try {
+            const { blob, mimeType } = await fetchAttachmentBlob(attachmentId, fileName);
+            const url = URL.createObjectURL(blob);
+            const isImage = mimeType.startsWith('image/');
+            const isInlineSupported = isImage || mimeType === 'application/pdf' || mimeType.startsWith('text/') || mimeType === 'application/json';
+            if (isInlineSupported) {
+                if (previewAttachment?.url) URL.revokeObjectURL(previewAttachment.url);
+                setPreviewAttachment({ id: attachmentId, url, fileName, mimeType, isImage });
+            } else {
+                window.open(url, '_blank', 'noopener,noreferrer');
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }
+        } catch {
+            setDownloadError('Unable to open attachment preview. The file may no longer be available.');
+        } finally {
+            setLoadingPreviewId(null);
+        }
+    };
+
+    const closePreviewAttachment = () => {
+        if (previewAttachment?.url) URL.revokeObjectURL(previewAttachment.url);
+        setPreviewAttachment(null);
     };
 
     return (
@@ -661,7 +721,12 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, onUpdate, onClose }) => {
                                     </span>
                                 </div>
                                 <div className="tv-attach-actions">
-                                    <button className="tv-icon-btn tv-attach-btn" title="Download"
+                                    <button type="button" className="tv-icon-btn tv-attach-btn" title="View"
+                                        disabled={loadingPreviewId === a.id}
+                                        onClick={() => handleViewAttachment(a.id, a.fileName)}>
+                                        {loadingPreviewId === a.id ? <Loader2 size={13} className="spin" /> : <Eye size={13} />}
+                                    </button>
+                                    <button type="button" className="tv-icon-btn tv-attach-btn" title="Download"
                                         onClick={() => handleDownloadAttachment(a.id, a.fileName)}>
                                         <Download size={13} />
                                     </button>
@@ -676,6 +741,43 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, onUpdate, onClose }) => {
                     </p>
                 )}
             </div>
+            {previewAttachment && (
+                <FormModal
+                    isOpen
+                    onClose={closePreviewAttachment}
+                    title={previewAttachment.fileName}
+                    subtitle="Attachment Preview"
+                    size="lg"
+                    footer={
+                        <div style={{ display: 'flex', gap: 8, width: '100%', justifyContent: 'flex-end' }}>
+                            <button
+                                type="button"
+                                className="btn btn-primary"
+                                onClick={() => handleDownloadAttachment(previewAttachment.id, previewAttachment.fileName)}
+                            >
+                                <Download size={13} /> Download
+                            </button>
+                            <button type="button" className="btn" onClick={closePreviewAttachment}>Close</button>
+                        </div>
+                    }
+                >
+                    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 320, maxHeight: '70vh', overflow: 'auto', background: '#f8fafc', borderRadius: 8, padding: 12 }}>
+                        {previewAttachment.isImage ? (
+                            <img
+                                src={previewAttachment.url}
+                                alt={previewAttachment.fileName}
+                                style={{ maxWidth: '100%', maxHeight: '65vh', objectFit: 'contain', borderRadius: 6 }}
+                            />
+                        ) : (
+                            <iframe
+                                src={previewAttachment.url}
+                                title={previewAttachment.fileName}
+                                style={{ width: '100%', height: '65vh', border: 'none', borderRadius: 6, background: '#fff' }}
+                            />
+                        )}
+                    </div>
+                </FormModal>
+            )}
             {task.remarks && (
                 <div style={{ marginBottom: 12 }}>
                     <label style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Remarks</label>
