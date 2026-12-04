@@ -237,11 +237,14 @@
     border: 1px solid #e2e8f0;
     border-radius: 12px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
 .client-table {
     width: 100%;
+    min-width: 680px;
     border-collapse: collapse;
     font-size: 0.84rem;
     text-align: left;

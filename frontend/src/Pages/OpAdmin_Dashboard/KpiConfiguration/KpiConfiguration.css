@@ -464,6 +464,23 @@
     gap: 10px;
 }
 
+@media (max-width: 900px) {
+    .kpi-editor-grid-4 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .kpi-editor-grid-3 {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+@media (max-width: 600px) {
+    .kpi-editor-grid-2,
+    .kpi-editor-grid-3,
+    .kpi-editor-grid-4 {
+        grid-template-columns: 1fr;
+    }
+}
+
 .kpi-editor-field {
     display: flex;
     flex-direction: column;

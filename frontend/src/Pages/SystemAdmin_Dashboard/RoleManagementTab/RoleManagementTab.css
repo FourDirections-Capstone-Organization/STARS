@@ -569,10 +569,13 @@
 /* ── Distribution Table ─────────────────────────────────────────── */
 .rm2-dist-table-wrap {
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
 }
 
 .rm2-dist-table {
     width: 100%;
+    min-width: 560px;
     border-collapse: collapse;
 }
 

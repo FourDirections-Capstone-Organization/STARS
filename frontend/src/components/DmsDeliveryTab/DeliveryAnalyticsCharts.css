@@ -12,6 +12,10 @@
     padding: 20px 24px;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
     animation: dac-fade-in 0.25s ease-out;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
 }
 
 @keyframes dac-fade-in {
@@ -126,6 +130,8 @@
     padding: 3px;
     border-radius: 8px;
     border: 1px solid var(--border, #e2e8f0);
+    flex-wrap: wrap;
+    max-width: 100%;
 }
 
 .dac-tab-btn {
@@ -224,17 +230,19 @@
 /* ── Charts Grid ── */
 .dac-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .dac-grid.single-focus {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
 }
 
 @media (max-width: 900px) {
     .dac-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 
@@ -248,6 +256,10 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
     transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -323,10 +335,13 @@
 
 .dac-chart-container {
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     min-height: 200px;
     display: flex;
     flex-direction: column;
     justify-content: center;
+    overflow: hidden;
 }
 
 .dac-empty-chart {
@@ -560,4 +575,32 @@
 .dac-tooltip-sub {
     font-size: 11px;
     color: #94a3b8;
+}
+
+@media (max-width: 640px) {
+    .dac-wrapper {
+        padding: 14px;
+    }
+
+    .dac-header-right {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .dac-card {
+        padding: 12px;
+    }
+
+    .dac-card-header {
+        flex-wrap: wrap;
+    }
+
+    .dac-donut-layout {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .dac-donut-chart {
+        margin: 0 auto;
+    }
 }

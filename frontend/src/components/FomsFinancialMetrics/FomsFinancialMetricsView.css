@@ -755,12 +755,15 @@
 /* ── Custom Styled Table ── */
 .foms-table-wrapper {
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
     border-radius: 10px;
     border: 1px solid var(--border, #E2E8F0);
 }
 
 .foms-table {
     width: 100%;
+    min-width: 680px;
     border-collapse: separate;
     border-spacing: 0;
     font-size: 0.82rem;
@@ -3267,6 +3270,20 @@
 
     .foms-trace-badges-col {
         align-items: flex-start;
+    }
+
+    .foms-table-card {
+        padding: 1rem;
+    }
+
+    .foms-table-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .foms-exposure-stat-box {
+        grid-template-columns: 1fr;
     }
 }
 

@@ -2289,29 +2289,33 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                                                 </div>
                                                             )}
                                                         </div>
-                                                        <div className="ai-emp-workload">
-                                                            {ai && aiEnabled ? (
-                                                                <>
-                                                                    <span className="ai-emp-count" style={{
-                                                                        color: ai.score >= 0.5 ? '#059669' : ai.score >= 0 ? '#0284C7' : ai.score >= -1 ? '#D97706' : '#DC2626'
-                                                                    }}>
-                                                                        {ai.score.toFixed(4)}
-                                                                    </span>
-                                                                    <span className="ai-emp-count-label">score</span>
-                                                                </>
-                                                            ) : (
-                                                                <>
-                                                                    <span className="ai-emp-count">{emp.activeTaskCount}</span>
-                                                                    <span className="ai-emp-count-label">active</span>
-                                                                </>
-                                                            )}
-                                                        </div>
-                                                        <div className="ai-emp-badges">
-                                                            {aiEnabled && ai?.rank && (
-                                                                <span className="ai-rank-badge">#{ai.rank}</span>
-                                                            )}
-                                                            {aiEnabled && isBestPick && (
-                                                                <span className="ai-best-badge"><Zap size={10} /> Best</span>
+                                                        <div className="ai-emp-score-col">
+                                                            <div className="ai-emp-workload">
+                                                                {ai && aiEnabled ? (
+                                                                    <>
+                                                                        <span className="ai-emp-count" style={{
+                                                                            color: ai.score >= 0.5 ? '#059669' : ai.score >= 0 ? '#0284C7' : ai.score >= -1 ? '#D97706' : '#DC2626'
+                                                                        }}>
+                                                                            {ai.score.toFixed(4)}
+                                                                        </span>
+                                                                        <span className="ai-emp-count-label">score</span>
+                                                                    </>
+                                                                ) : (
+                                                                    <>
+                                                                        <span className="ai-emp-count">{emp.activeTaskCount}</span>
+                                                                        <span className="ai-emp-count-label">active</span>
+                                                                    </>
+                                                                )}
+                                                            </div>
+                                                            {aiEnabled && (ai?.rank || isBestPick) && (
+                                                                <div className="ai-emp-badges">
+                                                                    {ai?.rank && (
+                                                                        <span className="ai-rank-badge">#{ai.rank}</span>
+                                                                    )}
+                                                                    {isBestPick && (
+                                                                        <span className="ai-best-badge"><Zap size={10} /> Best</span>
+                                                                    )}
+                                                                </div>
                                                             )}
                                                         </div>
                                                     </div>

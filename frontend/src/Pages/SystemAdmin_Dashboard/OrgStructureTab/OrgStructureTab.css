@@ -1378,12 +1378,15 @@
 /* Paginated List View Table inside Org Chart Panel */
 .org-list-table-wrap {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
   border: 1px solid var(--border, #E9EDF7);
   border-radius: 10px;
 }
 
 .org-list-table {
   width: 100%;
+  min-width: 600px;
   border-collapse: collapse;
 }
 
