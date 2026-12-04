@@ -53,19 +53,43 @@ public class KpiConfigurationValidationTests
     }
 
     [Fact]
-    public void Validate_WhenMultipleItemsProvided_FailsSingleMetricRule()
+    public void Validate_WhenMultipleItemsSumTo100Percent_Succeeds()
     {
         var request = CreateValidConfigurationRequest();
         request.Items = new List<KpiItemRequestDTO>
         {
-            new() { Name = "Metric 1", MetricCode = "M1", Weight = 50.0, GreenThreshold = 90, AmberThreshold = 80, RedThreshold = 70 },
-            new() { Name = "Metric 2", MetricCode = "M2", Weight = 50.0, GreenThreshold = 90, AmberThreshold = 80, RedThreshold = 70 },
+            new() { Name = "OTIF", MetricCode = "OTIF", Weight = 50.0, GreenThreshold = 90, AmberThreshold = 80, RedThreshold = 70 },
+            new() { Name = "Order Accuracy", MetricCode = "ORDER_ACCURACY", Weight = 30.0, GreenThreshold = 90, AmberThreshold = 80, RedThreshold = 70 },
+            new() { Name = "AHT", MetricCode = "AHT", Unit = "hrs", Weight = 20.0, TargetValue = 4, IsLowerBetter = true, GreenThreshold = 4, AmberThreshold = 6, RedThreshold = 8 },
         };
 
         var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
 
+        isValid.Should().BeTrue(string.Join("; ", errors));
+    }
+
+    [Fact]
+    public void Validate_WhenNonCustomItemUsesUnknownTemplateCode_Fails()
+    {
+        var request = CreateValidConfigurationRequest();
+        request.Items[0].MetricCode = "M1";
+
+        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
+
         isValid.Should().BeFalse();
-        errors.Should().Contain(e => e.Contains("Only one KPI metric can be configured per role"));
+        errors.Should().Contain(e => e.Contains("Unknown standard KPI template"));
+    }
+
+    [Fact]
+    public void Validate_WhenStandardTemplateSuppliesCustomFormula_Fails()
+    {
+        var request = CreateValidConfigurationRequest();
+        request.Items[0].CustomFormula = "completed_tasks / assigned_tasks * 100";
+
+        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
+
+        isValid.Should().BeFalse();
+        errors.Should().Contain(e => e.Contains("fixed formula"));
     }
 
     [Fact]
@@ -227,7 +251,19 @@ public class KpiConfigurationValidationTests
         var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
 
         isValid.Should().BeFalse();
-        errors.Should().Contain(e => e.Contains("must be >= Amber threshold"));
+        errors.Should().Contain(e => e.Contains("thresholds must not overlap"));
+    }
+
+    [Fact]
+    public void Validate_WhenItemThresholdsOverlap_Fails()
+    {
+        var request = CreateValidConfigurationRequest();
+        request.Items[0].AmberThreshold = request.Items[0].GreenThreshold;
+
+        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
+
+        isValid.Should().BeFalse();
+        errors.Should().Contain(e => e.Contains("thresholds must not overlap"));
     }
 
     [Fact]
@@ -371,15 +407,38 @@ public class KpiConfigurationValidationTests
     #region Additional Constraint Tests
 
     [Fact]
-    public void Validate_WhenDepartmentIsMissing_Fails()
+    public void Validate_WhenDepartmentIsMissing_SucceedsForCompanyWideRoleSet()
     {
         var request = CreateValidConfigurationRequest();
         request.DepartmentId = null;
 
         var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
 
+        isValid.Should().BeTrue(string.Join("; ", errors));
+    }
+
+    [Theory]
+    [InlineData(-1, 0, 0, 1, "Monthly", "Calendar", "grace window")]
+    [InlineData(0, -1, 0, 1, "Monthly", "Calendar", "Minimum task count")]
+    [InlineData(0, 0, -1, 1, "Monthly", "Calendar", "New-hire grace")]
+    [InlineData(0, 0, 0, 13, "Monthly", "Calendar", "Fiscal year start month")]
+    [InlineData(0, 0, 0, 1, "Fortnightly", "Calendar", "Invalid reporting period")]
+    [InlineData(0, 0, 0, 1, "Monthly", "Lunar", "Invalid calendar type")]
+    public void Validate_WhenCalculationParameterInvalid_Fails(
+        int graceMinutes, int minTasks, int hireGraceDays, int fiscalMonth, string period, string calendar, string expected)
+    {
+        var request = CreateValidConfigurationRequest();
+        request.OnTimeGraceWindowMinutes = graceMinutes;
+        request.MinimumTaskCount = minTasks;
+        request.NewHireGraceDays = hireGraceDays;
+        request.FiscalYearStartMonth = fiscalMonth;
+        request.ReportingPeriodType = period;
+        request.CalendarType = calendar;
+
+        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
+
         isValid.Should().BeFalse();
-        errors.Should().Contain(e => e.Contains("Department is required"));
+        errors.Should().Contain(e => e.Contains(expected));
     }
 
     [Fact]

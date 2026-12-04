@@ -31,12 +31,13 @@ import {
     KpiMetricValueDTO,
     TrafficLightRating,
     TimeframePreset
-} from '../Pages/OpAdmin_Dashboard/KpiDrillDown/types';
+} from '../../Pages/OpAdmin_Dashboard/KpiDrillDown/types';
 import {
     fetchMyScorecard,
     fetchEmployeeScorecard,
     exportScorecard
 } from '../../services/kpiService';
+import { KpiScoringBadges } from '../../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiScoringBadges';
 import './EmployeeScorecardView.css';
 
 export interface EmployeeScorecardViewProps {
@@ -568,7 +569,14 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                                     <span className="sc-rule-icon sc-rule-icon--indigo"><Scale size={13} /></span>
                                     <div>
                                         <div className="sc-rule-label">Evaluation Rule:</div>
-                                        <div className="sc-rule-val">{data.configurationTitle}</div>
+                                        <div className="sc-rule-val">
+                                            {data.configurationTitle}{' '}
+                                            <KpiScoringBadges
+                                                scoringStatus={data.scoringStatus}
+                                                scoringStatusReason={data.scoringStatusReason}
+                                                configurationVersion={data.configurationVersion}
+                                            />
+                                        </div>
                                     </div>
                                 </div>
                             )}

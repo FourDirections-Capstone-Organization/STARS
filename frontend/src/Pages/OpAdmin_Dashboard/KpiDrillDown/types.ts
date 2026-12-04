@@ -2,6 +2,8 @@ export type ScopeLevel = 'Company' | 'Department' | 'Team' | 'Employee';
 
 export type TrafficLightRating = 'Green' | 'Amber' | 'Red';
 
+export type KpiScoringStatus = 'Scored' | 'InsufficientData' | 'NewHireGrace';
+
 export type TimeframePreset = '7d' | '30d' | 'month' | 'quarter' | 'custom';
 
 export interface KpiMetricValueDTO {
@@ -33,6 +35,11 @@ export interface EmployeeKpiEvaluationResultDTO {
     periodEnd: string;
     configurationId?: string;
     configurationTitle?: string;
+    /** Version of the role KPI configuration that scored this employee (FR-062). */
+    configurationVersion?: number;
+    /** 'Scored', or why the employee is unscored: below minimum task count / within new-hire grace (FR-061). */
+    scoringStatus?: KpiScoringStatus;
+    scoringStatusReason?: string;
     totalAssignedTasks: number;
     completedTasksCount: number;
     onTimeTasksCount: number;

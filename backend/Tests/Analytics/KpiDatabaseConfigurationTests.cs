@@ -241,4 +241,101 @@ public class KpiDatabaseConfigurationTests
         Assert.Equal(70.0, refreshed.OverallAmberThreshold);
         Assert.Equal(60.0, refreshed.OverallRedThreshold);
     }
+
+    // ----- Phase 5.1: role-based versioning & calculation parameter schema -----
+
+    private static readonly (string Column, string SqlTypeAndDefault)[] NewKpiColumns =
+    {
+        ("VersionNumber", "integer NOT NULL DEFAULT 1"),
+        ("ParentConfigurationId", "uuid NULL"),
+        ("OnTimeGraceWindowMinutes", "integer NOT NULL DEFAULT 0"),
+        ("ExcludeOnHoldTime", "boolean NOT NULL DEFAULT true"),
+        ("ExcludeCancelledTasks", "boolean NOT NULL DEFAULT true"),
+        ("ExcludeCustomerCausedFailures", "boolean NOT NULL DEFAULT true"),
+        ("ReportingPeriodType", "character varying(20) NOT NULL DEFAULT 'Monthly'"),
+        ("CalendarType", "character varying(20) NOT NULL DEFAULT 'Calendar'"),
+        ("FiscalYearStartMonth", "integer NOT NULL DEFAULT 1"),
+        ("MinimumTaskCount", "integer NOT NULL DEFAULT 0"),
+        ("NewHireGraceDays", "integer NOT NULL DEFAULT 0"),
+    };
+
+    [Fact]
+    public void StartupDdl_AddsAllVersioningAndCalcParamColumns_IdempotentlyAndInCreateTable()
+    {
+        var ddl = DatabaseStartupDdl.StartupDdlSql;
+        Assert.Empty(DatabaseStartupDdl.ValidateKpiDdl(ddl));
+
+        foreach (var (column, typeAndDefault) in NewKpiColumns)
+        {
+            Assert.Contains($"ALTER TABLE \"KpiConfigurations\" ADD COLUMN IF NOT EXISTS \"{column}\" {typeAndDefault};", ddl);
+            Assert.Contains($"\"{column}\" {typeAndDefault}", ddl); // also present (at least) in the CREATE TABLE body
+            Assert.Contains(column, DatabaseStartupDdl.KpiVersioningAndCalcParamColumns);
+        }
+    }
+
+    [Fact]
+    public void StartupDdl_CreatesRoleIndexParentIndexSelfForeignKeyAndMigrationEntry()
+    {
+        var ddl = DatabaseStartupDdl.StartupDdlSql;
+        Assert.Contains("CREATE INDEX IF NOT EXISTS \"IX_KpiConfigurations_TargetRole_IsActive_EffectiveStartDate\" ON \"KpiConfigurations\" (\"TargetRole\", \"IsActive\", \"EffectiveStartDate\");", ddl);
+        Assert.Contains("CREATE INDEX IF NOT EXISTS \"IX_KpiConfigurations_ParentConfigurationId\"", ddl);
+        Assert.Contains("FOREIGN KEY (\"ParentConfigurationId\") REFERENCES \"KpiConfigurations\" (\"Id\") ON DELETE SET NULL", ddl);
+        Assert.Contains("20261204183947_AddRoleBasedKpiVersioningAndCalcParams", ddl);
+    }
+
+    [Fact]
+    public void ValidateKpiDdl_FlagsScriptMissingNewColumnsIndexForeignKeyAndMigration()
+    {
+        var legacy = DatabaseStartupDdl.StartupDdlSql
+            .Replace("OnTimeGraceWindowMinutes", "Removed1")
+            .Replace("IX_KpiConfigurations_TargetRole_IsActive_EffectiveStartDate", "Removed2")
+            .Replace("FK_KpiConfigurations_KpiConfigurations_ParentConfigurationId", "Removed3")
+            .Replace("20261204183947_AddRoleBasedKpiVersioningAndCalcParams", "Removed4");
+
+        var errors = DatabaseStartupDdl.ValidateKpiDdl(legacy);
+
+        Assert.Contains(errors, e => e.Contains("OnTimeGraceWindowMinutes"));
+        Assert.Contains(errors, e => e.Contains("IX_KpiConfigurations_TargetRole_IsActive_EffectiveStartDate"));
+        Assert.Contains(errors, e => e.Contains("FK_KpiConfigurations_KpiConfigurations_ParentConfigurationId"));
+        Assert.Contains(errors, e => e.Contains("20261204183947_AddRoleBasedKpiVersioningAndCalcParams"));
+    }
+
+    [Fact]
+    public void AppDbContext_KpiConfiguration_MapsVersioningColumnsDefaultsSelfFkAndRoleIndex()
+    {
+        using var db = CreateInMemoryDbContext();
+        var entity = db.Model.FindEntityType(typeof(KpiConfiguration))!;
+
+        foreach (var (column, _) in NewKpiColumns)
+            Assert.NotNull(entity.FindProperty(column));
+
+        Assert.Equal(1, entity.FindProperty("VersionNumber")!.GetDefaultValue());
+        Assert.Equal("Monthly", entity.FindProperty("ReportingPeriodType")!.GetDefaultValue());
+        Assert.Equal("Calendar", entity.FindProperty("CalendarType")!.GetDefaultValue());
+        Assert.Equal(true, entity.FindProperty("ExcludeOnHoldTime")!.GetDefaultValue());
+
+        var fk = entity.GetForeignKeys().Single(f => f.Properties.Any(p => p.Name == "ParentConfigurationId"));
+        Assert.Equal(DeleteBehavior.SetNull, fk.DeleteBehavior);
+        Assert.Equal(typeof(KpiConfiguration), fk.PrincipalEntityType.ClrType);
+
+        Assert.Contains(entity.GetIndexes(), i =>
+            i.Properties.Select(p => p.Name).SequenceEqual(new[] { "TargetRole", "IsActive", "EffectiveStartDate" }));
+    }
+
+    [Fact]
+    public void KpiConfiguration_NewInstance_HasFr061Defaults()
+    {
+        var c = new KpiConfiguration();
+        Assert.Equal(1, c.VersionNumber);
+        Assert.Null(c.ParentConfigurationId);
+        Assert.Equal(0, c.OnTimeGraceWindowMinutes);
+        Assert.True(c.ExcludeOnHoldTime);
+        Assert.True(c.ExcludeCancelledTasks);
+        Assert.True(c.ExcludeCustomerCausedFailures);
+        Assert.Equal("Monthly", c.ReportingPeriodType);
+        Assert.Equal("Calendar", c.CalendarType);
+        Assert.Equal(1, c.FiscalYearStartMonth);
+        Assert.Equal(0, c.MinimumTaskCount);
+        Assert.Equal(0, c.NewHireGraceDays);
+    }
 }

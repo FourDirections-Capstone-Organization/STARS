@@ -26,7 +26,8 @@ public class KpiScorecardAndExportControllerTests
         Mock<IKpiExportService>? exportServiceMock = null,
         UserRole callerRole = UserRole.Courier,
         Guid? currentUserId = null,
-        bool isAuthenticated = true)
+        bool isAuthenticated = true,
+        Backend.Modules.TaskManagement.IAuditLogService? auditLogService = null)
     {
         var claims = new List<Claim>();
         if (isAuthenticated)
@@ -53,7 +54,8 @@ public class KpiScorecardAndExportControllerTests
             engine,
             context,
             NullLogger<KpiController>.Instance,
-            kpiExportService: export)
+            kpiExportService: export,
+            auditLogService: auditLogService)
         {
             ControllerContext = new ControllerContext
             {
@@ -410,5 +412,59 @@ public class KpiScorecardAndExportControllerTests
         var response = okResult.Value.Should().BeOfType<ApiResponseDTO<EmployeeKpiEvaluationResultDTO>>().Subject;
         response.IsSuccess.Should().BeTrue();
         response.Data!.EmployeeId.Should().Be(myUserId);
+    }
+
+    [Theory]
+    [InlineData("pdf")]
+    [InlineData("excel")]
+    public async System.Threading.Tasks.Task ExportEmployeeScorecard_WritesExportAuditLogWithUserAndTarget(string format)
+    {
+        var myUserId = Guid.NewGuid();
+        var sampleScorecard = CreateSampleScorecard(myUserId, "Jane Courier");
+        var engineMock = new Mock<IKpiCalculationEngine>();
+        engineMock.Setup(e => e.CalculateEmployeeKpiAsync(myUserId, It.IsAny<DateTime>(), It.IsAny<DateTime>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(sampleScorecard);
+        var exportMock = new Mock<IKpiExportService>();
+        exportMock.Setup(x => x.ExportEmployeeScorecardPdf(sampleScorecard)).Returns(new byte[] { 1 });
+        exportMock.Setup(x => x.ExportEmployeeScorecardExcel(sampleScorecard)).Returns(new byte[] { 1 });
+        var audit = new Mock<Backend.Modules.TaskManagement.IAuditLogService>();
+
+        var controller = CreateController(engineMock, exportMock, UserRole.Courier, myUserId, auditLogService: audit.Object);
+        await controller.ExportEmployeeScorecard(format: format);
+
+        audit.Verify(a => a.LogAsync(myUserId, AuditActionType.Export, "KpiScorecard", myUserId,
+            It.IsAny<string?>(), It.Is<string>(d => d.Contains("Jane Courier")), It.IsAny<string>(), null, null), Times.Once);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ExportEmployeeScorecard_InvalidFormatOrForbidden_DoesNotWriteExportAuditLog()
+    {
+        var audit = new Mock<Backend.Modules.TaskManagement.IAuditLogService>();
+        var controller = CreateController(callerRole: UserRole.Courier, auditLogService: audit.Object);
+
+        await controller.ExportEmployeeScorecard(employeeId: Guid.NewGuid(), format: "pdf"); // other employee -> 403
+        await controller.ExportEmployeeScorecard(format: "invalid_format");                 // -> 400
+
+        audit.Verify(a => a.LogAsync(It.IsAny<Guid?>(), AuditActionType.Export, It.IsAny<string>(), It.IsAny<Guid?>(),
+            It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ExportHierarchyScope_WritesExportAuditLog()
+    {
+        var scopeResult = new KpiHierarchyScopeResultDTO { ScopeLevel = "Department", ScopeName = "Operations", ScopeId = Guid.NewGuid() };
+        var engineMock = new Mock<IKpiCalculationEngine>();
+        engineMock.Setup(e => e.CalculateHierarchicalScopeAsync(It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<DateTime>(),
+                It.IsAny<UserRole?>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(scopeResult);
+        var exportMock = new Mock<IKpiExportService>();
+        exportMock.Setup(x => x.ExportHierarchyScopePdf(scopeResult)).Returns(new byte[] { 1 });
+        var audit = new Mock<Backend.Modules.TaskManagement.IAuditLogService>();
+
+        var controller = CreateController(engineMock, exportMock, UserRole.Manager, auditLogService: audit.Object);
+        await controller.ExportHierarchyScope(format: "pdf");
+
+        audit.Verify(a => a.LogAsync(It.IsAny<Guid?>(), AuditActionType.Export, "KpiScope", scopeResult.ScopeId,
+            It.IsAny<string?>(), It.Is<string>(d => d.Contains("Operations")), It.IsAny<string>(), null, null), Times.Once);
     }
 }

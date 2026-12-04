@@ -817,6 +817,13 @@ namespace Backend.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CalendarType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Calendar");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -836,8 +843,43 @@ namespace Backend.Migrations
                     b.Property<DateTime>("EffectiveStartDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("ExcludeCancelledTasks")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("ExcludeCustomerCausedFailures")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("ExcludeOnHoldTime")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<int>("FiscalYearStartMonth")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
+
+                    b.Property<int>("MinimumTaskCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("NewHireGraceDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("OnTimeGraceWindowMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
 
                     b.Property<double>("OverallAmberThreshold")
                         .ValueGeneratedOnAdd()
@@ -854,6 +896,16 @@ namespace Backend.Migrations
                         .HasColumnType("double precision")
                         .HasDefaultValue(60.0);
 
+                    b.Property<Guid?>("ParentConfigurationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReportingPeriodType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Monthly");
+
                     b.Property<string>("TargetRole")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -866,15 +918,24 @@ namespace Backend.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("VersionNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedById");
 
                     b.HasIndex("DepartmentId");
 
+                    b.HasIndex("ParentConfigurationId");
+
                     b.HasIndex("TargetRole");
 
                     b.HasIndex("IsActive", "EffectiveStartDate", "EffectiveEndDate");
+
+                    b.HasIndex("TargetRole", "IsActive", "EffectiveStartDate");
 
                     b.ToTable("KpiConfigurations");
                 });
@@ -2502,9 +2563,16 @@ namespace Backend.Migrations
                         .HasForeignKey("DepartmentId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("Backend.Models.KpiConfiguration", "ParentConfiguration")
+                        .WithMany()
+                        .HasForeignKey("ParentConfigurationId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("CreatedBy");
 
                     b.Navigation("Department");
+
+                    b.Navigation("ParentConfiguration");
                 });
 
             modelBuilder.Entity("Backend.Models.KpiItem", b =>
