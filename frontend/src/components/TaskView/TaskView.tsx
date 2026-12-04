@@ -19,6 +19,7 @@ import { formatDeadlineWithRemaining, formatDateOnly } from '../../utils/dateUti
 import { formatDriverDisplay as formatDriverDisplayShared, FormatDriverOptions } from '../../utils/driverUtils';
 import { syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
 import SubmitCorrectionModal from '../LiquidationCorrections/SubmitCorrectionModal';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import '../LiquidationCorrections/LiquidationCorrections.css';
 import './TaskView.css';
 
@@ -695,7 +696,7 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [confidentialSaving, setConfidentialSaving] = useState(false);
     const { success: toastSuccess, error: toastError, warning: toastWarning } = useToast();
 
-    const token = localStorage.getItem('authToken');
+    const token = getTabAuthItem('authToken');
 
     // ─── DMS Delivery Order & Tracking ──────────────────────────────────────────
     const sanitizeCourierField = (val?: string | null): string => {
@@ -833,7 +834,7 @@ const TaskView: React.FC<TaskViewProps> = ({
             }
         }
 
-        const approverName = localStorage.getItem('employeeName')
+        const approverName = getTabAuthItem('employeeName')
             || localStorage.getItem('fullName')
             || localStorage.getItem('username')
             || 'Coordinator Juan Cruz';
@@ -1978,12 +1979,12 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [activeTab, setActiveTab] = useState<'details' | 'comments' | 'recommendations'>('details');
     const [isChatPanelOpen, setIsChatPanelOpen] = useState(false);
 
-    const currentUser = localStorage.getItem('employeeName') ?? 'Admin';
-    const userRole = localStorage.getItem('userRole') ?? '';
+    const currentUser = getTabAuthItem('employeeName') ?? 'Admin';
+    const userRole = getTabAuthItem('userRole') ?? '';
     const isCoordOrManager = userRole === 'Coordinator' || userRole === 'Manager';
     const isCoordinator = userRole === 'Coordinator';
     const isEmployee = ['Dispatcher', 'Encoder', 'Courier', 'Accountant'].includes(userRole);
-    const isAssignedToMe = task.assignedTo === localStorage.getItem('employeeId');
+    const isAssignedToMe = task.assignedTo === getTabAuthItem('employeeId');
     const canAuthorizeLiquidation = !userRole || isCoordOrManager || userRole === 'Admin' || userRole.toLowerCase().includes('coordinator') || userRole.toLowerCase().includes('manager');
 
     const od = isEffectivelyOverdue({ ...task, taskStatus: localStatus });

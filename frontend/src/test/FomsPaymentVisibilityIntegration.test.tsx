@@ -122,6 +122,7 @@ describe('Integration 2: FOMS Payment Status → STARS Dashboard Visibility', ()
     beforeEach(() => {
         vi.clearAllMocks();
         localStorage.clear();
+        sessionStorage.clear();
         (api.get as any).mockImplementation((url: string) => {
             if (url.includes('dashboard-summary')) {
                 return Promise.resolve({
@@ -193,6 +194,7 @@ describe('Integration 2: FOMS Payment Status → STARS Dashboard Visibility', ()
 
     afterEach(() => {
         localStorage.clear();
+        sessionStorage.clear();
     });
 
     // ─── 1. Scoped Metrics Presentation (FR-011 / FR-012) ────────────────────

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { getStoredRedirectUri, redirectToExternalPortal } from '../../components/Auth/authRedirect';
+import { getStoredRedirectUri, redirectToExternalPortal, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 
 export default function SetPasswordPage() {
     const navigate = useNavigate();
@@ -44,27 +44,27 @@ export default function SetPasswordPage() {
 
         setLoading(true);
         try {
-            const token = localStorage.getItem('authToken');
+            const token = getTabAuthItem('authToken');
             const res = await axios.post('/api/Auth/change-password',
                 { currentPassword, newPassword, confirmPassword },
                 { headers: { Authorization: `Bearer ${token}` } }
             );
             const d = res.data;
             if (!d.isSuccess) throw new Error(d.message || 'Failed to set password.');
-            localStorage.setItem('isPasswordChanged', 'true');
-            const employeeId = localStorage.getItem('employeeId');
-            const role = localStorage.getItem('userRole');
-            const hasTerms = localStorage.getItem('hasAcceptedTerms') === 'true';
-            const termsVer = localStorage.getItem('termsVersionAccepted');
+            setTabAuthItem('isPasswordChanged', 'true');
+            const employeeId = getTabAuthItem('employeeId');
+            const role = getTabAuthItem('userRole');
+            const hasTerms = getTabAuthItem('hasAcceptedTerms') === 'true';
+            const termsVer = getTabAuthItem('termsVersionAccepted');
             if (employeeId === '0000' && role === 'Manager') {
                 if (!hasTerms || termsVer !== 'v1.0') {
                     navigate('/terms-and-conditions', { replace: true });
                 } else {
                     const storedRedirect = getStoredRedirectUri();
                     if (storedRedirect) {
-                        const token = localStorage.getItem('authToken') || '';
-                        const refreshToken = localStorage.getItem('refreshToken') || '';
-                        const employeeName = localStorage.getItem('employeeName') || '';
+                        const token = getTabAuthItem('authToken') || '';
+                        const refreshToken = getTabAuthItem('refreshToken') || '';
+                        const employeeName = getTabAuthItem('employeeName') || '';
                         redirectToExternalPortal(storedRedirect, {
                             token,
                             refreshToken,

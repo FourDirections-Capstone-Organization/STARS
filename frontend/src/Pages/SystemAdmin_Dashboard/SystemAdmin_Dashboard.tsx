@@ -96,7 +96,7 @@ import PreDeliveryTab, { DmsPendingOrder } from '../../components/PreDeliveryTab
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
 import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import api from '../../api';
-import { performLogout } from '../../components/Auth/authRedirect';
+import { performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 import BiomarkerDashboard from '../EmergingTechAI/BiomarkerDashboard';
 import AIAssignmentView from '../EmergingTechAI/AIAssignmentView';
 import { AI_ANALYTICS_ENABLED } from '../../config/features';
@@ -924,7 +924,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
         setGateLoading(true);
         setGateError('');
         try {
-            const adminId = localStorage.getItem('employeeId') ?? '';
+            const adminId = getTabAuthItem('employeeId') ?? '';
             const verifyRes = await api.post('/api/Auth/verify-password', { employeeID: adminId, password: gatePassword });
             const verifyData = verifyRes.data;
             if (!verifyData.isSuccess) { throw new Error(verifyData.message || verifyData.Message || 'Incorrect password.'); }
@@ -3396,14 +3396,14 @@ export function ManageEmployeesTab({
 // ─── Profile Tab ──────────────────────────────────────────────────────────────
 
 function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) => void }) {
-    const employeeId = localStorage.getItem('employeeId') ?? '';
-    const storedFirstName = localStorage.getItem('firstName') ?? '';
-    const storedMiddleName = localStorage.getItem('middleName') ?? '';
-    const storedLastName = localStorage.getItem('lastName') ?? '';
-    const storedSuffix = localStorage.getItem('suffix') ?? '';
-    const legacyName = localStorage.getItem('employeeName') ?? '';
-    const employeeContact = localStorage.getItem('contactNumber') ?? '';
-    const storedEmail = localStorage.getItem('email') ?? '';
+    const employeeId = getTabAuthItem('employeeId') ?? '';
+    const storedFirstName = getTabAuthItem('firstName') ?? '';
+    const storedMiddleName = getTabAuthItem('middleName') ?? '';
+    const storedLastName = getTabAuthItem('lastName') ?? '';
+    const storedSuffix = getTabAuthItem('suffix') ?? '';
+    const legacyName = getTabAuthItem('employeeName') ?? '';
+    const employeeContact = getTabAuthItem('contactNumber') ?? '';
+    const storedEmail = getTabAuthItem('email') ?? '';
 
     // ── Password Gate (now via ConfirmationModal) ──────────────────────────────
     const [confirmModal, setConfirmModal] = useState<ConfirmModalState>(CONFIRM_CLOSED);
@@ -3440,13 +3440,13 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                 const suffix = p.suffix ?? '';
                 const fullName = buildDisplayName(firstName, middleName, lastName, suffix);
 
-                localStorage.setItem('firstName', firstName);
-                localStorage.setItem('middleName', middleName);
-                localStorage.setItem('lastName', lastName);
-                localStorage.setItem('suffix', suffix);
-                localStorage.setItem('contactNumber', contact);
-                localStorage.setItem('email', email);
-                localStorage.setItem('employeeName', fullName);
+                setTabAuthItem('firstName', firstName);
+                setTabAuthItem('middleName', middleName);
+                setTabAuthItem('lastName', lastName);
+                setTabAuthItem('suffix', suffix);
+                setTabAuthItem('contactNumber', contact);
+                setTabAuthItem('email', email);
+                setTabAuthItem('employeeName', fullName);
 
                 setProfileForm({
                     firstName,
@@ -3542,14 +3542,14 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                     fd.append('contactNumber', profileForm.contactNumber.trim());
                     fd.append('email', profileForm.email.trim());
                     await api.uploadPut('/api/Profile/update-profile', fd);
-                    localStorage.setItem('firstName', profileForm.firstName.trim());
-                    localStorage.setItem('middleName', profileForm.middleName.trim());
-                    localStorage.setItem('lastName', profileForm.lastName.trim());
-                    localStorage.setItem('suffix', profileForm.suffix.trim());
-                    localStorage.setItem('contactNumber', profileForm.contactNumber.trim());
-                    localStorage.setItem('email', profileForm.email.trim());
+                    setTabAuthItem('firstName', profileForm.firstName.trim());
+                    setTabAuthItem('middleName', profileForm.middleName.trim());
+                    setTabAuthItem('lastName', profileForm.lastName.trim());
+                    setTabAuthItem('suffix', profileForm.suffix.trim());
+                    setTabAuthItem('contactNumber', profileForm.contactNumber.trim());
+                    setTabAuthItem('email', profileForm.email.trim());
                     const newFullName = buildDisplayName(profileForm.firstName, profileForm.middleName, profileForm.lastName, profileForm.suffix);
-                    localStorage.setItem('employeeName', newFullName);
+                    setTabAuthItem('employeeName', newFullName);
                     if (onProfileUpdate) {
                         onProfileUpdate(newFullName);
                     }
@@ -3808,13 +3808,13 @@ export default function Dashboard() {
     const navigate = useNavigate();
     const { success, error } = useToast();
     const [employeeName, setEmployeeName] = useState(() => {
-        const storedFirst = localStorage.getItem('firstName') ?? '';
-        const storedMiddle = localStorage.getItem('middleName') ?? '';
-        const storedLast = localStorage.getItem('lastName') ?? '';
-        const storedSuffix = localStorage.getItem('suffix') ?? '';
-        return buildDisplayName(storedFirst, storedMiddle, storedLast, storedSuffix) || localStorage.getItem('employeeName') || '';
+        const storedFirst = getTabAuthItem('firstName') ?? '';
+        const storedMiddle = getTabAuthItem('middleName') ?? '';
+        const storedLast = getTabAuthItem('lastName') ?? '';
+        const storedSuffix = getTabAuthItem('suffix') ?? '';
+        return buildDisplayName(storedFirst, storedMiddle, storedLast, storedSuffix) || getTabAuthItem('employeeName') || '';
     });
-    const currentEmployeeId = localStorage.getItem('employeeId') || '';
+    const currentEmployeeId = getTabAuthItem('employeeId') || '';
     usePreventBackNav();
 
     const [activeTab, setActiveTab] = useState<NavTab>(() => {
@@ -4154,7 +4154,7 @@ export default function Dashboard() {
             cancellationReason: t.cancellationReason ?? t.CancellationReason ?? undefined,
             taskRemarks: t.remarks ?? t.taskRemarks ?? '',
             assignedEmployee: firstAssignee?.fullName ?? t.assignee?.name ?? t.assignedEmployee ?? 'Unassigned',
-            createdByEmployee: t.createdByName ?? t.createdByEmployee ?? localStorage.getItem('employeeName') ?? 'Manager',
+            createdByEmployee: t.createdByName ?? t.createdByEmployee ?? getTabAuthItem('employeeName') ?? 'Manager',
             assignedTo: firstAssignee?.userId ?? t.assignee?.id ?? t.assignedTo ?? '',
             assignees: assignees.map((a: any) => ({
                 fullName: a.fullName ?? a.FullName ?? '',
@@ -4545,7 +4545,7 @@ export default function Dashboard() {
             taskStatus: statusMap[found.status] || 'In Progress',
             cancellationReason: found.cancellationReason ?? undefined,
             assignedEmployee: found.assignee?.name ?? 'Unassigned',
-            createdByEmployee: found.createdByEmployee || localStorage.getItem('employeeName') || 'Manager',
+            createdByEmployee: found.createdByEmployee || getTabAuthItem('employeeName') || 'Manager',
             assignedTo: found.assignee?.id ?? '',
             createdAt: found.createdAt || new Date().toISOString(),
             assignmentScope: found.assignmentScope ?? found.AssignmentScope ?? 0,
@@ -5461,9 +5461,9 @@ export default function Dashboard() {
         fetchEmployees(1);
 
         const hasCachedProfile = Boolean(
-            localStorage.getItem('firstName') &&
-            localStorage.getItem('lastName') &&
-            localStorage.getItem('email')
+            getTabAuthItem('firstName') &&
+            getTabAuthItem('lastName') &&
+            getTabAuthItem('email')
         );
         if (hasCachedProfile) return;
 
@@ -5479,13 +5479,13 @@ export default function Dashboard() {
                 const suffix = p.suffix ?? '';
                 const fullName = buildDisplayName(firstName, middleName, lastName, suffix);
 
-                localStorage.setItem('firstName', firstName);
-                localStorage.setItem('middleName', middleName);
-                localStorage.setItem('lastName', lastName);
-                localStorage.setItem('suffix', suffix);
-                localStorage.setItem('contactNumber', p.contactNumber ?? '');
-                localStorage.setItem('email', p.email ?? '');
-                localStorage.setItem('employeeName', fullName);
+                setTabAuthItem('firstName', firstName);
+                setTabAuthItem('middleName', middleName);
+                setTabAuthItem('lastName', lastName);
+                setTabAuthItem('suffix', suffix);
+                setTabAuthItem('contactNumber', p.contactNumber ?? '');
+                setTabAuthItem('email', p.email ?? '');
+                setTabAuthItem('employeeName', fullName);
 
                 setEmployeeName(fullName);
             })

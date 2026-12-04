@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, Eye, EyeOff, Loader2, ShieldCheck, AlertCircle } from 'lucide-react';
 import api from '../../api';
 import FormModal from '../FormModal/FormModal';
+import { getTabAuthItem } from '../Auth/authRedirect';
 
 export interface ManagerPasswordGateModalProps {
     isOpen: boolean;
@@ -36,7 +37,7 @@ export const ManagerPasswordGateModal: React.FC<ManagerPasswordGateModalProps> =
         setLoading(true);
         setError('');
         try {
-            const adminId = localStorage.getItem('employeeId') ?? '';
+            const adminId = getTabAuthItem('employeeId') ?? '';
             const res = await api.post('/api/Auth/verify-password', {
                 employeeID: adminId,
                 password: password.trim(),

@@ -63,7 +63,7 @@ import Pagination from '../../components/ui/Pagination';
 import TaskComments from '../../components/TaskComments/TaskComments';
 import TaskRecommendations from '../../components/TaskRecommendations/TaskRecommendations';
 import api from '../../api';
-import { performLogout } from '../../components/Auth/authRedirect';
+import { performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 import axios from 'axios';
 import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab';
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
@@ -82,7 +82,7 @@ import '../../components/TaskManager/TaskManager.css';
 
 const getAccountIdFromToken = (): string => {
     try {
-        const token = localStorage.getItem('authToken');
+        const token = getTabAuthItem('authToken');
         if (!token) return '';
         const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '')));
         return payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier']
@@ -416,7 +416,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, onUpdate, onClose }) => {
     const [attachments, setAttachments] = useState<{ id: string; fileName: string; fileSize: number; uploadedByName?: string }[]>([]);
     const [attachmentsLoading, setAttachmentsLoading] = useState(true);
     const [downloadError, setDownloadError] = useState('');
-    const token = localStorage.getItem('authToken') ?? '';
+    const token = getTabAuthItem('authToken') ?? '';
 
     // ── DMS Delivery Details (Integration 1) ──
     const [deliveryDetail, setDeliveryDetail] = useState<{
@@ -2022,11 +2022,11 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
     const [editMode, setEditMode] = useState(false);
     const [pwdMode, setPwdMode] = useState(false);
     const [form, setForm] = useState({
-        firstName: localStorage.getItem('firstName') ?? '',
-        middleName: localStorage.getItem('middleName') ?? '',
-        lastName: localStorage.getItem('lastName') ?? '',
+        firstName: getTabAuthItem('firstName') ?? '',
+        middleName: getTabAuthItem('middleName') ?? '',
+        lastName: getTabAuthItem('lastName') ?? '',
         contactNumber: user.phone,
-        email: localStorage.getItem('email') ?? ''
+        email: getTabAuthItem('email') ?? ''
     });
     const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
     const [profileSaving, setProfileSaving] = useState(false);
@@ -2038,11 +2038,11 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
 
     useEffect(() => {
         setForm({
-            firstName: localStorage.getItem('firstName') ?? '',
-            middleName: localStorage.getItem('middleName') ?? '',
-            lastName: localStorage.getItem('lastName') ?? '',
-            contactNumber: localStorage.getItem('contactNumber') ?? '',
-            email: localStorage.getItem('email') ?? ''
+            firstName: getTabAuthItem('firstName') ?? '',
+            middleName: getTabAuthItem('middleName') ?? '',
+            lastName: getTabAuthItem('lastName') ?? '',
+            contactNumber: getTabAuthItem('contactNumber') ?? '',
+            email: getTabAuthItem('email') ?? ''
         });
     }, [user.fullName, user.phone]);
 
@@ -2070,7 +2070,7 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
         setGateLoading(true);
         setGateError('');
         try {
-            const employeeId = localStorage.getItem('employeeId') ?? '';
+            const employeeId = getTabAuthItem('employeeId') ?? '';
             const verifyRes = await api.post('/api/Auth/verify-password', { employeeID: employeeId, password: gatePassword });
             const verifyData = verifyRes.data;
             if (!verifyData.isSuccess) { throw new Error(verifyData.message || verifyData.Message || 'Incorrect password. Please try again.'); }
@@ -2087,7 +2087,7 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
     const performSave = async () => {
         setProfileSaving(true);
         try {
-            const employeeId = localStorage.getItem('employeeId') ?? '';
+            const employeeId = getTabAuthItem('employeeId') ?? '';
             const firstName = form.firstName.trim();
             const lastName = form.lastName.trim();
             const middleName = form.middleName.trim();
@@ -2101,12 +2101,12 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
 
             await api.uploadPut(`/api/Profile/update-profile?employeeNumber=${encodeURIComponent(employeeId)}`, formData);
             const newFullName = [firstName, middleName, lastName].filter(Boolean).join(' ');
-            localStorage.setItem('employeeName', newFullName);
-            localStorage.setItem('firstName', firstName);
-            localStorage.setItem('middleName', middleName);
-            localStorage.setItem('lastName', lastName);
-            localStorage.setItem('contactNumber', form.contactNumber.trim());
-            localStorage.setItem('email', form.email.trim());
+            setTabAuthItem('employeeName', newFullName);
+            setTabAuthItem('firstName', firstName);
+            setTabAuthItem('middleName', middleName);
+            setTabAuthItem('lastName', lastName);
+            setTabAuthItem('contactNumber', form.contactNumber.trim());
+            setTabAuthItem('email', form.email.trim());
             onUpdateUser({ ...user, fullName: newFullName, phone: form.contactNumber.trim() });
             success('Profile updated successfully.');
             setEditMode(false);
@@ -2121,11 +2121,11 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
         setEditMode(false);
         setPwdMode(false);
         setForm({
-            firstName: localStorage.getItem('firstName') ?? '',
-            middleName: localStorage.getItem('middleName') ?? '',
-            lastName: localStorage.getItem('lastName') ?? '',
+            firstName: getTabAuthItem('firstName') ?? '',
+            middleName: getTabAuthItem('middleName') ?? '',
+            lastName: getTabAuthItem('lastName') ?? '',
             contactNumber: user.phone,
-            email: localStorage.getItem('email') ?? ''
+            email: getTabAuthItem('email') ?? ''
         });
     };
 
@@ -3161,11 +3161,11 @@ export default function EmployeeDashboard() {
 
 
     const [user, setUser] = useState<UserProfile>({
-        employeeId: localStorage.getItem('employeeId') ?? '',
-        fullName: localStorage.getItem('employeeName') ?? '',
-        phone: localStorage.getItem('contactNumber') ?? '',
-        email: localStorage.getItem('email') ?? '',
-        role: localStorage.getItem('role') ?? '',
+        employeeId: getTabAuthItem('employeeId') ?? '',
+        fullName: getTabAuthItem('employeeName') ?? '',
+        phone: getTabAuthItem('contactNumber') ?? '',
+        email: getTabAuthItem('email') ?? '',
+        role: getTabAuthItem('role') ?? '',
         accountStatus: 'Active',
     });
 
@@ -3378,8 +3378,8 @@ export default function EmployeeDashboard() {
     };
 
     useEffect(() => {
-        const token = localStorage.getItem('authToken');
-        const employeeId = localStorage.getItem('employeeId');
+        const token = getTabAuthItem('authToken');
+        const employeeId = getTabAuthItem('employeeId');
         if (!token || !employeeId) {
             setLoadingUser(false);
             if (isLocalMockEmployeeDashboardEnabled()) {
@@ -3389,9 +3389,9 @@ export default function EmployeeDashboard() {
         }
 
         const hasCachedProfile = Boolean(
-            localStorage.getItem('firstName') &&
-            localStorage.getItem('lastName') &&
-            localStorage.getItem('email')
+            getTabAuthItem('firstName') &&
+            getTabAuthItem('lastName') &&
+            getTabAuthItem('email')
         );
         if (hasCachedProfile) {
             setLoadingUser(false);
@@ -3403,27 +3403,27 @@ export default function EmployeeDashboard() {
                     const data = resJson.data;
                     const fetchedFullName = (data.firstName || data.lastName)
                         ? [data.firstName, data.middleName, data.lastName, data.suffix].map(s => (s ?? '').trim()).filter(Boolean).join(' ')
-                        : (data.employeeName ?? localStorage.getItem('employeeName') ?? '');
+                        : (data.employeeName ?? getTabAuthItem('employeeName') ?? '');
 
                     const fetched: UserProfile = {
                         employeeId: data.employeeNumber ?? employeeId,
                         fullName: fetchedFullName,
-                        phone: data.contactNumber ?? localStorage.getItem('contactNumber') ?? '',
-                        email: data.email ?? localStorage.getItem('email') ?? '',
-                        role: data.role ?? localStorage.getItem('role') ?? '',
+                        phone: data.contactNumber ?? getTabAuthItem('contactNumber') ?? '',
+                        email: data.email ?? getTabAuthItem('email') ?? '',
+                        role: data.role ?? getTabAuthItem('role') ?? '',
                         accountStatus: data.accountStatus ?? 'Active',
                         presenceStatus: data.presenceStatus ?? 'Offline',
                     };
                     setUser(fetched);
-                    localStorage.setItem('employeeName', fetched.fullName);
-                    localStorage.setItem('contactNumber', fetched.phone);
-                    localStorage.setItem('email', fetched.email);
-                    localStorage.setItem('role', fetched.role);
+                    setTabAuthItem('employeeName', fetched.fullName);
+                    setTabAuthItem('contactNumber', fetched.phone);
+                    setTabAuthItem('email', fetched.email);
+                    setTabAuthItem('role', fetched.role);
 
-                    localStorage.setItem('firstName', data.firstName ?? '');
-                    localStorage.setItem('middleName', data.middleName ?? '');
-                    localStorage.setItem('lastName', data.lastName ?? '');
-                    localStorage.setItem('suffix', data.suffix ?? '');
+                    setTabAuthItem('firstName', data.firstName ?? '');
+                    setTabAuthItem('middleName', data.middleName ?? '');
+                    setTabAuthItem('lastName', data.lastName ?? '');
+                    setTabAuthItem('suffix', data.suffix ?? '');
                 })
                 .catch(err => console.warn('Could not fetch profile:', err))
                 .finally(() => setLoadingUser(false));
@@ -3955,7 +3955,7 @@ export default function EmployeeDashboard() {
                         ) : (
                             <div className="emp-my-teams-grid">
                                 {myTeams.map(team => {
-                                    const currentUserId = localStorage.getItem('userId') || localStorage.getItem('accountId') || '';
+                                    const currentUserId = getTabAuthItem('userId') || getTabAuthItem('accountId') || '';
                                     return (
                                         <div key={team.id} className="card emp-team-card">
                                             <div className="emp-team-card-header">

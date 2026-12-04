@@ -9,7 +9,7 @@ import axios from 'axios'
 axios.defaults.baseURL = import.meta.env.VITE_API_URL || 'https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net';
 
 axios.interceptors.request.use((config) => {
-    const token = localStorage.getItem('authToken');
+    const token = getTabAuthItem('authToken');
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
     }
@@ -50,7 +50,7 @@ axios.interceptors.response.use(
             const msg = error.response?.data?.message ?? '';
             const code = error.response?.data?.code ?? '';
             if (msg.toLowerCase().includes('deactivated') || msg.toLowerCase().includes('locked')) {
-                const empNum = localStorage.getItem('employeeId') || '';
+                const empNum = getTabAuthItem('employeeId') || '';
                 clearAuthStorage();
                 appNavigate(`/account_locked?employeeNumber=${encodeURIComponent(empNum)}`);
                 return Promise.reject(error);
@@ -80,7 +80,7 @@ axios.interceptors.response.use(
             return Promise.reject(error);
         }
 
-        const refreshToken = localStorage.getItem('refreshToken');
+        const refreshToken = getTabAuthItem('refreshToken');
         if (!refreshToken) {
             clearAuthStorage();
             window.location.href = `${getCentralLoginUrl()}?action=logout&reason=session_expired&system=stars`;
@@ -108,8 +108,8 @@ axios.interceptors.response.use(
             const newAccessToken = d.accessToken;
             const newRefreshToken = d.refreshToken;
 
-            localStorage.setItem('authToken', newAccessToken);
-            localStorage.setItem('refreshToken', newRefreshToken);
+            setTabAuthItem('authToken', newAccessToken);
+            setTabAuthItem('refreshToken', newRefreshToken);
 
             processQueue(null, newAccessToken);
 
@@ -144,17 +144,17 @@ import { isDeviceLoggedIn, notifySessionSuperseded } from './components/Auth/ses
 import { appNavigate } from './components/Auth/useAppNavigate'
 import OnboardingPage from './Pages/onboarding_page/onboarding_page'
 import TermsAndConditions, { CURRENT_TERMS_VERSION } from './Pages/terms_and_conditions/TermsAndConditions'
-import { bootstrapIncomingAuth, clearAuthStorage, getCentralLoginUrl } from './components/Auth/authRedirect'
+import { bootstrapIncomingAuth, clearAuthStorage, getCentralLoginUrl, getTabAuthItem, setTabAuthItem } from './components/Auth/authRedirect'
 
 // Bootstrap any SSO auth params returned when entering STARS from Speedex Central Portal
 bootstrapIncomingAuth();
 
 function PasswordChangedGuard() {
-    const hasToken = !!localStorage.getItem('authToken');
+    const hasToken = !!getTabAuthItem('authToken');
     if (!hasToken) return <Navigate to="/" replace />;
-    const isPasswordChanged = localStorage.getItem('isPasswordChanged') === 'true';
+    const isPasswordChanged = getTabAuthItem('isPasswordChanged') === 'true';
     if (!isPasswordChanged) {
-        const employeeId = localStorage.getItem('employeeId');
+        const employeeId = getTabAuthItem('employeeId');
         if (employeeId === '0000') {
             return <Navigate to="/set-password" replace />;
         }
@@ -164,10 +164,10 @@ function PasswordChangedGuard() {
 }
 
 function TermsGuard() {
-    const hasToken = !!localStorage.getItem('authToken');
+    const hasToken = !!getTabAuthItem('authToken');
     if (!hasToken) return <Navigate to="/" replace />;
-    const hasAcceptedTerms = localStorage.getItem('hasAcceptedTerms') === 'true';
-    const termsVersion = localStorage.getItem('termsVersionAccepted');
+    const hasAcceptedTerms = getTabAuthItem('hasAcceptedTerms') === 'true';
+    const termsVersion = getTabAuthItem('termsVersionAccepted');
     if (!hasAcceptedTerms || termsVersion !== CURRENT_TERMS_VERSION) {
         return <Navigate to="/terms-and-conditions" replace />;
     }
