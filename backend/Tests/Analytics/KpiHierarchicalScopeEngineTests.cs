@@ -264,7 +264,7 @@ public class KpiHierarchicalScopeEngineTests
         Assert.Equal(0, result.TotalEmployees);
         Assert.Equal(0, result.TotalAssignedTasks);
         Assert.Equal(0, result.CompletedTasksCount);
-        Assert.Equal(25.0, result.OverallScore); // AHT (lower is better, actual = 0) gets 25.0 weight
+        Assert.Equal(0.0, result.OverallScore); // FR-060: no completed tasks scores 0, including AHT
         Assert.Equal("Amber", result.OverallRating);
     }
 

@@ -3,25 +3,35 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { KpiConfigurationTab } from '../Pages/OpAdmin_Dashboard/KpiConfiguration/KpiConfigurationTab';
 import { KpiConfigurationEditor } from '../Pages/OpAdmin_Dashboard/KpiConfiguration/KpiConfigurationEditor';
-import { FormulaBuilderModal } from '../Pages/OpAdmin_Dashboard/KpiConfiguration/FormulaBuilderModal';
+import { FormulaBuilderModal, resetKpiVariablesCache } from '../Pages/OpAdmin_Dashboard/KpiConfiguration/FormulaBuilderModal';
 import {
     KpiConfiguration,
     DepartmentOption,
     STANDARD_METRIC_TEMPLATES,
     KpiVariableDefinition,
-    DEFAULT_KPI_VARIABLES
+    DEFAULT_KPI_VARIABLES,
+    DEFAULT_CALCULATION_PARAMETERS
 } from '../Pages/OpAdmin_Dashboard/KpiConfiguration/types';
 import { ToastProvider } from '../components/Toast/Toast';
 import api from '../api';
+import { clearKpiScopeCache } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView';
 
 vi.mock('../api');
+vi.mock('../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView', () => ({
+    clearKpiScopeCache: vi.fn()
+}));
+
+// The formula variable list is cached at module level; reset so each test controls its own fetch.
+beforeEach(() => {
+    resetKpiVariablesCache();
+});
 
 const mockDepartments: DepartmentOption[] = [
     { id: 'dept-1', name: 'Logistics Operations' },
     { id: 'dept-2', name: 'Sorting Hub' }
 ];
 
-const mockConfigurations: KpiConfiguration[] = [
+const mockConfigurations: KpiConfiguration[] = ([
     {
         id: '00000000-0000-0000-0000-000000000001',
         title: 'Default Logistics Operations KPI',
@@ -130,7 +140,7 @@ const mockConfigurations: KpiConfiguration[] = [
             }
         ]
     }
-];
+] as any[]).map(c => ({ versionNumber: 1, ...DEFAULT_CALCULATION_PARAMETERS, ...c })) as KpiConfiguration[];
 
 const mockVariables: KpiVariableDefinition[] = [
     {
@@ -215,7 +225,7 @@ describe('KpiConfigurationTab', () => {
         });
 
         expect(screen.getByText('System Default')).toBeInTheDocument();
-        expect(screen.getAllByText('Courier').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('Courier / Driver').length).toBeGreaterThan(0);
     });
 
     it('filters configurations by search text', async () => {
@@ -242,40 +252,105 @@ describe('KpiConfigurationTab', () => {
         expect(screen.getByText(/New Prospective KPI Configuration/i)).toBeInTheDocument();
     });
 
-    it('ties role filter options in filter bar to the selected department', async () => {
-        const depts: DepartmentOption[] = [
-            { id: 'dept-dl', name: 'Delivery and Logistics' },
-            { id: 'dept-cs', name: 'Coordinator & Customer Service Team' }
-        ];
-        renderWithToast(<KpiConfigurationTab departments={depts} />);
+    it('loads only the configuration list on mount (no roster, job-position or department-role calls)', async () => {
+        renderWithToast(<KpiConfigurationTab departments={mockDepartments} />);
+
+        await waitFor(() => {
+            expect(screen.getByText('Courier Express Q4 Configuration')).toBeInTheDocument();
+        });
+
+        const urls = (api.get as any).mock.calls.map((c: any[]) => c[0]);
+        expect(urls).toEqual(['/api/kpi/configurations']);
+    });
+
+    it('offers exactly the five KPI roles in the role filter, independent of department', async () => {
+        renderWithToast(<KpiConfigurationTab departments={mockDepartments} />);
 
         await waitFor(() => {
             expect(screen.getByText('Default Logistics Operations KPI')).toBeInTheDocument();
         });
 
-        const deptFilter = screen.getByTestId('kpi-filter-department') as HTMLSelectElement;
         const roleFilter = screen.getByTestId('kpi-filter-role') as HTMLSelectElement;
+        const before = Array.from(roleFilter.options).map(o => o.value);
+        expect(before).toEqual(['', 'Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier']);
 
-        // Select Delivery and Logistics -> should show Courier, Dispatcher, Encoder (not Manager/Accountant)
-        fireEvent.change(deptFilter, { target: { value: 'dept-dl' } });
-        const dlOptions = Array.from(roleFilter.options).map(o => o.value);
-        expect(dlOptions).toContain('Courier');
-        expect(dlOptions).toContain('Dispatcher');
-        expect(dlOptions).toContain('Encoder');
-        expect(dlOptions).not.toContain('Manager');
-        expect(dlOptions).not.toContain('Accountant');
+        fireEvent.change(screen.getByTestId('kpi-filter-department'), { target: { value: 'dept-2' } });
+        expect(Array.from(roleFilter.options).map(o => o.value)).toEqual(before);
+    });
 
-        // Select Courier, then switch to Coordinator & Customer Service Team -> Courier should clear
-        fireEvent.change(roleFilter, { target: { value: 'Courier' } });
-        expect(roleFilter.value).toBe('Courier');
+    it('shows only the current version of a role set and a version badge', async () => {
+        const v1 = { ...mockConfigurations[1], id: 'v1-id', title: 'Courier KPI v1', versionNumber: 1 };
+        const v2 = { ...mockConfigurations[1], id: 'v2-id', title: 'Courier KPI v2', versionNumber: 2, parentConfigurationId: 'v1-id' };
+        (api.get as any).mockImplementation((url: string) =>
+            Promise.resolve({ data: { isSuccess: true, data: url === '/api/kpi/configurations' ? [v2, v1] : [] } })
+        );
 
-        fireEvent.change(deptFilter, { target: { value: 'dept-cs' } });
-        expect(roleFilter.value).toBe('');
-        const csOptions = Array.from(roleFilter.options).map(o => o.value);
-        expect(csOptions).toContain('Coordinator');
-        expect(csOptions).toContain('Manager');
-        expect(csOptions).not.toContain('Courier');
-        expect(csOptions).not.toContain('Dispatcher');
+        renderWithToast(<KpiConfigurationTab departments={mockDepartments} />);
+
+        await waitFor(() => {
+            expect(screen.getByText('Courier KPI v2')).toBeInTheDocument();
+        });
+        expect(screen.queryByText('Courier KPI v1')).not.toBeInTheDocument();
+        expect(screen.getByTestId('version-badge-v2-id')).toHaveTextContent('v2');
+    });
+
+    it('opens the on-demand version history for a role', async () => {
+        const history = [
+            { ...mockConfigurations[1], id: 'v2-id', title: 'Courier KPI v2', versionNumber: 2, parentConfigurationId: 'v1-id' },
+            { ...mockConfigurations[1], id: 'v1-id', title: 'Courier KPI v1', versionNumber: 1 }
+        ];
+        (api.get as any).mockImplementation((url: string) => {
+            if (url === '/api/kpi/configurations') {
+                return Promise.resolve({ data: { isSuccess: true, data: [history[0]] } });
+            }
+            if (url === '/api/kpi/configurations/history') {
+                return Promise.resolve({ data: { isSuccess: true, data: history } });
+            }
+            return Promise.resolve({ data: { isSuccess: true, data: [] } });
+        });
+
+        renderWithToast(<KpiConfigurationTab departments={mockDepartments} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('history-config-btn-v2-id')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByTestId('history-config-btn-v2-id'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('version-row-1')).toBeInTheDocument();
+            expect(screen.getByTestId('version-row-2')).toBeInTheDocument();
+        });
+        expect((api.get as any)).toHaveBeenCalledWith('/api/kpi/configurations/history', {
+            targetRole: 'Courier',
+            departmentId: 'dept-1'
+        });
+    });
+
+    it('saves an edit as a new version via PUT after confirmation and clears the scope cache', async () => {
+        (api.put as any).mockResolvedValue({ data: { isSuccess: true, message: 'saved as version 2' } });
+        renderWithToast(<KpiConfigurationTab departments={mockDepartments} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('edit-config-btn-22222222-2222-2222-2222-222222222222')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByTestId('edit-config-btn-22222222-2222-2222-2222-222222222222'));
+
+        expect(screen.getByTestId('versioning-notice')).toHaveTextContent('version 2');
+        fireEvent.change(screen.getByTestId('param-grace-window-input'), { target: { value: '15' } });
+        fireEvent.click(screen.getByTestId('save-kpi-config-btn'));
+
+        // Nothing is saved until the Manager confirms.
+        expect(api.put).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+        await waitFor(() => {
+            expect(api.put).toHaveBeenCalledTimes(1);
+        });
+        const [url, payload] = (api.put as any).mock.calls[0];
+        expect(url).toBe('/api/kpi/configurations/22222222-2222-2222-2222-222222222222');
+        expect(payload.onTimeGraceWindowMinutes).toBe(15);
+        expect(payload.effectiveStartDate.startsWith(new Date().toISOString().split('T')[0])).toBe(true);
+        expect(clearKpiScopeCache).toHaveBeenCalled();
     });
 });
 
@@ -293,9 +368,10 @@ describe('KpiConfigurationEditor', () => {
         });
     });
 
-    it('renders editor with required department, disabled role filter, no pre-loaded general metrics, and 4-metric dropdown', () => {
+    const renderEditor = (initialData?: any) =>
         render(
             <KpiConfigurationEditor
+                initialData={initialData}
                 departments={mockDepartments}
                 onSave={handleSave}
                 onCancel={handleCancel}
@@ -303,220 +379,250 @@ describe('KpiConfigurationEditor', () => {
             />
         );
 
-        expect(screen.getByTestId('config-title-input')).toBeInTheDocument();
-        expect(screen.getByTestId('config-start-date-input')).toBeInTheDocument();
-
-        // Department is required (no "All Departments (Global)" option)
-        const deptSelect = screen.getByTestId('config-department-select') as HTMLSelectElement;
-        const deptOptionTexts = Array.from(deptSelect.options).map(o => o.text);
-        expect(deptOptionTexts.some(t => /All Departments/i.test(t))).toBe(false);
-
-        // Step 1: Role select is disabled until a department is chosen and has no "All Operational Roles" option
-        const roleSelect = screen.getByTestId('config-role-select') as HTMLSelectElement;
-        expect(roleSelect).toBeDisabled();
-        const roleOptionTexts = Array.from(roleSelect.options).map(o => o.text);
-        expect(roleOptionTexts.some(t => /All Operational Roles/i.test(t))).toBe(false);
-
-        // Complete Step 1 and advance through Step 2 to Step 3
-        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Test Wizard Config' } });
-        fireEvent.change(deptSelect, { target: { value: 'dept-1' } });
-        fireEvent.change(roleSelect, { target: { value: 'Courier' } });
+    const goToKpiStep = (role = 'Courier') => {
+        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Role Set' } });
+        fireEvent.change(screen.getByTestId('config-role-select'), { target: { value: role } });
         fireEvent.click(screen.getByTestId('kpi-wizard-next-btn')); // Step 2
         fireEvent.click(screen.getByTestId('kpi-wizard-next-btn')); // Step 3
+    };
 
-        // No general metrics pre-loaded; metric dropdown contains the 4 existing metrics
-        expect(screen.getByTestId('total-weight-display')).toHaveTextContent('0.0% / 100.0%');
-        expect(screen.getByTestId('empty-metric-selection')).toBeInTheDocument();
+    it('is role-first: all five roles selectable, department optional, no API calls on mount', () => {
+        renderEditor();
 
-        const metricSelect = screen.getByTestId('kpi-metric-select') as HTMLSelectElement;
-        const metricValues = Array.from(metricSelect.options).map(o => o.value).filter(Boolean);
-        expect(metricValues).toEqual([
-            'OTIF',
-            'ORDER_ACCURACY',
-            'TASK_COMPLETION_RATE',
-            'AVERAGE_HANDLING_TIME'
+        const roleSelect = screen.getByTestId('config-role-select') as HTMLSelectElement;
+        expect(roleSelect).not.toBeDisabled();
+        expect(Array.from(roleSelect.options).map(o => o.value).filter(Boolean)).toEqual([
+            'Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier'
         ]);
 
+        const deptSelect = screen.getByTestId('config-department-select') as HTMLSelectElement;
+        expect(deptSelect).not.toBeDisabled();
+        expect(deptSelect.options[0].text).toMatch(/Company-wide/i);
+        expect(api.get).not.toHaveBeenCalled();
+
+        // Department is optional: a role-only set can reach the KPI step.
+        goToKpiStep('Dispatcher');
+        expect(screen.getByTestId('empty-metric-selection')).toBeInTheDocument();
+        expect(screen.getByTestId('total-weight-display')).toHaveTextContent('0.0% / 100.0%');
+
+        const metricSelect = screen.getByTestId('kpi-metric-select') as HTMLSelectElement;
+        expect(Array.from(metricSelect.options).map(o => o.value).filter(Boolean)).toEqual([
+            'OTIF', 'ORDER_ACCURACY', 'TASK_COMPLETION_RATE', 'AVERAGE_HANDLING_TIME'
+        ]);
         expect(screen.getByTestId('save-kpi-config-btn')).toBeDisabled();
     });
 
-    it('ties target role filter options strictly to selected department and clears incompatible role on change', () => {
-        const deptList: DepartmentOption[] = [
-            { id: 'dept-dl', name: 'Delivery and Logistics' },
-            { id: 'dept-cs', name: 'Coordinator & Customer Service Team' }
-        ];
+    it('supports multiple KPIs per role with even weight distribution that always totals 100%', () => {
+        renderEditor();
+        goToKpiStep();
 
-        render(
-            <KpiConfigurationEditor
-                departments={deptList}
-                onSave={handleSave}
-                onCancel={handleCancel}
-                isSaving={false}
-            />
-        );
+        const metricSelect = screen.getByTestId('kpi-metric-select');
+        fireEvent.change(metricSelect, { target: { value: 'OTIF' } });
+        expect(screen.getByTestId('item-weight-input-0')).toHaveValue(100);
 
-        const deptSelect = screen.getByTestId('config-department-select') as HTMLSelectElement;
-        const roleSelect = screen.getByTestId('config-role-select') as HTMLSelectElement;
+        fireEvent.change(metricSelect, { target: { value: 'ORDER_ACCURACY' } });
+        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(2);
+        expect(screen.getByTestId('item-weight-input-0')).toHaveValue(50);
+        expect(screen.getByTestId('item-weight-input-1')).toHaveValue(50);
 
-        // Select Delivery and Logistics
-        fireEvent.change(deptSelect, { target: { value: 'dept-dl' } });
-        expect(roleSelect).not.toBeDisabled();
+        fireEvent.change(metricSelect, { target: { value: 'AVERAGE_HANDLING_TIME' } });
+        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(3);
+        expect(screen.getByTestId('total-weight-display')).toHaveTextContent('100.0% / 100.0%');
 
-        const dlRoles = Array.from(roleSelect.options).map(o => o.value).filter(Boolean);
-        expect(dlRoles).toEqual(['Courier', 'Dispatcher', 'Encoder']);
-        expect(dlRoles).not.toContain('Manager');
-        expect(dlRoles).not.toContain('Accountant');
+        // An added template is no longer offered again.
+        const remaining = Array.from((metricSelect as HTMLSelectElement).options).map(o => o.value).filter(Boolean);
+        expect(remaining).toEqual(['TASK_COMPLETION_RATE']);
 
-        // Choose Courier
-        fireEvent.change(roleSelect, { target: { value: 'Courier' } });
-        expect(roleSelect.value).toBe('Courier');
-
-        // Switch to Coordinator & Customer Service Team -> Courier is inapplicable and cleared
-        fireEvent.change(deptSelect, { target: { value: 'dept-cs' } });
-        expect(roleSelect.value).toBe('');
-        const csRoles = Array.from(roleSelect.options).map(o => o.value).filter(Boolean);
-        expect(csRoles).toEqual(['Coordinator', 'Manager']);
+        fireEvent.click(screen.getByTestId('remove-item-btn-2'));
+        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(2);
+        expect(screen.getByTestId('total-weight-display')).toHaveTextContent('100.0% / 100.0%');
+        expect(screen.getByTestId('save-kpi-config-btn')).not.toBeDisabled();
     });
 
-    it('uses backend department roles endpoint when available', async () => {
-        (api.get as any).mockImplementation((url: string) => {
-            if (url === '/api/kpi/departments/dept-1/roles') {
-                return Promise.resolve({
-                    data: {
-                        isSuccess: true,
-                        data: [
-                            { role: 'Courier', displayName: 'Courier / Driver' },
-                            { role: 'Dispatcher', displayName: 'Dispatcher' }
-                        ]
-                    }
-                });
-            }
-            return Promise.resolve({ data: { isSuccess: true, data: mockVariables } });
-        });
+    it('enforces the 100% weight total and blocks saving otherwise', () => {
+        renderEditor();
+        goToKpiStep();
 
-        render(
-            <KpiConfigurationEditor
-                departments={mockDepartments}
-                onSave={handleSave}
-                onCancel={handleCancel}
-                isSaving={false}
-            />
-        );
+        const metricSelect = screen.getByTestId('kpi-metric-select');
+        fireEvent.change(metricSelect, { target: { value: 'OTIF' } });
+        fireEvent.change(metricSelect, { target: { value: 'ORDER_ACCURACY' } });
 
-        fireEvent.change(screen.getByTestId('config-department-select'), {
-            target: { value: 'dept-1' }
-        });
+        fireEvent.change(screen.getByTestId('item-weight-input-0'), { target: { value: '70' } });
+        expect(screen.getByTestId('total-weight-display')).toHaveTextContent('120.0% / 100.0%');
+        expect(screen.getByText(/Total weights must sum to exactly 100.0%/i)).toBeInTheDocument();
+        expect(screen.getByTestId('save-kpi-config-btn')).toBeDisabled();
 
-        await waitFor(() => {
-            expect(api.get).toHaveBeenCalledWith('/api/kpi/departments/dept-1/roles');
-            const roleSelect = screen.getByTestId('config-role-select') as HTMLSelectElement;
-            const roleValues = Array.from(roleSelect.options).map(o => o.value).filter(Boolean);
-            expect(roleValues).toEqual(['Courier', 'Dispatcher']);
-        });
+        fireEvent.change(screen.getByTestId('item-weight-input-0'), { target: { value: '60' } });
+        fireEvent.change(screen.getByTestId('item-weight-input-1'), { target: { value: '40' } });
+        expect(screen.getByTestId('save-kpi-config-btn')).not.toBeDisabled();
     });
 
-    it('validates prospective start and end dates', () => {
-        render(
-            <KpiConfigurationEditor
-                departments={mockDepartments}
-                onSave={handleSave}
-                onCancel={handleCancel}
-                isSaving={false}
-            />
+    it('rejects overlapping or inverted thresholds for both directions', () => {
+        renderEditor();
+        goToKpiStep();
+
+        fireEvent.change(screen.getByTestId('kpi-metric-select'), { target: { value: 'OTIF' } });
+        // Higher is better: Green must be strictly above Amber.
+        fireEvent.change(screen.getByTestId('item-amber-input-0'), { target: { value: '90' } });
+        expect(screen.getByText(/higher is better\): thresholds must not overlap/i)).toBeInTheDocument();
+        expect(screen.getByTestId('save-kpi-config-btn')).toBeDisabled();
+        fireEvent.change(screen.getByTestId('item-amber-input-0'), { target: { value: '75' } });
+        expect(screen.getByTestId('save-kpi-config-btn')).not.toBeDisabled();
+
+        // Lower is better (AHT): Green < Amber < Red.
+        fireEvent.change(screen.getByTestId('kpi-metric-select'), { target: { value: 'AVERAGE_HANDLING_TIME' } });
+        fireEvent.change(screen.getByTestId('item-green-input-1'), { target: { value: '9' } });
+        expect(screen.getByText(/lower is better\): thresholds must not overlap/i)).toBeInTheDocument();
+        expect(screen.getByTestId('save-kpi-config-btn')).toBeDisabled();
+    });
+
+    it('standard templates keep a fixed formula; only custom KPIs get a direction toggle', () => {
+        renderEditor();
+        goToKpiStep();
+
+        fireEvent.change(screen.getByTestId('kpi-metric-select'), { target: { value: 'OTIF' } });
+        fireEvent.click(screen.getByTestId('add-custom-formula-metric-btn'));
+        fireEvent.click(screen.getByTestId('cancel-formula-btn'));
+
+        expect(screen.queryByTestId('item-direction-select-0')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('edit-formula-btn-0')).not.toBeInTheDocument();
+        expect(screen.getByText('Fixed Formula')).toBeInTheDocument();
+
+        const direction = screen.getByTestId('item-direction-select-1') as HTMLSelectElement;
+        fireEvent.change(direction, { target: { value: 'lower' } });
+        expect(direction.value).toBe('lower');
+        // Thresholds are re-ordered into a legal Green < Amber < Red state for the new direction.
+        expect(Number((screen.getByTestId('item-green-input-1') as HTMLInputElement).value)).toBeLessThan(
+            Number((screen.getByTestId('item-red-input-1') as HTMLInputElement).value)
         );
+    });
 
-        const titleInput = screen.getByTestId('config-title-input');
-        fireEvent.change(titleInput, { target: { value: 'Prospective Date Plan' } });
+    it('guards the effective start date: min is today and past dates are rejected', () => {
+        renderEditor();
+        const today = new Date().toISOString().split('T')[0];
 
-        const startDateInput = screen.getByTestId('config-start-date-input');
-        const endDateInput = screen.getByTestId('config-end-date-input');
+        const startDateInput = screen.getByTestId('config-start-date-input') as HTMLInputElement;
+        expect(startDateInput.min).toBe(today);
 
-        fireEvent.change(startDateInput, { target: { value: '2026-11-01' } });
-        fireEvent.change(endDateInput, { target: { value: '2026-10-15' } }); // Before start date
+        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Past Plan' } });
+        fireEvent.change(screen.getByTestId('config-role-select'), { target: { value: 'Courier' } });
+        fireEvent.change(startDateInput, { target: { value: '2020-01-01' } });
 
-        expect(screen.getByTestId('validation-alert')).toBeInTheDocument();
+        expect(screen.getByText(/Effective start date cannot be in the past/i)).toBeInTheDocument();
+        expect(screen.getByTestId('kpi-wizard-next-btn')).toBeDisabled();
+    });
+
+    it('validates end date ordering', () => {
+        renderEditor();
+        const today = new Date().toISOString().split('T')[0];
+        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Dates' } });
+        fireEvent.change(screen.getByTestId('config-start-date-input'), { target: { value: today } });
+        fireEvent.change(screen.getByTestId('config-end-date-input'), { target: { value: '2020-01-01' } });
+
         expect(screen.getByText(/Effective end date must be strictly after the start date/i)).toBeInTheDocument();
         expect(screen.getByTestId('kpi-wizard-next-btn')).toBeDisabled();
     });
 
-    it('allows selecting only one KPI metric per role from dropdown with 100% weight and submits valid configuration', async () => {
-        render(
-            <KpiConfigurationEditor
-                departments={mockDepartments}
-                onSave={handleSave}
-                onCancel={handleCancel}
-                isSaving={false}
-            />
-        );
-
-        fireEvent.change(screen.getByTestId('config-title-input'), {
-            target: { value: 'Valid Q4 2026 Operations Config' }
-        });
-        fireEvent.change(screen.getByTestId('config-department-select'), {
-            target: { value: 'dept-1' }
-        });
-        fireEvent.change(screen.getByTestId('config-role-select'), {
-            target: { value: 'Courier' }
-        });
-
-        // Advance Step 1 -> Step 2 -> Step 3
-        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
+    it('exposes shared calculation parameters with FR-061 defaults and validates them', () => {
+        renderEditor();
+        fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Params' } });
+        fireEvent.change(screen.getByTestId('config-role-select'), { target: { value: 'Encoder' } });
         fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
 
-        const metricSelect = screen.getByTestId('kpi-metric-select');
-        // Select OTIF first, then switch to ORDER_ACCURACY -> replaces rather than appending
-        fireEvent.change(metricSelect, { target: { value: 'OTIF' } });
-        expect(screen.getByTestId('total-weight-display')).toHaveTextContent('100.0% / 100.0%');
+        expect(screen.getByTestId('calculation-parameters-panel')).toBeInTheDocument();
+        expect(screen.getByTestId('param-grace-window-input')).toHaveValue(0);
+        expect(screen.getByTestId('param-min-tasks-input')).toHaveValue(0);
+        expect(screen.getByTestId('param-new-hire-input')).toHaveValue(0);
+        expect(screen.getByTestId('param-exclude-on-hold')).toBeChecked();
+        expect(screen.getByTestId('param-exclude-cancelled')).toBeChecked();
+        expect(screen.getByTestId('param-exclude-customer')).toBeChecked();
+        expect((screen.getByTestId('param-reporting-period-select') as HTMLSelectElement).value).toBe('Monthly');
+        expect((screen.getByTestId('param-calendar-type-select') as HTMLSelectElement).value).toBe('Calendar');
+        // Fiscal month is only editable for a fiscal calendar.
+        expect(screen.getByTestId('param-fiscal-month-select')).toBeDisabled();
+        fireEvent.change(screen.getByTestId('param-calendar-type-select'), { target: { value: 'Fiscal' } });
+        expect(screen.getByTestId('param-fiscal-month-select')).not.toBeDisabled();
 
-        fireEvent.change(metricSelect, { target: { value: 'ORDER_ACCURACY' } });
-        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(1);
-        expect(screen.getByTestId('item-weight-input-0')).toHaveValue(100);
+        fireEvent.change(screen.getByTestId('param-grace-window-input'), { target: { value: '-5' } });
+        expect(screen.getByText(/grace window must be a whole number/i)).toBeInTheDocument();
+        expect(screen.getByTestId('kpi-wizard-next-btn')).toBeDisabled();
 
-        const saveBtn = screen.getByTestId('save-kpi-config-btn');
-        expect(saveBtn).not.toBeDisabled();
+        fireEvent.change(screen.getByTestId('param-grace-window-input'), { target: { value: '10' } });
+        fireEvent.change(screen.getByTestId('param-min-tasks-input'), { target: { value: '8' } });
+        expect(screen.getByTestId('kpi-wizard-next-btn')).not.toBeDisabled();
+    });
 
-        fireEvent.click(saveBtn);
+    it('requires an explicit review & confirmation before saving, then submits the full payload', async () => {
+        renderEditor();
+        goToKpiStep('Dispatcher');
+
+        fireEvent.change(screen.getByTestId('kpi-metric-select'), { target: { value: 'OTIF' } });
+        fireEvent.change(screen.getByTestId('kpi-metric-select'), { target: { value: 'AVERAGE_HANDLING_TIME' } });
+        fireEvent.click(screen.getByTestId('save-kpi-config-btn'));
+
+        // Review modal is shown; nothing saved yet.
+        expect(screen.getByTestId('kpi-review-modal')).toBeInTheDocument();
+        expect(screen.getByTestId('review-items-table')).toHaveTextContent('OTIF');
+        expect(handleSave).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByTestId('review-back-btn'));
+        expect(screen.queryByTestId('kpi-review-modal')).not.toBeInTheDocument();
+        expect(handleSave).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByTestId('bottom-save-btn'));
+        fireEvent.click(screen.getByTestId('review-confirm-btn'));
 
         await waitFor(() => {
             expect(handleSave).toHaveBeenCalledTimes(1);
-            const savedData = handleSave.mock.calls[0][0];
-            expect(savedData.title).toBe('Valid Q4 2026 Operations Config');
-            expect(savedData.departmentId).toBe('dept-1');
-            expect(savedData.targetRole).toBe('Courier');
-            expect(savedData.overallGreenThreshold).toBe(85.0);
-            expect(savedData.items).toHaveLength(1);
-            expect(savedData.items[0].metricCode).toBe('ORDER_ACCURACY');
-            expect(savedData.items[0].weight).toBe(100);
         });
+        const saved = handleSave.mock.calls[0][0];
+        expect(saved.targetRole).toBe('Dispatcher');
+        expect(saved.departmentId).toBe('');
+        expect(saved.items.map((i: any) => i.metricCode)).toEqual(['OTIF', 'AVERAGE_HANDLING_TIME']);
+        expect(saved.items.reduce((a: number, i: any) => a + i.weight, 0)).toBe(100);
+        expect(saved.onTimeGraceWindowMinutes).toBe(0);
+        expect(saved.reportingPeriodType).toBe('Monthly');
     });
 
-    it('normalizes legacy multi-metric initialData to a single metric at 100% weight', () => {
-        render(
-            <KpiConfigurationEditor
-                initialData={{
-                    id: 'legacy-1',
-                    title: 'Legacy Config',
-                    description: '',
-                    targetRole: 'Courier',
-                    departmentId: 'dept-1',
-                    effectiveStartDate: '2026-01-01',
-                    effectiveEndDate: '',
-                    isActive: true,
-                    overallGreenThreshold: 85,
-                    overallAmberThreshold: 70,
-                    overallRedThreshold: 60,
-                    items: STANDARD_METRIC_TEMPLATES.map((t, i) => ({ ...t, order: i + 1 }))
-                }}
-                departments={mockDepartments}
-                onSave={handleSave}
-                onCancel={handleCancel}
-                isSaving={false}
-            />
-        );
+    it('edit mode saves as a new version: scope locked, version notice and before/after summary', () => {
+        renderEditor({
+            id: 'cfg-1',
+            versionNumber: 2,
+            title: 'Courier KPI',
+            description: '',
+            targetRole: 'Courier',
+            departmentId: 'dept-1',
+            effectiveStartDate: new Date().toISOString().split('T')[0],
+            effectiveEndDate: '',
+            isActive: true,
+            overallGreenThreshold: 85,
+            overallAmberThreshold: 70,
+            overallRedThreshold: 60,
+            ...DEFAULT_CALCULATION_PARAMETERS,
+            items: [
+                { ...STANDARD_METRIC_TEMPLATES[0], weight: 60 },
+                { ...STANDARD_METRIC_TEMPLATES[1], weight: 40 }
+            ]
+        });
 
-        expect(screen.getByTestId('legacy-conversion-notice')).toBeInTheDocument();
-        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(1);
-        expect(screen.getByTestId('total-weight-display')).toHaveTextContent('100.0% / 100.0%');
+        expect(screen.getByTestId('versioning-notice')).toHaveTextContent('version 3');
+        expect(screen.getByTestId('config-role-select')).toBeDisabled();
+        expect(screen.getByTestId('config-department-select')).toBeDisabled();
+        // Edit mode shows every section at once (no wizard).
+        expect(screen.getByTestId('calculation-parameters-panel')).toBeInTheDocument();
+        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(2);
+
+        fireEvent.change(screen.getByTestId('param-min-tasks-input'), { target: { value: '5' } });
+        fireEvent.change(screen.getByTestId('item-weight-input-0'), { target: { value: '70' } });
+        fireEvent.change(screen.getByTestId('item-weight-input-1'), { target: { value: '30' } });
+        fireEvent.click(screen.getByTestId('save-kpi-config-btn'));
+
+        const changes = screen.getByTestId('review-changes');
+        expect(changes).toHaveTextContent('Minimum task count');
+        expect(changes).toHaveTextContent('KPI OTIF');
+        expect(changes).toHaveTextContent('60%');
+        expect(changes).toHaveTextContent('70%');
+        expect(screen.getByTestId('review-confirm-btn')).toHaveTextContent('Version 3');
     });
 });
 
@@ -750,7 +856,6 @@ describe('KpiConfigurationEditor with Custom Formula Metrics', () => {
         );
 
         fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Custom Formula Config' } });
-        fireEvent.change(screen.getByTestId('config-department-select'), { target: { value: 'dept-1' } });
         fireEvent.change(screen.getByTestId('config-role-select'), { target: { value: 'Courier' } });
         fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
         fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
@@ -791,7 +896,6 @@ describe('KpiConfigurationEditor with Custom Formula Metrics', () => {
         );
 
         fireEvent.change(screen.getByTestId('config-title-input'), { target: { value: 'Custom Formula Config' } });
-        fireEvent.change(screen.getByTestId('config-department-select'), { target: { value: 'dept-1' } });
         fireEvent.change(screen.getByTestId('config-role-select'), { target: { value: 'Courier' } });
         fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
         fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
@@ -807,5 +911,53 @@ describe('KpiConfigurationEditor with Custom Formula Metrics', () => {
         expect(screen.getByTestId('validation-alert')).toBeInTheDocument();
         expect(screen.getByText(/requires a custom formula/i)).toBeInTheDocument();
         expect(screen.getByTestId('save-kpi-config-btn')).toBeDisabled();
+    });
+});
+
+describe('FormulaBuilderModal guided builder & variable cache', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        (api.get as any).mockResolvedValue({ data: { isSuccess: true, data: mockVariables } });
+    });
+
+    it('builds a ratio (A ÷ B × 100) formula from approved task fields only', async () => {
+        render(<FormulaBuilderModal isOpen={true} onApply={vi.fn()} onClose={vi.fn()} />);
+        await waitFor(() => expect(api.get).toHaveBeenCalled());
+
+        const numerator = screen.getByTestId('guided-numerator-select') as HTMLSelectElement;
+        // Pre-computed rates are not offered as guided fields.
+        expect(Array.from(numerator.options).map(o => o.value)).not.toContain('completion_rate');
+
+        fireEvent.change(numerator, { target: { value: 'otif_tasks' } });
+        fireEvent.change(screen.getByTestId('guided-denominator-select'), { target: { value: 'completed_tasks' } });
+        fireEvent.click(screen.getByTestId('guided-build-btn'));
+
+        expect(screen.getByTestId('formula-input')).toHaveValue('(otif_tasks / completed_tasks) * 100');
+        // Sample-data inputs appear for the variables used.
+        expect(screen.getByTestId('sample-value-otif_tasks')).toBeInTheDocument();
+        expect(screen.getByTestId('sample-value-completed_tasks')).toBeInTheDocument();
+    });
+
+    it('builds an average (A ÷ B) formula and rejects identical fields', async () => {
+        render(<FormulaBuilderModal isOpen={true} onApply={vi.fn()} onClose={vi.fn()} />);
+        await waitFor(() => expect(api.get).toHaveBeenCalled());
+
+        fireEvent.change(screen.getByTestId('guided-mode-select'), { target: { value: 'average' } });
+        fireEvent.click(screen.getByTestId('guided-build-btn'));
+        expect(screen.getByTestId('formula-input')).toHaveValue('total_handling_hours / completed_tasks');
+
+        fireEvent.change(screen.getByTestId('guided-denominator-select'), { target: { value: 'total_handling_hours' } });
+        fireEvent.click(screen.getByTestId('guided-build-btn'));
+        expect(screen.getByTestId('formula-validation-error')).toBeInTheDocument();
+    });
+
+    it('fetches the allow-listed variables once and reuses them on reopen', async () => {
+        const { unmount } = render(<FormulaBuilderModal isOpen={true} onApply={vi.fn()} onClose={vi.fn()} />);
+        await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+        unmount();
+
+        render(<FormulaBuilderModal isOpen={true} onApply={vi.fn()} onClose={vi.fn()} />);
+        await waitFor(() => expect(screen.getByTestId('formula-builder-modal')).toBeInTheDocument());
+        expect(api.get).toHaveBeenCalledTimes(1);
     });
 });

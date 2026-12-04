@@ -16,6 +16,7 @@ import { ToastProvider } from '../components/Toast/Toast';
 import { clearKpiScopeCache } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView';
 import api from '../api';
 import { ReportsTab } from '../Pages/OpAdmin_Dashboard/OpAdmin_Dashboard';
+import { KpiScoringBadges } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiScoringBadges';
 
 vi.mock('../api');
 
@@ -758,12 +759,32 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
             expect(screen.getByTestId('kpi-hierarchical-view')).toBeInTheDocument();
         });
 
+        it('FR-063: hides every Configure KPIs entry point from the Coordinator workspace (no canConfigureKpis)', async () => {
+            const onNavigateToTab = vi.fn();
+            render(
+                <ToastProvider>
+                    <ReportsTab
+                        teamMembers={[{ accountId: 'emp-1', employeeName: 'Carlos Courier' }]}
+                        onNavigateToTab={onNavigateToTab}
+                    />
+                </ToastProvider>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('kpi-hierarchical-view')).toBeInTheDocument();
+            });
+            expect(screen.queryByTestId('kpi-nav-to-config-btn')).not.toBeInTheDocument();
+            expect(screen.queryByText('Configure KPIs')).not.toBeInTheDocument();
+            expect(onNavigateToTab).not.toHaveBeenCalled();
+        });
+
         it('navigates to KPI configuration tab from header action button', async () => {
             const onNavigateToTab = vi.fn();
             render(
                 <ToastProvider>
                     <ReportsTab
                         teamMembers={[{ accountId: 'emp-1', employeeName: 'Carlos Courier' }]}
+                        canConfigureKpis
                         onNavigateToTab={onNavigateToTab}
                     />
                 </ToastProvider>
@@ -790,6 +811,7 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
                             /* Replicates SystemAdmin_Dashboard missing onNavigateToTab prop */
                             <ReportsTab
                                 teamMembers={[{ accountId: 'emp-1', employeeName: 'Carlos Courier' }]}
+                                canConfigureKpis
                             />
                         )}
                         {activeTab === 'kpi_configuration' && (
@@ -830,6 +852,7 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
                         {activeTab === 'reports' && (
                             <ReportsTab
                                 teamMembers={[{ accountId: 'emp-1', employeeName: 'Carlos Courier' }]}
+                                canConfigureKpis
                                 onNavigateToTab={handleNavChange}
                             />
                         )}
@@ -980,5 +1003,37 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
             });
         });
 
+    });
+});
+
+describe('KpiScoringBadges (FR-061 / FR-062 scorecard alignment)', () => {
+    it('renders the configuration version badge for a scored employee', () => {
+        render(<KpiScoringBadges scoringStatus="Scored" configurationVersion={3} />);
+        expect(screen.getByTestId('kpi-config-version-badge')).toHaveTextContent('v3');
+        expect(screen.queryByTestId('kpi-scoring-status-badge')).not.toBeInTheDocument();
+    });
+
+    it('renders Insufficient Data with its reason as tooltip', () => {
+        render(
+            <KpiScoringBadges
+                scoringStatus="InsufficientData"
+                scoringStatusReason="3 tasks < minimum 5"
+                configurationVersion={1}
+            />
+        );
+        const badge = screen.getByTestId('kpi-scoring-status-badge');
+        expect(badge).toHaveTextContent('Insufficient Data');
+        expect(badge).toHaveAttribute('title', '3 tasks < minimum 5');
+    });
+
+    it('renders New-Hire Grace and can hide the version badge', () => {
+        render(<KpiScoringBadges scoringStatus="NewHireGrace" configurationVersion={2} showVersion={false} />);
+        expect(screen.getByTestId('kpi-scoring-status-badge')).toHaveTextContent('New-Hire Grace');
+        expect(screen.queryByTestId('kpi-config-version-badge')).not.toBeInTheDocument();
+    });
+
+    it('renders nothing when scored with no version', () => {
+        const { container } = render(<KpiScoringBadges scoringStatus="Scored" />);
+        expect(container).toBeEmptyDOMElement();
     });
 });

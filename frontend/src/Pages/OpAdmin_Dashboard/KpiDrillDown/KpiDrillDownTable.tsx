@@ -19,6 +19,7 @@ import {
     EmployeeKpiEvaluationResultDTO,
     TrafficLightRating
 } from './types';
+import { KpiScoringBadges, isUnscoredStatus } from './KpiScoringBadges';
 import { getRatingBadgeClass, getRatingIcon, getComprehensiveRatingLabel } from './KpiMetricCards';
 import { exportScorecard } from '../../../services/kpiService';
 import Pagination from '../../../components/ui/Pagination';
@@ -76,7 +77,17 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
         );
     };
 
-    const renderPerformanceCell = (score: number, rating: TrafficLightRating) => (
+    const renderPerformanceCell = (score: number, rating: TrafficLightRating, emp?: EmployeeKpiEvaluationResultDTO) => (
+        emp && isUnscoredStatus(emp.scoringStatus) ? (
+            <div className="kpi-score-status-cell">
+                <span className="kpi-dept-score-val">&mdash;</span>
+                <KpiScoringBadges
+                    scoringStatus={emp.scoringStatus}
+                    scoringStatusReason={emp.scoringStatusReason}
+                    showVersion={false}
+                />
+            </div>
+        ) : (
         <div className="kpi-score-status-cell">
             <span className="kpi-dept-score-val">{score.toFixed(1)}%</span>
             <span className={`kpi-rating-badge ${getRatingBadgeClass(rating)}`}>
@@ -84,6 +95,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                 <span>{getComprehensiveRatingLabel(rating)}</span>
             </span>
         </div>
+        )
     );
 
     // ──────────────────────────────────────────────
@@ -358,6 +370,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                                 </div>
                                                 <div className="kpi-emp-role-row">
                                                     {emp.role && <span className="kpi-role-badge">{emp.role}</span>}
+                                                    <KpiScoringBadges configurationVersion={emp.configurationVersion} />
                                                     <span className="kpi-dept-submeta kpi-dept-submeta--inline">
                                                         #{emp.employeeNumber}{emp.jobPositionTitle ? ` · ${emp.jobPositionTitle}` : ''}
                                                     </span>
@@ -368,7 +381,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                             {renderTasksProgressCell(emp.completedTasksCount, emp.totalAssignedTasks, emp.overallRating)}
                                         </td>
                                         <td className="text-center">
-                                            {renderPerformanceCell(emp.overallScore, emp.overallRating)}
+                                            {renderPerformanceCell(emp.overallScore, emp.overallRating, emp)}
                                         </td>
                                         <td className="text-right">
                                             <button
@@ -463,6 +476,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                                 </div>
                                                 <div className="kpi-emp-role-row">
                                                     {emp.role && <span className="kpi-role-badge">{emp.role}</span>}
+                                                    <KpiScoringBadges configurationVersion={emp.configurationVersion} />
                                                     <span className="kpi-dept-submeta kpi-dept-submeta--inline">
                                                         #{emp.employeeNumber}{emp.jobPositionTitle ? ` · ${emp.jobPositionTitle}` : ''}
                                                     </span>
@@ -473,7 +487,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                                             {renderTasksProgressCell(emp.completedTasksCount, emp.totalAssignedTasks, emp.overallRating)}
                                         </td>
                                         <td className="text-center">
-                                            {renderPerformanceCell(emp.overallScore, emp.overallRating)}
+                                            {renderPerformanceCell(emp.overallScore, emp.overallRating, emp)}
                                         </td>
                                         <td className="text-right">
                                             <button
