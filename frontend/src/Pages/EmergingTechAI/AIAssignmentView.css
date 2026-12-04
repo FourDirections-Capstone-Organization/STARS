@@ -680,35 +680,44 @@
 
 .ai-emp-rationale {
     display: flex;
+    flex-direction: column;
     align-items: flex-start;
-    gap: 6px;
-    margin-top: 4px;
-    padding: 3px 6px;
-    border-radius: 4px;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
     background: rgba(0, 169, 157, 0.05);
     border-left: 2px solid var(--primary, #00A99D);
     font-size: 11px;
-    line-height: 1.35;
+    line-height: 1.4;
 }
 
 .ai-emp-rationale-badge {
     font-size: 9px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.04em;
     color: var(--primary, #00A99D);
     white-space: nowrap;
-    padding-top: 1px;
 }
 
 .ai-emp-rationale-text {
-    flex: 1;
+    width: 100%;
     color: var(--text-secondary);
+}
+
+.ai-emp-score-col {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    flex-shrink: 0;
 }
 
 .ai-emp-badges {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
     flex-shrink: 0;
 }
@@ -1093,9 +1102,9 @@
 
 .ai-emp-row {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 12px;
-    padding: 10px 12px;
+    padding: 12px;
     border-radius: 10px;
     cursor: pointer;
     transition: background 0.15s ease, border-color 0.15s ease;
@@ -1971,6 +1980,22 @@
     .ai-tab-pill {
         padding: 6px 12px;
         font-size: 12px;
+    }
+
+    .ai-emp-row {
+        flex-wrap: wrap;
+    }
+
+    .ai-emp-info {
+        flex: 1 1 180px;
+    }
+
+    .ai-emp-score-col {
+        width: 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding-left: 28px;
     }
 }
 

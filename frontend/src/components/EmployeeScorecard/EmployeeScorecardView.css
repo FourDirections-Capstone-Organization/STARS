@@ -687,11 +687,14 @@
 
 .scorecard-table-wrapper {
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     width: 100%;
+    max-width: 100%;
 }
 
 .scorecard-table {
     width: 100%;
+    min-width: 620px;
     border-collapse: collapse;
     font-size: 0.85rem;
 }

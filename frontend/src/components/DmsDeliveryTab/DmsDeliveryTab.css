@@ -8,6 +8,8 @@
     gap: 20px;
     padding: 0;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     animation: dms-fade-in 0.2s ease-out;
 }
 
@@ -212,11 +214,14 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 
 .dms-table {
     width: 100%;
+    min-width: 780px;
     table-layout: fixed;
     border-collapse: collapse;
     font-size: 13px;
@@ -2036,5 +2041,44 @@
 .dms-pod-modal-actions {
     display: flex;
     gap: 10px;
+}
+
+@media (max-width: 768px) {
+    .dms-tab-header {
+        padding: 14px 16px;
+    }
+
+    .dms-tab-actions {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+
+    .dms-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .dms-controls-bar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .dms-search-box {
+        min-width: 0;
+        max-width: 100%;
+        width: 100%;
+    }
+
+    .dms-modal-footer {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+}
+
+@media (max-width: 480px) {
+    .dms-kpi-grid {
+        grid-template-columns: 1fr;
+    }
 }
 
