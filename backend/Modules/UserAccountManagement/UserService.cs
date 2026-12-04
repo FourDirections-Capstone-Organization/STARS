@@ -90,10 +90,31 @@ public class UserService : IUserService
         if (emailExists)
             return ApiResponseDTO<UserResponseDTO>.Failure("Email already exists");
 
-        // 4. Cross-system uniqueness checks
+        // 4. Cross-system uniqueness checks (concurrently when both are targeted)
+        Task<ApiResponseDTO<bool>>? fomsCheckTask = null;
+        Task<ApiResponseDTO<bool>>? dmsCheckTask = null;
+
         if (targetSystems.Contains("FOMS") && _fomsService != null && _fomsService.IsConfigured && !string.IsNullOrWhiteSpace(dto.Email))
         {
-            var fomsCheck = await _fomsService.CheckUserExistsInFomsAsync(dto.Email, dto.EmployeeNumber);
+            fomsCheckTask = _fomsService.CheckUserExistsInFomsAsync(dto.Email, dto.EmployeeNumber);
+        }
+
+        if (targetSystems.Contains("DMS") && _dmsService != null && _dmsService.IsConfigured && !string.IsNullOrWhiteSpace(dto.EmployeeNumber))
+        {
+            dmsCheckTask = _dmsService.CheckEmployeeExistsInDmsAsync(dto.EmployeeNumber);
+        }
+
+        var checkTasks = new List<System.Threading.Tasks.Task>(2);
+        if (fomsCheckTask != null) checkTasks.Add(fomsCheckTask);
+        if (dmsCheckTask != null) checkTasks.Add(dmsCheckTask);
+        if (checkTasks.Count > 0)
+        {
+            await System.Threading.Tasks.Task.WhenAll(checkTasks);
+        }
+
+        if (fomsCheckTask != null)
+        {
+            var fomsCheck = await fomsCheckTask;
             if (fomsCheck.IsSuccess && fomsCheck.Data)
             {
                 return ApiResponseDTO<UserResponseDTO>.Failure(
@@ -101,9 +122,9 @@ public class UserService : IUserService
             }
         }
 
-        if (targetSystems.Contains("DMS") && _dmsService != null && _dmsService.IsConfigured && !string.IsNullOrWhiteSpace(dto.EmployeeNumber))
+        if (dmsCheckTask != null)
         {
-            var dmsCheck = await _dmsService.CheckEmployeeExistsInDmsAsync(dto.EmployeeNumber);
+            var dmsCheck = await dmsCheckTask;
             if (dmsCheck.IsSuccess && dmsCheck.Data)
             {
                 return ApiResponseDTO<UserResponseDTO>.Failure(
@@ -224,23 +245,23 @@ public class UserService : IUserService
             notices.Add("SMTP is not configured; verification and welcome emails were not delivered.");
         }
 
+        Task<ApiResponseDTO<bool>>? dmsProvisionTask = null;
+        Task<ApiResponseDTO<bool>>? fomsProvisionTask = null;
+
         if (targetSystems.Contains("DMS"))
         {
-            var dmsRes = await _dmsService.ProvisionEmployeeAsync(
+            dmsProvisionTask = _dmsService.ProvisionEmployeeAsync(
                 user.EmployeeNumber,
                 fullName,
                 dto.DmsRole,
                 dto.DmsSystemAccess,
                 tempPassword,
                 dto.DmsAreas);
-            notices.Add(dmsRes.IsSuccess
-                ? "DMS provisioned"
-                : $"DMS notice: {dmsRes.Message}");
         }
 
         if (targetSystems.Contains("FOMS"))
         {
-            var fomsRes = await _fomsService.ProvisionUserAsync(
+            fomsProvisionTask = _fomsService.ProvisionUserAsync(
                 user.EmployeeNumber,
                 user.EmployeeNumber,
                 fullName,
@@ -250,6 +271,27 @@ public class UserService : IUserService
                 user.ContactNumber,
                 dto.FomsSalaryRate,
                 user.HireDate);
+        }
+
+        var provisionTasks = new List<System.Threading.Tasks.Task>(2);
+        if (dmsProvisionTask != null) provisionTasks.Add(dmsProvisionTask);
+        if (fomsProvisionTask != null) provisionTasks.Add(fomsProvisionTask);
+        if (provisionTasks.Count > 0)
+        {
+            await System.Threading.Tasks.Task.WhenAll(provisionTasks);
+        }
+
+        if (dmsProvisionTask != null)
+        {
+            var dmsRes = await dmsProvisionTask;
+            notices.Add(dmsRes.IsSuccess
+                ? "DMS provisioned"
+                : $"DMS notice: {dmsRes.Message}");
+        }
+
+        if (fomsProvisionTask != null)
+        {
+            var fomsRes = await fomsProvisionTask;
             notices.Add(fomsRes.IsSuccess
                 ? "FOMS provisioned"
                 : $"FOMS notice: {fomsRes.Message}");
@@ -538,7 +580,7 @@ public class UserService : IUserService
                 }
                 else if (oldAllowedSystems.Contains("DMS") && !targetSystems.Contains("DMS"))
                 {
-                    // DMS access removed: Set Status to Inactive, NEVER hard delete to preserve historical deliveries
+                    // DMS access removed: Set Status to Locked, NEVER hard delete to preserve historical deliveries
                     await _dmsService.ProvisionEmployeeAsync(
                         user.EmployeeNumber,
                         fullName,
@@ -546,7 +588,7 @@ public class UserService : IUserService
                         null,
                         null,
                         new List<string>(),
-                        status: "Inactive");
+                        status: "Locked");
                 }
             }
             catch (Exception ex)
@@ -855,6 +897,61 @@ public class UserService : IUserService
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
         if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
+
+        var allowedSystems = (user.AllowedSystems ?? "STARS")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => s.ToUpperInvariant())
+            .ToList();
+
+        var syncTasks = new List<System.Threading.Tasks.Task>(2);
+        if (allowedSystems.Contains("DMS") && _dmsService != null && _dmsService.IsConfigured)
+        {
+            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await _dmsService.ProvisionEmployeeAsync(
+                        user.EmployeeNumber,
+                        fullName,
+                        user.DmsRole ?? "Encoder",
+                        null,
+                        tempPassword,
+                        null);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to sync resent temp password to DMS for {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
+        }
+
+        if (allowedSystems.Contains("FOMS") && _fomsService != null && _fomsService.IsConfigured)
+        {
+            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await _fomsService.SyncPasswordAsync(user.EmployeeNumber, tempPassword);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to sync resent temp password to FOMS for {EmployeeNumber}", user.EmployeeNumber);
+                }
+            }));
+        }
+
+        if (syncTasks.Count > 0)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await System.Threading.Tasks.Task.WhenAny(System.Threading.Tasks.Task.WhenAll(syncTasks), System.Threading.Tasks.Task.Delay(Timeout.Infinite, cts.Token));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Companion temp password sync timed out or failed for {EmployeeNumber}", user.EmployeeNumber);
+            }
+        }
 
         if (_emailBackgroundQueue is not null)
         {

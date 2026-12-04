@@ -2376,6 +2376,14 @@ public class DmsIntegrationService : IDmsIntegrationService
             _ => "Operations"
         };
 
+        var normalizedStatus = (status?.Trim().ToLowerInvariant()) switch
+        {
+            "deactivated" or "inactive" or "archived" or "locked" => "Locked",
+            "pending" => "Pending",
+            "active" or "" or null => "Active",
+            _ => status!.Trim()
+        };
+
         var payload = new
         {
             employeeId,
@@ -2384,7 +2392,7 @@ public class DmsIntegrationService : IDmsIntegrationService
             systemAccess = !string.IsNullOrWhiteSpace(systemAccess) && systemAccess != "Both" && systemAccess != "Mobile" && systemAccess != "Web"
                 ? systemAccess
                 : canonicalAccess,
-            status = string.IsNullOrWhiteSpace(status) ? "Active" : status,
+            status = normalizedStatus,
             temporaryPassword,
             areas = areas ?? new List<string>()
         };

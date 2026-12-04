@@ -319,15 +319,15 @@ public class AccountLockoutTests
             It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<decimal?>(),
             It.IsAny<DateTime?>(), It.IsAny<string?>()), Times.Never);
 
-        // Lock multi-system user -> DMS Deactivated + FOMS Inactive
+        // Lock multi-system user -> DMS Locked + FOMS Inactive
         for (int i = 0; i < 3; i++)
             await auth.LoginAsync(new LoginDTO { Identifier = "0102", Password = "Wrong!" });
 
         dmsMock.Verify(d => d.ProvisionEmployeeAsync(
-            "0102", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
-            null, null, "Deactivated"), Times.Once);
+            "0102", It.IsAny<string>(), It.IsAny<string?>(), null,
+            null, null, "Locked"), Times.Once);
         fomsMock.Verify(f => f.ProvisionUserAsync(
-            "0102", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            "0102", "0102", It.IsAny<string?>(), It.IsAny<string?>(),
             null, It.IsAny<string?>(), It.IsAny<string?>(), null, null, "Inactive"), Times.Once);
     }
 
@@ -500,5 +500,101 @@ public class AccountLockoutTests
         Assert.False(res.IsSuccess);
         Assert.Equal("Invalid credentials", res.Message);
         Assert.Null(res.Code);
+    }
+
+    [Fact]
+    public async Task Login_DmsOnlyManagerRole_Enforces3AttemptLockout()
+    {
+        using var db = CreateDbContext();
+        var dmsOnlyUser = CreateActiveUser("DMS001", "dms001@stars.test", "CorrectPass123!");
+        dmsOnlyUser.Role = UserRole.Manager;
+        dmsOnlyUser.AllowedSystems = "DMS";
+        dmsOnlyUser.DmsRole = "Admin";
+        db.Users.Add(dmsOnlyUser);
+        await db.SaveChangesAsync();
+
+        var dmsMock = new Mock<IDmsIntegrationService>();
+        dmsMock.SetupGet(d => d.IsConfigured).Returns(true);
+        dmsMock.Setup(d => d.ProvisionEmployeeAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<bool>.Success(true, "OK"));
+
+        var auth = new AuthService(
+            db,
+            Options.Create(new JwtSettings
+            {
+                SecretKey = "super-secret-test-key-for-unit-tests-only-1234567890",
+                Issuer = "STARS",
+                Audience = "STARS",
+                ExpirationInMinutes = 60,
+                RefreshTokenExpirationInDays = 7
+            }),
+            Mock.Of<IEmailService>(),
+            Mock.Of<IAuditLogService>(),
+            Mock.Of<ILogger<AuthService>>(),
+            dmsService: dmsMock.Object);
+
+        for (int i = 0; i < 3; i++)
+            await auth.LoginAsync(new LoginDTO { Identifier = "DMS001", Password = "Wrong!" });
+
+        var updated = await db.Users.FindAsync(dmsOnlyUser.Id);
+        Assert.NotNull(updated);
+        Assert.True(updated!.IsDeactivated);
+        Assert.Equal("FailedLoginAttempts", updated.LockoutReason);
+        dmsMock.Verify(d => d.ProvisionEmployeeAsync(
+            "DMS001", It.IsAny<string>(), "Admin", null, null, null, "Locked"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Attempt3Lockout_SyncsCompanionDeactivation_UsesDmsRoleAndFomsEmployeeNumber()
+    {
+        using var db = CreateDbContext();
+        var user = CreateActiveUser("EMP-777", "emp777@stars.test", "CorrectPass123!");
+        user.AllowedSystems = "STARS,DMS,FOMS";
+        user.DmsRole = "Driver";
+        user.FomsRole = "Finance Manager";
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var dmsMock = new Mock<IDmsIntegrationService>();
+        dmsMock.SetupGet(d => d.IsConfigured).Returns(true);
+        dmsMock.Setup(d => d.ProvisionEmployeeAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<bool>.Success(true, "OK"));
+
+        var fomsMock = new Mock<IFomsIntegrationService>();
+        fomsMock.SetupGet(f => f.IsConfigured).Returns(true);
+        fomsMock.Setup(f => f.ProvisionUserAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<decimal?>(),
+                It.IsAny<DateTime?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<bool>.Success(true, "OK"));
+
+        var auth = new AuthService(
+            db,
+            Options.Create(new JwtSettings
+            {
+                SecretKey = "super-secret-test-key-for-unit-tests-only-1234567890",
+                Issuer = "STARS",
+                Audience = "STARS",
+                ExpirationInMinutes = 60,
+                RefreshTokenExpirationInDays = 7
+            }),
+            Mock.Of<IEmailService>(),
+            Mock.Of<IAuditLogService>(),
+            Mock.Of<ILogger<AuthService>>(),
+            dmsService: dmsMock.Object,
+            fomsService: fomsMock.Object);
+
+        for (int i = 0; i < 3; i++)
+            await auth.LoginAsync(new LoginDTO { Identifier = "EMP-777", Password = "Wrong!" });
+
+        dmsMock.Verify(d => d.ProvisionEmployeeAsync(
+            "EMP-777", It.IsAny<string>(), "Driver", null, null, null, "Locked"), Times.Once);
+        fomsMock.Verify(f => f.ProvisionUserAsync(
+            "EMP-777", "EMP-777", It.IsAny<string?>(), "emp777@stars.test",
+            null, "Finance Manager", It.IsAny<string?>(), null, null, "Inactive"), Times.Once);
     }
 }
