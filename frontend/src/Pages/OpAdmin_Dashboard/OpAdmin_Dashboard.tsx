@@ -91,8 +91,8 @@ import AIAssignmentView from '../EmergingTechAI/AIAssignmentView';
 import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab';
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
 import TaskTemplatesTab from './TaskTemplates/TaskTemplatesTab';
-import { KpiConfigurationTab } from './KpiConfiguration';
 import { KpiDrillDownView } from './KpiDrillDown';
+import OrgStructureTab from '../SystemAdmin_Dashboard/OrgStructureTab/OrgStructureTab';
 import { EvaluationTemplateTab, PerformanceReviewTab } from './PerformanceEvaluation';
 import DmsDeliveryTab from '../../components/DmsDeliveryTab/DmsDeliveryTab';
 import PreDeliveryTab, { DmsPendingOrder } from '../../components/PreDeliveryTab/PreDeliveryTab';
@@ -211,6 +211,7 @@ type NavTab =
     | 'dashboard'
     | 'tasks'
     | 'team'
+    | 'org_structure'
     | 'delivery'
     | 'pre_delivery'
     | 'finance'
@@ -10364,7 +10365,7 @@ export default function OpsAdminDashboard() {
         setReviewingRequest(null);
     }, []);
     const [taskSubTab, setTaskSubTab] = useState<'list' | 'summary' | 'create' | 'templates'>('list');
-    const [settingsSubTab, setSettingsSubTab] = useState<'notification_settings' | 'evaluation_templates' | 'kpi_configuration'>('notification_settings');
+    const [settingsSubTab, setSettingsSubTab] = useState<'notification_settings' | 'evaluation_templates'>('notification_settings');
     const SIDEBAR_NAV_GROUPS = React.useMemo(() => [
         {
             label: null,
@@ -10376,6 +10377,7 @@ export default function OpsAdminDashboard() {
                         { label: 'Dashboard', onClick: () => handleNavChange('dashboard'), active: activeTab === 'dashboard' },
                         { label: 'Task Management', onClick: () => { setTaskSubTab('list'); handleNavChange('tasks'); }, active: activeTab === 'tasks' },
                         { label: 'Team Management', onClick: () => handleNavChange('team'), active: activeTab === 'team' },
+                        { label: 'Organizational Structure', onClick: () => handleNavChange('org_structure'), active: activeTab === 'org_structure' },
                         { label: 'Reports', onClick: () => handleNavChange('reports'), active: activeTab === 'reports' },
                         { label: 'Performance Reviews', onClick: () => handleNavChange('performance_reviews'), active: activeTab === 'performance_reviews' },
                         { label: 'Activity Logs', onClick: () => handleNavChange('activity_logs'), active: activeTab === 'activity_logs' },
@@ -10404,7 +10406,7 @@ export default function OpsAdminDashboard() {
                     subItems: [
                         { label: 'Profile', onClick: () => handleNavChange('profile'), active: activeTab === 'profile' },
                         { label: 'Sessions', onClick: () => handleNavChange('sessions'), active: activeTab === 'sessions' },
-                        { label: 'Settings', onClick: () => handleNavChange('settings'), active: activeTab === 'settings' || activeTab === 'notification_settings' || activeTab === 'evaluation_templates' || activeTab === 'kpi_configuration' },
+                        { label: 'Settings', onClick: () => handleNavChange('settings'), active: activeTab === 'settings' || activeTab === 'notification_settings' || activeTab === 'evaluation_templates' },
                     ],
                 },
             ],
@@ -11893,6 +11895,7 @@ export default function OpsAdminDashboard() {
         dashboard: 'Board Overview',
         tasks: 'Task Management',
         team: 'Team Management',
+        org_structure: 'Organizational Structure',
         delivery: 'Delivery Tracking',
         pre_delivery: 'Pre-Delivery Validation',
         finance: 'FOMS Financial & Client Status',
@@ -11908,7 +11911,6 @@ export default function OpsAdminDashboard() {
         notification_settings: 'Notification Settings',
         evaluation_templates: 'Evaluation Templates',
         performance_reviews: 'Performance Reviews',
-        kpi_configuration: 'KPI Configuration',
         settings: 'Settings',
     };
 
@@ -12171,13 +12173,27 @@ export default function OpsAdminDashboard() {
                         />
                     </div>
                 )}
+                {activeTab === 'org_structure' && (
+                    <div className="dashboard-content">
+                        <OrgStructureTab
+                            coordinatorScope={{
+                                allowedEmployeeIds: teamMembers.map(m => m.accountId).filter(Boolean),
+                                allowedEmployeeNumbers: teamMembers.map(m => m.employeeNumber).filter(Boolean) as string[],
+                                allowedDepartmentIds: Array.from(new Set([
+                                    ...dashboardDepartments.map(d => d.departmentId).filter(Boolean),
+                                    ...teamMembers.map(m => m.departmentId).filter(Boolean) as string[],
+                                ])),
+                            }}
+                        />
+                    </div>
+                )}
                 {activeTab === 'templates' && <TemplateTab teamMembers={teamMembers} />}
                 {activeTab === 'approvals' && <ApprovalsWrapper />}
                 {activeTab === 'reports' && (
                     <ReportsTab
                         tasks={tasks}
                         teamMembers={teamMembers}
-                        onNavigateToTab={handleNavChange}
+                        onNavigateToTab={tab => { if (tab !== 'kpi_configuration') handleNavChange(tab); }}
                         onViewTask={(taskId) => {
                             setTaskReturnTab('reports');
                             handleOpenTaskById(taskId);
@@ -12431,22 +12447,21 @@ export default function OpsAdminDashboard() {
                         />
                     </div>
                 )}
-                {(activeTab === 'settings' || activeTab === 'notification_settings' || activeTab === 'evaluation_templates' || activeTab === 'kpi_configuration') && (
+                {(activeTab === 'settings' || activeTab === 'notification_settings' || activeTab === 'evaluation_templates') && (
                     <div className="dashboard-content" style={{ padding: '16px 20px' }}>
                         <div style={{ width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <SubTabNav
                                 tabs={[
                                     { key: 'notification_settings', label: 'Notification Settings', icon: <Clock size={14} /> },
                                     { key: 'evaluation_templates', label: 'Evaluation Templates', icon: <Sliders size={14} /> },
-                                    { key: 'kpi_configuration', label: 'KPI Configuration', icon: <Sliders size={14} /> },
                                 ]}
                                 activeTab={
-                                    activeTab === 'notification_settings' || activeTab === 'evaluation_templates' || activeTab === 'kpi_configuration'
+                                    activeTab === 'notification_settings' || activeTab === 'evaluation_templates'
                                         ? activeTab
                                         : settingsSubTab
                                 }
                                 onTabChange={key => {
-                                    const next = key as 'notification_settings' | 'evaluation_templates' | 'kpi_configuration';
+                                    const next = key as 'notification_settings' | 'evaluation_templates';
                                     setSettingsSubTab(next);
                                     handleNavChange('settings');
                                 }}
@@ -12456,9 +12471,6 @@ export default function OpsAdminDashboard() {
                             )}
                             {(activeTab === 'evaluation_templates' || (activeTab === 'settings' && settingsSubTab === 'evaluation_templates')) && (
                                 <EvaluationTemplateTab departments={dashboardDepartments.map(d => ({ id: d.departmentId, name: d.departmentName }))} />
-                            )}
-                            {(activeTab === 'kpi_configuration' || (activeTab === 'settings' && settingsSubTab === 'kpi_configuration')) && (
-                                <KpiConfigurationTab departments={dashboardDepartments.map(d => ({ id: d.departmentId, name: d.departmentName }))} />
                             )}
                         </div>
                     </div>
