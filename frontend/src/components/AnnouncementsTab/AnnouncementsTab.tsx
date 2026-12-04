@@ -9,6 +9,7 @@ import {
 import FormModal from '../FormModal/FormModal';
 import api from '../../api';
 import AnnouncementDetailModal, { AnnouncementItem } from './AnnouncementDetailModal';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import './AnnouncementsTab.css';
 
 interface AnnouncementsTabProps {
@@ -337,7 +338,7 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
 
     const currentUserId = (() => {
         try {
-            const token = localStorage.getItem('authToken');
+            const token = getTabAuthItem('authToken');
             if (!token) return '';
             const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '')));
             return payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'] || payload.sub || payload.nameid || '';
@@ -348,7 +349,7 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
 
     const currentUserRole = (() => {
         try {
-            const token = localStorage.getItem('authToken');
+            const token = getTabAuthItem('authToken');
             if (!token) return '';
             const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '')));
             return payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || payload.role || '';

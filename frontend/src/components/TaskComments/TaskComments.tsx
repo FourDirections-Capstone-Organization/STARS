@@ -9,6 +9,7 @@ import EmptyState from '../ui/EmptyState';
 import { ActionsDropdown } from '../ui/DataTable';
 import api from '../../api';
 import axios from 'axios';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import './TaskComments.css';
 
 interface CommentAttachmentDTO {
@@ -45,7 +46,7 @@ const fmtDateTime = (d: string): string => {
 };
 
 const getCurrentAccountId = (): string => {
-    const token = localStorage.getItem('authToken');
+    const token = getTabAuthItem('authToken');
     if (!token) return '';
     try {
         const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '')));
@@ -367,7 +368,7 @@ const TaskComments: React.FC<TaskCommentsProps> = ({
     };
 
     const handleDownloadAttachment = async (commentId: string, attachmentId: string, fileName: string) => {
-        const token = localStorage.getItem('authToken');
+        const token = getTabAuthItem('authToken');
         try {
             // Multi-file comments use the per-attachment endpoint; legacy
             // single-file comments (no attachment id) use the comment-level endpoint.
@@ -1072,7 +1073,7 @@ const TaskComments: React.FC<TaskCommentsProps> = ({
                 )}
                 <div className="tc-input-row">
                     <div className="tc-self-avatar">
-                        {localStorage.getItem('employeeName')?.charAt(0)?.toUpperCase() ?? 'U'}
+                        {getTabAuthItem('employeeName')?.charAt(0)?.toUpperCase() ?? 'U'}
                     </div>
                     <div className="tc-input-box">
                         <textarea

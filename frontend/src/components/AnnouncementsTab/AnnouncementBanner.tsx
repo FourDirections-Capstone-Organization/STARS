@@ -3,6 +3,7 @@ import { Megaphone, AlertTriangle, AlertCircle, ChevronRight, CheckCircle2, Pape
 import api from '../../api';
 import AnnouncementDetailModal, { AnnouncementItem } from './AnnouncementDetailModal';
 import { getArchivedAnnouncementIds, archiveAnnouncementId } from './AnnouncementsTab';
+import { getTabAuthItem } from '../Auth/authRedirect';
 
 interface AnnouncementBannerProps {
     onNavigateToAnnouncements?: () => void;
@@ -11,7 +12,7 @@ interface AnnouncementBannerProps {
 
 const getUserId = (): string => {
     try {
-        const token = localStorage.getItem('authToken');
+        const token = getTabAuthItem('authToken');
         if (token && token.includes('.')) {
             const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
             const padded = b64.padEnd(b64.length + (4 - (b64.length % 4)) % 4, '=');
@@ -20,7 +21,7 @@ const getUserId = (): string => {
             if (id) return String(id);
         }
     } catch {}
-    return localStorage.getItem('employeeId') || localStorage.getItem('userId') || 'default_user';
+    return getTabAuthItem('employeeId') || getTabAuthItem('userId') || 'default_user';
 };
 
 const getViewedStorageKey = () => `viewed_announcements_${getUserId()}`;

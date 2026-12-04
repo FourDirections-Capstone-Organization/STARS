@@ -3,6 +3,7 @@ import { Lightbulb, Loader2, Send, AlertCircle, User, Clock } from 'lucide-react
 import { useToast } from '../Toast/Toast';
 import api from '../../api';
 import Pagination from '../ui/Pagination';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import './TaskRecommendations.css';
 
 interface RecommendationDTO {
@@ -61,7 +62,7 @@ const TaskRecommendations: React.FC<TaskRecommendationsProps> = ({ taskId }) => 
     const [notes, setNotes] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
-    const userRole = localStorage.getItem('userRole') ?? '';
+    const userRole = getTabAuthItem('userRole') ?? '';
     const isCoordinator = userRole === 'Coordinator' || userRole === 'Manager';
 
     const fetchRecommendations = useCallback(async (pageOverride?: number) => {

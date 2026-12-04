@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { FomsClientAccount, ClientAccountsListProps } from './types';
 import { ActionsDropdown, DropdownAction } from '../ui/DataTable';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import '../ui/DataTable.css';
 import './ClientManagement.css';
 
@@ -35,7 +36,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
     const [currentPage, setCurrentPage] = useState(1);
     const pageSize = 8;
 
-    const currentUserRole = userRole || localStorage.getItem('userRole') || localStorage.getItem('role') || 'Manager';
+    const currentUserRole = userRole || getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
     const isManager = currentUserRole.toLowerCase() === 'manager' ||
         currentUserRole.toLowerCase() === 'systemadmin' ||
         currentUserRole.toLowerCase() === 'opadmin' ||

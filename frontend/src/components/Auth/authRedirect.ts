@@ -5,6 +5,65 @@ import { markVoluntaryLogout } from './sessionSuperseded';
  * Utility to manage redirection and token handoff between STARS and external portals (e.g. speedex-system.vercel.app / Speedex Central Portal).
  */
 
+
+/**
+ * Per-tab auth storage. `sessionStorage` is the per-tab owner so two accounts
+ * (e.g. Manager in Tab 1, Encoder in Tab 2) never overwrite each other's
+ * credentials. `localStorage` is a cross-tab fallback: when the tab has no
+ * session of its own yet (fresh tab / SSO duplicate) the value is read from
+ * `localStorage` and snapshotted into `sessionStorage`.
+ */
+export function getTabAuthItem(key: string): string | null {
+    if (typeof window === 'undefined') return null;
+    try {
+        const own = sessionStorage.getItem(key);
+        if (own !== null) return own;
+    } catch {
+        // sessionStorage unavailable – fall through to localStorage
+    }
+    const shared = localStorage.getItem(key);
+    if (shared !== null) {
+        try {
+            sessionStorage.setItem(key, shared);
+        } catch {
+            // ignore quota / access errors
+        }
+    }
+    return shared;
+}
+
+/** Writes to this tab's sessionStorage and mirrors to localStorage (fallback for new tabs). */
+export function setTabAuthItem(key: string, value: string): void {
+    if (typeof window === 'undefined') return;
+    try {
+        sessionStorage.setItem(key, value);
+    } catch {
+        // ignore
+    }
+    localStorage.setItem(key, value);
+}
+
+/** Removes a key from this tab's sessionStorage only. */
+export function removeTabAuthItem(key: string): void {
+    if (typeof window === 'undefined') return;
+    try {
+        sessionStorage.removeItem(key);
+    } catch {
+        // ignore
+    }
+}
+
+export const LOGOUT_SIGNAL_KEY = 'stars_logout_signal';
+
+export type LogoutScope = 'full' | 'portal_switch';
+
+export interface LogoutSignal {
+    employeeId: string;
+    scope: LogoutScope;
+    reason: string;
+    at: number;
+}
+
 const REDIRECT_STORAGE_KEY = 'speedex_redirect_uri';
 
 // Whitelist of allowed destination hosts to prevent open redirect vulnerabilities
@@ -140,11 +199,11 @@ export function getSystemPortalUrl(): string {
  */
 export function navigateToSystemPortal(): void {
     const portalUrl = getSystemPortalUrl();
-    const token = localStorage.getItem('authToken') || '';
-    const refreshToken = localStorage.getItem('refreshToken') || '';
-    const role = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
-    const employeeId = localStorage.getItem('employeeId') || '';
-    const employeeName = localStorage.getItem('employeeName') || '';
+    const token = getTabAuthItem('authToken') || '';
+    const refreshToken = getTabAuthItem('refreshToken') || '';
+    const role = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
+    const employeeId = getTabAuthItem('employeeId') || '';
+    const employeeName = getTabAuthItem('employeeName') || '';
 
     if (token) {
         redirectToExternalPortal(portalUrl, {
@@ -167,14 +226,44 @@ const AUTH_STORAGE_KEYS = [
     'allowedSystems',
 ];
 
+export interface ClearAuthOptions {
+    scope?: LogoutScope;
+    reason?: string;
+}
+
 /**
- * Clears authentication and session keys from localStorage while preserving
- * user-scoped UI preferences (e.g., dismissed or archived announcements).
+ * Clears this tab's auth session. `sessionStorage` is always cleared; shared
+ * `localStorage` keys are only cleared when they still belong to this tab's
+ * account, so logging out Account B never wipes Account A's session in another
+ * tab. A cross-tab `stars_logout_signal` is emitted only for full/forced
+ * logouts (never for `portal_switch`). UI preferences are preserved.
  */
-export function clearAuthStorage(): void {
+export function clearAuthStorage(options?: ClearAuthOptions): void {
     if (typeof window === 'undefined') return;
-    AUTH_STORAGE_KEYS.forEach(k => localStorage.removeItem(k));
+    const scope: LogoutScope = options?.scope ?? 'full';
+    const ownerId = getTabAuthItem('employeeId') || '';
+    const sharedId = localStorage.getItem('employeeId') || '';
+    const ownsShared = !ownerId || !sharedId || ownerId === sharedId;
+
+    AUTH_STORAGE_KEYS.forEach(k => {
+        removeTabAuthItem(k);
+        if (ownsShared) localStorage.removeItem(k);
+    });
     clearStoredRedirectUri();
+
+    if (scope === 'full' && ownerId) {
+        const signal: LogoutSignal = {
+            employeeId: ownerId,
+            scope,
+            reason: options?.reason || 'logged_out',
+            at: Date.now(),
+        };
+        try {
+            localStorage.setItem(LOGOUT_SIGNAL_KEY, JSON.stringify(signal));
+        } catch {
+            // ignore
+        }
+    }
 }
 
 /**
@@ -182,12 +271,12 @@ export function clearAuthStorage(): void {
  */
 export async function performLogout(options?: { redirectToPortal?: boolean; fallbackUrl?: string; reason?: string }): Promise<void> {
     markVoluntaryLogout();
-    const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
+    const token = typeof window !== 'undefined' ? getTabAuthItem('authToken') : null;
     const reason = options?.reason || 'logged_out';
     const isForcedLogout = reason === 'inactivity' || reason === 'session_expired';
 
-    const employeeIdToHandoff = typeof window !== 'undefined' ? (localStorage.getItem('employeeId') || '') : '';
-    const allowedSystemsToHandoff = typeof window !== 'undefined' ? (localStorage.getItem('allowedSystems') || '') : '';
+    const employeeIdToHandoff = typeof window !== 'undefined' ? (getTabAuthItem('employeeId') || '') : '';
+    const allowedSystemsToHandoff = typeof window !== 'undefined' ? (getTabAuthItem('allowedSystems') || '') : '';
     const systemsList = allowedSystemsToHandoff
         .split(',')
         .map(s => s.trim().toUpperCase())
@@ -211,13 +300,15 @@ export async function performLogout(options?: { redirectToPortal?: boolean; fall
         const loginUrl = getCentralLoginUrl();
         const portalUrl = getSystemPortalUrl();
 
-        const tokenToHandoff = localStorage.getItem('authToken') || '';
-        const refreshTokenToHandoff = localStorage.getItem('refreshToken') || '';
-        const roleToHandoff = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
-        const employeeNameToHandoff = localStorage.getItem('employeeName') || '';
+        const tokenToHandoff = getTabAuthItem('authToken') || '';
+        const refreshTokenToHandoff = getTabAuthItem('refreshToken') || '';
+        const roleToHandoff = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
+        const employeeNameToHandoff = getTabAuthItem('employeeName') || '';
 
-        // Clear local subsystem auth/session storage
-        clearAuthStorage();
+        // Clear local subsystem auth/session storage. Voluntary multi-system return to
+        // /portal is a portal switch and must not log out other tabs.
+        const isPortalSwitch = !isForcedLogout && !isSingleSystem && options?.redirectToPortal !== false;
+        clearAuthStorage({ scope: isPortalSwitch ? 'portal_switch' : 'full', reason });
 
         if (isForcedLogout) {
             // Force return to Central Login on actual session timeout
@@ -411,27 +502,30 @@ export function bootstrapIncomingAuth(): IncomingAuthResult {
         // Keep raw if already decoded or malformed
     }
 
-    // Save credentials into localStorage
-    localStorage.setItem('authToken', token);
+    // Fresh SSO entry starts a clean per-tab session so no stale account data leaks in
+    AUTH_STORAGE_KEYS.forEach(removeTabAuthItem);
+
+    // Save credentials (per-tab sessionStorage + localStorage fallback)
+    setTabAuthItem('authToken', token);
     if (refreshToken) {
-        localStorage.setItem('refreshToken', refreshToken);
+        setTabAuthItem('refreshToken', refreshToken);
     }
     if (normalizedRole) {
-        localStorage.setItem('userRole', normalizedRole);
-        localStorage.setItem('role', normalizedRole);
+        setTabAuthItem('userRole', normalizedRole);
+        setTabAuthItem('role', normalizedRole);
     }
     if (employeeId) {
-        localStorage.setItem('employeeId', employeeId);
+        setTabAuthItem('employeeId', employeeId);
     }
     if (employeeName) {
-        localStorage.setItem('employeeName', employeeName);
+        setTabAuthItem('employeeName', employeeName);
     }
     if (allowedSystems) {
-        localStorage.setItem('allowedSystems', allowedSystems);
+        setTabAuthItem('allowedSystems', allowedSystems);
     }
-    localStorage.setItem('isPasswordChanged', 'true');
-    localStorage.setItem('hasAcceptedTerms', 'true');
-    localStorage.setItem('termsVersionAccepted', 'v1.0');
+    setTabAuthItem('isPasswordChanged', 'true');
+    setTabAuthItem('hasAcceptedTerms', 'true');
+    setTabAuthItem('termsVersionAccepted', 'v1.0');
 
     // Clean the URL query/hash from the address bar as required
     window.history.replaceState(null, '', window.location.pathname);

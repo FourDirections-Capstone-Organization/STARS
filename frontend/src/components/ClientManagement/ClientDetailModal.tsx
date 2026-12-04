@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import api from '../../api';
 import { FomsClientAccount, ClientDetailModalProps } from './types';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import './ClientManagement.css';
 
 export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
@@ -30,7 +31,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     const [client, setClient] = useState<FomsClientAccount | null>(initialClient);
     const [loading, setLoading] = useState<boolean>(false);
 
-    const currentUserRole = userRole || localStorage.getItem('userRole') || localStorage.getItem('role') || 'Manager';
+    const currentUserRole = userRole || getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
     const isManager = currentUserRole.toLowerCase() === 'manager' ||
         currentUserRole.toLowerCase() === 'systemadmin' ||
         currentUserRole.toLowerCase() === 'opadmin' ||
