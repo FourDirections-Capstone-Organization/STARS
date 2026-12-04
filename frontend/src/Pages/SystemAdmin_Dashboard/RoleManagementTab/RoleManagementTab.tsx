@@ -825,15 +825,19 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                 const rosterRes = await api.get(`/api/Department/roster/${deptId}`);
                 const rData = rosterRes?.data?.data;
                 if (rosterRes?.data?.isSuccess && Array.isArray(rData?.members) && rData.members.length > 0) {
-                    setDeptEmployees(rData.members.map((u: any): DepartmentUserSummaryDTO => ({
-                        id: String(u.id ?? u.userId),
-                        fullName: (u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim(),
-                        employeeNumber: u.employeeNumber ?? u.EmployeeNumber ?? '',
-                        role: u.role ?? u.roleName ?? (typeof u.role === 'string' ? u.role : ''),
-                        jobPositionName: u.jobPositionName ?? u.position,
-                        departmentId: deptId,
-                        departmentName: rData.departmentName,
-                    })));
+                    setDeptEmployees(rData.members.map((u: any): DepartmentUserSummaryDTO => {
+                        const rawPos = (u.jobPositionName ?? u.position ?? '').trim();
+                        const cleanPos = rawPos && rawPos !== '—' && rawPos !== '-' ? rawPos : undefined;
+                        return {
+                            id: String(u.id ?? u.userId),
+                            fullName: (u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim(),
+                            employeeNumber: u.employeeNumber ?? u.EmployeeNumber ?? '',
+                            role: u.role ?? u.roleName ?? (typeof u.role === 'string' ? u.role : ''),
+                            jobPositionName: cleanPos,
+                            departmentId: deptId,
+                            departmentName: rData.departmentName,
+                        };
+                    }));
                     return;
                 }
             } catch {
@@ -1671,11 +1675,16 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                 }}
                             >
                                 <option value="">— Select Team Leader (Optional) —</option>
-                                {deptEmployees.map(emp => (
-                                    <option key={emp.id} value={emp.id}>
-                                        {emp.fullName} {emp.jobPositionName || emp.role ? `(${emp.jobPositionName || emp.role})` : ''}
-                                    </option>
-                                ))}
+                                {deptEmployees.map(emp => {
+                                    const posOrRole = (emp.jobPositionName && emp.jobPositionName !== '—' && emp.jobPositionName !== '-')
+                                        ? emp.jobPositionName
+                                        : (emp.role && emp.role !== '—' && emp.role !== '-' ? emp.role : '');
+                                    return (
+                                        <option key={emp.id} value={emp.id}>
+                                            {emp.fullName}{posOrRole ? ` (${posOrRole})` : ''}
+                                        </option>
+                                    );
+                                })}
                             </select>
                             {!teamForm.departmentId ? (
                                 <span className="rm2-field-hint">
@@ -1838,7 +1847,9 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                                         )}
                                                     </div>
                                                     <div className="rm2-member-sub">
-                                                        {emp.jobPositionName || emp.role || 'Employee'}
+                                                        {(emp.jobPositionName && emp.jobPositionName !== '—' && emp.jobPositionName !== '-')
+                                                            ? emp.jobPositionName
+                                                            : (emp.role && emp.role !== '—' && emp.role !== '-' ? emp.role : 'Employee')}
                                                     </div>
                                                 </div>
                                                 {isTaken && (
