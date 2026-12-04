@@ -29,8 +29,10 @@ interface TaskTemplateEditorProps {
     departments?: DepartmentItem[];
     onSave: (templateData: Partial<TaskTemplateItem>, isNew: boolean) => Promise<void>;
     onDiscard: () => void;
+    onDelete?: (id: string) => Promise<void>;
     onDeployNow: (templateData: Partial<TaskTemplateItem>) => Promise<DeployResult>;
     isSaving?: boolean;
+    isDeleting?: boolean;
 }
 
 const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Urgent'] as const;
@@ -93,49 +95,57 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
     departments = [],
     onSave,
     onDiscard,
+    onDelete,
     onDeployNow,
     isSaving = false,
+    isDeleting = false,
 }) => {
     const isNew = !template || !template.id;
 
     // Form state
     const initialPriority = template?.priorityLevel ?? 'Medium';
-    const [name, setName] = useState(template?.templateName ?? '');
-    const [title, setTitle] = useState(template?.defaultTitle ?? template?.templateName ?? '');
-    const [description, setDescription] = useState(template?.cleanDescription ?? template?.defaultDescription ?? '');
-    const [priority, setPriority] = useState<'Low' | 'Medium' | 'High' | 'Urgent'>(initialPriority);
-    const [dueAfterDays, setDueAfterDays] = useState<number>(() => {
+    const initialTitle = template?.defaultTitle ?? template?.templateName ?? '';
+    const initialDescription = template?.cleanDescription ?? template?.defaultDescription ?? '';
+    const initialDueAfterDays = (() => {
         if (template?.dueAfterDays) {
             const config = PRIORITY_SLA_CONFIG[initialPriority];
             if (config.isLocked) return config.defaultDays;
             return Math.min(Math.max(template.dueAfterDays, config.minDays), config.maxDays);
         }
         return PRIORITY_SLA_CONFIG[initialPriority].defaultDays;
-    });
+    })();
+    const initialRecurrenceStartDate = template?.recurrenceStartDate
+        ? String(template.recurrenceStartDate).substring(0, 10)
+        : new Date().toISOString().substring(0, 10);
+    const initialChecklist: ChecklistItem[] =
+        template?.checklist && template.checklist.length > 0
+            ? template.checklist
+            : [
+                { id: '1', text: 'Verify package details and tracking numbers', required: true },
+                { id: '2', text: 'Complete status log and update system records', required: false },
+            ];
+
+    const [name, setName] = useState(template?.templateName ?? '');
+    const [title, setTitle] = useState(initialTitle);
+    const [description, setDescription] = useState(initialDescription);
+    const [priority, setPriority] = useState<'Low' | 'Medium' | 'High' | 'Urgent'>(initialPriority);
+    const [dueAfterDays, setDueAfterDays] = useState<number>(initialDueAfterDays);
     const [departmentId, setDepartmentId] = useState<string>(template?.defaultDepartmentId ?? '');
     const [assignmentMode, setAssignmentMode] = useState<AssignmentMode>(template?.assignmentMode ?? 'round-robin');
     const [fixedAssigneeId, setFixedAssigneeId] = useState<string>(template?.defaultAssigneeId ?? '');
     const [recurrenceRule, setRecurrenceRule] = useState<'Daily' | 'Weekly' | 'Monthly'>(template?.recurrenceRule ?? 'Daily');
-    const [recurrenceStartDate, setRecurrenceStartDate] = useState<string>(
-        template?.recurrenceStartDate ? String(template.recurrenceStartDate).substring(0, 10) : new Date().toISOString().substring(0, 10)
-    );
+    const [recurrenceStartDate, setRecurrenceStartDate] = useState<string>(initialRecurrenceStartDate);
     const [isActive, setIsActive] = useState<boolean>(template?.isActive ?? true);
     const [skipOffline, setSkipOffline] = useState<boolean>(template?.skipOffline ?? true);
     const [alertCoordinator, setAlertCoordinator] = useState<boolean>(template?.alertCoordinator ?? true);
 
     // Checklist state
-    const [checklist, setChecklist] = useState<ChecklistItem[]>(
-        template?.checklist && template.checklist.length > 0 
-            ? template.checklist 
-            : [
-                { id: '1', text: 'Verify package details and tracking numbers', required: true },
-                { id: '2', text: 'Complete status log and update system records', required: false },
-            ]
-    );
+    const [checklist, setChecklist] = useState<ChecklistItem[]>(initialChecklist);
 
     // UI state
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+    const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [isDeploying, setIsDeploying] = useState(false);
     const [deployResult, setDeployResult] = useState<DeployResult | null>(null);
     const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
@@ -143,22 +153,19 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
     // Initial snapshot for change detection
     const initialSnapshot = useRef(JSON.stringify({
         name: template?.templateName ?? '',
-        title: template?.defaultTitle ?? '',
-        description: template?.cleanDescription ?? template?.defaultDescription ?? '',
+        title: initialTitle,
+        description: initialDescription,
         priority: initialPriority,
-        dueAfterDays: template?.dueAfterDays 
-            ? (PRIORITY_SLA_CONFIG[initialPriority].isLocked 
-                ? PRIORITY_SLA_CONFIG[initialPriority].defaultDays 
-                : Math.min(Math.max(template.dueAfterDays, PRIORITY_SLA_CONFIG[initialPriority].minDays), PRIORITY_SLA_CONFIG[initialPriority].maxDays))
-            : PRIORITY_SLA_CONFIG[initialPriority].defaultDays,
+        dueAfterDays: initialDueAfterDays,
         departmentId: template?.defaultDepartmentId ?? '',
         assignmentMode: template?.assignmentMode ?? 'round-robin',
         fixedAssigneeId: template?.defaultAssigneeId ?? '',
         recurrenceRule: template?.recurrenceRule ?? 'Daily',
+        recurrenceStartDate: initialRecurrenceStartDate,
         isActive: template?.isActive ?? true,
         skipOffline: template?.skipOffline ?? true,
         alertCoordinator: template?.alertCoordinator ?? true,
-        checklistCount: template?.checklist?.length ?? 0,
+        checklist: initialChecklist.map(c => ({ text: c.text, required: c.required })),
     }));
 
     const isDirty = useMemo(() => {
@@ -172,13 +179,14 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
             assignmentMode,
             fixedAssigneeId,
             recurrenceRule,
+            recurrenceStartDate,
             isActive,
             skipOffline,
             alertCoordinator,
-            checklistCount: checklist.length,
+            checklist: checklist.map(c => ({ text: c.text, required: c.required })),
         });
         return current !== initialSnapshot.current;
-    }, [name, title, description, priority, dueAfterDays, departmentId, assignmentMode, fixedAssigneeId, recurrenceRule, isActive, skipOffline, alertCoordinator, checklist]);
+    }, [name, title, description, priority, dueAfterDays, departmentId, assignmentMode, fixedAssigneeId, recurrenceRule, recurrenceStartDate, isActive, skipOffline, alertCoordinator, checklist]);
 
     // Filter employees by selected responsible department
     const filteredEmployees = useMemo(() => {
@@ -331,13 +339,18 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
         }, isNew);
     };
 
-    // Discard handler
-    const handleDiscardClick = () => {
+    // Breadcrumb handler: prompt only when dirty
+    const handleBreadcrumbClick = () => {
         if (isDirty) {
             setShowDiscardConfirm(true);
         } else {
             onDiscard();
         }
+    };
+
+    // Discard button handler: always confirm before leaving editor
+    const handleDiscardClick = () => {
+        setShowDiscardConfirm(true);
     };
 
     // Deploy Now / Create Task from Template
@@ -437,7 +450,7 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
             {/* Topbar / Breadcrumb */}
             <div className="tt-editor-topbar">
                 <div className="tt-breadcrumb">
-                    <button type="button" className="tt-breadcrumb-link" onClick={handleDiscardClick}>
+                    <button type="button" className="tt-breadcrumb-link" onClick={handleBreadcrumbClick}>
                         <ArrowLeft size={16} /> Task templates
                     </button>
                     <span className="tt-breadcrumb-sep">/</span>
@@ -793,10 +806,20 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
                             type="button"
                             className="tt-secondary-btn"
                             onClick={handleDiscardClick}
-                            disabled={isSaving}
+                            disabled={isSaving || isDeleting}
                         >
                             Discard
                         </button>
+                        {!isNew && template?.id && onDelete && (
+                            <button
+                                type="button"
+                                className="tt-danger-btn"
+                                onClick={() => setShowDeleteConfirm(true)}
+                                disabled={isSaving || isDeleting}
+                            >
+                                <Trash2 size={14} /> Delete template
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -899,9 +922,13 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
             <ConfirmationModal
                 isOpen={showDiscardConfirm}
                 variant="warning"
-                title="Discard Unsaved Changes?"
-                description="You have unsaved changes in this task template. If you leave now, all your modifications will be lost."
-                confirmLabel="Discard Changes"
+                title={isNew ? 'Discard Template Draft?' : 'Discard Changes?'}
+                description={
+                    isNew
+                        ? 'Are you sure you want to discard this new template draft? Any entered details will be lost.'
+                        : 'Are you sure you want to discard your edits to this template? Unsaved modifications will be lost.'
+                }
+                confirmLabel={isNew ? 'Discard Draft' : 'Discard Changes'}
                 cancelLabel="Keep Editing"
                 onConfirm={() => {
                     setShowDiscardConfirm(false);
@@ -909,6 +936,24 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
                 }}
                 onCancel={() => setShowDiscardConfirm(false)}
             />
+
+            {/* Delete Confirmation Modal */}
+            {!isNew && template?.id && onDelete && (
+                <ConfirmationModal
+                    isOpen={showDeleteConfirm}
+                    variant="danger"
+                    title="Delete Task Template?"
+                    description={`Are you sure you want to permanently delete "${template.templateName}"? This action cannot be undone.`}
+                    confirmLabel="Delete Template"
+                    cancelLabel="Cancel"
+                    isLoading={isDeleting}
+                    onConfirm={async () => {
+                        await onDelete(template.id);
+                        setShowDeleteConfirm(false);
+                    }}
+                    onCancel={() => setShowDeleteConfirm(false)}
+                />
+            )}
         </div>
     );
 };

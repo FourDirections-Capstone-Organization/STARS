@@ -107,7 +107,7 @@ public class TaskTemplateService : ITaskTemplateService
             "TaskManagement");
 
         return ApiResponseDTO<TaskTemplateResponseDTO>.Success(
-            await MapToResponseDTOAsync(template),
+            MapToResponseDTO(template),
             "Task template created successfully");
     }
 
@@ -116,28 +116,45 @@ public class TaskTemplateService : ITaskTemplateService
         pageNumber = Math.Max(1, pageNumber);
         pageSize = Math.Clamp(pageSize, 1, 100);
 
-        var query = _db.TaskTemplates
-            .Include(t => t.DefaultAssignee)
-            .Include(t => t.DefaultDepartment)
-            .Include(t => t.CreatedBy);
+        var baseQuery = _db.TaskTemplates.AsNoTracking();
 
-        var totalCount = await query.CountAsync();
+        var totalCount = await baseQuery.CountAsync();
 
-        var templates = await query
+        var items = await baseQuery
             .OrderByDescending(t => t.CreatedAt)
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
+            .Select(t => new TaskTemplateResponseDTO
+            {
+                Id = t.Id,
+                TemplateName = t.TemplateName,
+                DefaultTitle = t.DefaultTitle,
+                DefaultDescription = t.DefaultDescription,
+                DefaultPriorityLevel = t.DefaultPriorityLevel,
+                DefaultClassification = t.DefaultClassification,
+                DefaultAssignmentScope = t.DefaultAssignmentScope,
+                DefaultAssigneeId = t.DefaultAssigneeId,
+                DefaultAssigneeName = t.DefaultAssignee != null
+                    ? (t.DefaultAssignee.FirstName + " " + t.DefaultAssignee.LastName).Trim()
+                    : null,
+                DefaultDepartmentId = t.DefaultDepartmentId,
+                DefaultDepartmentName = t.DefaultDepartment != null ? t.DefaultDepartment.Name : null,
+                RecurrenceRule = t.RecurrenceRule,
+                RecurrenceStartDate = t.RecurrenceStartDate,
+                NextGenerationDate = t.NextGenerationDate,
+                LastGeneratedDate = t.LastGeneratedDate,
+                IsActive = t.IsActive,
+                CreatedById = t.CreatedById,
+                CreatedByName = t.CreatedBy != null
+                    ? (t.CreatedBy.FirstName + " " + t.CreatedBy.LastName).Trim()
+                    : null,
+                CreatedAt = t.CreatedAt
+            })
             .ToListAsync();
-
-        var response = new List<TaskTemplateResponseDTO>();
-        foreach (var template in templates)
-        {
-            response.Add(await MapToResponseDTOAsync(template));
-        }
 
         var paginatedResult = new PaginatedResponseDTO<TaskTemplateResponseDTO>
         {
-            Items = response,
+            Items = items,
             TotalCount = totalCount,
             PageNumber = pageNumber,
             PageSize = pageSize
@@ -149,15 +166,40 @@ public class TaskTemplateService : ITaskTemplateService
     public async Task<ApiResponseDTO<TaskTemplateResponseDTO>> GetByIdAsync(Guid id)
     {
         var template = await _db.TaskTemplates
-            .Include(t => t.DefaultAssignee)
-            .Include(t => t.DefaultDepartment)
-            .Include(t => t.CreatedBy)
-            .FirstOrDefaultAsync(t => t.Id == id);
+            .AsNoTracking()
+            .Where(t => t.Id == id)
+            .Select(t => new TaskTemplateResponseDTO
+            {
+                Id = t.Id,
+                TemplateName = t.TemplateName,
+                DefaultTitle = t.DefaultTitle,
+                DefaultDescription = t.DefaultDescription,
+                DefaultPriorityLevel = t.DefaultPriorityLevel,
+                DefaultClassification = t.DefaultClassification,
+                DefaultAssignmentScope = t.DefaultAssignmentScope,
+                DefaultAssigneeId = t.DefaultAssigneeId,
+                DefaultAssigneeName = t.DefaultAssignee != null
+                    ? (t.DefaultAssignee.FirstName + " " + t.DefaultAssignee.LastName).Trim()
+                    : null,
+                DefaultDepartmentId = t.DefaultDepartmentId,
+                DefaultDepartmentName = t.DefaultDepartment != null ? t.DefaultDepartment.Name : null,
+                RecurrenceRule = t.RecurrenceRule,
+                RecurrenceStartDate = t.RecurrenceStartDate,
+                NextGenerationDate = t.NextGenerationDate,
+                LastGeneratedDate = t.LastGeneratedDate,
+                IsActive = t.IsActive,
+                CreatedById = t.CreatedById,
+                CreatedByName = t.CreatedBy != null
+                    ? (t.CreatedBy.FirstName + " " + t.CreatedBy.LastName).Trim()
+                    : null,
+                CreatedAt = t.CreatedAt
+            })
+            .FirstOrDefaultAsync();
 
         if (template is null)
             return ApiResponseDTO<TaskTemplateResponseDTO>.Failure("Template not found");
 
-        return ApiResponseDTO<TaskTemplateResponseDTO>.Success(await MapToResponseDTOAsync(template));
+        return ApiResponseDTO<TaskTemplateResponseDTO>.Success(template);
     }
 
     public async Task<ApiResponseDTO<TaskTemplateResponseDTO>> UpdateAsync(
@@ -258,20 +300,27 @@ public class TaskTemplateService : ITaskTemplateService
         if (dto.IsActive.HasValue)
             template.IsActive = dto.IsActive.Value;
 
+        var oldAssigneeId = template.DefaultAssigneeId;
+        var oldDepartmentId = template.DefaultDepartmentId;
+
         template.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
 
-        if (template.DefaultAssigneeId.HasValue)
-            await _db.Entry(template).Reference(t => t.DefaultAssignee).LoadAsync();
-        else
-            template.DefaultAssignee = null;
+        if (template.DefaultAssigneeId != oldAssigneeId)
+        {
+            if (template.DefaultAssigneeId.HasValue)
+                await _db.Entry(template).Reference(t => t.DefaultAssignee).LoadAsync();
+            else
+                template.DefaultAssignee = null;
+        }
 
-        if (template.DefaultDepartmentId.HasValue)
-            await _db.Entry(template).Reference(t => t.DefaultDepartment).LoadAsync();
-        else
-            template.DefaultDepartment = null;
-
-        await _db.Entry(template).Reference(t => t.CreatedBy).LoadAsync();
+        if (template.DefaultDepartmentId != oldDepartmentId)
+        {
+            if (template.DefaultDepartmentId.HasValue)
+                await _db.Entry(template).Reference(t => t.DefaultDepartment).LoadAsync();
+            else
+                template.DefaultDepartment = null;
+        }
 
         // AL-002 step 7: capture Old Value and New Value for changed template fields
         var oldParts = new List<string>();
@@ -307,7 +356,7 @@ public class TaskTemplateService : ITaskTemplateService
             newValue: newParts.Count > 0 ? "{" + string.Join(",", newParts) + "}" : null);
 
         return ApiResponseDTO<TaskTemplateResponseDTO>.Success(
-            await MapToResponseDTOAsync(template),
+            MapToResponseDTO(template),
             "Task template updated successfully");
     }
 
@@ -504,7 +553,7 @@ public class TaskTemplateService : ITaskTemplateService
             _ => createdAt.AddDays(7)
         };
 
-    private async Task<TaskTemplateResponseDTO> MapToResponseDTOAsync(TaskTemplate template)
+    private static TaskTemplateResponseDTO MapToResponseDTO(TaskTemplate template)
     {
         return new TaskTemplateResponseDTO
         {
