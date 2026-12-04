@@ -1185,7 +1185,7 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [signForm, setSignForm] = useState({
         actualReceivedDate: new Date().toISOString().substring(0, 10),
         signedCopyUrl: '',
-        deliveryRemarks: 'Official invoice delivered and endorsed with client wet signature.',
+        deliveryRemarks: '',
     });
     const [submittingSign, setSubmittingSign] = useState(false);
     const [resendingEndorsement, setResendingEndorsement] = useState(false);
@@ -1386,7 +1386,10 @@ const TaskView: React.FC<TaskViewProps> = ({
                 onUpdate({ ...task, taskStatus: 'Completed' });
             }
         } catch (err: any) {
-            toastError(err?.response?.data?.message || err?.message || 'Failed to authorize completion and dispatch callback to FOMS.');
+            const errData = err?.response?.data;
+            const firstValidationError = errData?.errors ? Object.values(errData.errors).flat()[0] : undefined;
+            const msg = errData?.detail || errData?.message || firstValidationError || errData?.title || err?.message || 'Failed to authorize completion and dispatch callback to FOMS.';
+            toastError(String(msg));
         } finally {
             setAuthorizingLiquidation(false);
         }
@@ -2049,7 +2052,12 @@ const TaskView: React.FC<TaskViewProps> = ({
                 try {
                     await api.post(`/api/foms-integration/liquidation-tasks/${task.taskId}/callback`, {});
                     await fetchLiquidationDetail();
-                } catch { }
+                } catch (cbErr: any) {
+                    const cbData = cbErr?.response?.data;
+                    const cbValidationErr = cbData?.errors ? Object.values(cbData.errors).flat()[0] : undefined;
+                    const cbMsg = cbData?.detail || cbData?.message || cbValidationErr || cbData?.title || cbErr?.message || 'FOMS callback failed; please use Retry Sync.';
+                    toastWarning(`Task approved, but FOMS sync failed: ${String(cbMsg)}`, { duration: 6000 });
+                }
             }
 
             const msg = res?.data?.message || res?.message;
@@ -3490,10 +3498,16 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         : '₱0.00'}
                                                 </span>
                                             </div>
-                                            {fomsLiquidation.expenseSummary && (
+                                            {liquidationDetail?.purpose && (
                                                 <div className="liq-meta-row">
-                                                    <span className="liq-meta-label">Purpose / Expense Summary:</span>
-                                                    <span className="liq-meta-value">{fomsLiquidation.expenseSummary}</span>
+                                                    <span className="liq-meta-label">Purpose:</span>
+                                                    <span className="liq-meta-value">{liquidationDetail.purpose}</span>
+                                                </div>
+                                            )}
+                                            {(liquidationDetail?.expenseSummary || fomsLiquidation.expenseSummary) && (
+                                                <div className="liq-meta-row">
+                                                    <span className="liq-meta-label">Expense Summary:</span>
+                                                    <span className="liq-meta-value">{liquidationDetail?.expenseSummary || fomsLiquidation.expenseSummary}</span>
                                                 </div>
                                             )}
                                             {(fomsLiquidation.supportingNotes || fomsLiquidation.remarks) && (

@@ -263,7 +263,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (!string.IsNullOrWhiteSpace(dto.ClientAccountId))
         {
             var clientAccount = await _db.FomsClientAccounts
-                .FirstOrDefaultAsync(c => c.ClientAccountId == dto.ClientAccountId.Trim());
+                .FirstOrDefaultAsync(c => c.ClientAccountId.ToUpper() == dto.ClientAccountId.Trim().ToUpper());
             if (clientAccount != null && string.Equals(clientAccount.Status, "Inactive", StringComparison.OrdinalIgnoreCase))
             {
                 return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure($"Client account '{dto.ClientAccountId.Trim()}' is inactive. Cannot create new tasks for inactive clients.");
@@ -502,6 +502,17 @@ public class FomsIntegrationService : IFomsIntegrationService
             ? $"{reviewer.FirstName} {reviewer.LastName}".Trim()
             : "Operations Coordinator";
 
+        // QA-001: prefer the reviewer's real remark over a generic text when no delivery remark was recorded.
+        var deliveryRemarks = detail.DeliveryRemarks;
+        if (string.IsNullOrWhiteSpace(deliveryRemarks) && reviewerId.HasValue)
+        {
+            deliveryRemarks = await _db.TaskComments.AsNoTracking()
+                .Where(c => c.TaskId == taskId && c.AuthorId == reviewerId.Value && !string.IsNullOrWhiteSpace(c.Content) && !c.Content.StartsWith("["))
+                .OrderByDescending(c => c.CreatedAt)
+                .Select(c => c.Content)
+                .FirstOrDefaultAsync();
+        }
+
         var payload = new StarsEndorsementCompletionDTO
         {
             InvoiceNumber = detail.InvoiceNumber,
@@ -512,7 +523,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             CoordinatorId = reviewerId,
             ActualReceivedDate = detail.ActualReceivedDate.Value,
             SignedCopyUrl = detail.SignedReceivingCopyUrl,
-            DeliveryRemarks = detail.DeliveryRemarks ?? $"Approved in STARS by {completedByName}",
+            DeliveryRemarks = !string.IsNullOrWhiteSpace(deliveryRemarks) ? deliveryRemarks.Trim() : $"Approved in STARS by {completedByName}",
             CompletedAt = DateTime.UtcNow,
             CompletedBy = completedByName
         };
@@ -636,8 +647,11 @@ public class FomsIntegrationService : IFomsIntegrationService
             return ApiResponseDTO<bool>.Failure("InvoiceNumber is required");
 
         var cleanInvoiceNumber = dto.InvoiceNumber.Trim();
-        var clientAccountId = string.IsNullOrWhiteSpace(dto.ClientAccountId) ? "CLI-001" : dto.ClientAccountId.Trim();
-        var clientName = string.IsNullOrWhiteSpace(dto.ClientName) ? "Client" : dto.ClientName.Trim();
+        if (string.IsNullOrWhiteSpace(dto.ClientAccountId))
+            return ApiResponseDTO<bool>.Failure("ClientAccountId is required");
+
+        var clientAccountId = NormalizeClientAccountId(dto.ClientAccountId);
+        var clientName = string.IsNullOrWhiteSpace(dto.ClientName) ? clientAccountId : dto.ClientName.Trim();
 
         // Determine effective statuses and dates
         var invoiceStatus = !string.IsNullOrWhiteSpace(dto.InvoiceStatus) ? dto.InvoiceStatus.Trim() : null;
@@ -651,9 +665,13 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         var agingBucket = !string.IsNullOrWhiteSpace(dto.AgingBucket) ? dto.AgingBucket.Trim() : "Current";
 
+        // FOMS sends overdue only in DueStatus (CurrentStatus mirrors paymentStatus), so derive it here.
         var currentStatus = !string.IsNullOrWhiteSpace(dto.CurrentStatus)
             ? dto.CurrentStatus.Trim()
             : (paymentStatus == "Paid" ? "Paid" : (dueStatus == "Overdue" ? "Overdue" : (invoiceStatus ?? "Unpaid")));
+        if (!string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) && dto.OutstandingBalance > 0
+            && string.Equals(dueStatus, "Overdue", StringComparison.OrdinalIgnoreCase))
+            currentStatus = "Overdue";
 
         var effectiveDueDate = dto.DueDate ?? dto.NextDueDate;
         var now = DateTime.UtcNow;
@@ -685,7 +703,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         else
         {
             record.ClientAccountId = clientAccountId;
-            if (!string.IsNullOrWhiteSpace(clientName) && clientName != "Client")
+            if (!string.IsNullOrWhiteSpace(dto.ClientName))
                 record.ClientName = clientName;
             record.CurrentStatus = currentStatus;
             record.InvoiceStatus = invoiceStatus ?? record.InvoiceStatus;
@@ -918,7 +936,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (!string.IsNullOrWhiteSpace(dto.ClientAccountId))
         {
             var clientAccount = await _db.FomsClientAccounts
-                .FirstOrDefaultAsync(c => c.ClientAccountId == dto.ClientAccountId.Trim());
+                .FirstOrDefaultAsync(c => c.ClientAccountId.ToUpper() == dto.ClientAccountId.Trim().ToUpper());
             if (clientAccount != null && string.Equals(clientAccount.Status, "Inactive", StringComparison.OrdinalIgnoreCase))
             {
                 return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure($"Client account '{dto.ClientAccountId.Trim()}' is inactive. Cannot create new tasks for inactive clients.");
@@ -1533,7 +1551,8 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
 
             item.OutstandingBalance += r.OutstandingBalance;
-            if (string.Equals(r.CurrentStatus, "Overdue", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(r.CurrentStatus, "Overdue", StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(r.DueStatus, "Overdue", StringComparison.OrdinalIgnoreCase) && r.OutstandingBalance > 0))
             {
                 item.OverdueInvoicesCount++;
                 item.LatestStatus = "Overdue";
@@ -1667,7 +1686,6 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         var topClients = clientMap.Values
             .OrderByDescending(c => c.OutstandingBalance)
-            .Take(20)
             .ToList();
 
         var totalOutstanding = 0m;
@@ -1825,6 +1843,84 @@ public class FomsIntegrationService : IFomsIntegrationService
         };
 
         return ApiResponseDTO<FomsDashboardFinancialSummaryDTO>.Success(summary);
+    }
+
+    /// <summary>
+    /// Paged list of individual FOMS invoice payment records (Integration 2) for the STARS Payments table.
+    /// Coordinators only see payments for the clients assigned to them.
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsPaymentListResultDTO>> GetPaymentsAsync(
+        Guid? requestingUserId, UserRole? role, int page, int pageSize, string? status, string? search, bool includeTestData = false)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        var query = _db.FomsClientFinancialStatuses.AsNoTracking().AsQueryable();
+
+        if (!includeTestData)
+        {
+            query = query.Where(r => !r.ClientName.Contains("[INTEGRATION-TEST]") &&
+                                     !r.ClientAccountId.Contains("[INTEGRATION-TEST]") &&
+                                     !r.InvoiceNumber.Contains("[INTEGRATION-TEST]"));
+        }
+
+        if (role == UserRole.Coordinator && requestingUserId.HasValue)
+        {
+            var assigned = await _db.FomsClientAccounts.AsNoTracking()
+                .Where(c => c.AssignedCoordinatorId == requestingUserId.Value)
+                .Select(c => c.ClientAccountId.ToUpper())
+                .ToListAsync();
+            query = query.Where(r => assigned.Contains(r.ClientAccountId.ToUpper()));
+        }
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var st = status.Trim().ToLower();
+            query = st switch
+            {
+                "paid" => query.Where(r => r.PaymentStatus != null && r.PaymentStatus.ToLower() == "paid" || r.CurrentStatus.ToLower() == "paid"),
+                "overdue" => query.Where(r => r.CurrentStatus.ToLower() == "overdue" || (r.DueStatus != null && r.DueStatus.ToLower() == "overdue")),
+                _ => query.Where(r => (r.PaymentStatus != null && r.PaymentStatus.ToLower() == st) || r.CurrentStatus.ToLower() == st)
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(r => r.InvoiceNumber.ToLower().Contains(term) ||
+                                     r.ClientName.ToLower().Contains(term) ||
+                                     r.ClientAccountId.ToLower().Contains(term));
+        }
+
+        var total = await query.CountAsync();
+        var items = await query
+            .OrderByDescending(r => r.LastUpdatedFromFoms)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(r => new FomsPaymentListItemDTO
+            {
+                InvoiceNumber = r.InvoiceNumber,
+                ClientAccountId = r.ClientAccountId,
+                ClientName = r.ClientName,
+                TotalAmount = r.TotalAmount,
+                AmountPaid = r.AmountPaid,
+                OutstandingBalance = r.OutstandingBalance,
+                PaymentStatus = r.PaymentStatus ?? r.CurrentStatus,
+                DueStatus = r.DueStatus ?? string.Empty,
+                CurrentStatus = r.CurrentStatus,
+                DueDate = r.NextDueDate,
+                LastPaymentDate = r.LastPaymentDate,
+                LastUpdatedAt = r.LastUpdatedFromFoms
+            })
+            .ToListAsync();
+
+        return ApiResponseDTO<FomsPaymentListResultDTO>.Success(new FomsPaymentListResultDTO
+        {
+            Items = items,
+            Total = total,
+            Page = page,
+            PageSize = pageSize
+        });
     }
 
     public async Task<ApiResponseDTO<TaskFomsInvoiceDetail>> GetEndorsementDetailAsync(Guid taskId)
@@ -2097,11 +2193,11 @@ public class FomsIntegrationService : IFomsIntegrationService
             return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure(errorMsg);
         }
 
-        var cleanAccountId = dto.ClientAccountId.Trim();
+        var cleanAccountId = NormalizeClientAccountId(dto.ClientAccountId);
         var client = await _db.FomsClientAccounts
             .Include(c => c.AssignedCoordinator)
             .Include(c => c.AccountHandlerUser)
-            .FirstOrDefaultAsync(c => c.ClientAccountId == cleanAccountId);
+            .FirstOrDefaultAsync(c => c.ClientAccountId.ToUpper() == cleanAccountId);
 
         bool isNew = (client == null);
 
@@ -2159,20 +2255,28 @@ public class FomsIntegrationService : IFomsIntegrationService
         }
         else
         {
-            client.ClientName = dto.ClientName.Trim();
-            client.ContactPerson = dto.ContactPerson?.Trim();
-            client.ContactNumber = dto.ContactNumber?.Trim();
-            client.Email = dto.Email?.Trim();
-            client.Address = dto.Address?.Trim();
-            client.AccountHandlerEmployeeNumber = empNo;
-            client.AccountHandlerUserId = matchedUserId;
-            client.Status = status;
-            // Preserves existing AssignedCoordinatorId
-            client.LastSyncedAt = syncTimestamp;
-            client.UpdatedAt = now;
+            ApplyClientSyncUpdate(client, dto, empNo, matchedUserId, status, syncTimestamp, now);
         }
 
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (isNew)
+        {
+            // Concurrent first sync of the same client: the unique index rejected the insert.
+            // Re-read the winning row and apply this payload as an idempotent update.
+            _logger.LogWarning(ex, "Concurrent insert for client {ClientAccountId}; retrying as update", cleanAccountId);
+            _db.Entry(client!).State = EntityState.Detached;
+            client = await _db.FomsClientAccounts
+                .Include(c => c.AssignedCoordinator)
+                .Include(c => c.AccountHandlerUser)
+                .FirstOrDefaultAsync(c => c.ClientAccountId.ToUpper() == cleanAccountId);
+            if (client == null) throw;
+            isNew = false;
+            ApplyClientSyncUpdate(client, dto, empNo, matchedUserId, status, syncTimestamp, now);
+            await _db.SaveChangesAsync();
+        }
 
         // FR-046: Audit log record
         try
@@ -2195,6 +2299,32 @@ public class FomsIntegrationService : IFomsIntegrationService
         return ApiResponseDTO<FomsClientAccountResponseDTO>.Success(responseDto, $"Client account {client.ClientAccountId} synchronized successfully.");
     }
 
+    /// <summary>Canonical form of a client account id (trimmed, upper-case) so case variants map to one row.</summary>
+    private static string NormalizeClientAccountId(string id) => id.Trim().ToUpperInvariant();
+
+    /// <summary>Applies a FOMS sync payload to an existing client; blank optional fields never erase stored values.</summary>
+    private void ApplyClientSyncUpdate(FomsClientAccount client, FomsClientSyncDTO dto, string? empNo, Guid? matchedUserId,
+        string status, DateTime syncTimestamp, DateTime now)
+    {
+        var newName = dto.ClientName.Trim();
+        if (!string.Equals(client.ClientName, newName, StringComparison.OrdinalIgnoreCase))
+            _logger.LogWarning("FOMS sync changed name of client {ClientAccountId} from '{Old}' to '{New}'", client.ClientAccountId, client.ClientName, newName);
+        client.ClientName = newName;
+        if (!string.IsNullOrWhiteSpace(dto.ContactPerson)) client.ContactPerson = dto.ContactPerson.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.ContactNumber)) client.ContactNumber = dto.ContactNumber.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.Email)) client.Email = dto.Email.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.Address)) client.Address = dto.Address.Trim();
+        if (empNo != null)
+        {
+            client.AccountHandlerEmployeeNumber = empNo;
+            client.AccountHandlerUserId = matchedUserId;
+        }
+        client.Status = status;
+        // Preserves existing AssignedCoordinatorId
+        client.LastSyncedAt = syncTimestamp;
+        client.UpdatedAt = now;
+    }
+
     /// <summary>
     /// Integration 4 (FOMS → STARS): Processes bulk client account synchronization webhook (full load).
     /// </summary>
@@ -2211,12 +2341,12 @@ public class FomsIntegrationService : IFomsIntegrationService
             return ApiResponseDTO<int>.Success(0, "Batch synchronization completed. 0 of 0 client accounts synchronized.");
 
         var accountIds = validClients
-            .Select(c => c.ClientAccountId.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(c => NormalizeClientAccountId(c.ClientAccountId))
+            .Distinct()
             .ToList();
 
         var existingAccounts = await _db.FomsClientAccounts
-            .Where(c => accountIds.Contains(c.ClientAccountId))
+            .Where(c => accountIds.Contains(c.ClientAccountId.ToUpper()))
             .ToDictionaryAsync(c => c.ClientAccountId, StringComparer.OrdinalIgnoreCase);
 
         var empNumbers = validClients
@@ -2238,7 +2368,7 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         foreach (var clientDto in validClients)
         {
-            var cleanAccountId = clientDto.ClientAccountId.Trim();
+            var cleanAccountId = NormalizeClientAccountId(clientDto.ClientAccountId);
             var empNo = string.IsNullOrWhiteSpace(clientDto.AccountHandler) ? null : clientDto.AccountHandler.Trim();
             Guid? matchedUserId = empNo != null && handlerUsers.TryGetValue(empNo.ToLower(), out var uid) ? uid : null;
             var syncTimestamp = ToUtc(clientDto.LastUpdatedTimestamp) ?? now;
@@ -2268,16 +2398,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
             else
             {
-                client.ClientName = clientDto.ClientName.Trim();
-                client.ContactPerson = clientDto.ContactPerson?.Trim();
-                client.ContactNumber = clientDto.ContactNumber?.Trim();
-                client.Email = clientDto.Email?.Trim();
-                client.Address = clientDto.Address?.Trim();
-                client.AccountHandlerEmployeeNumber = empNo;
-                client.AccountHandlerUserId = matchedUserId;
-                client.Status = status;
-                client.LastSyncedAt = syncTimestamp;
-                client.UpdatedAt = now;
+                ApplyClientSyncUpdate(client, clientDto, empNo, matchedUserId, status, syncTimestamp, now);
             }
 
             syncedCount++;
@@ -2315,20 +2436,19 @@ public class FomsIntegrationService : IFomsIntegrationService
         var client = await _db.FomsClientAccounts
             .Include(c => c.AssignedCoordinator)
             .Include(c => c.AccountHandlerUser)
-            .FirstOrDefaultAsync(c => c.ClientAccountId == clientAccountId.Trim());
+            .FirstOrDefaultAsync(c => c.ClientAccountId.ToUpper() == clientAccountId.Trim().ToUpper());
 
         if (client == null)
             return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure($"Client account '{clientAccountId}' not found.");
 
+        // No silent fallback: the id must belong to an existing, active Coordinator.
         var coordinator = await _db.Users.FindAsync(coordinatorId);
         if (coordinator == null)
-        {
-            coordinator = await _db.Users
-                .FirstOrDefaultAsync(u => u.Role == UserRole.Coordinator && u.IsActive && !u.IsDeactivated)
-                ?? await _db.Users.FirstOrDefaultAsync(u => u.Role == UserRole.Coordinator);
-        }
-        if (coordinator == null)
             return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("Coordinator not found.");
+        if (coordinator.Role != UserRole.Coordinator)
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("Selected user is not a Coordinator.");
+        if (!coordinator.IsActive || coordinator.IsDeactivated)
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("Selected Coordinator is not active.");
 
         coordinatorId = coordinator.Id;
         client.AssignedCoordinatorId = coordinatorId;
@@ -2388,10 +2508,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         {
             query = query.Where(c =>
                 !c.ClientName.Contains("[INTEGRATION-TEST]") &&
-                !c.ClientAccountId.StartsWith("CLI-LIVE-") &&
-                !c.ClientAccountId.StartsWith("BATCH-LIVE-") &&
-                !c.ClientAccountId.StartsWith("CLI-INACT-") &&
-                !c.ClientAccountId.StartsWith("PROBE-"));
+                !c.ClientAccountId.Contains("[INTEGRATION-TEST]"));
         }
 
         // FR-011, FR-010: Coordinators see only their assigned clients
@@ -2446,7 +2563,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         var client = await _db.FomsClientAccounts
             .Include(c => c.AccountHandlerUser)
             .Include(c => c.AssignedCoordinator)
-            .FirstOrDefaultAsync(c => c.ClientAccountId == clientAccountId.Trim());
+            .FirstOrDefaultAsync(c => c.ClientAccountId.ToUpper() == clientAccountId.Trim().ToUpper());
 
         if (client == null)
             return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure($"Client account '{clientAccountId}' not found.");
@@ -2743,6 +2860,7 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         if (string.IsNullOrWhiteSpace(dto.CorrectedReceiptsUrl))
             return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("CorrectedReceiptsUrl is required");
+        var correctedUrl = dto.CorrectedReceiptsUrl.Trim();
 
         var detail = await _db.TaskFomsLiquidationDetails
             .Include(d => d.Task)
@@ -2751,7 +2869,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (detail == null)
             return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("Liquidation correction detail not found for this task");
 
-        detail.CorrectedReceiptsUrl = dto.CorrectedReceiptsUrl.Trim();
+        detail.CorrectedReceiptsUrl = correctedUrl;
         if (!string.IsNullOrWhiteSpace(dto.Remarks))
             detail.ResolutionRemarks = dto.Remarks.Trim();
 
@@ -2770,7 +2888,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             Id = Guid.NewGuid(),
             TaskId = taskId,
             AuthorId = coordinatorUserId != Guid.Empty ? coordinatorUserId : (detail.Task?.CreatedById ?? Guid.Empty),
-            Content = $"[Liquidation Correction Submitted] Corrected receipts attached: {dto.CorrectedReceiptsUrl.Trim()}." +
+            Content = $"[Liquidation Correction Submitted] Corrected receipts attached: {correctedUrl}." +
                       (!string.IsNullOrWhiteSpace(dto.Remarks) ? $" Remarks: {dto.Remarks.Trim()}" : ""),
             CreatedAt = DateTime.UtcNow
         });
@@ -2833,6 +2951,9 @@ public class FomsIntegrationService : IFomsIntegrationService
                 detail.CorrectedReceiptsUrl = BuildSignedAttachmentUrl(latestAttachment.Value.Id, latestAttachment.Value.FileName);
             }
         }
+
+        if (string.IsNullOrWhiteSpace(detail.CorrectedReceiptsUrl))
+            return ApiResponseDTO<bool>.Failure("No corrected receipts found. Attach the corrected receipt file to this task (or provide a receipt URL) before sending to FOMS.");
 
         // FSM Progression: Complete task (FR-022, FR-024)
         task.Status = Models.Enums.TaskStatus.Completed;
@@ -3047,58 +3168,13 @@ public class FomsIntegrationService : IFomsIntegrationService
         return ApiResponseDTO<object>.Success(items);
     }
 
+    /// <summary>Only records carrying the explicit [INTEGRATION-TEST] marker are treated as test data.</summary>
     internal static bool IsTestMockFomsRecord(string? accountId, string? clientName, string? invoiceNo, string? title = null)
     {
-        static bool HasExplicitTestMarker(string? s)
-        {
-            if (string.IsNullOrWhiteSpace(s)) return false;
-            var v = s.Trim();
-            return v.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("PROBE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("CLI-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("CLI-OVERDUE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("BATCH-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("LIQ-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("LIQ-REJ-", StringComparison.OrdinalIgnoreCase);
-        }
+        static bool HasMarker(string? s) =>
+            !string.IsNullOrWhiteSpace(s) && s.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase);
 
-        static bool HasSyntheticLiveInvoicePrefix(string? s)
-        {
-            if (string.IsNullOrWhiteSpace(s)) return false;
-            var v = s.Trim();
-            return v.StartsWith("INV-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("INV-DISP-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   v.StartsWith("INV-INACT-", StringComparison.OrdinalIgnoreCase);
-        }
-
-        static bool IsSyntheticTestClient(string? accId, string? name)
-        {
-            if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(accId)) return true;
-            var n = (name ?? string.Empty).Trim();
-            var a = (accId ?? string.Empty).Trim();
-            return n.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase) ||
-                   n.Contains("Horizon Retail Holdings", StringComparison.OrdinalIgnoreCase) ||
-                   n.Contains("Trans-Pacific Express Cargo", StringComparison.OrdinalIgnoreCase) ||
-                   n.Contains("Inactive Defunct Trading", StringComparison.OrdinalIgnoreCase) ||
-                   n.Contains("Security Test", StringComparison.OrdinalIgnoreCase) ||
-                   a.StartsWith("CLI-LIVE-", StringComparison.OrdinalIgnoreCase) ||
-                   a.StartsWith("CLI-OVERDUE-", StringComparison.OrdinalIgnoreCase) ||
-                   a.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (HasExplicitTestMarker(accountId) || HasExplicitTestMarker(clientName) || HasExplicitTestMarker(invoiceNo) || HasExplicitTestMarker(title))
-        {
-            return true;
-        }
-
-        if ((HasSyntheticLiveInvoicePrefix(invoiceNo) || HasSyntheticLiveInvoicePrefix(title)) &&
-            IsSyntheticTestClient(accountId, clientName))
-        {
-            return true;
-        }
-
-        return false;
+        return HasMarker(accountId) || HasMarker(clientName) || HasMarker(invoiceNo) || HasMarker(title);
     }
 
     private static string Truncate(string s) => s.Length <= 300 ? s : s[..300];

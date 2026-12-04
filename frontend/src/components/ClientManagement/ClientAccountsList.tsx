@@ -50,7 +50,8 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
         // Coordinator Scoping safety check (FR-011): if current user is Coordinator and coordinator ID provided,
         // ensure client list is restricted to their assigned accounts if not already scoped by backend
         if (isCoordinator && currentUserId) {
-            list = list.filter(c => c.assignedCoordinatorId === currentUserId);
+            const normalizedUserId = currentUserId.trim().toLowerCase();
+            list = list.filter(c => (c.assignedCoordinatorId || '').trim().toLowerCase() === normalizedUserId);
         }
 
         if (statusFilter === 'active') {

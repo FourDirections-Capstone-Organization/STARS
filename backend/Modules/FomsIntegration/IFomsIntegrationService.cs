@@ -94,6 +94,7 @@ public interface IFomsIntegrationService
     /// <summary>
     /// Integration 4 (STARS Internal): Manager assigns a Coordinator to manage a synchronized client account (FR-011).
     /// </summary>
+    Task<ApiResponseDTO<FomsPaymentListResultDTO>> GetPaymentsAsync(Guid? requestingUserId, Backend.Models.Enums.UserRole? role, int page, int pageSize, string? status, string? search, bool includeTestData = false);
     Task<ApiResponseDTO<FomsClientAccountResponseDTO>> AssignClientCoordinatorAsync(string clientAccountId, Guid coordinatorId, Guid managerUserId);
 
     /// <summary>

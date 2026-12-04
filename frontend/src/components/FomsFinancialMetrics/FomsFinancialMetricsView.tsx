@@ -110,7 +110,49 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [moreMenuOpen]);
 
-    const [tableTab, setTableTab] = useState<'clients' | 'recent_invoices'>('clients');
+    const [tableTab, setTableTab] = useState<'clients' | 'recent_invoices' | 'payments'>('clients');
+    const [payments, setPayments] = useState<any[]>([]);
+    const [paymentsLoading, setPaymentsLoading] = useState(false);
+    const [paymentsPage, setPaymentsPage] = useState(1);
+    const [paymentsTotalCount, setPaymentsTotalCount] = useState(0);
+    const [paymentsTotalPages, setPaymentsTotalPages] = useState(1);
+
+    useEffect(() => {
+        if (tableTab !== 'payments') return;
+        let cancelled = false;
+        const fetchPayments = async () => {
+            setPaymentsLoading(true);
+            try {
+                const params: Record<string, string | number> = {
+                    page: paymentsPage,
+                    pageSize: 20,
+                };
+                if (statusFilter !== 'all') {
+                    params.status = statusFilter;
+                }
+                if (searchQuery.trim()) {
+                    params.search = searchQuery.trim();
+                }
+                const res = await api.get<any>('/api/foms-integration/payments', params);
+                const payload = res.data?.data ?? res.data;
+                if (!cancelled && payload) {
+                    const items = Array.isArray(payload.items) ? payload.items : Array.isArray(payload) ? payload : [];
+                    setPayments(items);
+                    setPaymentsTotalCount(payload.totalCount ?? items.length);
+                    setPaymentsTotalPages(Math.max(1, payload.totalPages ?? Math.ceil((payload.totalCount ?? items.length) / 20)));
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    console.warn('[FOMS] Failed to fetch payments:', err);
+                    setPayments([]);
+                }
+            } finally {
+                if (!cancelled) setPaymentsLoading(false);
+            }
+        };
+        fetchPayments();
+        return () => { cancelled = true; };
+    }, [tableTab, paymentsPage, statusFilter, searchQuery]);
     const [liveData, setLiveData] = useState<FomsDashboardFinancialSummary | null>(null);
     const [loading, setLoading] = useState<boolean>(true);
     const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -872,6 +914,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     showHeader={false}
                     initialClientAccountId={initialClientAccountId}
                     userRole={currentUserRole}
+                    currentUserId={currentUserId}
                     onOpenTask={onOpenTask}
                 />
             ) : activeHubTab === 'endorsement' ? (
@@ -1119,20 +1162,20 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                             </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                                {activeSummary.recentInvoices && activeSummary.recentInvoices.length > 0 && (
-                                    <div className="foms-table-tab-toggle" role="tablist">
-                                        <button
-                                            type="button"
-                                            className={`foms-table-tab-btn ${tableTab === 'clients' ? 'active' : ''}`}
-                                            onClick={() => {
-                                                setTableTab('clients');
-                                                setCurrentPage(1);
-                                            }}
-                                            data-testid="foms-tab-clients"
-                                        >
-                                            <Building size={13} />
-                                            <span>Top Clients ({(activeSummary.topOutstandingClients || []).length})</span>
-                                        </button>
+                                <div className="foms-table-tab-toggle" role="tablist">
+                                    <button
+                                        type="button"
+                                        className={`foms-table-tab-btn ${tableTab === 'clients' ? 'active' : ''}`}
+                                        onClick={() => {
+                                            setTableTab('clients');
+                                            setCurrentPage(1);
+                                        }}
+                                        data-testid="foms-tab-clients"
+                                    >
+                                        <Building size={13} />
+                                        <span>Top Clients ({(activeSummary.topOutstandingClients || []).length})</span>
+                                    </button>
+                                    {activeSummary.recentInvoices && activeSummary.recentInvoices.length > 0 && (
                                         <button
                                             type="button"
                                             className={`foms-table-tab-btn ${tableTab === 'recent_invoices' ? 'active' : ''}`}
@@ -1145,12 +1188,26 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                             <FileText size={13} />
                                             <span>Recent Invoices ({activeSummary.recentInvoices.length})</span>
                                         </button>
-                                    </div>
-                                )}
+                                    )}
+                                    <button
+                                        type="button"
+                                        className={`foms-table-tab-btn ${tableTab === 'payments' ? 'active' : ''}`}
+                                        onClick={() => {
+                                            setTableTab('payments');
+                                            setPaymentsPage(1);
+                                        }}
+                                        data-testid="foms-tab-payments"
+                                    >
+                                        <DollarSign size={13} />
+                                        <span>Payments{paymentsTotalCount > 0 ? ` (${paymentsTotalCount})` : ''}</span>
+                                    </button>
+                                </div>
                                 <span className="table-card-results-info">
                                     {tableTab === 'recent_invoices'
                                         ? `${filteredRecentInvoices.length} invoices`
-                                        : `${filteredClients.length} of ${(activeSummary.topOutstandingClients || []).length} accounts`}
+                                        : tableTab === 'payments'
+                                            ? `${paymentsTotalCount} payments`
+                                            : `${filteredClients.length} of ${(activeSummary.topOutstandingClients || []).length} accounts`}
                                 </span>
                             </div>
                         </div>
@@ -1261,7 +1318,104 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
 
                         {/* Table */}
                         <div className="table-card-wrap">
-                            {tableTab === 'recent_invoices' ? (
+                            {tableTab === 'payments' ? (
+                                <div className="foms-table-scroll">
+                                    <table className="foms-clients-table" data-testid="foms-payments-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Invoice Number</th>
+                                                <th>Client</th>
+                                                <th>Amount Paid</th>
+                                                <th>Outstanding Balance</th>
+                                                <th>Payment Status</th>
+                                                <th style={{ textAlign: 'right' }}>Payment Date</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {paymentsLoading ? (
+                                                <tr>
+                                                    <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--tt, #6B7280)' }}>
+                                                        Loading payments...
+                                                    </td>
+                                                </tr>
+                                            ) : payments.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={6} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
+                                                        No payment records match the selected filter criteria.
+                                                    </td>
+                                                </tr>
+                                            ) : (
+                                                payments.map((p: any, idx: number) => {
+                                                    const isPaid = String(p.paymentStatus || '').toLowerCase() === 'paid' || (p.outstandingBalance ?? 0) <= 0;
+                                                    return (
+                                                        <tr key={p.id || `${p.invoiceNumber}-${idx}`} data-testid="foms-payment-row">
+                                                            <td>
+                                                                <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>{p.invoiceNumber || '—'}</span>
+                                                            </td>
+                                                            <td>
+                                                                <div className="foms-client-name-group">
+                                                                    <span className="foms-client-title">{p.clientName || '—'}</span>
+                                                                    {p.clientAccountId && (
+                                                                        <span className="foms-account-id-row"><span>{p.clientAccountId}</span></span>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                            <td>
+                                                                <span className="foms-balance-amount" style={{ color: '#059669' }}>
+                                                                    {p.amountPaid != null ? formatCurrency(p.amountPaid) : '—'}
+                                                                </span>
+                                                            </td>
+                                                            <td>
+                                                                <span className="foms-balance-amount" style={(p.outstandingBalance ?? 0) > 0 ? { color: '#0F172A' } : { color: '#6B7280' }}>
+                                                                    {p.outstandingBalance != null ? formatCurrency(p.outstandingBalance) : '—'}
+                                                                </span>
+                                                            </td>
+                                                            <td>
+                                                                <span className={`foms-status-pill ${isPaid ? 'status-paid' : 'status-unpaid'}`}>
+                                                                    {isPaid ? <CheckCircle2 size={11} /> : <AlertCircle size={11} />}
+                                                                    <span>{p.paymentStatus || (isPaid ? 'Paid' : 'Unpaid')}</span>
+                                                                </span>
+                                                            </td>
+                                                            <td style={{ textAlign: 'right' }}>
+                                                                <span style={{ fontSize: '0.8125rem', color: 'var(--tt, #6B7280)' }}>
+                                                                    {p.updatedAt || p.paymentDate
+                                                                        ? new Date(p.updatedAt || p.paymentDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' })
+                                                                        : '—'}
+                                                                </span>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })
+                                            )}
+                                        </tbody>
+                                    </table>
+                                    {paymentsTotalPages > 1 && (
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 1rem', borderTop: '1px solid #e2e8f0' }}>
+                                            <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                                                Page {paymentsPage} of {paymentsTotalPages} ({paymentsTotalCount} total)
+                                            </span>
+                                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                                <button
+                                                    type="button"
+                                                    className="foms-page-btn"
+                                                    disabled={paymentsPage <= 1 || paymentsLoading}
+                                                    onClick={() => setPaymentsPage(p => Math.max(1, p - 1))}
+                                                >
+                                                    Previous
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="foms-page-btn"
+                                                    disabled={paymentsPage >= paymentsTotalPages || paymentsLoading}
+                                                    onClick={() => setPaymentsPage(p => Math.min(paymentsTotalPages, p + 1))}
+                                                >
+                                                    Next
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : tableTab === 'recent_invoices' ? (
                                 <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 800 }}>
                                     <thead>
                                         <tr>

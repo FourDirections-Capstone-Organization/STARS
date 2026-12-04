@@ -146,8 +146,10 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
             toastSuccess(`Liquidation task for ${task.requestId} authorized and synced to FOMS.`);
             if (onRefresh) onRefresh();
         } catch (err: any) {
-            const msg = err?.response?.data?.message || err?.message || 'Failed to authorize completion and dispatch callback.';
-            toastError(msg);
+            const errData = err?.response?.data;
+            const firstValidationError = errData?.errors ? Object.values(errData.errors).flat()[0] : undefined;
+            const msg = errData?.detail || errData?.message || firstValidationError || errData?.title || err?.message || 'Failed to authorize completion and dispatch callback.';
+            toastError(String(msg));
         } finally {
             setAuthorizingTaskId(null);
         }
@@ -172,8 +174,10 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
             toastSuccess(`FOMS sync retry succeeded for ${task.requestId}.`);
             if (onRefresh) onRefresh();
         } catch (err: any) {
-            const msg = err?.response?.data?.message || err?.message || 'Sync retry failed.';
-            toastError(msg);
+            const errData = err?.response?.data;
+            const firstValidationError = errData?.errors ? Object.values(errData.errors).flat()[0] : undefined;
+            const msg = errData?.detail || errData?.message || firstValidationError || errData?.title || err?.message || 'Sync retry failed.';
+            toastError(String(msg));
         } finally {
             setRetryingTaskId(null);
         }
