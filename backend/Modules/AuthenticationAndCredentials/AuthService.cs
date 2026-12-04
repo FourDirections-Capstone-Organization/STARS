@@ -196,6 +196,52 @@ public class AuthService : IAuthService
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var requiresStarsApproval = allowedSystemsList.Contains("STARS", StringComparer.OrdinalIgnoreCase);
 
+        if (activeSessions.Count > 0 && requiresStarsApproval && _loginApprovalCache != null)
+        {
+            var cacheUptime = now - _loginApprovalCache.CacheStartedAtUtc;
+            var orphanedSessions = new List<UserSession>();
+
+            foreach (var sessionCandidate in activeSessions)
+            {
+                var lastPoll = _loginApprovalCache.GetLastApproverPollUtc(sessionCandidate.Id);
+                var sessionAge = now - sessionCandidate.CreatedAt;
+
+                var isSameDevice =
+                    string.Equals(sessionCandidate.DeviceName, deviceInfo.DeviceName, StringComparison.Ordinal) &&
+                    string.Equals(sessionCandidate.Browser, deviceInfo.Browser, StringComparison.Ordinal) &&
+                    string.Equals(sessionCandidate.OperatingSystem, deviceInfo.OperatingSystem, StringComparison.Ordinal) &&
+                    string.Equals(sessionCandidate.IpAddress, ipAddress, StringComparison.Ordinal);
+
+                var isSameDeviceDeadSession =
+                    isSameDevice &&
+                    (lastPoll == null || now - lastPoll.Value > TimeSpan.FromSeconds(20)) &&
+                    (sessionAge > TimeSpan.FromSeconds(15) || (lastPoll == null && cacheUptime > TimeSpan.FromSeconds(90)));
+
+                var isNeverOpenedStarsSession =
+                    cacheUptime > TimeSpan.FromSeconds(90) &&
+                    sessionAge > TimeSpan.FromSeconds(30) &&
+                    lastPoll == null;
+
+                if (isSameDeviceDeadSession || isNeverOpenedStarsSession)
+                {
+                    orphanedSessions.Add(sessionCandidate);
+                }
+            }
+
+            if (orphanedSessions.Count > 0)
+            {
+                foreach (var orphan in orphanedSessions)
+                {
+                    orphan.RevokedAt = now;
+                    orphan.RevokedReason = "OrphanedSessionReplaced";
+                    activeSessions.Remove(orphan);
+                }
+
+                _sessionStateCache?.Invalidate(user.Id);
+                _sessionStateCache?.BumpSessionsVersion(user.Id);
+            }
+        }
+
         if (activeSessions.Count > 0 && requiresStarsApproval)
         {
             // Auto-expire any superseded Pending requests from the same device so repeated attempts never stack modals
@@ -1040,29 +1086,29 @@ public class AuthService : IAuthService
         return ApiResponseDTO<OnboardingStatusDTO>.Success(dto);
     }
 
-    public async Task<ApiResponseDTO<bool>> CompleteOnboardingAsync(CompleteOnboardingDTO dto)
+    public async Task<ApiResponseDTO<AuthResponseDTO>> CompleteOnboardingAsync(CompleteOnboardingDTO dto, string? ipAddress = null, string? userAgent = null)
     {
         if (string.IsNullOrWhiteSpace(dto.EmployeeNumber))
-            return ApiResponseDTO<bool>.Failure("Employee number is required");
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Employee number is required");
 
         var cleanId = dto.EmployeeNumber.Trim().ToLowerInvariant();
         var user = await _db.Users
             .FirstOrDefaultAsync(u => u.EmployeeNumber.ToLower() == cleanId || (u.Username != null && u.Username.ToLower() == cleanId));
 
         if (user is null)
-            return ApiResponseDTO<bool>.Failure("Employee not found");
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Employee not found");
 
         // Verify temporary password
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.CurrentPassword))
-            return ApiResponseDTO<bool>.Failure("Current temporary password is incorrect");
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Current temporary password is incorrect");
 
         // Validate new password meets OWASP requirements
         var (isValid, errors) = PasswordValidator.Validate(dto.NewPassword);
         if (!isValid)
-            return ApiResponseDTO<bool>.Failure(string.Join(" ", errors));
+            return ApiResponseDTO<AuthResponseDTO>.Failure(string.Join(" ", errors));
 
         if (dto.NewPassword == dto.CurrentPassword)
-            return ApiResponseDTO<bool>.Failure("New password must be different from your temporary password.");
+            return ApiResponseDTO<AuthResponseDTO>.Failure("New password must be different from your temporary password.");
 
         // Update profile fields if provided
         if (!string.IsNullOrWhiteSpace(dto.FirstName)) user.FirstName = dto.FirstName.Trim();
@@ -1086,8 +1132,41 @@ public class AuthService : IAuthService
         user.UpdatedAt = now;
         await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "OnboardingCompleted", now);
 
+        var deviceInfo = DeviceInfoParser.Parse(userAgent);
+        var refreshToken = GenerateRefreshToken();
+        var refreshTokenHash = TokenHasher.HashToken(refreshToken);
+        var refreshExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
+
+        var session = new UserSession
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            RefreshTokenHash = refreshTokenHash,
+            RefreshTokenExpiry = refreshExpiry,
+            DeviceName = deviceInfo.DeviceName,
+            DeviceType = deviceInfo.DeviceType,
+            Browser = deviceInfo.Browser,
+            OperatingSystem = deviceInfo.OperatingSystem,
+            IpAddress = ipAddress,
+            Location = "Unknown",
+            CreatedAt = now,
+            LastActivityAt = now
+        };
+        _db.UserSessions.Add(session);
+
+        user.ActiveSessionId = session.Id;
+        user.RefreshToken = refreshTokenHash;
+        user.RefreshTokenExpiry = refreshExpiry;
+        user.LastActivityAt = now;
+
+        var accessToken = GenerateJwtToken(user, session.Id);
+
         await _db.SaveChangesAsync();
-        _sessionStateCache?.Invalidate(user.Id);
+
+        var activeMap = new Dictionary<Guid, DateTime> { [session.Id] = now };
+        _sessionStateCache?.Set(
+            user.Id,
+            new SessionCacheEntry(user.IsActive, user.IsDeactivated, session.Id, now, activeMap));
         _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = GetFullName(user);
@@ -1140,7 +1219,9 @@ public class AuthService : IAuthService
             $"Onboarding completed and permanent password set for {fullName} ({user.EmployeeNumber})",
             "Authentication");
 
-        return ApiResponseDTO<bool>.Success(true, "Onboarding completed successfully. Permanent password saved.");
+        var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
+
+        return ApiResponseDTO<AuthResponseDTO>.Success(response, "Onboarding completed successfully. Permanent password saved.");
     }
 
     private async Task<User?> FindUserByIdentifier(string identifier)
@@ -1497,8 +1578,13 @@ public class AuthService : IAuthService
         return ApiResponseDTO<int>.Success(otherSessions.Count, $"Revoked {otherSessions.Count} other session(s)");
     }
 
-    public async Task<ApiResponseDTO<List<PendingLoginApprovalDTO>>> GetPendingLoginApprovalsAsync(Guid userId)
+    public async Task<ApiResponseDTO<List<PendingLoginApprovalDTO>>> GetPendingLoginApprovalsAsync(Guid userId, Guid? sessionId = null)
     {
+        if (sessionId.HasValue && sessionId.Value != Guid.Empty)
+        {
+            _loginApprovalCache?.RecordApproverPoll(userId, sessionId.Value, DateTime.UtcNow);
+        }
+
         var cached = _loginApprovalCache?.GetPendingForUser(userId);
         if (cached != null)
         {

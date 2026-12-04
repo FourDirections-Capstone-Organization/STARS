@@ -21,6 +21,10 @@ public interface ILoginApprovalCache
     LoginApprovalCacheSnapshot? GetRequestStatus(Guid requestId);
     void SetRequestStatus(LoginApprovalCacheSnapshot snapshot);
     void InvalidateRequestStatus(Guid requestId);
+
+    DateTime CacheStartedAtUtc { get; }
+    void RecordApproverPoll(Guid userId, Guid sessionId, DateTime utcNow);
+    DateTime? GetLastApproverPollUtc(Guid sessionId);
 }
 
 /// <summary>
@@ -29,7 +33,10 @@ public interface ILoginApprovalCache
 public sealed class MemoryLoginApprovalCache : ILoginApprovalCache
 {
     private static readonly TimeSpan DefaultTtl = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan ApproverPollSlidingTtl = TimeSpan.FromMinutes(15);
     private readonly IMemoryCache _cache;
+
+    public DateTime CacheStartedAtUtc { get; } = DateTime.UtcNow;
 
     public MemoryLoginApprovalCache(IMemoryCache cache)
     {
@@ -38,6 +45,7 @@ public sealed class MemoryLoginApprovalCache : ILoginApprovalCache
 
     private static string GetUserPendingKey(Guid userId) => $"auth:pending-approvals:{userId}";
     private static string GetRequestKey(Guid requestId) => $"auth:approval-req:{requestId}";
+    private static string GetApproverPollKey(Guid sessionId) => $"auth:approver-poll:{sessionId}";
 
     public IReadOnlyList<PendingLoginApprovalDTO>? GetPendingForUser(Guid userId)
     {
@@ -115,5 +123,33 @@ public sealed class MemoryLoginApprovalCache : ILoginApprovalCache
     public void InvalidateRequestStatus(Guid requestId)
     {
         _cache.Remove(GetRequestKey(requestId));
+    }
+
+    public void RecordApproverPoll(Guid userId, Guid sessionId, DateTime utcNow)
+    {
+        if (sessionId == Guid.Empty)
+        {
+            return;
+        }
+
+        _cache.Set(
+            GetApproverPollKey(sessionId),
+            utcNow,
+            new MemoryCacheEntryOptions
+            {
+                SlidingExpiration = ApproverPollSlidingTtl
+            });
+    }
+
+    public DateTime? GetLastApproverPollUtc(Guid sessionId)
+    {
+        if (sessionId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return _cache.TryGetValue(GetApproverPollKey(sessionId), out DateTime lastPolledAtUtc)
+            ? lastPolledAtUtc
+            : null;
     }
 }
