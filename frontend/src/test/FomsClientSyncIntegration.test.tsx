@@ -179,9 +179,7 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
             render(<ClientManagementView userRole="Manager" currentUserId="mgr-001" />);
 
             await waitFor(() => {
-                expect(api.get).toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({
-                    params: expect.objectContaining({ role: 'Manager' }),
-                }));
+                expect(api.get).toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({ role: 'Manager' }));
             });
 
             // Manager Oversight banner is intentionally omitted in Manager view
@@ -205,9 +203,7 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
             render(<ClientManagementView userRole="Coordinator" currentUserId="coord-guid-001" />);
 
             await waitFor(() => {
-                expect(api.get).toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({
-                    params: expect.objectContaining({ role: 'Coordinator', coordinatorId: 'coord-guid-001' }),
-                }));
+                expect(api.get).toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({ role: 'Coordinator', coordinatorId: 'coord-guid-001' }));
             });
 
             // Scoping banner displays Coordinator Scope

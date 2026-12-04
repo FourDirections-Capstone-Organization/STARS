@@ -214,8 +214,9 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         clientContactNumber: contactPhone,
                         clientEmail: emailMatch && emailMatch[1].trim() !== 'N/A' ? emailMatch[1].trim() : undefined,
                         invoiceAmount: cleanAmount,
-                        billingDate: t.createdAt || new Date().toISOString(),
-                        dueDate: t.deadline || new Date(Date.now() + 30 * 86400000).toISOString(),
+                        // Never fabricate dates (Defect #81): the 30-day term starts on actual client receipt
+                        billingDate: t.createdAt || null,
+                        dueDate: t.deadline || null,
                         invoiceDocumentUrl: docMatch && docMatch[1] !== 'Attached in FOMS' ? docMatch[1] : undefined,
                         signedReceivingCopyUrl: isDone && docMatch ? docMatch[1] : null,
                         actualReceivedDate: actualReceived,

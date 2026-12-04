@@ -625,8 +625,10 @@ public class FomsIntegrationController : ControllerBase
             extraLines.Add($"Leftover Cash Returned: ₱{detail.LeftoverCashReturned.Value:N2}");
         if (detail.ReimbursementDue.HasValue && (task.Description == null || !task.Description.Contains("Reimbursement Due", StringComparison.OrdinalIgnoreCase)))
             extraLines.Add($"Reimbursement Due: ₱{detail.ReimbursementDue.Value:N2}");
+        if (!string.IsNullOrWhiteSpace(detail.Purpose) && (task.Description == null || !task.Description.Contains("Purpose:", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Purpose: {detail.Purpose}");
         if (!string.IsNullOrWhiteSpace(detail.ExpenseSummary) && (task.Description == null || !task.Description.Contains("Expense Summary", StringComparison.OrdinalIgnoreCase)))
-            extraLines.Add($"Purpose / Expense Summary: {detail.ExpenseSummary}");
+            extraLines.Add($"Expense Summary: {detail.ExpenseSummary}");
         if (!string.IsNullOrWhiteSpace(detail.SupportingNotes) && (task.Description == null || !task.Description.Contains("Supporting Notes", StringComparison.OrdinalIgnoreCase)))
             extraLines.Add($"Supporting Notes / Receipt Remarks: {detail.SupportingNotes}");
 

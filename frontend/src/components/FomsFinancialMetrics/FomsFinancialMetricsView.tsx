@@ -142,8 +142,10 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                 if (!cancelled && payload) {
                     const items = Array.isArray(payload.items) ? payload.items : Array.isArray(payload) ? payload : [];
                     setPayments(items);
-                    setPaymentsTotalCount(payload.totalCount ?? items.length);
-                    setPaymentsTotalPages(Math.max(1, payload.totalPages ?? Math.ceil((payload.totalCount ?? items.length) / 20)));
+                    // Backend returns { items, total, totalCount, totalPages, page, pageSize }
+                    const total = payload.total ?? payload.totalCount ?? items.length;
+                    setPaymentsTotalCount(total);
+                    setPaymentsTotalPages(Math.max(1, payload.totalPages ?? Math.ceil(total / 20)));
                 }
             } catch (err) {
                 if (!cancelled) {

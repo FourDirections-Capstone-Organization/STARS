@@ -560,7 +560,7 @@ const parseFomsLiquidation = (title?: string, desc?: string): ParsedFomsLiquidat
     const amountMatch = rawDesc.match(/(?:Total Liquidated Amount|Amount):\s*₱?([^\n]+)/i);
     const leftoverMatch = rawDesc.match(/Leftover Cash Returned:\s*₱?([^\n]+)/i);
     const reimbMatch = rawDesc.match(/Reimbursement Due:\s*₱?([^\n]+)/i);
-    const purposeMatch = rawDesc.match(/Purpose\s*\/\s*Expense Summary:\s*([^\n]+)/i);
+    const purposeMatch = rawDesc.match(/Expense Summary:\s*([^\n]+)/i); // matches both "Expense Summary:" and legacy "Purpose / Expense Summary:"
     const dueMatch = rawDesc.match(/Due Date:\s*([^\n]+)/i);
     const remarksMatch = rawDesc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
 

@@ -447,6 +447,9 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""SupportingNotes"" character varying(1000) NULL;
         ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""Priority"" character varying(30) NULL;
 
+        -- Liquidation Purpose (distinct from ExpenseSummary)
+        ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""Purpose"" character varying(500) NULL;
+
         -- User Lockout Fields (20261203105039_AddUserLockoutFields)
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FailedLoginAttempts"" integer NOT NULL DEFAULT 0;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockedOutAt"" timestamp with time zone NULL;
@@ -459,7 +462,8 @@ public static class DatabaseStartupDdl
             ('20261030052606_AddPerformanceEvaluation', '9.0.0'),
             ('20261114031305_AddDeliveryLogisticsAndCourierFullName', '9.0.0'),
             ('20261203095610_AddLiquidationStructuredDetailsAndPriority', '9.0.0'),
-            ('20261203105039_AddUserLockoutFields', '9.0.0')
+            ('20261203105039_AddUserLockoutFields', '9.0.0'),
+            ('20261204153323_AddLiquidationPurpose', '9.0.0')
         ON CONFLICT (""MigrationId"") DO NOTHING;
     ";
 
