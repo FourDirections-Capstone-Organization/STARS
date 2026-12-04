@@ -1,0 +1,169 @@
+/* ── Confirm dialog overlay ──────────────────────────────────────────────── */
+
+.dt-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(11, 20, 55, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(2px);
+  animation: dt-fade-in 0.15s ease;
+}
+
+.dt-dialog {
+  background: #fff;
+  border-radius: 16px;
+  padding: 28px 32px;
+  max-width: 420px;
+  width: 100%;
+  margin: 16px;
+  box-shadow: var(--sh4, 0 16px 48px rgba(15, 23, 42, 0.2));
+  animation: dt-zoom-in 0.18s ease;
+  text-align: center;
+}
+
+.dt-dialog-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: rgba(220, 38, 38, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 16px;
+}
+.dt-dialog-icon i { font-size: 24px; color: #DC2626; }
+
+.dt-dialog-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--tp, #0F172A);
+  margin: 0 0 8px;
+}
+
+.dt-dialog-msg {
+  font-size: 13.5px;
+  color: var(--tt, #6B7280);
+  margin: 0 0 8px;
+  line-height: 1.6;
+}
+
+/* ── Custom body content (read-only fields / form inputs) ──
+   When `children` is passed, the dialog widens and left-aligns text so
+   forms and field grids remain readable instead of the centered layout
+   used for plain confirm/delete prompts. */
+.dt-dialog--form {
+  max-width: 480px;
+  text-align: left;
+}
+
+.dt-dialog--form .dt-dialog-icon {
+  margin: 0 0 12px;
+}
+
+.dt-dialog--form .dt-dialog-title,
+.dt-dialog--form .dt-dialog-msg {
+  text-align: left;
+}
+
+.dt-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 16px 0 4px;
+  text-align: left;
+}
+
+.ab-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.ab-view-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ab-view-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--tt, #6B7280);
+}
+
+.ab-view-value {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--tp, #0F172A);
+}
+
+/* ── Type-to-confirm passcode field (high-friction destructive actions) ── */
+.dt-dialog-passcode {
+  margin-top: 16px;
+  text-align: left;
+}
+
+.dt-dialog-passcode .tf-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.dt-dialog-passcode-input {
+  width: 100%;
+  height: 36px;
+  border: 1px solid var(--border, #E2E8F0);
+  border-radius: var(--r-xs, 4px);
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.dt-dialog-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.dt-dialog-actions button,
+.dt-dialog-actions .btn {
+  border-radius: var(--btn-radius, 8px);
+}
+
+.dt-dialog--form .dt-dialog-actions {
+  justify-content: flex-end;
+}
+
+/* Animations and keyframes */
+@keyframes dt-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes dt-zoom-in {
+  from { transform: scale(0.96); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+/* Exit animations and keyframes */
+.dt-overlay.closing {
+  animation: dt-fade-out 0.18s ease forwards;
+}
+
+.dt-dialog.closing {
+  animation: dt-zoom-out 0.18s ease forwards;
+}
+
+@keyframes dt-fade-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+@keyframes dt-zoom-out {
+  from { transform: scale(1); opacity: 1; }
+  to   { transform: scale(0.96); opacity: 0; }
+}

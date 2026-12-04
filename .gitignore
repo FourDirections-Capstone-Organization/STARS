@@ -8,9 +8,17 @@
 *.suo
 *.user
 *.userosscache
-*.sln.docstates
 *.env
-
+.env
+.env.*
+!.env.example
+appsettings.Development.json
+appsettings.*.local.json
+publish_out/
+backend/publish_out/
+*.zip
+backend/publish.zip
+.vscode/
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
 
@@ -56,6 +64,8 @@ bld/
 # Visual Studio 2015/2017 cache/options directory
 .vs/
 frontend/dist/
+frontend/playwright/test-results/
+frontend/playwright/test-results/
 
 # Visual Studio 2017 auto generated files
 Generated\ Files/
@@ -425,3 +435,15 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# Neo4j data directory (CDC / graph database persistence)
+# This folder is created by Docker bind mount when Neo4j runs.
+# It contains the graph database files and should NOT be committed to git.
+# Delete this folder manually if you want a fresh Neo4j database.
+neo4j-data/
+
+# Windows system file
+desktop.ini
+
+# Kilo Code editor directory
+.kilo/

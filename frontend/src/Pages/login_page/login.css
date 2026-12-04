@@ -1,16 +1,200 @@
 /* ─────────────────────────────────────────
+   LOGIN PAGE CONTAINER & SPEEDEX HEADER
+───────────────────────────────────────── */
+.login-page-container {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background: var(--bg-main, #f8fafc);
+    font-family: 'Montserrat', sans-serif !important;
+}
+
+.speedex-system-header {
+    width: 100%;
+    height: 70px;
+    background: #0f1936; /* Exact dark navy tone */
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.22);
+}
+
+.speedex-header-inner {
+    width: 100%;
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0 40px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.speedex-header-brand {
+    display: flex;
+    align-items: center;
+    text-decoration: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.speedex-header-brand:hover {
+    opacity: 0.92;
+    transform: translateY(-1px);
+}
+
+.speedex-nav-logo {
+    height: 44px;
+    width: auto;
+    object-fit: contain;
+    display: block;
+}
+
+.speedex-nav-links {
+    display: flex;
+    align-items: center;
+    gap: 36px;
+}
+
+.speedex-nav-link {
+    color: #FFFFFF;
+    font-size: 0.95rem;
+    font-weight: 500;
+    text-decoration: none;
+    letter-spacing: 0.3px;
+    transition: color 0.2s ease, opacity 0.2s ease;
+    white-space: nowrap;
+    opacity: 0.92;
+}
+
+.speedex-nav-link:hover {
+    color: #22d3ee;
+    opacity: 1;
+}
+
+.speedex-mobile-menu-toggle {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    color: #ffffff;
+    cursor: pointer;
+    padding: 8px;
+    border-radius: 6px;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.speedex-mobile-menu-toggle:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #22d3ee;
+}
+
+.speedex-mobile-dropdown-menu {
+    display: none;
+    flex-direction: column;
+    background: #0f1936;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 12px 24px 16px;
+    gap: 4px;
+    animation: speedexFadeDown 0.2s ease;
+}
+
+@keyframes speedexFadeDown {
+    from {
+        opacity: 0;
+        transform: translateY(-8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.speedex-mobile-nav-link {
+    color: #ffffff;
+    font-size: 0.95rem;
+    font-weight: 500;
+    text-decoration: none;
+    padding: 10px 14px;
+    border-radius: 8px;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.speedex-mobile-nav-link:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #22d3ee;
+}
+
+/* ─────────────────────────────────────────
    LOGIN PAGE
 ───────────────────────────────────────── */
 .login-page {
     display: flex;
-    min-height: 100vh;
+    flex: 1;
+    min-height: calc(100vh - 70px);
     opacity: 0;
     transition: opacity 0.3s ease;
     font-family: 'Montserrat', sans-serif !important;
 }
 
+.login-page-container.mounted .login-page,
 .login-page.mounted {
     opacity: 1;
+}
+
+/* Tablet Responsiveness */
+@media (max-width: 1024px) {
+    .speedex-header-inner {
+        padding: 0 24px;
+    }
+
+    .speedex-nav-links {
+        gap: 20px;
+    }
+
+    .speedex-nav-link {
+        font-size: 0.88rem;
+    }
+
+    .speedex-nav-logo {
+        height: 38px;
+    }
+}
+
+/* Mobile Responsiveness */
+@media (max-width: 768px) {
+    .speedex-system-header {
+        height: auto;
+        min-height: 60px;
+    }
+
+    .speedex-header-inner {
+        padding: 10px 20px;
+    }
+
+    .speedex-nav-links {
+        display: none;
+    }
+
+    .speedex-mobile-menu-toggle {
+        display: flex;
+    }
+
+    .speedex-mobile-dropdown-menu {
+        display: flex;
+    }
+
+    .speedex-nav-logo {
+        height: 34px;
+    }
+
+    .login-page {
+        min-height: auto;
+    }
 }
 
 /* ─────────────────────────────────────────
@@ -24,7 +208,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--sidebar-bg);
+    background: #0f1936; /* Exact dark navy tone matching the header */
 }
 
 .login-left::before,
@@ -761,3 +945,166 @@ APPLICANT SECTION DIVIDER
         color: #67e8f9;
         letter-spacing: 0.02em;
     }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   RESPONSIVE BREAKPOINTS (Login Page Tablet & Mobile Optimizations)
+   Desktop & Laptop view remains 100% untouched above 1024px.
+═══════════════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 1024px) {
+    .login-left {
+        width: 360px;
+    }
+
+    .login-left-content {
+        padding: 32px;
+        gap: 24px;
+    }
+
+    .login-right {
+        padding: 32px;
+    }
+}
+
+@media (max-width: 768px) {
+    .login-page {
+        flex-direction: column;
+    }
+
+    .login-left {
+        width: 100%;
+        min-height: auto;
+        padding: 24px 20px;
+    }
+
+    .login-left-content {
+        padding: 0;
+        gap: 16px;
+    }
+
+    .login-headline,
+    .feature-list,
+    .careers-cta-card {
+        display: none;
+    }
+
+    .login-right {
+        padding: 24px 16px;
+    }
+
+    .login-card {
+        max-width: 100%;
+        padding: 28px 20px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+    }
+}
+
+@media (max-width: 480px) {
+    .login-right {
+        padding: 16px 12px;
+    }
+
+    .login-card {
+        padding: 20px 14px;
+        gap: 16px;
+        border-radius: var(--radius-md);
+    }
+
+    .card-title {
+        font-size: 1.25rem;
+    }
+}
+
+/* ─────────────────────────────────────────
+   WAITING FOR DEVICE APPROVAL VIEW
+───────────────────────────────────────── */
+.approval-waiting-view {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.approval-waiting-spinner-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 24px 16px;
+    border-radius: var(--radius-md, 12px);
+    background: var(--s1, #f7f9ff);
+    border: 1px solid var(--border, #e2e8f0);
+    text-align: center;
+}
+
+.approval-waiting-ring {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
+    color: var(--teal, #00a99d);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.approval-waiting-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--tp, #0f172a);
+}
+
+.approval-waiting-status svg {
+    color: var(--teal, #00a99d);
+    flex-shrink: 0;
+}
+
+.approval-waiting-timer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm, 8px);
+    background: var(--warn-bg, rgba(217, 119, 6, 0.1));
+    border: 1px solid var(--warn-r, rgba(217, 119, 6, 0.2));
+    font-size: 0.82rem;
+    color: var(--warn, #d97706);
+}
+
+.approval-waiting-timer-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+}
+
+.approval-waiting-timer-seconds {
+    font-family: var(--fm, monospace);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.approval-cancel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 11px 16px;
+    border-radius: var(--radius-sm, 8px);
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--s0, #ffffff);
+    color: var(--ts, #374151);
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.approval-cancel-btn:hover {
+    background: var(--s1, #f7f9ff);
+    border-color: var(--border-h, #cbd5e1);
+}
+

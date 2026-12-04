@@ -1,0 +1,3107 @@
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
+using Backend.Data;
+using Backend.Models;
+using Backend.Models.DTOs;
+using Backend.Models.Enums;
+using Backend.Modules.Notifications;
+using Backend.Modules.TaskManagement;
+using Backend.Modules.Utilities;
+
+namespace Backend.Modules.FomsIntegration;
+
+public class FomsIntegrationService : IFomsIntegrationService
+{
+    public const string HttpClientName = "foms";
+    public const string ApiKeyHeaderName = "X-Api-Key";
+
+    private readonly AppDbContext _db;
+    private readonly IHttpClientFactory _http;
+    private readonly FomsIntegrationSettings _settings;
+    private readonly INotificationService _notificationService;
+    private readonly IAuditLogService _auditLogService;
+    private readonly ILogger<FomsIntegrationService> _logger;
+    private readonly IMemoryCache? _cache;
+
+    private const string FomsArSyncCooldownKey = "foms_ar_sync_cooldown";
+    private static readonly TimeSpan FomsSyncCooldown = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan FomsSyncFailureCooldown = TimeSpan.FromSeconds(15);
+
+    public FomsIntegrationService(
+        AppDbContext db,
+        IHttpClientFactory http,
+        IOptions<FomsIntegrationSettings> settings,
+        INotificationService notificationService,
+        IAuditLogService auditLogService,
+        ILogger<FomsIntegrationService> logger,
+        IMemoryCache? cache = null)
+    {
+        _db = db;
+        _http = http;
+        _settings = settings.Value;
+        _notificationService = notificationService;
+        _auditLogService = auditLogService;
+        _logger = logger;
+        _cache = cache;
+    }
+
+    public bool IsConfigured => _settings.CanCallFoms;
+
+    public static bool ValidateApiKey(string? provided, string? expected)
+    {
+        if (string.IsNullOrWhiteSpace(provided) || string.IsNullOrWhiteSpace(expected)) return false;
+        var a = SHA256.HashData(Encoding.UTF8.GetBytes(provided));
+        var b = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        return CryptographicOperations.FixedTimeEquals(a, b);
+    }
+
+    public string BuildSignedAttachmentUrl(Guid attachmentId, string fileName)
+    {
+        var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "attachment" : Path.GetFileName(fileName);
+        var sig = ComputeAttachmentSignature(attachmentId, _settings.OutboundApiKey);
+        var baseUrl = (_settings.PublicBaseUrl ?? string.Empty).TrimEnd('/');
+        return $"{baseUrl}/api/foms-integration/attachments/{attachmentId}/{Uri.EscapeDataString(safeFileName)}?sig={sig}";
+    }
+
+    public bool ValidateAttachmentSignature(Guid attachmentId, string? signature)
+    {
+        if (string.IsNullOrWhiteSpace(signature) || string.IsNullOrWhiteSpace(_settings.OutboundApiKey))
+            return false;
+
+        var expected = ComputeAttachmentSignature(attachmentId, _settings.OutboundApiKey);
+        var expectedBytes = Encoding.UTF8.GetBytes(expected);
+        var providedBytes = Encoding.UTF8.GetBytes(signature.Trim().ToLowerInvariant());
+        return expectedBytes.Length == providedBytes.Length
+            && CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
+    }
+
+    private static bool IsPlaceholderBlobUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url)
+        && url.Contains("stars.blob.core.windows.net", StringComparison.OrdinalIgnoreCase);
+
+    private static string ComputeAttachmentSignature(Guid attachmentId, string secret)
+    {
+        var keyBytes = Encoding.UTF8.GetBytes(secret);
+        var dataBytes = Encoding.UTF8.GetBytes($"attachment:{attachmentId:N}");
+        var hash = HMACSHA256.HashData(keyBytes, dataBytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private async System.Threading.Tasks.Task<(Guid Id, string FileName)?> GetLatestTaskOrCommentAttachmentAsync(Guid taskId)
+    {
+        var latestTaskAttachment = await _db.TaskAttachments
+            .AsNoTracking()
+            .Where(a => a.TaskId == taskId)
+            .OrderByDescending(a => a.CreatedAt)
+            .Select(a => new { a.Id, a.FileName, a.CreatedAt })
+            .FirstOrDefaultAsync();
+
+        var latestCommentAttachment = await _db.TaskCommentAttachments
+            .AsNoTracking()
+            .Where(a => a.Comment != null && a.Comment.TaskId == taskId)
+            .OrderByDescending(a => a.CreatedAt)
+            .Select(a => new { a.Id, a.FileName, a.CreatedAt })
+            .FirstOrDefaultAsync();
+
+        if (latestTaskAttachment == null && latestCommentAttachment == null)
+            return null;
+
+        if (latestTaskAttachment != null && latestCommentAttachment != null)
+        {
+            return latestCommentAttachment.CreatedAt >= latestTaskAttachment.CreatedAt
+                ? (latestCommentAttachment.Id, latestCommentAttachment.FileName)
+                : (latestTaskAttachment.Id, latestTaskAttachment.FileName);
+        }
+
+        return latestTaskAttachment != null
+            ? (latestTaskAttachment.Id, latestTaskAttachment.FileName)
+            : (latestCommentAttachment!.Id, latestCommentAttachment.FileName);
+    }
+
+    public async System.Threading.Tasks.Task SyncAttachmentToFomsIfLinkedAsync(Guid taskId, Guid attachmentId, string fileName)
+    {
+        var signedUrl = BuildSignedAttachmentUrl(attachmentId, fileName);
+
+        var invoiceDetail = await _db.TaskFomsInvoiceDetails
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+        if (invoiceDetail == null)
+        {
+            var taskMeta = await _db.Tasks.AsNoTracking()
+                .Where(t => t.Id == taskId)
+                .Select(t => new { t.Title, t.Description })
+                .FirstOrDefaultAsync();
+            if (taskMeta != null)
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    $"{taskMeta.Title ?? ""} {taskMeta.Description ?? ""}",
+                    @"Invoice(?:\s+Number)?[:\s]+([A-Za-z0-9-]+)");
+                if (match.Success)
+                {
+                    var invNo = match.Groups[1].Value.Trim();
+                    invoiceDetail = await _db.TaskFomsInvoiceDetails
+                        .FirstOrDefaultAsync(d => d.InvoiceNumber == invNo);
+                    if (invoiceDetail != null)
+                    {
+                        invoiceDetail.TaskId = taskId;
+                    }
+                }
+            }
+        }
+        if (invoiceDetail != null)
+        {
+            invoiceDetail.SignedReceivingCopyUrl = signedUrl;
+            invoiceDetail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            var taskStatus = await _db.Tasks.AsNoTracking()
+                .Where(t => t.Id == taskId)
+                .Select(t => t.Status)
+                .FirstOrDefaultAsync();
+
+            if (taskStatus == Models.Enums.TaskStatus.Completed
+                || invoiceDetail.FomsSyncStatus == "Synced"
+                || invoiceDetail.FomsSyncStatus == "CallbackSuccess")
+            {
+                try
+                {
+                    await SendInvoiceEndorsementCompletionAsync(taskId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Auto re-sync of FOMS endorsement attachment failed for task {TaskId}", taskId);
+                }
+            }
+        }
+
+        var liquidationDetail = await _db.TaskFomsLiquidationDetails
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+        if (liquidationDetail != null)
+        {
+            liquidationDetail.CorrectedReceiptsUrl = signedUrl;
+            liquidationDetail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            var taskStatus = await _db.Tasks.AsNoTracking()
+                .Where(t => t.Id == taskId)
+                .Select(t => t.Status)
+                .FirstOrDefaultAsync();
+
+            if (taskStatus == Models.Enums.TaskStatus.Completed
+                || liquidationDetail.FomsSyncStatus == "Synced"
+                || liquidationDetail.FomsSyncStatus == "CallbackSuccess")
+            {
+                try
+                {
+                    await SendLiquidationCorrectionCallbackAsync(taskId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Auto re-sync of FOMS liquidation attachment failed for task {TaskId}", taskId);
+                }
+            }
+        }
+    }
+
+    private static DateTime? ToUtc(DateTime? dt) =>
+        dt.HasValue ? (dt.Value.Kind == DateTimeKind.Utc ? dt.Value : DateTime.SpecifyKind(dt.Value, DateTimeKind.Utc)) : null;
+
+    private static DateTime ToUtc(DateTime dt) =>
+        dt.Kind == DateTimeKind.Utc ? dt : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+
+    /// <summary>
+    /// Integration 1 (FOMS → STARS): Receives a finalized invoice from FOMS and creates an endorsement task in STARS.
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsEndorsementResponseDTO>> CreateEndorsementTaskAsync(FomsEndorsementRequestDTO dto)
+    {
+        if (string.IsNullOrWhiteSpace(dto.InvoiceNumber))
+            return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure("InvoiceNumber is required");
+
+        // Idempotency: If an endorsement detail already exists for this invoice, return existing task
+        var existingDetail = await _db.TaskFomsInvoiceDetails
+            .Include(d => d.Task)
+            .FirstOrDefaultAsync(d => d.InvoiceNumber == dto.InvoiceNumber.Trim());
+
+        if (existingDetail != null && existingDetail.Task != null)
+        {
+            // FR-044: If an open task exists, append an official audit remark (TaskComment) and halt duplicate creation
+            if (existingDetail.Task.Status != Models.Enums.TaskStatus.Completed &&
+                existingDetail.Task.Status != Models.Enums.TaskStatus.Cancelled)
+            {
+                var commentAuthorId = existingDetail.Task.CreatedById != Guid.Empty
+                    ? existingDetail.Task.CreatedById
+                    : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync());
+
+                _db.TaskComments.Add(new TaskComment
+                {
+                    Id = Guid.NewGuid(),
+                    TaskId = existingDetail.TaskId,
+                    AuthorId = commentAuthorId,
+                    Content = $"[FOMS Endorsement Sync] Duplicate endorsement request received from FOMS for invoice {dto.InvoiceNumber.Trim()}. Details verified and acknowledged.",
+                    CreatedAt = DateTime.UtcNow
+                });
+                await _db.SaveChangesAsync();
+            }
+
+            return ApiResponseDTO<FomsEndorsementResponseDTO>.Success(new FomsEndorsementResponseDTO
+            {
+                IsSuccess = true,
+                StarsTaskId = existingDetail.TaskId,
+                StarsTaskNumber = existingDetail.Task.TaskNumber,
+                InvoiceNumber = existingDetail.InvoiceNumber,
+                Status = existingDetail.EndorsementStatus,
+                AssignedTo = "Optimal Coordinator",
+                Message = "Invoice endorsement task already exists in STARS (idempotent response)."
+            });
+        }
+
+        // Inactive Account Gate Enforcement: Block new client-linked tasks if client is Inactive
+        if (!string.IsNullOrWhiteSpace(dto.ClientAccountId))
+        {
+            var clientAccount = await _db.FomsClientAccounts
+                .FirstOrDefaultAsync(c => c.ClientAccountId == dto.ClientAccountId.Trim());
+            if (clientAccount != null && string.Equals(clientAccount.Status, "Inactive", StringComparison.OrdinalIgnoreCase))
+            {
+                return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure($"Client account '{dto.ClientAccountId.Trim()}' is inactive. Cannot create new tasks for inactive clients.");
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(dto.ClientName))
+        {
+            var clientAccount = await _db.FomsClientAccounts
+                .FirstOrDefaultAsync(c => c.ClientName == dto.ClientName.Trim());
+            if (clientAccount != null && string.Equals(clientAccount.Status, "Inactive", StringComparison.OrdinalIgnoreCase))
+            {
+                return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure($"Client account '{dto.ClientName.Trim()}' is inactive. Cannot create new tasks for inactive clients.");
+            }
+        }
+
+        // Determine creator/manager user
+        var defaultCreatorId = await _db.Users
+            .Where(u => u.Role == UserRole.Manager || u.Role == UserRole.Coordinator)
+            .Select(u => u.Id)
+            .FirstOrDefaultAsync();
+
+        if (defaultCreatorId == Guid.Empty)
+        {
+            defaultCreatorId = await _db.Users.Select(u => u.Id).FirstOrDefaultAsync();
+        }
+
+        var taskNumber = TaskNumberGenerator.Generate(8);
+        var now = DateTime.UtcNow;
+
+        var task = new Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = taskNumber,
+            Title = $"[FOMS Endorsement] Invoice {dto.InvoiceNumber.Trim()} - {dto.ClientName.Trim()}",
+            Description = $"Deliver finalized invoice {dto.InvoiceNumber.Trim()} to client {dto.ClientName.Trim()} for official receiving endorsement and signature.\n" +
+                          $"Amount: ₱{dto.InvoiceAmount:N2}\n" +
+                          $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "30 days upon receipt")}\n" +
+                          $"Address: {dto.ClientAddress ?? "N/A"}\n" +
+                          $"Contact: {dto.ClientContactPerson ?? "N/A"} ({dto.ClientContactNumber ?? "N/A"})\n" +
+                          $"Document: {dto.InvoiceDocumentUrl ?? "Attached in FOMS"}\n" +
+                          $"Remarks: {dto.Remarks ?? "Finalized invoice endorsement requested"}",
+            PriorityLevel = PriorityLevel.Medium,
+            Status = Models.Enums.TaskStatus.NotStarted,
+            Classification = TaskClassification.SpecialTask,
+            Deadline = ToUtc(dto.DueDate) ?? now.AddDays(7),
+            CreatedById = defaultCreatorId,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _db.Tasks.Add(task);
+
+        var endorsementDetail = new TaskFomsInvoiceDetail
+        {
+            TaskId = task.Id,
+            InvoiceNumber = dto.InvoiceNumber.Trim(),
+            ClientName = dto.ClientName.Trim(),
+            ClientAddress = dto.ClientAddress?.Trim(),
+            ClientContactPerson = dto.ClientContactPerson?.Trim(),
+            ClientContactNumber = dto.ClientContactNumber?.Trim(),
+            ClientEmail = dto.ClientEmail?.Trim(),
+            InvoiceAmount = dto.InvoiceAmount,
+            BillingDate = ToUtc(dto.BillingDate ?? dto.SentDate),
+            DueDate = ToUtc(dto.DueDate),
+            InvoiceDocumentUrl = dto.InvoiceDocumentUrl?.Trim(),
+            EndorsementStatus = "PendingEndorsement",
+            FomsSyncStatus = "Synced",
+            LastSyncedAt = now,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _db.TaskFomsInvoiceDetails.Add(endorsementDetail);
+
+        // Destination Scoping (FR-019): Evaluate coordinator workload and assign optimal coordinator
+        var optimalCoordinator = await _db.Users
+            .Where(u => u.Role == UserRole.Coordinator && (u.EmploymentStatus == "Active" || u.EmploymentStatus == null) && u.IsActive && !u.IsDeactivated)
+            .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
+            .FirstOrDefaultAsync();
+
+        if (optimalCoordinator == null)
+        {
+            optimalCoordinator = await _db.Users
+                .Where(u => (u.Role == UserRole.Coordinator || u.Role == UserRole.Manager) && u.IsActive && !u.IsDeactivated)
+                .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
+                .FirstOrDefaultAsync();
+        }
+
+        if (optimalCoordinator != null)
+        {
+            _db.TaskAssignments.Add(new TaskAssignment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = task.Id,
+                AssignedUserId = optimalCoordinator.Id,
+                AssignedAt = now,
+                CompletionPercentage = 0
+            });
+        }
+
+        await _db.SaveChangesAsync();
+
+        // Dispatch in-app notification (FR-033) alerting the assigned Coordinator
+        if (optimalCoordinator != null)
+        {
+            try
+            {
+                await _notificationService.SendNotificationAsync(
+                    optimalCoordinator.Id,
+                    NotificationType.TaskAssigned,
+                    "Invoice Endorsement Task Assigned",
+                    $"New invoice delivery and endorsement task assigned for Invoice {dto.InvoiceNumber.Trim()} ({dto.ClientName.Trim()}).",
+                    task.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send assignment notification for task {TaskId}", task.Id);
+            }
+        }
+
+        // Record inbound event in audit logging (FR-046)
+        try
+        {
+            var coordinatorName = optimalCoordinator != null
+                ? (!string.IsNullOrWhiteSpace(optimalCoordinator.FirstName) ? $"{optimalCoordinator.FirstName} {optimalCoordinator.LastName}".Trim() : optimalCoordinator.Username)
+                : "Unassigned";
+
+            await _auditLogService.LogAsync(
+                defaultCreatorId != Guid.Empty ? defaultCreatorId : null,
+                AuditActionType.Create,
+                "TaskManagement",
+                task.Id,
+                null,
+                $"Created invoice endorsement delivery task for invoice {dto.InvoiceNumber.Trim()} assigned to {coordinatorName}.",
+                "TaskManagement");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write audit log for task {TaskId}", task.Id);
+        }
+
+        var assignedDisplay = optimalCoordinator != null
+            ? (!string.IsNullOrWhiteSpace(optimalCoordinator.FirstName) ? $"{optimalCoordinator.FirstName} {optimalCoordinator.LastName}".Trim() : optimalCoordinator.Username)
+            : "Optimal Coordinator";
+
+        return ApiResponseDTO<FomsEndorsementResponseDTO>.Success(new FomsEndorsementResponseDTO
+        {
+            IsSuccess = true,
+            StarsTaskId = task.Id,
+            StarsTaskNumber = task.TaskNumber,
+            InvoiceNumber = endorsementDetail.InvoiceNumber,
+            Status = endorsementDetail.EndorsementStatus,
+            AssignedTo = assignedDisplay,
+            Message = "Invoice endorsement task created and assigned."
+        });
+    }
+
+    /// <summary>
+    /// Integration 1 (STARS → FOMS): Sends completion callback with signed copy URL and received date to FOMS.
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> SendInvoiceEndorsementCompletionAsync(
+        Guid taskId, Guid? reviewerId = null, SubmitSignedEndorsementDTO? explicitSubmission = null)
+    {
+        var detail = await _db.TaskFomsInvoiceDetails
+            .Include(d => d.Task)
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+
+        var task = detail?.Task ?? await _db.Tasks.FindAsync(taskId);
+
+        // Fallback: If detail is not linked by TaskId, search by Invoice Number from task title / description
+        if (detail == null && task != null)
+        {
+            var title = task.Title ?? "";
+            var desc = task.Description ?? "";
+            var invoiceMatch = System.Text.RegularExpressions.Regex.Match($"{title} {desc}", @"(?:Invoice|invoice)[:\s]+([A-Za-z0-9-]+)");
+            if (invoiceMatch.Success)
+            {
+                var invNo = invoiceMatch.Groups[1].Value.Trim();
+                detail = await _db.TaskFomsInvoiceDetails.FirstOrDefaultAsync(d => d.InvoiceNumber == invNo);
+                if (detail != null)
+                {
+                    detail.TaskId = taskId;
+                }
+                else
+                {
+                    detail = new TaskFomsInvoiceDetail
+                    {
+                        TaskId = taskId,
+                        InvoiceNumber = invNo,
+                        ClientName = title.Replace("[FOMS Endorsement]", "").Trim(),
+                        EndorsementStatus = "PendingEndorsement",
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    };
+                    _db.TaskFomsInvoiceDetails.Add(detail);
+                }
+            }
+        }
+
+        if (detail == null)
+            return ApiResponseDTO<bool>.Failure("No FOMS invoice endorsement linked to this task");
+
+        if (task == null)
+            return ApiResponseDTO<bool>.Failure("Task not found");
+
+        if (explicitSubmission != null)
+        {
+            detail.ActualReceivedDate = explicitSubmission.ActualReceivedDate;
+            if (!string.IsNullOrWhiteSpace(explicitSubmission.SignedCopyUrl)
+                && !IsPlaceholderBlobUrl(explicitSubmission.SignedCopyUrl))
+                detail.SignedReceivingCopyUrl = explicitSubmission.SignedCopyUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(explicitSubmission.DeliveryRemarks))
+                detail.DeliveryRemarks = explicitSubmission.DeliveryRemarks.Trim();
+        }
+
+        if (!detail.ActualReceivedDate.HasValue)
+        {
+            detail.ActualReceivedDate = DateTime.UtcNow;
+        }
+
+        if (string.IsNullOrWhiteSpace(detail.SignedReceivingCopyUrl)
+            || !detail.SignedReceivingCopyUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            || IsPlaceholderBlobUrl(detail.SignedReceivingCopyUrl))
+        {
+            detail.SignedReceivingCopyUrl = null;
+
+            var latestAttachment = await GetLatestTaskOrCommentAttachmentAsync(taskId);
+            if (latestAttachment.HasValue)
+            {
+                detail.SignedReceivingCopyUrl = BuildSignedAttachmentUrl(latestAttachment.Value.Id, latestAttachment.Value.FileName);
+            }
+        }
+
+        var reviewer = reviewerId.HasValue ? await _db.Users.FindAsync(reviewerId.Value) : null;
+        var completedByName = reviewer != null
+            ? $"{reviewer.FirstName} {reviewer.LastName}".Trim()
+            : "Operations Coordinator";
+
+        var payload = new StarsEndorsementCompletionDTO
+        {
+            InvoiceNumber = detail.InvoiceNumber,
+            StarsTaskId = task.Id,
+            StarsTaskNumber = task.TaskNumber,
+            CompletionResult = "Completed",
+            DeliveryResult = "Delivered",
+            CoordinatorId = reviewerId,
+            ActualReceivedDate = detail.ActualReceivedDate.Value,
+            SignedCopyUrl = detail.SignedReceivingCopyUrl,
+            DeliveryRemarks = detail.DeliveryRemarks ?? $"Approved in STARS by {completedByName}",
+            CompletedAt = DateTime.UtcNow,
+            CompletedBy = completedByName
+        };
+
+        if (!IsConfigured)
+        {
+            detail.FomsSyncStatus = "Failed";
+            detail.LastSyncError = "FOMS integration is not configured (missing BaseUrl or OutboundApiKey)";
+            detail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            if (reviewerId.HasValue)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        reviewerId.Value,
+                        NotificationType.TaskUpdated,
+                        "FOMS Endorsement Sync Failed",
+                        $"Invoice endorsement completion for {detail.InvoiceNumber} could not be synced to FOMS. Task remains Completed. Please retry when FOMS is available.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogWarning("Cannot send endorsement completion for task {TaskId}: FOMS integration not configured", taskId);
+            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured on this server");
+        }
+
+        try
+        {
+            var client = _http.CreateClient(HttpClientName);
+            client.Timeout = TimeSpan.FromSeconds(30);
+
+            var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/invoice-endorsed";
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = JsonContent.Create(payload)
+            };
+            req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+            var res = await client.SendAsync(req);
+            var responseBody = await res.Content.ReadAsStringAsync();
+
+            if (res.IsSuccessStatusCode)
+            {
+                detail.EndorsementStatus = "Completed";
+                detail.FomsSyncStatus = "Synced";
+                detail.LastSyncedAt = DateTime.UtcNow;
+                detail.LastSyncError = null;
+                detail.UpdatedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+
+                _logger.LogInformation("Successfully synced endorsement completion to FOMS for invoice {InvoiceNumber}", detail.InvoiceNumber);
+                return ApiResponseDTO<bool>.Success(true, "Endorsement completion acknowledged by FOMS");
+            }
+
+            detail.FomsSyncStatus = "Failed";
+            detail.LastSyncError = $"HTTP {(int)res.StatusCode}: {responseBody}";
+            detail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            if (reviewerId.HasValue)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        reviewerId.Value,
+                        NotificationType.TaskUpdated,
+                        "FOMS Endorsement Sync Failed",
+                        $"Invoice endorsement completion for {detail.InvoiceNumber} could not be synced to FOMS. Task remains Completed. Please retry when FOMS is available.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogWarning("FOMS returned HTTP {Status} for invoice {InvoiceNumber}: {Body}", (int)res.StatusCode, detail.InvoiceNumber, responseBody);
+            return ApiResponseDTO<bool>.Failure($"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}");
+        }
+        catch (Exception ex)
+        {
+            detail.FomsSyncStatus = "Failed";
+            detail.LastSyncError = ex.Message;
+            detail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            if (reviewerId.HasValue)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        reviewerId.Value,
+                        NotificationType.TaskUpdated,
+                        "FOMS Endorsement Sync Failed",
+                        $"Invoice endorsement completion for {detail.InvoiceNumber} could not be synced to FOMS. Task remains Completed. Please retry when FOMS is available.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogError(ex, "Exception sending endorsement completion for invoice {InvoiceNumber}", detail.InvoiceNumber);
+            return ApiResponseDTO<bool>.Failure($"Failed to contact FOMS: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Integration 2 (FOMS → STARS): Real-time payment / invoice workflow status update pushed from FOMS.
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> ProcessPaymentStatusWebhookAsync(FomsPaymentStatusDTO dto)
+    {
+        if (string.IsNullOrWhiteSpace(dto.InvoiceNumber))
+            return ApiResponseDTO<bool>.Failure("InvoiceNumber is required");
+
+        var cleanInvoiceNumber = dto.InvoiceNumber.Trim();
+        var clientAccountId = string.IsNullOrWhiteSpace(dto.ClientAccountId) ? "CLI-001" : dto.ClientAccountId.Trim();
+        var clientName = string.IsNullOrWhiteSpace(dto.ClientName) ? "Client" : dto.ClientName.Trim();
+
+        // Determine effective statuses and dates
+        var invoiceStatus = !string.IsNullOrWhiteSpace(dto.InvoiceStatus) ? dto.InvoiceStatus.Trim() : null;
+        var paymentStatus = !string.IsNullOrWhiteSpace(dto.PaymentStatus)
+            ? dto.PaymentStatus.Trim()
+            : (string.Equals(dto.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase) || dto.OutstandingBalance <= 0 ? "Paid" : "Unpaid");
+
+        var dueStatus = !string.IsNullOrWhiteSpace(dto.DueStatus)
+            ? dto.DueStatus.Trim()
+            : (string.Equals(dto.CurrentStatus, "Overdue", StringComparison.OrdinalIgnoreCase) ? "Overdue" : "Normal");
+
+        var agingBucket = !string.IsNullOrWhiteSpace(dto.AgingBucket) ? dto.AgingBucket.Trim() : "Current";
+
+        var currentStatus = !string.IsNullOrWhiteSpace(dto.CurrentStatus)
+            ? dto.CurrentStatus.Trim()
+            : (paymentStatus == "Paid" ? "Paid" : (dueStatus == "Overdue" ? "Overdue" : (invoiceStatus ?? "Unpaid")));
+
+        var effectiveDueDate = dto.DueDate ?? dto.NextDueDate;
+        var now = DateTime.UtcNow;
+
+        var record = await _db.FomsClientFinancialStatuses
+            .FirstOrDefaultAsync(s => s.InvoiceNumber == cleanInvoiceNumber);
+
+        if (record == null)
+        {
+            record = new FomsClientFinancialStatus
+            {
+                ClientAccountId = clientAccountId,
+                ClientName = clientName,
+                InvoiceNumber = cleanInvoiceNumber,
+                CurrentStatus = currentStatus,
+                InvoiceStatus = invoiceStatus,
+                PaymentStatus = paymentStatus,
+                DueStatus = dueStatus,
+                AgingBucket = agingBucket,
+                TotalAmount = dto.TotalAmount,
+                AmountPaid = dto.AmountPaid,
+                OutstandingBalance = dto.OutstandingBalance,
+                NextDueDate = ToUtc(effectiveDueDate),
+                LastPaymentDate = ToUtc(dto.LastPaymentDate),
+                LastUpdatedFromFoms = now
+            };
+            _db.FomsClientFinancialStatuses.Add(record);
+        }
+        else
+        {
+            record.ClientAccountId = clientAccountId;
+            if (!string.IsNullOrWhiteSpace(clientName) && clientName != "Client")
+                record.ClientName = clientName;
+            record.CurrentStatus = currentStatus;
+            record.InvoiceStatus = invoiceStatus ?? record.InvoiceStatus;
+            record.PaymentStatus = paymentStatus;
+            record.DueStatus = dueStatus;
+            record.AgingBucket = agingBucket;
+            if (dto.TotalAmount > 0) record.TotalAmount = dto.TotalAmount;
+            record.AmountPaid = dto.AmountPaid;
+            record.OutstandingBalance = dto.OutstandingBalance;
+            if (effectiveDueDate.HasValue) record.NextDueDate = ToUtc(effectiveDueDate);
+            if (dto.LastPaymentDate.HasValue) record.LastPaymentDate = ToUtc(dto.LastPaymentDate);
+            record.LastUpdatedFromFoms = now;
+        }
+
+        await _db.SaveChangesAsync();
+        _logger.LogInformation("Recorded FOMS financial status update for invoice {InvoiceNumber}: Status={Status}, PaymentStatus={PaymentStatus}, Balance={Balance}",
+            record.InvoiceNumber, record.CurrentStatus, record.PaymentStatus, record.OutstandingBalance);
+
+        // 1. Notification Alerts (FR-033)
+        var invoiceDetail = await _db.TaskFomsInvoiceDetails
+            .Include(d => d.Task)
+                .ThenInclude(t => t!.Assignments)
+            .FirstOrDefaultAsync(d => d.InvoiceNumber == cleanInvoiceNumber);
+
+        var collectionDetail = await _db.TaskFomsCollectionDetails
+            .Include(c => c.Task)
+                .ThenInclude(t => t!.Assignments)
+            .FirstOrDefaultAsync(c => c.InvoiceNumber == cleanInvoiceNumber);
+
+        var coordinatorUserIds = new HashSet<Guid>();
+        if (invoiceDetail?.Task?.Assignments != null)
+        {
+            foreach (var a in invoiceDetail.Task.Assignments)
+            {
+                if (a.AssignedUserId != Guid.Empty) coordinatorUserIds.Add(a.AssignedUserId);
+            }
+        }
+        if (collectionDetail?.Task?.Assignments != null)
+        {
+            foreach (var a in collectionDetail.Task.Assignments)
+            {
+                if (a.AssignedUserId != Guid.Empty) coordinatorUserIds.Add(a.AssignedUserId);
+            }
+        }
+
+        if (coordinatorUserIds.Count == 0)
+        {
+            var fallbackCoordinators = await _db.Users
+                .Where(u => u.Role == UserRole.Coordinator && u.IsActive && !u.IsDeactivated)
+                .Select(u => u.Id)
+                .ToListAsync();
+
+            if (fallbackCoordinators.Count == 0)
+            {
+                fallbackCoordinators = await _db.Users
+                    .Where(u => u.Role == UserRole.Coordinator)
+                    .Select(u => u.Id)
+                    .ToListAsync();
+            }
+
+            foreach (var cId in fallbackCoordinators)
+            {
+                coordinatorUserIds.Add(cId);
+            }
+        }
+
+        var isOverdue = string.Equals(dueStatus, "Overdue", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(currentStatus, "Overdue", StringComparison.OrdinalIgnoreCase);
+
+        var isPaid = string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(currentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                     dto.OutstandingBalance <= 0;
+
+        var refTaskId = collectionDetail?.TaskId ?? invoiceDetail?.TaskId;
+
+        if (isOverdue)
+        {
+            var overdueTitle = "Invoice Overdue Alert";
+            var overdueMsg = $"Invoice {cleanInvoiceNumber} for {clientName} is now overdue (Outstanding: ₱{dto.OutstandingBalance:N2}).";
+            foreach (var cId in coordinatorUserIds)
+            {
+                await _notificationService.SendNotificationAsync(
+                    cId,
+                    NotificationType.TaskOverdue,
+                    overdueTitle,
+                    overdueMsg,
+                    refTaskId);
+            }
+        }
+        else if (isPaid)
+        {
+            var paidTitle = "Invoice Payment Settled";
+            var paidMsg = $"Invoice {cleanInvoiceNumber} for {clientName} has been settled in full.";
+            foreach (var cId in coordinatorUserIds)
+            {
+                await _notificationService.SendNotificationAsync(
+                    cId,
+                    NotificationType.TaskCompleted,
+                    paidTitle,
+                    paidMsg,
+                    refTaskId);
+            }
+        }
+
+        // 2. Collection Follow-up Interception & Conclusion (Workflow Step 6)
+        var openCollection = (collectionDetail?.Task != null &&
+                              collectionDetail.Task.Status != Models.Enums.TaskStatus.Completed &&
+                              collectionDetail.Task.Status != Models.Enums.TaskStatus.Cancelled)
+            ? collectionDetail
+            : null;
+
+        if (openCollection != null && isPaid)
+        {
+            var commentAuthorId = openCollection.Task!.CreatedById != Guid.Empty
+                ? openCollection.Task.CreatedById
+                : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync());
+
+            _db.TaskComments.Add(new TaskComment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = openCollection.TaskId,
+                AuthorId = commentAuthorId,
+                Content = $"[FOMS Payment Notification] Full payment settled for invoice {cleanInvoiceNumber}. Outstanding balance cleared. Follow-up concluded.",
+                CreatedAt = DateTime.UtcNow
+            });
+
+            openCollection.Task.Status = Models.Enums.TaskStatus.Completed;
+            openCollection.Task.UpdatedAt = DateTime.UtcNow;
+
+            await _db.SaveChangesAsync();
+
+            var collectionAssignees = await _db.TaskAssignments
+                .Where(a => a.TaskId == openCollection.TaskId)
+                .Select(a => a.AssignedUserId)
+                .ToListAsync();
+
+            foreach (var assigneeId in collectionAssignees)
+            {
+                await _notificationService.SendNotificationAsync(
+                    assigneeId,
+                    NotificationType.TaskCompleted,
+                    "Collection Follow-up Concluded",
+                    $"[FOMS Payment Notification] Full payment settled for invoice {cleanInvoiceNumber}. Outstanding balance cleared. Follow-up concluded.",
+                    openCollection.TaskId);
+            }
+
+            try
+            {
+                await _auditLogService.LogAsync(
+                    commentAuthorId != Guid.Empty ? commentAuthorId : null,
+                    AuditActionType.Update,
+                    "TaskManagement",
+                    openCollection.TaskId,
+                    null,
+                    $"Concluded collection follow-up task {openCollection.Task.TaskNumber} for settled invoice {cleanInvoiceNumber}.",
+                    "FomsIntegration");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to write audit log for concluded collection task {TaskId}", openCollection.TaskId);
+            }
+        }
+
+        // 3. Event Logging (FR-046)
+        try
+        {
+            await _auditLogService.LogAsync(
+                null,
+                AuditActionType.Update,
+                "FomsClientFinancialStatus",
+                record.Id,
+                null,
+                $"Updated financial status for invoice {cleanInvoiceNumber}: Status={record.CurrentStatus}, PaymentStatus={record.PaymentStatus}, Balance=₱{record.OutstandingBalance:N2}.",
+                "FomsIntegration");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write audit log for financial status record {RecordId}", record.Id);
+        }
+
+        return ApiResponseDTO<bool>.Success(true, "Payment status recorded successfully");
+    }
+
+    /// <summary>
+    /// Integration 3 (FOMS → STARS): Overdue accounts collection alert from FOMS aging logic.
+    /// Creates a collection follow-up task and routes via Graph Routing / workload distribution.
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsEndorsementResponseDTO>> ProcessOverdueAlertWebhookAsync(FomsOverdueAlertDTO dto)
+    {
+        if (string.IsNullOrWhiteSpace(dto.InvoiceNumber))
+            return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure("InvoiceNumber is required");
+
+        // Idempotency: If an active collection follow-up task already exists for this invoice, return it
+        var existingActiveCollection = await _db.TaskFomsCollectionDetails
+            .Include(c => c.Task)
+            .FirstOrDefaultAsync(c => c.InvoiceNumber == dto.InvoiceNumber.Trim() &&
+                                      c.Task != null &&
+                                      c.Task.Status != Models.Enums.TaskStatus.Completed &&
+                                      c.Task.Status != Models.Enums.TaskStatus.Cancelled);
+
+        if (existingActiveCollection != null && existingActiveCollection.Task != null)
+        {
+            // FR-044: Append an immutable remark comment (TaskComment) to the existing open task
+            var authorId = existingActiveCollection.Task.CreatedById != Guid.Empty
+                ? existingActiveCollection.Task.CreatedById
+                : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync());
+
+            _db.TaskComments.Add(new TaskComment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = existingActiveCollection.TaskId,
+                AuthorId = authorId,
+                Content = $"[FOMS Overdue Alert] Duplicate overdue alert received for invoice {dto.InvoiceNumber.Trim()} ({dto.DaysOverdue} days overdue, ₱{dto.AmountDue:N2}). Existing open task retained per FR-044.",
+                CreatedAt = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync();
+
+            return ApiResponseDTO<FomsEndorsementResponseDTO>.Success(new FomsEndorsementResponseDTO
+            {
+                IsSuccess = true,
+                StarsTaskId = existingActiveCollection.TaskId,
+                StarsTaskNumber = existingActiveCollection.Task.TaskNumber,
+                InvoiceNumber = existingActiveCollection.InvoiceNumber,
+                Status = existingActiveCollection.Task.Status.ToString(),
+                Message = "Active collection follow-up task already exists in STARS; duplicate remark appended (FR-044)."
+            });
+        }
+
+        // Inactive Account Gate Enforcement: Block new collection tasks if client is Inactive
+        if (!string.IsNullOrWhiteSpace(dto.ClientAccountId))
+        {
+            var clientAccount = await _db.FomsClientAccounts
+                .FirstOrDefaultAsync(c => c.ClientAccountId == dto.ClientAccountId.Trim());
+            if (clientAccount != null && string.Equals(clientAccount.Status, "Inactive", StringComparison.OrdinalIgnoreCase))
+            {
+                return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure($"Client account '{dto.ClientAccountId.Trim()}' is inactive. Cannot create new tasks for inactive clients.");
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(dto.ClientName))
+        {
+            var clientAccount = await _db.FomsClientAccounts
+                .FirstOrDefaultAsync(c => c.ClientName == dto.ClientName.Trim());
+            if (clientAccount != null && string.Equals(clientAccount.Status, "Inactive", StringComparison.OrdinalIgnoreCase))
+            {
+                return ApiResponseDTO<FomsEndorsementResponseDTO>.Failure($"Client account '{dto.ClientName.Trim()}' is inactive. Cannot create new tasks for inactive clients.");
+            }
+        }
+
+        // Determine priority based on aging status and overdue duration
+        var priority = (dto.DaysOverdue >= 30 || dto.AgingStatus.Contains("60") || dto.AgingStatus.Contains("90"))
+            ? PriorityLevel.Urgent
+            : PriorityLevel.High;
+
+        var defaultCreatorId = await _db.Users
+            .Where(u => u.Role == UserRole.Manager || u.Role == UserRole.Coordinator)
+            .Select(u => u.Id)
+            .FirstOrDefaultAsync();
+
+        if (defaultCreatorId == Guid.Empty)
+            defaultCreatorId = await _db.Users.Select(u => u.Id).FirstOrDefaultAsync();
+
+        var taskNumber = TaskNumberGenerator.Generate(8);
+        var now = DateTime.UtcNow;
+
+        var task = new Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = taskNumber,
+            Title = $"[Collection Follow-up] Invoice {dto.InvoiceNumber.Trim()} - {dto.ClientName.Trim()}",
+            Description = $"Automated collection follow-up routed from FOMS.\n" +
+                          $"Invoice: {dto.InvoiceNumber.Trim()}\n" +
+                          $"Amount Due: ₱{dto.AmountDue:N2}\n" +
+                          $"Aging: {dto.AgingStatus.Trim()} ({dto.DaysOverdue} days overdue)\n" +
+                          $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "N/A")}\n" +
+                          $"Client Account: {dto.ClientAccountId.Trim()} ({dto.ClientName.Trim()})\n" +
+                          $"Contact: {dto.ClientContactPerson ?? "N/A"} ({dto.ClientContactNumber ?? "N/A"})\n" +
+                          $"Email: {dto.ClientEmail ?? "N/A"}\n" +
+                          $"Address: {dto.ClientAddress ?? "N/A"}\n" +
+                          $"Remarks: {dto.Remarks ?? "Overdue invoice follow-up requested by FOMS finance"}",
+            PriorityLevel = priority,
+            Status = Models.Enums.TaskStatus.NotStarted,
+            Classification = TaskClassification.SpecialTask,
+            Deadline = now.AddDays(3),
+            CreatedById = defaultCreatorId,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _db.Tasks.Add(task);
+
+        var collectionDetail = new TaskFomsCollectionDetail
+        {
+            TaskId = task.Id,
+            InvoiceNumber = dto.InvoiceNumber.Trim(),
+            ClientAccountId = dto.ClientAccountId.Trim(),
+            ClientName = dto.ClientName.Trim(),
+            AmountDue = dto.AmountDue,
+            DaysOverdue = dto.DaysOverdue,
+            AgingStatus = dto.AgingStatus.Trim(),
+            DueDate = ToUtc(dto.DueDate),
+            ClientContactPerson = dto.ClientContactPerson?.Trim(),
+            ClientContactNumber = dto.ClientContactNumber?.Trim(),
+            ClientAddress = dto.ClientAddress?.Trim(),
+            RoutedAt = now
+        };
+
+        _db.TaskFomsCollectionDetails.Add(collectionDetail);
+
+        // Optimal Coordinator Assignment via Graph Routing / Workload Evaluator
+        var optimalCoordinator = await _db.Users
+            .Where(u => u.Role == UserRole.Coordinator &&
+                        (u.EmploymentStatus == "Active" || u.EmploymentStatus == null) &&
+                        u.IsActive &&
+                        !u.IsDeactivated)
+            .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
+            .FirstOrDefaultAsync()
+            ?? await _db.Users
+                .Where(u => u.Role == UserRole.Coordinator)
+                .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
+                .FirstOrDefaultAsync();
+
+        string? assignedName = null;
+        if (optimalCoordinator != null)
+        {
+            _db.TaskAssignments.Add(new TaskAssignment
+            {
+                TaskId = task.Id,
+                AssignedUserId = optimalCoordinator.Id,
+                AssignedAt = now
+            });
+            task.Status = Models.Enums.TaskStatus.InProgress;
+            assignedName = $"{optimalCoordinator.FirstName} {optimalCoordinator.LastName}".Trim();
+
+            try
+            {
+                await _notificationService.SendNotificationAsync(
+                    optimalCoordinator.Id,
+                    NotificationType.TaskAssigned,
+                    "URGENT: Overdue Collection Task Assigned",
+                    $"Collection follow-up for {dto.ClientName} (Invoice {dto.InvoiceNumber}, ₱{dto.AmountDue:N2}) has been routed to you.",
+                    task.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send notification for collection task {TaskId}", task.Id);
+            }
+        }
+
+        await _db.SaveChangesAsync();
+
+        return ApiResponseDTO<FomsEndorsementResponseDTO>.Success(new FomsEndorsementResponseDTO
+        {
+            IsSuccess = true,
+            StarsTaskId = task.Id,
+            StarsTaskNumber = task.TaskNumber,
+            InvoiceNumber = collectionDetail.InvoiceNumber,
+            Status = task.Status.ToString(),
+            AssignedTo = assignedName ?? "Unassigned",
+            Message = "Collection follow-up task created and routed successfully."
+        });
+    }
+
+    /// <summary>
+    /// Integration 3 (STARS → FOMS): Submits follow-up outcome for a collection task, marks task completed, and dispatches callback to FOMS (FOMS FR-033).
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> SendCollectionOutcomeAsync(
+        Guid taskId, SubmitCollectionOutcomeDTO dto, Guid coordinatorId, string coordinatorName)
+    {
+        if (dto == null)
+            return ApiResponseDTO<bool>.Failure("Collection outcome details are required");
+
+        var task = await _db.Tasks
+            .Include(t => t.Assignments)
+            .FirstOrDefaultAsync(t => t.Id == taskId);
+
+        if (task == null)
+            return ApiResponseDTO<bool>.Failure("Task not found");
+
+        if (task.Status == Models.Enums.TaskStatus.Cancelled)
+            return ApiResponseDTO<bool>.Failure("Cancelled task cannot have collection outcome recorded");
+
+        var collectionDetail = await _db.TaskFomsCollectionDetails
+            .FirstOrDefaultAsync(c => c.TaskId == taskId);
+
+        // Fallback: If not linked by TaskId, check if description or title matches invoice
+        if (collectionDetail == null)
+        {
+            var title = task.Title ?? "";
+            var desc = task.Description ?? "";
+            var invoiceMatch = System.Text.RegularExpressions.Regex.Match($"{title} {desc}", @"(?:Invoice|invoice)[:\s]+([A-Za-z0-9-]+)");
+            if (invoiceMatch.Success)
+            {
+                var invNo = invoiceMatch.Groups[1].Value.Trim();
+                collectionDetail = await _db.TaskFomsCollectionDetails.FirstOrDefaultAsync(c => c.InvoiceNumber == invNo);
+                if (collectionDetail != null)
+                {
+                    collectionDetail.TaskId = taskId;
+                }
+            }
+        }
+
+        if (collectionDetail == null)
+            return ApiResponseDTO<bool>.Failure("Collection follow-up details not found for this task");
+
+        var actionTaken = string.IsNullOrWhiteSpace(dto.ActionTaken) ? "Client Contact" : dto.ActionTaken.Trim();
+        var outcome = string.IsNullOrWhiteSpace(dto.Outcome) ? "Promised to Pay" : dto.Outcome.Trim();
+
+        // 1. Transition Task FSM to Completed (FR-022)
+        task.Status = Models.Enums.TaskStatus.Completed;
+        task.UpdatedAt = DateTime.UtcNow;
+
+        // 2. Append audit remark comment (TaskComment)
+        var commentAuthorId = coordinatorId != Guid.Empty
+            ? coordinatorId
+            : (task.CreatedById != Guid.Empty ? task.CreatedById : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync()));
+
+        var commentContent = $"[Collection Outcome] Recorded outcome: {outcome}. Action: {actionTaken}." +
+                             (dto.PromisedPaymentDate.HasValue ? $" Promised settlement date: {dto.PromisedPaymentDate.Value:yyyy-MM-dd}." : "") +
+                             (!string.IsNullOrWhiteSpace(dto.Notes) ? $" Notes: {dto.Notes.Trim()}" : "");
+
+        _db.TaskComments.Add(new TaskComment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            AuthorId = commentAuthorId,
+            Content = commentContent,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await _db.SaveChangesAsync();
+
+        // 3. Write Audit Log Event (FR-046)
+        try
+        {
+            await _auditLogService.LogAsync(
+                coordinatorId != Guid.Empty ? coordinatorId : null,
+                AuditActionType.Update,
+                "TaskManagement",
+                taskId,
+                null,
+                $"Recorded collection outcome '{outcome}' for task {task.TaskNumber} (Invoice {collectionDetail.InvoiceNumber}).",
+                "FomsIntegration");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write audit log for collection outcome on task {TaskId}", taskId);
+        }
+
+        // 4. Dispatch M2M Webhook Callback to FOMS
+        var payload = new StarsCollectionOutcomeDTO
+        {
+            InvoiceNumber = collectionDetail.InvoiceNumber,
+            StarsTaskId = task.Id,
+            StarsTaskNumber = task.TaskNumber ?? string.Empty,
+            Outcome = outcome,
+            PromisedPaymentDate = ToUtc(dto.PromisedPaymentDate),
+            ActionTaken = actionTaken,
+            Notes = dto.Notes?.Trim(),
+            CoordinatorId = coordinatorId != Guid.Empty ? coordinatorId : null,
+            CoordinatorName = !string.IsNullOrWhiteSpace(coordinatorName) ? coordinatorName : "STARS Coordinator",
+            CompletedAt = DateTime.UtcNow
+        };
+
+        if (!IsConfigured)
+        {
+            _logger.LogWarning("Cannot send collection outcome callback for task {TaskId}: FOMS integration not configured", taskId);
+            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured on this server");
+        }
+
+        try
+        {
+            var client = _http.CreateClient(HttpClientName);
+            client.Timeout = TimeSpan.FromSeconds(30);
+
+            var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/collection-outcome";
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = JsonContent.Create(payload)
+            };
+            req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+            var res = await client.SendAsync(req);
+            var responseBody = await res.Content.ReadAsStringAsync();
+
+            if (res.IsSuccessStatusCode)
+            {
+                _logger.LogInformation("Successfully synced collection outcome to FOMS for invoice {InvoiceNumber}", collectionDetail.InvoiceNumber);
+                return ApiResponseDTO<bool>.Success(true, "Collection outcome acknowledged by FOMS");
+            }
+
+            if (coordinatorId != Guid.Empty)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        coordinatorId,
+                        NotificationType.TaskUpdated,
+                        "FOMS Collection Sync Failed",
+                        $"Collection outcome for {collectionDetail.InvoiceNumber} could not be synced to FOMS (HTTP {(int)res.StatusCode}). Task remains Completed.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogWarning("FOMS returned HTTP {Status} for collection outcome on invoice {InvoiceNumber}: {Body}", (int)res.StatusCode, collectionDetail.InvoiceNumber, responseBody);
+            return ApiResponseDTO<bool>.Failure($"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}");
+        }
+        catch (Exception ex)
+        {
+            if (coordinatorId != Guid.Empty)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        coordinatorId,
+                        NotificationType.TaskUpdated,
+                        "FOMS Collection Sync Failed",
+                        $"Collection outcome for {collectionDetail.InvoiceNumber} could not be synced to FOMS: {ex.Message}. Task remains Completed.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogError(ex, "Exception sending collection outcome for invoice {InvoiceNumber}", collectionDetail.InvoiceNumber);
+            return ApiResponseDTO<bool>.Failure($"Failed to contact FOMS: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Aggregated client balances and invoice metrics for the STARS dashboard (FR-038).
+    /// Supports role-based scoping (Coordinators see managed accounts, Managers/API see company-wide).
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsDashboardFinancialSummaryDTO>> GetDashboardFinancialSummaryAsync(
+        Guid? requestingUserId = null, UserRole? role = null, bool includeTestData = false)
+    {
+        var shouldSyncFoms = IsConfigured && (_cache == null || !_cache.TryGetValue(FomsArSyncCooldownKey, out _));
+        var records = shouldSyncFoms
+            ? await _db.FomsClientFinancialStatuses.ToListAsync()
+            : await _db.FomsClientFinancialStatuses.AsNoTracking().ToListAsync();
+
+        // If configured and not in cooldown, fetch live AR records from FOMS to synchronize STARS dashboard (Integration 2 / FR-038)
+        if (shouldSyncFoms)
+        {
+            var syncSucceeded = false;
+            try
+            {
+                var client = _http.CreateClient(HttpClientName);
+                client.Timeout = TimeSpan.FromSeconds(8);
+                var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/accounts-receivable";
+                using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
+                req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+                var res = await client.SendAsync(req);
+                if (res.IsSuccessStatusCode)
+                {
+                    syncSucceeded = true;
+                    var content = await res.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(content);
+                    JsonElement arrayEl = default;
+                    bool hasArray = false;
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        arrayEl = doc.RootElement;
+                        hasArray = true;
+                    }
+                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var propName in new[] { "data", "items", "records", "result", "invoices" })
+                        {
+                            if (doc.RootElement.TryGetProperty(propName, out var inner) && inner.ValueKind == JsonValueKind.Array)
+                            {
+                                arrayEl = inner;
+                                hasArray = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (hasArray)
+                    {
+                        var nowUtc = DateTime.UtcNow;
+                        var recordByInvoice = records
+                            .Where(r => !string.IsNullOrWhiteSpace(r.InvoiceNumber))
+                            .GroupBy(r => r.InvoiceNumber, StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                        var hasChanges = false;
+
+                        foreach (var el in arrayEl.EnumerateArray())
+                        {
+                            var invNo = el.TryGetProperty("invoiceNumber", out var pInvNo) ? pInvNo.GetString() : null;
+                            if (string.IsNullOrWhiteSpace(invNo)) continue;
+
+                            var clientCode = el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString()
+                                : (el.TryGetProperty("clientAccountId", out var pAccId) ? pAccId.GetString() : null);
+                            clientCode = string.IsNullOrWhiteSpace(clientCode) ? "CLI-001" : clientCode;
+                            var clientName = el.TryGetProperty("clientName", out var pName) ? pName.GetString() ?? "Client" : "Client";
+                            var invAmount = el.TryGetProperty("invoiceAmount", out var pAmt) ? pAmt.GetDecimal()
+                                : (el.TryGetProperty("totalAmount", out var pTotAmt) ? pTotAmt.GetDecimal() : 0m);
+                            var paidAmt = el.TryGetProperty("paidAmount", out var pPaid) ? pPaid.GetDecimal()
+                                : (el.TryGetProperty("amountPaid", out var pAmtPaid) ? pAmtPaid.GetDecimal() : 0m);
+                            var outBal = el.TryGetProperty("outstandingBalance", out var pBal) ? pBal.GetDecimal() : (invAmount - paidAmt);
+                            var status = el.TryGetProperty("status", out var pStat) ? pStat.GetString()
+                                : (el.TryGetProperty("currentStatus", out var pCurStat) ? pCurStat.GetString() : null);
+                            status = string.IsNullOrWhiteSpace(status) ? "Pending" : status;
+                            var paymentStatus = el.TryGetProperty("paymentStatus", out var pPayStat) ? pPayStat.GetString() : null;
+                            var dueStatus = el.TryGetProperty("dueStatus", out var pDueStat) ? pDueStat.GetString() : null;
+                            var agingBucket = el.TryGetProperty("agingBucket", out var pAging) ? pAging.GetString() : null;
+
+                            if (string.IsNullOrWhiteSpace(paymentStatus))
+                            {
+                                paymentStatus = outBal <= 0m || string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase)
+                                    ? "Paid"
+                                    : (paidAmt > 0m ? "PartiallyPaid" : "Unpaid");
+                            }
+
+                            DateTime? due = null;
+                            var hasDue = el.TryGetProperty("dueDate", out var pDue) || el.TryGetProperty("nextDueDate", out pDue);
+                            if (hasDue && pDue.ValueKind == JsonValueKind.String)
+                            {
+                                if (DateTime.TryParse(pDue.GetString(), out var parsedDue)) due = DateTime.SpecifyKind(parsedDue, DateTimeKind.Utc);
+                            }
+
+                            if (!recordByInvoice.TryGetValue(invNo, out var existing))
+                            {
+                                existing = new FomsClientFinancialStatus
+                                {
+                                    Id = Guid.NewGuid(),
+                                    ClientAccountId = clientCode,
+                                    ClientName = clientName,
+                                    InvoiceNumber = invNo,
+                                    CurrentStatus = status,
+                                    PaymentStatus = paymentStatus,
+                                    DueStatus = dueStatus ?? (string.Equals(status, "Overdue", StringComparison.OrdinalIgnoreCase) ? "Overdue" : "Current"),
+                                    AgingBucket = agingBucket ?? string.Empty,
+                                    TotalAmount = invAmount,
+                                    AmountPaid = paidAmt,
+                                    OutstandingBalance = outBal,
+                                    NextDueDate = due,
+                                    LastUpdatedFromFoms = nowUtc
+                                };
+                                _db.FomsClientFinancialStatuses.Add(existing);
+                                records.Add(existing);
+                                recordByInvoice[invNo] = existing;
+                                hasChanges = true;
+                            }
+                            else
+                            {
+                                // Do not regress a fresher Paid webhook record back to Unpaid/Open
+                                var alreadyPaid = string.Equals(existing.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                                  string.Equals(existing.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase);
+                                var incomingPaid = string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                                   string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                                   outBal <= 0m;
+                                if (alreadyPaid && !incomingPaid)
+                                {
+                                    continue;
+                                }
+
+                                var resolvedDueStatus = dueStatus ?? existing.DueStatus;
+                                var resolvedAgingBucket = agingBucket ?? existing.AgingBucket;
+
+                                if (!string.Equals(existing.ClientAccountId, clientCode, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.ClientName, clientName, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.CurrentStatus, status, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.PaymentStatus, paymentStatus, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.DueStatus, resolvedDueStatus, StringComparison.Ordinal) ||
+                                    !string.Equals(existing.AgingBucket, resolvedAgingBucket, StringComparison.Ordinal) ||
+                                    existing.TotalAmount != invAmount ||
+                                    existing.AmountPaid != paidAmt ||
+                                    existing.OutstandingBalance != outBal ||
+                                    existing.NextDueDate != due)
+                                {
+                                    existing.ClientAccountId = clientCode;
+                                    existing.ClientName = clientName;
+                                    existing.CurrentStatus = status;
+                                    existing.PaymentStatus = paymentStatus;
+                                    existing.DueStatus = resolvedDueStatus;
+                                    existing.AgingBucket = resolvedAgingBucket;
+                                    existing.TotalAmount = invAmount;
+                                    existing.AmountPaid = paidAmt;
+                                    existing.OutstandingBalance = outBal;
+                                    existing.NextDueDate = due;
+                                    existing.LastUpdatedFromFoms = nowUtc;
+                                    hasChanges = true;
+                                }
+                            }
+                        }
+
+                        if (hasChanges)
+                        {
+                            await _db.SaveChangesAsync();
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to fetch live accounts-receivable from FOMS; using local cached records.");
+            }
+            finally
+            {
+                _cache?.Set(FomsArSyncCooldownKey, true, syncSucceeded ? FomsSyncCooldown : FomsSyncFailureCooldown);
+            }
+        }
+        var taskInvoices = await _db.TaskFomsInvoiceDetails.AsNoTracking().ToListAsync();
+        var overdueCollections = await _db.TaskFomsCollectionDetails.AsNoTracking().ToListAsync();
+        var generalFomsTasks = await _db.Tasks
+            .AsNoTracking()
+            .Where(t => t.Title.Contains("Endorsement") || t.Title.Contains("Collection") || t.Title.Contains("[FOMS"))
+            .Select(t => new { t.Id, t.TaskNumber, t.Title, t.Description, t.Status, t.Deadline })
+            .ToListAsync();
+
+        if (!includeTestData)
+        {
+            records = records.Where(r => !IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
+            taskInvoices = taskInvoices.Where(ti => !IsTestMockFomsRecord(null, ti.ClientName, ti.InvoiceNumber)).ToList();
+            overdueCollections = overdueCollections.Where(oc => !IsTestMockFomsRecord(oc.ClientAccountId, oc.ClientName, oc.InvoiceNumber)).ToList();
+            generalFomsTasks = generalFomsTasks.Where(gt => !IsTestMockFomsRecord(null, null, null, gt.Title)).ToList();
+        }
+
+        // FR-011 / FR-010: Role-Based Scoping for Coordinators
+        if (role == UserRole.Coordinator && requestingUserId.HasValue)
+        {
+            var coordinatorId = requestingUserId.Value;
+
+            var managedTaskIds = await _db.Tasks
+                .AsNoTracking()
+                .Where(t => t.CreatedById == coordinatorId || t.Assignments.Any(a => a.AssignedUserId == coordinatorId))
+                .Select(t => t.Id)
+                .ToListAsync();
+
+            var managedTaskSet = new HashSet<Guid>(managedTaskIds);
+
+            var managedClientAccountIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var managedClientNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var managedInvoiceNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var assignedClients = await _db.FomsClientAccounts
+                .AsNoTracking()
+                .Where(c => c.AssignedCoordinatorId == coordinatorId)
+                .Select(c => new { c.ClientAccountId, c.ClientName })
+                .ToListAsync();
+            foreach (var ac in assignedClients)
+            {
+                if (!string.IsNullOrWhiteSpace(ac.ClientAccountId)) managedClientAccountIds.Add(ac.ClientAccountId.Trim());
+                if (!string.IsNullOrWhiteSpace(ac.ClientName)) managedClientNames.Add(ac.ClientName.Trim());
+            }
+
+            var managedInvoices = taskInvoices.Where(ti => managedTaskSet.Contains(ti.TaskId)).ToList();
+            foreach (var inv in managedInvoices)
+            {
+                if (!string.IsNullOrWhiteSpace(inv.ClientName)) managedClientNames.Add(inv.ClientName.Trim());
+                if (!string.IsNullOrWhiteSpace(inv.InvoiceNumber)) managedInvoiceNumbers.Add(inv.InvoiceNumber.Trim());
+            }
+
+            var managedCollections = overdueCollections.Where(oc => managedTaskSet.Contains(oc.TaskId)).ToList();
+            foreach (var col in managedCollections)
+            {
+                if (!string.IsNullOrWhiteSpace(col.ClientAccountId)) managedClientAccountIds.Add(col.ClientAccountId.Trim());
+                if (!string.IsNullOrWhiteSpace(col.ClientName)) managedClientNames.Add(col.ClientName.Trim());
+                if (!string.IsNullOrWhiteSpace(col.InvoiceNumber)) managedInvoiceNumbers.Add(col.InvoiceNumber.Trim());
+            }
+
+            var managedGeneral = generalFomsTasks.Where(gt => managedTaskSet.Contains(gt.Id)).ToList();
+            foreach (var gt in managedGeneral)
+            {
+                var titleParts = gt.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
+                if (titleParts.Length > 1) managedClientNames.Add(titleParts[^1].Trim());
+
+                var desc = gt.Description ?? "";
+                var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
+                var invNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(gt.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
+                if (!string.IsNullOrEmpty(invNo)) managedInvoiceNumbers.Add(invNo);
+            }
+
+            var assignedElsewhere = await _db.FomsClientAccounts
+                .AsNoTracking()
+                .Where(c => c.AssignedCoordinatorId != null && c.AssignedCoordinatorId != coordinatorId)
+                .Select(c => new { c.ClientAccountId, c.ClientName })
+                .ToListAsync();
+            var assignedElsewhereAccountIds = new HashSet<string>(
+                assignedElsewhere.Where(c => !string.IsNullOrWhiteSpace(c.ClientAccountId)).Select(c => c.ClientAccountId.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            var assignedElsewhereNames = new HashSet<string>(
+                assignedElsewhere.Where(c => !string.IsNullOrWhiteSpace(c.ClientName)).Select(c => c.ClientName.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+
+            bool IsManaged(string? accountId, string? clientName, string? invoiceNo)
+            {
+                if (!string.IsNullOrWhiteSpace(accountId) && managedClientAccountIds.Contains(accountId.Trim()))
+                    return true;
+                if (!string.IsNullOrWhiteSpace(clientName) && managedClientNames.Contains(clientName.Trim()))
+                    return true;
+                if (!string.IsNullOrWhiteSpace(invoiceNo) && managedInvoiceNumbers.Contains(invoiceNo.Trim()))
+                    return true;
+
+                // Allow Coordinators to see newly synced FOMS payment/AR records for unassigned clients
+                var isAssignedElsewhere =
+                    (!string.IsNullOrWhiteSpace(accountId) && assignedElsewhereAccountIds.Contains(accountId.Trim())) ||
+                    (!string.IsNullOrWhiteSpace(clientName) && assignedElsewhereNames.Contains(clientName.Trim()));
+                return !isAssignedElsewhere;
+            }
+
+            records = records.Where(r => IsManaged(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
+            taskInvoices = taskInvoices.Where(ti => managedTaskSet.Contains(ti.TaskId) || IsManaged(null, ti.ClientName, ti.InvoiceNumber)).ToList();
+            overdueCollections = overdueCollections.Where(oc => managedTaskSet.Contains(oc.TaskId) || IsManaged(oc.ClientAccountId, oc.ClientName, oc.InvoiceNumber)).ToList();
+            generalFomsTasks = managedGeneral;
+        }
+
+        var clientMap = new Dictionary<string, FomsClientFinancialSummaryItemDTO>(StringComparer.OrdinalIgnoreCase);
+        var clientByName = new Dictionary<string, FomsClientFinancialSummaryItemDTO>(StringComparer.OrdinalIgnoreCase);
+        var clientByAccountId = new Dictionary<string, FomsClientFinancialSummaryItemDTO>(StringComparer.OrdinalIgnoreCase);
+        var recordInvoiceSet = new HashSet<string>(
+            records.Where(r => !string.IsNullOrWhiteSpace(r.InvoiceNumber)).Select(r => r.InvoiceNumber),
+            StringComparer.OrdinalIgnoreCase);
+        var trackedTaskIds = new HashSet<Guid>(
+            taskInvoices.Select(ti => ti.TaskId).Concat(overdueCollections.Select(oc => oc.TaskId)));
+
+        // Incorporate records from FomsClientFinancialStatuses
+        foreach (var r in records)
+        {
+            var key = !string.IsNullOrWhiteSpace(r.ClientAccountId) ? r.ClientAccountId : r.ClientName;
+            if (string.IsNullOrWhiteSpace(key)) continue;
+
+            if (!clientMap.TryGetValue(key, out var item))
+            {
+                item = new FomsClientFinancialSummaryItemDTO
+                {
+                    ClientAccountId = r.ClientAccountId,
+                    ClientName = r.ClientName,
+                    OutstandingBalance = 0,
+                    OverdueInvoicesCount = 0,
+                    LatestStatus = r.CurrentStatus ?? "Current",
+                    NextDueDate = r.NextDueDate
+                };
+                clientMap[key] = item;
+                if (!string.IsNullOrWhiteSpace(r.ClientName)) clientByName.TryAdd(r.ClientName, item);
+                if (!string.IsNullOrWhiteSpace(r.ClientAccountId)) clientByAccountId.TryAdd(r.ClientAccountId, item);
+            }
+
+            item.OutstandingBalance += r.OutstandingBalance;
+            if (string.Equals(r.CurrentStatus, "Overdue", StringComparison.OrdinalIgnoreCase))
+            {
+                item.OverdueInvoicesCount++;
+                item.LatestStatus = "Overdue";
+            }
+            if (r.NextDueDate.HasValue && (!item.NextDueDate.HasValue || r.NextDueDate < item.NextDueDate))
+            {
+                item.NextDueDate = r.NextDueDate;
+            }
+        }
+
+        // Incorporate task invoices from TaskFomsInvoiceDetails
+        foreach (var inv in taskInvoices)
+        {
+            var key = inv.ClientName;
+            if (string.IsNullOrWhiteSpace(key)) continue;
+
+            var isOverdue = inv.DueDate.HasValue && inv.DueDate.Value < DateTime.UtcNow && inv.EndorsementStatus != "Completed";
+            var balance = inv.EndorsementStatus == "Completed" ? 0m : inv.InvoiceAmount;
+
+            if (!clientByName.TryGetValue(inv.ClientName, out var item) && !clientMap.TryGetValue(key, out item))
+            {
+                item = new FomsClientFinancialSummaryItemDTO
+                {
+                    ClientAccountId = $"CLI-{inv.InvoiceNumber}",
+                    ClientName = inv.ClientName,
+                    OutstandingBalance = 0,
+                    OverdueInvoicesCount = 0,
+                    LatestStatus = isOverdue ? "Overdue" : "Pending",
+                    NextDueDate = inv.DueDate
+                };
+                clientMap[key] = item;
+                clientByName.TryAdd(inv.ClientName, item);
+            }
+
+            if (!recordInvoiceSet.Contains(inv.InvoiceNumber))
+            {
+                item.OutstandingBalance += balance;
+                if (isOverdue)
+                {
+                    item.OverdueInvoicesCount++;
+                    item.LatestStatus = "Overdue";
+                }
+            }
+        }
+
+        // Incorporate overdue collections from TaskFomsCollectionDetails
+        foreach (var col in overdueCollections)
+        {
+            var key = !string.IsNullOrWhiteSpace(col.ClientAccountId) ? col.ClientAccountId : col.ClientName;
+            if (string.IsNullOrWhiteSpace(key)) continue;
+
+            FomsClientFinancialSummaryItemDTO? item = null;
+            if (!string.IsNullOrWhiteSpace(col.ClientAccountId))
+                clientByAccountId.TryGetValue(col.ClientAccountId, out item);
+            if (item == null && !string.IsNullOrWhiteSpace(col.ClientName))
+                clientByName.TryGetValue(col.ClientName, out item);
+            if (item == null)
+                clientMap.TryGetValue(key, out item);
+
+            if (item == null)
+            {
+                item = new FomsClientFinancialSummaryItemDTO
+                {
+                    ClientAccountId = col.ClientAccountId,
+                    ClientName = col.ClientName,
+                    OutstandingBalance = 0,
+                    OverdueInvoicesCount = 0,
+                    LatestStatus = "Overdue",
+                    NextDueDate = col.DueDate
+                };
+                clientMap[key] = item;
+                if (!string.IsNullOrWhiteSpace(col.ClientName)) clientByName.TryAdd(col.ClientName, item);
+                if (!string.IsNullOrWhiteSpace(col.ClientAccountId)) clientByAccountId.TryAdd(col.ClientAccountId, item);
+            }
+
+            if (!recordInvoiceSet.Contains(col.InvoiceNumber))
+            {
+                item.OutstandingBalance += col.AmountDue;
+                item.OverdueInvoicesCount++;
+                item.LatestStatus = "Overdue";
+            }
+        }
+
+        // Incorporate general tasks matching Endorsement or Collection Follow-up
+        foreach (var gt in generalFomsTasks)
+        {
+            if (trackedTaskIds.Contains(gt.Id))
+                continue;
+
+            var desc = gt.Description ?? "";
+            var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
+            var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(gt.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
+            if (string.IsNullOrEmpty(invoiceNo)) invoiceNo = $"INV-{gt.TaskNumber}";
+
+            var titleParts = gt.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
+            var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
+
+            var amtMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Amount\s*Due|Amount):\s*(?:PHP|₱)?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var amount = amtMatch.Success && decimal.TryParse(amtMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsedAmt)
+                ? parsedAmt
+                : 0m;
+
+            var isCompleted = gt.Status == Models.Enums.TaskStatus.Completed;
+            var isOverdue = !isCompleted && gt.Deadline < DateTime.UtcNow;
+
+            if (!clientByName.TryGetValue(clientName, out var item) && !clientMap.TryGetValue(clientName, out item))
+            {
+                item = new FomsClientFinancialSummaryItemDTO
+                {
+                    ClientAccountId = $"CLI-{invoiceNo}",
+                    ClientName = clientName,
+                    OutstandingBalance = 0,
+                    OverdueInvoicesCount = 0,
+                    LatestStatus = isCompleted ? "Paid" : (isOverdue ? "Overdue" : "Pending"),
+                    NextDueDate = gt.Deadline
+                };
+                clientMap[clientName] = item;
+                clientByName.TryAdd(clientName, item);
+            }
+
+            if (!isCompleted)
+            {
+                item.OutstandingBalance += amount;
+                if (isOverdue)
+                {
+                    item.OverdueInvoicesCount++;
+                    item.LatestStatus = "Overdue";
+                }
+            }
+        }
+
+        var topClients = clientMap.Values
+            .OrderByDescending(c => c.OutstandingBalance)
+            .Take(20)
+            .ToList();
+
+        var totalOutstanding = 0m;
+        var totalOverdue = 0m;
+        var overdueCount = 0;
+        var paidCount = 0;
+        var dueSoonCount = 0;
+        var disputedCount = 0;
+        var pendingCount = 0;
+
+        foreach (var r in records)
+        {
+            totalOutstanding += r.OutstandingBalance;
+            var cur = r.CurrentStatus ?? string.Empty;
+            var pay = r.PaymentStatus ?? string.Empty;
+            var due = r.DueStatus ?? string.Empty;
+
+            if (string.Equals(cur, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pay, "Paid", StringComparison.OrdinalIgnoreCase))
+            {
+                paidCount++;
+            }
+            else if (string.Equals(cur, "Disputed", StringComparison.OrdinalIgnoreCase))
+            {
+                disputedCount++;
+            }
+            else if (string.Equals(cur, "Overdue", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(due, "Overdue", StringComparison.OrdinalIgnoreCase))
+            {
+                totalOverdue += r.OutstandingBalance;
+                overdueCount++;
+            }
+            else if (string.Equals(due, "DueSoon", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(due, "Due Soon", StringComparison.OrdinalIgnoreCase))
+            {
+                dueSoonCount++;
+                pendingCount++;
+            }
+            else if (string.Equals(cur, "Sent", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Approved", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Open", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Pending", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cur, "Unpaid", StringComparison.OrdinalIgnoreCase))
+            {
+                pendingCount++;
+            }
+        }
+
+        // Add task invoices not in records
+        foreach (var inv in taskInvoices)
+        {
+            if (recordInvoiceSet.Contains(inv.InvoiceNumber))
+                continue;
+
+            var isOverdue = inv.DueDate.HasValue && inv.DueDate.Value < DateTime.UtcNow && inv.EndorsementStatus != "Completed";
+            var balance = inv.EndorsementStatus == "Completed" ? 0m : inv.InvoiceAmount;
+
+            totalOutstanding += balance;
+            if (isOverdue)
+            {
+                totalOverdue += balance;
+                overdueCount++;
+            }
+            else if (inv.EndorsementStatus == "Completed")
+            {
+                paidCount++;
+            }
+            else
+            {
+                pendingCount++;
+            }
+        }
+
+        // Add overdue collections not in records
+        foreach (var col in overdueCollections)
+        {
+            if (recordInvoiceSet.Contains(col.InvoiceNumber))
+                continue;
+
+            totalOutstanding += col.AmountDue;
+            totalOverdue += col.AmountDue;
+            overdueCount++;
+        }
+
+        // Add general tasks not in records or taskInvoices/overdueCollections
+        foreach (var gt in generalFomsTasks)
+        {
+            if (trackedTaskIds.Contains(gt.Id))
+                continue;
+
+            var desc = gt.Description ?? "";
+            var amtMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Amount\s*Due|Amount):\s*(?:PHP|₱)?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var amount = amtMatch.Success && decimal.TryParse(amtMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsedAmt)
+                ? parsedAmt
+                : 0m;
+
+            var isCompleted = gt.Status == Models.Enums.TaskStatus.Completed;
+            var isOverdue = !isCompleted && gt.Deadline < DateTime.UtcNow;
+
+            if (isCompleted)
+            {
+                paidCount++;
+            }
+            else
+            {
+                totalOutstanding += amount;
+                if (isOverdue)
+                {
+                    totalOverdue += amount;
+                    overdueCount++;
+                }
+                else
+                {
+                    pendingCount++;
+                }
+            }
+        }
+
+        var recentInvoices = records
+            .OrderByDescending(r => r.LastUpdatedFromFoms)
+            .Take(100)
+            .Select(r => new FomsRecentInvoiceItemDTO
+            {
+                InvoiceNumber = r.InvoiceNumber,
+                ClientAccountId = r.ClientAccountId,
+                ClientName = r.ClientName,
+                InvoiceStatus = r.CurrentStatus,
+                PaymentStatus = string.IsNullOrWhiteSpace(r.PaymentStatus)
+                    ? (string.Equals(r.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ? "Paid" : "Unpaid")
+                    : r.PaymentStatus,
+                DueStatus = r.DueStatus ?? string.Empty,
+                AgingBucket = r.AgingBucket ?? string.Empty,
+                OutstandingBalance = r.OutstandingBalance,
+                TotalAmount = r.TotalAmount,
+                DueDate = r.NextDueDate,
+                Timestamp = r.LastUpdatedFromFoms
+            })
+            .ToList();
+
+        var totalInvoices = Math.Max(records.Count, overdueCount + paidCount + pendingCount + disputedCount);
+
+        var summary = new FomsDashboardFinancialSummaryDTO
+        {
+            TotalOutstandingBalance = totalOutstanding,
+            TotalOverdueBalance = totalOverdue,
+            TotalInvoicesTracked = totalInvoices,
+            OverdueInvoicesCount = overdueCount,
+            PaidInvoicesCount = paidCount,
+            PendingInvoicesCount = pendingCount,
+            DisputedInvoicesCount = disputedCount,
+            DueSoonInvoicesCount = dueSoonCount,
+            TopOutstandingClients = topClients,
+            RecentInvoices = recentInvoices,
+            LastUpdatedAt = DateTime.UtcNow
+        };
+
+        return ApiResponseDTO<FomsDashboardFinancialSummaryDTO>.Success(summary);
+    }
+
+    public async Task<ApiResponseDTO<TaskFomsInvoiceDetail>> GetEndorsementDetailAsync(Guid taskId)
+    {
+        var detail = await _db.TaskFomsInvoiceDetails
+            .Include(d => d.Task)
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+
+        if (detail == null)
+            return ApiResponseDTO<TaskFomsInvoiceDetail>.Failure("Endorsement details not found");
+
+        return ApiResponseDTO<TaskFomsInvoiceDetail>.Success(detail);
+    }
+
+    public async Task<ApiResponseDTO<TaskFomsInvoiceDetail>> SubmitSignedEndorsementAsync(
+        Guid taskId, SubmitSignedEndorsementDTO dto, Guid userId)
+    {
+        var detail = await _db.TaskFomsInvoiceDetails.FirstOrDefaultAsync(d => d.TaskId == taskId);
+
+        if (detail == null)
+        {
+            var task = await _db.Tasks.FindAsync(taskId);
+            var title = task?.Title ?? "";
+            var desc = task?.Description ?? "";
+            var invoiceMatch = System.Text.RegularExpressions.Regex.Match($"{title} {desc}", @"(?:Invoice|invoice)[:\s]+([A-Za-z0-9-]+)");
+            if (invoiceMatch.Success)
+            {
+                var invNo = invoiceMatch.Groups[1].Value.Trim();
+                detail = await _db.TaskFomsInvoiceDetails.FirstOrDefaultAsync(d => d.InvoiceNumber == invNo);
+                if (detail != null)
+                {
+                    detail.TaskId = taskId;
+                }
+                else
+                {
+                    detail = new TaskFomsInvoiceDetail
+                    {
+                        TaskId = taskId,
+                        InvoiceNumber = invNo,
+                        ClientName = title.Replace("[FOMS Endorsement]", "").Trim(),
+                        EndorsementStatus = "PendingEndorsement",
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    };
+                    _db.TaskFomsInvoiceDetails.Add(detail);
+                }
+            }
+        }
+
+        if (detail == null)
+            return ApiResponseDTO<TaskFomsInvoiceDetail>.Failure("Endorsement details not found for task");
+
+        detail.ActualReceivedDate = dto.ActualReceivedDate;
+        if (!string.IsNullOrWhiteSpace(dto.SignedCopyUrl) && !IsPlaceholderBlobUrl(dto.SignedCopyUrl))
+            detail.SignedReceivingCopyUrl = dto.SignedCopyUrl.Trim();
+        else if (IsPlaceholderBlobUrl(detail.SignedReceivingCopyUrl))
+            detail.SignedReceivingCopyUrl = null;
+        if (!string.IsNullOrWhiteSpace(dto.DeliveryRemarks))
+            detail.DeliveryRemarks = dto.DeliveryRemarks.Trim();
+
+        detail.EndorsementStatus = "Endorsed";
+        detail.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync();
+
+        await _auditLogService.LogAsync(
+            userId,
+            AuditActionType.Update,
+            "TaskFomsInvoiceDetail",
+            detail.Id,
+            null,
+            $"Submitted signed endorsement copy for invoice {detail.InvoiceNumber}",
+            "FomsIntegration");
+
+        // Immediately send completion callback to FOMS so FOMS marks it endorsed and triggers the 30-day payment clock
+        try
+        {
+            await SendInvoiceEndorsementCompletionAsync(taskId, userId, dto);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send endorsement completion callback to FOMS for task {TaskId}", taskId);
+        }
+
+        return ApiResponseDTO<TaskFomsInvoiceDetail>.Success(detail, "Signed endorsement recorded successfully");
+    }
+
+    public async Task<ApiResponseDTO<bool>> ProvisionUserAsync(
+        string employeeId,
+        string username,
+        string? fullName,
+        string? email,
+        string? password,
+        string? role,
+        string? phone,
+        decimal? salaryRate = null,
+        DateTime? dateHired = null,
+        string? status = "Active")
+    {
+        if (!IsConfigured)
+        {
+            _logger.LogWarning("FOMS integration is not configured, skipping user dispatch for {EmployeeId}", employeeId);
+            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured");
+        }
+
+        var payload = new
+        {
+            employeeId,
+            username = string.IsNullOrWhiteSpace(username) ? employeeId : username,
+            fullName,
+            email,
+            password,
+            role = string.IsNullOrWhiteSpace(role) ? "Accountant" : role,
+            phone,
+            salaryRate,
+            dateHired,
+            status = string.IsNullOrWhiteSpace(status) ? "Active" : status
+        };
+
+        try
+        {
+            var client = _http.CreateClient(HttpClientName);
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/provision-user")
+            {
+                Content = JsonContent.Create(payload)
+            };
+            request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+            var response = await client.SendAsync(request);
+            var responseBody = await response.Content.ReadAsStringAsync();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("FOMS user provision failed for {EmployeeId}: {Status} {Body}", employeeId, (int)response.StatusCode, Truncate(responseBody));
+                return ApiResponseDTO<bool>.Failure($"FOMS provision failed: {(int)response.StatusCode}");
+            }
+
+            _logger.LogInformation("Successfully provisioned user {EmployeeId} to FOMS", employeeId);
+            return ApiResponseDTO<bool>.Success(true, "User provisioned to FOMS successfully");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception while provisioning user {EmployeeId} to FOMS", employeeId);
+            return ApiResponseDTO<bool>.Failure($"FOMS provision error: {ex.Message}");
+        }
+    }
+
+    public async Task<ApiResponseDTO<bool>> CheckUserExistsInFomsAsync(string? email, string? employeeId = null)
+    {
+        if (!IsConfigured)
+        {
+            return ApiResponseDTO<bool>.Success(false, "FOMS integration is not configured");
+        }
+
+        try
+        {
+            var client = _http.CreateClient(HttpClientName);
+            client.Timeout = TimeSpan.FromSeconds(10);
+
+            var query = new List<string>();
+            if (!string.IsNullOrWhiteSpace(email)) query.Add($"email={Uri.EscapeDataString(email.Trim())}");
+            if (!string.IsNullOrWhiteSpace(employeeId)) query.Add($"employeeId={Uri.EscapeDataString(employeeId.Trim())}");
+            var queryString = string.Join("&", query);
+
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/check-user-exists?{queryString}");
+            request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+            var response = await client.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("FOMS check-user-exists returned {Status}", (int)response.StatusCode);
+                return ApiResponseDTO<bool>.Success(false, "FOMS check skipped");
+            }
+
+            var json = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            if (json.TryGetProperty("exists", out var existsProp) && existsProp.GetBoolean())
+            {
+                var matched = json.TryGetProperty("matchedBy", out var m) ? m.GetString() : "email";
+                return ApiResponseDTO<bool>.Success(true, $"Account already exists in FOMS (matched by {matched}).");
+            }
+
+            return ApiResponseDTO<bool>.Success(false, "Available");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to query FOMS for user uniqueness check");
+            return ApiResponseDTO<bool>.Success(false, $"FOMS check error: {ex.Message}");
+        }
+    }
+
+    public async Task<ApiResponseDTO<bool>> SyncPasswordAsync(string employeeId, string newPassword)
+    {
+        if (!IsConfigured)
+        {
+            _logger.LogWarning("FOMS integration is not configured, skipping password sync for {EmployeeId}", employeeId);
+            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured");
+        }
+
+        var payload = new
+        {
+            employeeId = employeeId.Trim(),
+            newPassword
+        };
+
+        try
+        {
+            var client = _http.CreateClient(HttpClientName);
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/sync-password")
+            {
+                Content = JsonContent.Create(payload)
+            };
+            request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+            var response = await client.SendAsync(request);
+            var responseBody = await response.Content.ReadAsStringAsync();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("FOMS password sync failed for {EmployeeId}: {Status} {Body}", employeeId, (int)response.StatusCode, Truncate(responseBody));
+                return ApiResponseDTO<bool>.Failure($"FOMS password sync failed: {(int)response.StatusCode}");
+            }
+
+            _logger.LogInformation("Successfully synchronized password to FOMS for employee {EmployeeId}", employeeId);
+            return ApiResponseDTO<bool>.Success(true, "Password synchronized to FOMS successfully");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception while synchronizing password for {EmployeeId} to FOMS", employeeId);
+            return ApiResponseDTO<bool>.Failure($"FOMS password sync error: {ex.Message}");
+        }
+    }
+
+    // ─── Integration 4: Client Account Sync Implementation ──────────────────────
+
+    /// <summary>
+    /// Integration 4 (FOMS → STARS): Processes real-time client account synchronization webhook.
+    /// Idempotent upsert matching on ClientAccountId. Resolves AccountHandler and dispatches alerts for unmatched handlers or invalid payloads.
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsClientAccountResponseDTO>> ProcessClientSyncWebhookAsync(FomsClientSyncDTO dto)
+    {
+        if (dto == null || string.IsNullOrWhiteSpace(dto.ClientAccountId) || string.IsNullOrWhiteSpace(dto.ClientName))
+        {
+            var errorMsg = "ClientAccountId and ClientName are required.";
+
+            // FR-046: Audit log for rejected malformed payload
+            try
+            {
+                await _auditLogService.LogAsync(
+                    null,
+                    AuditActionType.Create,
+                    "FomsClientAccount",
+                    Guid.Empty,
+                    null,
+                    $"Rejected malformed client sync payload from FOMS: {errorMsg}",
+                    "FomsIntegration");
+            }
+            catch (Exception logEx)
+            {
+                _logger.LogWarning(logEx, "Failed to write audit log for malformed client sync payload");
+            }
+
+            // FR-033: Dispatches in-app notification alert to the STARS Manager
+            await NotifyManagersAsync(
+                "Client Sync Payload Rejected",
+                $"FOMS client sync rejected due to validation failure: {errorMsg}");
+
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure(errorMsg);
+        }
+
+        var cleanAccountId = dto.ClientAccountId.Trim();
+        var client = await _db.FomsClientAccounts
+            .Include(c => c.AssignedCoordinator)
+            .Include(c => c.AccountHandlerUser)
+            .FirstOrDefaultAsync(c => c.ClientAccountId == cleanAccountId);
+
+        bool isNew = (client == null);
+
+        // Account Handler matching against STARS employee registry
+        Guid? matchedUserId = null;
+        string? empNo = string.IsNullOrWhiteSpace(dto.AccountHandler) ? null : dto.AccountHandler.Trim();
+
+        if (!string.IsNullOrWhiteSpace(empNo))
+        {
+            var matchedHandlerId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.EmployeeNumber.ToLower() == empNo.ToLower())
+                .Select(u => (Guid?)u.Id)
+                .FirstOrDefaultAsync();
+            if (matchedHandlerId.HasValue)
+            {
+                matchedUserId = matchedHandlerId.Value;
+            }
+            else
+            {
+                matchedUserId = null;
+                _logger.LogWarning("Account handler employee number {EmpNo} not found in STARS for client {ClientAccountId}", empNo, cleanAccountId);
+
+                // FR-033: Dispatches in-app notification alert to STARS Manager
+                await NotifyManagersAsync(
+                    "Unmatched FOMS Account Handler",
+                    $"Client account '{cleanAccountId}' ({dto.ClientName.Trim()}) was synchronized with Account Handler '{empNo}', but no matching employee was found in STARS.");
+            }
+        }
+
+        var now = DateTime.UtcNow;
+        var syncTimestamp = ToUtc(dto.LastUpdatedTimestamp) ?? now;
+        var status = !string.IsNullOrWhiteSpace(dto.Status) ? dto.Status.Trim() : "Active";
+
+        if (isNew)
+        {
+            client = new FomsClientAccount
+            {
+                Id = Guid.NewGuid(),
+                ClientAccountId = cleanAccountId,
+                ClientName = dto.ClientName.Trim(),
+                ContactPerson = dto.ContactPerson?.Trim(),
+                ContactNumber = dto.ContactNumber?.Trim(),
+                Email = dto.Email?.Trim(),
+                Address = dto.Address?.Trim(),
+                AccountHandlerEmployeeNumber = empNo,
+                AccountHandlerUserId = matchedUserId,
+                Status = status,
+                AssignedCoordinatorId = null, // Newly synchronized client accounts appear in STARS as unassigned
+                LastSyncedAt = syncTimestamp,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            _db.FomsClientAccounts.Add(client);
+        }
+        else
+        {
+            client.ClientName = dto.ClientName.Trim();
+            client.ContactPerson = dto.ContactPerson?.Trim();
+            client.ContactNumber = dto.ContactNumber?.Trim();
+            client.Email = dto.Email?.Trim();
+            client.Address = dto.Address?.Trim();
+            client.AccountHandlerEmployeeNumber = empNo;
+            client.AccountHandlerUserId = matchedUserId;
+            client.Status = status;
+            // Preserves existing AssignedCoordinatorId
+            client.LastSyncedAt = syncTimestamp;
+            client.UpdatedAt = now;
+        }
+
+        await _db.SaveChangesAsync();
+
+        // FR-046: Audit log record
+        try
+        {
+            await _auditLogService.LogAsync(
+                null,
+                isNew ? AuditActionType.Create : AuditActionType.Update,
+                "FomsClientAccount",
+                client.Id,
+                null,
+                $"{(isNew ? "Created" : "Updated")} client account {client.ClientAccountId} ({client.ClientName}) via FOMS sync.",
+                "FomsIntegration");
+        }
+        catch (Exception logEx)
+        {
+            _logger.LogWarning(logEx, "Failed to write audit log for client sync {ClientAccountId}", client.ClientAccountId);
+        }
+
+        var responseDto = await MapClientAccountResponseAsync(client);
+        return ApiResponseDTO<FomsClientAccountResponseDTO>.Success(responseDto, $"Client account {client.ClientAccountId} synchronized successfully.");
+    }
+
+    /// <summary>
+    /// Integration 4 (FOMS → STARS): Processes bulk client account synchronization webhook (full load).
+    /// </summary>
+    public async Task<ApiResponseDTO<int>> ProcessClientBatchSyncWebhookAsync(FomsClientBatchSyncDTO dto)
+    {
+        if (dto?.Clients == null || dto.Clients.Count == 0)
+            return ApiResponseDTO<int>.Failure("No client records provided in batch.");
+
+        var validClients = dto.Clients
+            .Where(c => c != null && !string.IsNullOrWhiteSpace(c.ClientAccountId) && !string.IsNullOrWhiteSpace(c.ClientName))
+            .ToList();
+
+        if (validClients.Count == 0)
+            return ApiResponseDTO<int>.Success(0, "Batch synchronization completed. 0 of 0 client accounts synchronized.");
+
+        var accountIds = validClients
+            .Select(c => c.ClientAccountId.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var existingAccounts = await _db.FomsClientAccounts
+            .Where(c => accountIds.Contains(c.ClientAccountId))
+            .ToDictionaryAsync(c => c.ClientAccountId, StringComparer.OrdinalIgnoreCase);
+
+        var empNumbers = validClients
+            .Where(c => !string.IsNullOrWhiteSpace(c.AccountHandler))
+            .Select(c => c.AccountHandler!.Trim().ToLower())
+            .Distinct()
+            .ToList();
+
+        var handlerUsers = empNumbers.Count > 0
+            ? await _db.Users
+                .AsNoTracking()
+                .Where(u => empNumbers.Contains(u.EmployeeNumber.ToLower()))
+                .Select(u => new { u.Id, EmpNo = u.EmployeeNumber.ToLower() })
+                .ToDictionaryAsync(u => u.EmpNo, u => u.Id)
+            : new Dictionary<string, Guid>();
+
+        var now = DateTime.UtcNow;
+        int syncedCount = 0;
+
+        foreach (var clientDto in validClients)
+        {
+            var cleanAccountId = clientDto.ClientAccountId.Trim();
+            var empNo = string.IsNullOrWhiteSpace(clientDto.AccountHandler) ? null : clientDto.AccountHandler.Trim();
+            Guid? matchedUserId = empNo != null && handlerUsers.TryGetValue(empNo.ToLower(), out var uid) ? uid : null;
+            var syncTimestamp = ToUtc(clientDto.LastUpdatedTimestamp) ?? now;
+            var status = !string.IsNullOrWhiteSpace(clientDto.Status) ? clientDto.Status.Trim() : "Active";
+
+            if (!existingAccounts.TryGetValue(cleanAccountId, out var client))
+            {
+                client = new FomsClientAccount
+                {
+                    Id = Guid.NewGuid(),
+                    ClientAccountId = cleanAccountId,
+                    ClientName = clientDto.ClientName.Trim(),
+                    ContactPerson = clientDto.ContactPerson?.Trim(),
+                    ContactNumber = clientDto.ContactNumber?.Trim(),
+                    Email = clientDto.Email?.Trim(),
+                    Address = clientDto.Address?.Trim(),
+                    AccountHandlerEmployeeNumber = empNo,
+                    AccountHandlerUserId = matchedUserId,
+                    Status = status,
+                    AssignedCoordinatorId = null,
+                    LastSyncedAt = syncTimestamp,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                _db.FomsClientAccounts.Add(client);
+                existingAccounts[cleanAccountId] = client;
+            }
+            else
+            {
+                client.ClientName = clientDto.ClientName.Trim();
+                client.ContactPerson = clientDto.ContactPerson?.Trim();
+                client.ContactNumber = clientDto.ContactNumber?.Trim();
+                client.Email = clientDto.Email?.Trim();
+                client.Address = clientDto.Address?.Trim();
+                client.AccountHandlerEmployeeNumber = empNo;
+                client.AccountHandlerUserId = matchedUserId;
+                client.Status = status;
+                client.LastSyncedAt = syncTimestamp;
+                client.UpdatedAt = now;
+            }
+
+            syncedCount++;
+        }
+
+        await _db.SaveChangesAsync();
+
+        try
+        {
+            await _auditLogService.LogAsync(
+                null,
+                AuditActionType.Update,
+                "FomsClientAccount",
+                Guid.Empty,
+                null,
+                $"Batch synchronized {syncedCount} of {dto.Clients.Count} client accounts via FOMS sync.",
+                "FomsIntegration");
+        }
+        catch (Exception logEx)
+        {
+            _logger.LogWarning(logEx, "Failed to write summary audit log for batch client sync");
+        }
+
+        return ApiResponseDTO<int>.Success(syncedCount, $"Batch synchronization completed. {syncedCount} of {dto.Clients.Count} client accounts synchronized.");
+    }
+
+    /// <summary>
+    /// Integration 4 (STARS Internal): Manager assigns a Coordinator to manage a synchronized client account (FR-011).
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsClientAccountResponseDTO>> AssignClientCoordinatorAsync(string clientAccountId, Guid coordinatorId, Guid managerUserId)
+    {
+        if (string.IsNullOrWhiteSpace(clientAccountId))
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("ClientAccountId is required.");
+
+        var client = await _db.FomsClientAccounts
+            .Include(c => c.AssignedCoordinator)
+            .Include(c => c.AccountHandlerUser)
+            .FirstOrDefaultAsync(c => c.ClientAccountId == clientAccountId.Trim());
+
+        if (client == null)
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure($"Client account '{clientAccountId}' not found.");
+
+        var coordinator = await _db.Users.FindAsync(coordinatorId);
+        if (coordinator == null)
+        {
+            coordinator = await _db.Users
+                .FirstOrDefaultAsync(u => u.Role == UserRole.Coordinator && u.IsActive && !u.IsDeactivated)
+                ?? await _db.Users.FirstOrDefaultAsync(u => u.Role == UserRole.Coordinator);
+        }
+        if (coordinator == null)
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("Coordinator not found.");
+
+        coordinatorId = coordinator.Id;
+        client.AssignedCoordinatorId = coordinatorId;
+        client.AssignedCoordinator = coordinator;
+        client.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync();
+
+        // FR-046: Audit log
+        try
+        {
+            var coordName = (!string.IsNullOrWhiteSpace(coordinator.FirstName) || !string.IsNullOrWhiteSpace(coordinator.LastName))
+                ? $"{coordinator.FirstName} {coordinator.LastName}".Trim()
+                : coordinator.Username;
+
+            await _auditLogService.LogAsync(
+                managerUserId,
+                AuditActionType.Update,
+                "FomsClientAccount",
+                client.Id,
+                null,
+                $"Assigned coordinator {coordName} ({coordinator.EmployeeNumber}) to client {client.ClientAccountId}.",
+                "FomsIntegration");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write audit log for coordinator assignment on {ClientAccountId}", client.ClientAccountId);
+        }
+
+        // FR-033: In-app notification to the assigned Coordinator
+        try
+        {
+            await _notificationService.SendNotificationAsync(
+                coordinatorId,
+                NotificationType.TaskAssigned,
+                "Client Account Assigned",
+                $"You have been assigned as managing Coordinator for client {client.ClientAccountId} ({client.ClientName}).",
+                null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send assignment notification to coordinator {CoordinatorId}", coordinatorId);
+        }
+
+        var responseDto = await MapClientAccountResponseAsync(client);
+        return ApiResponseDTO<FomsClientAccountResponseDTO>.Success(responseDto, "Coordinator assigned successfully.");
+    }
+
+    /// <summary>
+    /// Integration 4 (STARS Internal): Retrieves client accounts with role-based scoping (Manager sees all, Coordinator sees assigned).
+    /// </summary>
+    public async Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(UserRole role, Guid? userId, bool includeTestData = false)
+    {
+        var query = _db.FomsClientAccounts.AsNoTracking();
+
+        if (!includeTestData)
+        {
+            query = query.Where(c =>
+                !c.ClientName.Contains("[INTEGRATION-TEST]") &&
+                !c.ClientAccountId.StartsWith("CLI-LIVE-") &&
+                !c.ClientAccountId.StartsWith("BATCH-LIVE-") &&
+                !c.ClientAccountId.StartsWith("CLI-INACT-") &&
+                !c.ClientAccountId.StartsWith("PROBE-"));
+        }
+
+        // FR-011, FR-010: Coordinators see only their assigned clients
+        if (role == UserRole.Coordinator && userId.HasValue && userId.Value != Guid.Empty)
+        {
+            query = query.Where(c => c.AssignedCoordinatorId == userId.Value);
+        }
+        // FR-012: Managers (and Directors/Admins/SuperAdmins) see all clients
+
+        var resultList = await query
+            .OrderBy(c => c.ClientName)
+            .Select(c => new FomsClientAccountResponseDTO
+            {
+                Id = c.Id,
+                ClientAccountId = c.ClientAccountId,
+                ClientName = c.ClientName,
+                ContactPerson = c.ContactPerson,
+                ContactNumber = c.ContactNumber,
+                Email = c.Email,
+                Address = c.Address,
+                AccountHandlerEmployeeNumber = c.AccountHandlerEmployeeNumber,
+                AccountHandlerUserId = c.AccountHandlerUserId,
+                AccountHandlerName = c.AccountHandlerUser != null
+                    ? ((!string.IsNullOrWhiteSpace(c.AccountHandlerUser.FirstName) || !string.IsNullOrWhiteSpace(c.AccountHandlerUser.LastName))
+                        ? (c.AccountHandlerUser.FirstName + " " + c.AccountHandlerUser.LastName).Trim()
+                        : c.AccountHandlerUser.Username)
+                    : null,
+                Status = c.Status,
+                AssignedCoordinatorId = c.AssignedCoordinatorId,
+                AssignedCoordinatorName = c.AssignedCoordinator != null
+                    ? ((!string.IsNullOrWhiteSpace(c.AssignedCoordinator.FirstName) || !string.IsNullOrWhiteSpace(c.AssignedCoordinator.LastName))
+                        ? (c.AssignedCoordinator.FirstName + " " + c.AssignedCoordinator.LastName).Trim()
+                        : c.AssignedCoordinator.Username)
+                    : null,
+                LastSyncedAt = c.LastSyncedAt,
+                CreatedAt = c.CreatedAt,
+                UpdatedAt = c.UpdatedAt
+            })
+            .ToListAsync();
+
+        return ApiResponseDTO<List<FomsClientAccountResponseDTO>>.Success(resultList);
+    }
+
+    /// <summary>
+    /// Integration 4 (STARS Internal): Retrieves a single client account with role-based scoping.
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsClientAccountResponseDTO>> GetClientAccountByIdAsync(string clientAccountId, UserRole role, Guid? userId)
+    {
+        if (string.IsNullOrWhiteSpace(clientAccountId))
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("ClientAccountId is required.");
+
+        var client = await _db.FomsClientAccounts
+            .Include(c => c.AccountHandlerUser)
+            .Include(c => c.AssignedCoordinator)
+            .FirstOrDefaultAsync(c => c.ClientAccountId == clientAccountId.Trim());
+
+        if (client == null)
+            return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure($"Client account '{clientAccountId}' not found.");
+
+        // Scoping check for Coordinator (FR-011)
+        if (role == UserRole.Coordinator && userId.HasValue && userId.Value != Guid.Empty)
+        {
+            if (client.AssignedCoordinatorId != userId.Value)
+            {
+                return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("Access denied. This client is not assigned to you.");
+            }
+        }
+
+        var result = await MapClientAccountResponseAsync(client);
+        return ApiResponseDTO<FomsClientAccountResponseDTO>.Success(result);
+    }
+
+    private async System.Threading.Tasks.Task NotifyManagersAsync(string title, string message)
+    {
+        try
+        {
+            var managers = await _db.Users
+                .Where(u => u.Role == UserRole.Manager && u.IsActive && !u.IsDeactivated)
+                .ToListAsync();
+
+            if (managers.Count == 0)
+            {
+                managers = await _db.Users
+                    .Where(u => u.Role == UserRole.Manager)
+                    .ToListAsync();
+            }
+
+            foreach (var manager in managers)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        manager.Id,
+                        NotificationType.TaskUpdated,
+                        title,
+                        message,
+                        null);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to send notification to manager {ManagerId}", manager.Id);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to query managers for notification: {Title}", title);
+        }
+    }
+
+    private async Task<FomsClientAccountResponseDTO> MapClientAccountResponseAsync(FomsClientAccount client)
+    {
+        string? handlerName = null;
+        if (client.AccountHandlerUserId.HasValue)
+        {
+            var handler = client.AccountHandlerUser ?? await _db.Users.FindAsync(client.AccountHandlerUserId.Value);
+            if (handler != null)
+            {
+                handlerName = (!string.IsNullOrWhiteSpace(handler.FirstName) || !string.IsNullOrWhiteSpace(handler.LastName))
+                    ? $"{handler.FirstName} {handler.LastName}".Trim()
+                    : handler.Username;
+            }
+        }
+
+        string? coordinatorName = null;
+        if (client.AssignedCoordinatorId.HasValue)
+        {
+            var coord = client.AssignedCoordinator ?? await _db.Users.FindAsync(client.AssignedCoordinatorId.Value);
+            if (coord != null)
+            {
+                coordinatorName = (!string.IsNullOrWhiteSpace(coord.FirstName) || !string.IsNullOrWhiteSpace(coord.LastName))
+                    ? $"{coord.FirstName} {coord.LastName}".Trim()
+                    : coord.Username;
+            }
+        }
+
+        return new FomsClientAccountResponseDTO
+        {
+            Id = client.Id,
+            ClientAccountId = client.ClientAccountId,
+            ClientName = client.ClientName,
+            ContactPerson = client.ContactPerson,
+            ContactNumber = client.ContactNumber,
+            Email = client.Email,
+            Address = client.Address,
+            AccountHandlerEmployeeNumber = client.AccountHandlerEmployeeNumber,
+            AccountHandlerUserId = client.AccountHandlerUserId,
+            AccountHandlerName = handlerName,
+            Status = client.Status,
+            AssignedCoordinatorId = client.AssignedCoordinatorId,
+            AssignedCoordinatorName = coordinatorName,
+            LastSyncedAt = client.LastSyncedAt,
+            CreatedAt = client.CreatedAt,
+            UpdatedAt = client.UpdatedAt
+        };
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════
+    // INTEGRATION 5: FOMS Late/Invalid Liquidation -> STARS Liquidation Correction Task
+    // ═════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Integration 5 (FOMS → STARS): Late/Invalid liquidation flagged in FOMS triggers a Liquidation Correction task in STARS.
+    /// Idempotent based on RequestId per FR-044 / FR-035.
+    /// </summary>
+    public async Task<ApiResponseDTO<FomsLiquidationCorrectionResponseDTO>> CreateLiquidationCorrectionTaskAsync(FomsLiquidationCorrectionRequestDTO dto)
+    {
+        if (dto == null)
+            return ApiResponseDTO<FomsLiquidationCorrectionResponseDTO>.Failure("Liquidation correction request payload is required");
+
+        if (string.IsNullOrWhiteSpace(dto.RequestId))
+            return ApiResponseDTO<FomsLiquidationCorrectionResponseDTO>.Failure("RequestId is required");
+
+        if (string.IsNullOrWhiteSpace(dto.Requester))
+            return ApiResponseDTO<FomsLiquidationCorrectionResponseDTO>.Failure("Requester name is required");
+
+        if (string.IsNullOrWhiteSpace(dto.CorrectionReason))
+            return ApiResponseDTO<FomsLiquidationCorrectionResponseDTO>.Failure("CorrectionReason is required");
+
+        // Idempotency (FR-044, FR-035): Check if an active liquidation correction task exists for this RequestId
+        var existingActive = await _db.TaskFomsLiquidationDetails
+            .Include(d => d.Task)
+            .FirstOrDefaultAsync(d => d.RequestId == dto.RequestId.Trim() &&
+                                      d.Task != null &&
+                                      d.Task.Status != Models.Enums.TaskStatus.Completed &&
+                                      d.Task.Status != Models.Enums.TaskStatus.Cancelled);
+
+        if (existingActive != null && existingActive.Task != null)
+        {
+            var authorId = existingActive.Task.CreatedById != Guid.Empty
+                ? existingActive.Task.CreatedById
+                : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync());
+
+            _db.TaskComments.Add(new TaskComment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = existingActive.TaskId,
+                AuthorId = authorId,
+                Content = $"[FOMS Liquidation Correction Alert] Updated correction notification received for {dto.RequestId.Trim()} ({dto.LiquidationStatus}: {dto.CorrectionReason}). Existing open task retained per FR-044.",
+                CreatedAt = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync();
+
+            return ApiResponseDTO<FomsLiquidationCorrectionResponseDTO>.Success(new FomsLiquidationCorrectionResponseDTO
+            {
+                IsSuccess = true,
+                StarsTaskId = existingActive.TaskId,
+                StarsTaskNumber = existingActive.Task.TaskNumber,
+                RequestId = existingActive.RequestId,
+                Status = existingActive.Task.Status.ToString(),
+                AssignedTo = "Assigned Coordinator",
+                Message = "Active liquidation correction task already exists in STARS; duplicate remark appended (FR-044)."
+            });
+        }
+
+        // Determine Priority: honor explicit dto.Priority if valid, else Urgent if Rejected/overdue, otherwise High
+        PriorityLevel priority;
+        if (!string.IsNullOrWhiteSpace(dto.Priority) && Enum.TryParse<PriorityLevel>(dto.Priority.Trim(), true, out var parsedPriority))
+        {
+            priority = parsedPriority;
+        }
+        else
+        {
+            var isUrgent = string.Equals(dto.LiquidationStatus?.Trim(), "Rejected", StringComparison.OrdinalIgnoreCase) ||
+                           (dto.DueDate.HasValue && dto.DueDate.Value < DateTime.UtcNow);
+            priority = isUrgent ? PriorityLevel.Urgent : PriorityLevel.High;
+        }
+
+        var defaultCreatorId = await _db.Users
+            .Where(u => u.Role == UserRole.Manager || u.Role == UserRole.Coordinator)
+            .Select(u => u.Id)
+            .FirstOrDefaultAsync();
+
+        if (defaultCreatorId == Guid.Empty)
+            defaultCreatorId = await _db.Users.Select(u => u.Id).FirstOrDefaultAsync();
+
+        var taskNumber = TaskNumberGenerator.Generate(8);
+        var now = DateTime.UtcNow;
+        var effectiveDueDate = ToUtc(dto.DueDate) ?? now.AddDays(2);
+        var effectiveAmount = dto.Amount ?? dto.TotalLiquidatedAmount;
+        var effectiveVoucher = !string.IsNullOrWhiteSpace(dto.VoucherReference) ? dto.VoucherReference.Trim() : (!string.IsNullOrWhiteSpace(dto.DeliveryReference) ? dto.DeliveryReference.Trim() : dto.RequestId.Trim());
+        var effectivePurpose = !string.IsNullOrWhiteSpace(dto.ExpenseSummary) ? dto.ExpenseSummary.Trim() : dto.Purpose?.Trim();
+        var effectiveNotes = !string.IsNullOrWhiteSpace(dto.SupportingNotes) ? dto.SupportingNotes.Trim() : dto.Remarks?.Trim();
+
+        var task = new Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = taskNumber,
+            Title = $"[Liquidation Correction] {dto.RequestId.Trim()} - {dto.Requester.Trim()}",
+            Description = $"Automated liquidation correction routed from FOMS.\n" +
+                          $"Request ID: {dto.RequestId.Trim()}\n" +
+                          $"Voucher / Trip Reference: {effectiveVoucher}\n" +
+                          (dto.LiquidationId.HasValue ? $"Liquidation ID: {dto.LiquidationId.Value}\n" : "") +
+                          $"Requester: {dto.Requester.Trim()}" + (!string.IsNullOrWhiteSpace(dto.RequesterEmployeeId) ? $" ({dto.RequesterEmployeeId.Trim()})\n" : "\n") +
+                          (!string.IsNullOrWhiteSpace(dto.DeliveryReference) ? $"Delivery/Trip Reference: {dto.DeliveryReference.Trim()}\n" : "") +
+                          $"Status: {dto.LiquidationStatus.Trim()}\n" +
+                          $"Correction Reason: {dto.CorrectionReason.Trim()}\n" +
+                          (effectiveAmount.HasValue ? $"Total Liquidated Amount: ₱{effectiveAmount.Value:N2}\n" : "") +
+                          (dto.LeftoverCashReturned.HasValue ? $"Leftover Cash Returned: ₱{dto.LeftoverCashReturned.Value:N2}\n" : "") +
+                          (dto.ReimbursementDue.HasValue ? $"Reimbursement Due: ₱{dto.ReimbursementDue.Value:N2}\n" : "") +
+                          (!string.IsNullOrWhiteSpace(effectivePurpose) ? $"Purpose / Expense Summary: {effectivePurpose}\n" : "") +
+                          $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "N/A")}\n" +
+                          $"Supporting Notes / Receipt Remarks: {effectiveNotes ?? "Please collect corrected receipts and resolve discrepancy with requester."}",
+            PriorityLevel = priority,
+            Status = Models.Enums.TaskStatus.NotStarted,
+            Classification = TaskClassification.SpecialTask,
+            Deadline = effectiveDueDate,
+            CreatedById = defaultCreatorId,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _db.Tasks.Add(task);
+
+        var detail = new TaskFomsLiquidationDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = task.Id,
+            RequestId = dto.RequestId.Trim(),
+            LiquidationId = dto.LiquidationId,
+            Requester = dto.Requester.Trim(),
+            RequesterEmployeeId = dto.RequesterEmployeeId?.Trim(),
+            DeliveryReference = dto.DeliveryReference?.Trim(),
+            LiquidationStatus = dto.LiquidationStatus.Trim(),
+            CorrectionReason = dto.CorrectionReason.Trim(),
+            DueDate = ToUtc(dto.DueDate),
+            Amount = effectiveAmount,
+            VoucherReference = effectiveVoucher,
+            LeftoverCashReturned = dto.LeftoverCashReturned,
+            ReimbursementDue = dto.ReimbursementDue,
+            ExpenseSummary = effectivePurpose,
+            SupportingNotes = effectiveNotes,
+            Priority = priority.ToString(),
+            CorrectionStatus = "AwaitingTask",
+            FomsSyncStatus = "Pending",
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _db.TaskFomsLiquidationDetails.Add(detail);
+
+        string? assignedName = "Awaiting Coordinator Assignment";
+
+        // Notify Managers (FR-033)
+        await NotifyManagersAsync(
+            "Liquidation Correction Task Created",
+            $"Liquidation correction task for {dto.RequestId.Trim()} ({dto.Requester.Trim()}) created with priority {priority}.");
+
+        await _db.SaveChangesAsync();
+
+        // Audit Log (FR-046)
+        try
+        {
+            await _auditLogService.LogAsync(
+                defaultCreatorId != Guid.Empty ? defaultCreatorId : null,
+                AuditActionType.Create,
+                "TaskManagement",
+                task.Id,
+                null,
+                $"Created liquidation correction task for {dto.RequestId.Trim()} assigned to {assignedName ?? "Unassigned"}.",
+                "TaskManagement");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write audit log for task {TaskId}", task.Id);
+        }
+
+        return ApiResponseDTO<FomsLiquidationCorrectionResponseDTO>.Success(new FomsLiquidationCorrectionResponseDTO
+        {
+            IsSuccess = true,
+            StarsTaskId = task.Id,
+            StarsTaskNumber = task.TaskNumber,
+            RequestId = detail.RequestId,
+            Status = task.Status.ToString(),
+            AssignedTo = assignedName ?? "Optimal Coordinator",
+            Message = "Liquidation correction task created and routed successfully."
+        });
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Coordinator or Assignee attaches corrected receipt and resolution remarks.
+    /// Progresses task from InProgress to PendingReview.
+    /// </summary>
+    public async Task<ApiResponseDTO<TaskFomsLiquidationDetail>> SubmitLiquidationCorrectionAsync(
+        Guid taskId, SubmitLiquidationCorrectionDTO dto, Guid coordinatorUserId)
+    {
+        if (dto == null)
+            return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("Submission details are required");
+
+        if (string.IsNullOrWhiteSpace(dto.CorrectedReceiptsUrl))
+            return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("CorrectedReceiptsUrl is required");
+
+        var detail = await _db.TaskFomsLiquidationDetails
+            .Include(d => d.Task)
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+
+        if (detail == null)
+            return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("Liquidation correction detail not found for this task");
+
+        detail.CorrectedReceiptsUrl = dto.CorrectedReceiptsUrl.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.Remarks))
+            detail.ResolutionRemarks = dto.Remarks.Trim();
+
+        detail.CorrectionStatus = "Corrected";
+        detail.UpdatedAt = DateTime.UtcNow;
+
+        if (detail.Task != null && detail.Task.Status == Models.Enums.TaskStatus.InProgress)
+        {
+            detail.Task.Status = Models.Enums.TaskStatus.DonePendingReview;
+            detail.Task.UpdatedAt = DateTime.UtcNow;
+        }
+
+        // Add task comment documenting receipt submission (FR-018)
+        _db.TaskComments.Add(new TaskComment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            AuthorId = coordinatorUserId != Guid.Empty ? coordinatorUserId : (detail.Task?.CreatedById ?? Guid.Empty),
+            Content = $"[Liquidation Correction Submitted] Corrected receipts attached: {dto.CorrectedReceiptsUrl.Trim()}." +
+                      (!string.IsNullOrWhiteSpace(dto.Remarks) ? $" Remarks: {dto.Remarks.Trim()}" : ""),
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await _db.SaveChangesAsync();
+
+        return ApiResponseDTO<TaskFomsLiquidationDetail>.Success(detail, "Corrected receipts attached successfully.");
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS → FOMS): Sends completion callback with corrected receipt reference to FOMS.
+    /// Automatically triggered when task is marked Completed (or manually).
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> SendLiquidationCorrectionCallbackAsync(
+        Guid taskId, Guid? reviewerId = null, SubmitLiquidationCorrectionDTO? explicitSubmission = null)
+    {
+        var detail = await _db.TaskFomsLiquidationDetails
+            .Include(d => d.Task)
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+
+        var task = detail?.Task ?? await _db.Tasks.FindAsync(taskId);
+
+        if (detail == null && task != null)
+        {
+            var title = task.Title ?? "";
+            var desc = task.Description ?? "";
+            var match = System.Text.RegularExpressions.Regex.Match($"{title} {desc}", @"(?:Request ID|LIQ|REQ-LIQ)[:\s]+([A-Za-z0-9-]+)");
+            if (match.Success)
+            {
+                var reqId = match.Groups[1].Value.Trim();
+                detail = await _db.TaskFomsLiquidationDetails.FirstOrDefaultAsync(d => d.RequestId == reqId);
+                if (detail != null)
+                {
+                    detail.TaskId = taskId;
+                }
+            }
+        }
+
+        if (detail == null)
+            return ApiResponseDTO<bool>.Failure("No FOMS liquidation correction linked to this task");
+
+        if (task == null)
+            return ApiResponseDTO<bool>.Failure("Task not found");
+
+        if (explicitSubmission != null)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitSubmission.CorrectedReceiptsUrl))
+                detail.CorrectedReceiptsUrl = explicitSubmission.CorrectedReceiptsUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(explicitSubmission.Remarks))
+                detail.ResolutionRemarks = explicitSubmission.Remarks.Trim();
+            detail.CorrectionStatus = "Corrected";
+        }
+
+        if (string.IsNullOrWhiteSpace(detail.CorrectedReceiptsUrl)
+            || !detail.CorrectedReceiptsUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            var latestAttachment = await GetLatestTaskOrCommentAttachmentAsync(taskId);
+            if (latestAttachment.HasValue)
+            {
+                detail.CorrectedReceiptsUrl = BuildSignedAttachmentUrl(latestAttachment.Value.Id, latestAttachment.Value.FileName);
+            }
+        }
+
+        // FSM Progression: Complete task (FR-022, FR-024)
+        task.Status = Models.Enums.TaskStatus.Completed;
+        task.UpdatedAt = DateTime.UtcNow;
+
+        var reviewer = reviewerId.HasValue ? await _db.Users.FindAsync(reviewerId.Value) : null;
+        var completedByName = reviewer != null
+            ? $"{reviewer.FirstName} {reviewer.LastName}".Trim()
+            : "Operations Coordinator";
+
+        var payload = new StarsLiquidationCorrectionCallbackDTO
+        {
+            RequestId = detail.RequestId,
+            LiquidationId = detail.LiquidationId,
+            StarsTaskId = task.Id,
+            StarsTaskNumber = task.TaskNumber ?? string.Empty,
+            CorrectedReceiptsReference = detail.CorrectedReceiptsUrl,
+            Remarks = detail.ResolutionRemarks ?? $"Liquidation correction verified and completed in STARS by {completedByName}",
+            CompletionDate = DateTime.UtcNow,
+            CoordinatorId = reviewerId,
+            Status = "Completed"
+        };
+
+        if (!IsConfigured)
+        {
+            detail.FomsSyncStatus = "Failed";
+            detail.LastSyncError = "FOMS integration is not configured (missing BaseUrl or OutboundApiKey)";
+            detail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            if (reviewerId.HasValue)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        reviewerId.Value,
+                        NotificationType.TaskUpdated,
+                        "FOMS Liquidation Sync Failed",
+                        $"Liquidation correction callback for {detail.RequestId} could not be synced to FOMS. Task remains Completed. Please retry when FOMS is available.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogWarning("Cannot send liquidation callback for task {TaskId}: FOMS integration not configured", taskId);
+            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured on this server");
+        }
+
+        try
+        {
+            var client = _http.CreateClient(HttpClientName);
+            client.Timeout = TimeSpan.FromSeconds(30);
+
+            var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/liquidation-correction-callback";
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = JsonContent.Create(payload)
+            };
+            req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+            req.Headers.Add("Idempotency-Key", $"STARS-LIQ-{detail.RequestId}-{task.Id}");
+
+            var res = await client.SendAsync(req);
+            var responseBody = await res.Content.ReadAsStringAsync();
+
+            if (res.IsSuccessStatusCode)
+            {
+                detail.CorrectionStatus = "Corrected";
+                detail.FomsSyncStatus = "CallbackSuccess";
+                detail.LastSyncedAt = DateTime.UtcNow;
+                detail.LastSyncError = null;
+                detail.UpdatedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+
+                _logger.LogInformation("Successfully synced liquidation correction callback to FOMS for request {RequestId}", detail.RequestId);
+                return ApiResponseDTO<bool>.Success(true, "Liquidation correction callback acknowledged by FOMS");
+            }
+
+            detail.FomsSyncStatus = "Failed";
+            detail.LastSyncError = $"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}";
+            detail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            if (reviewerId.HasValue)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        reviewerId.Value,
+                        NotificationType.TaskUpdated,
+                        "FOMS Liquidation Sync Failed",
+                        $"Liquidation correction callback for {detail.RequestId} could not be synced to FOMS (HTTP {(int)res.StatusCode}). Task remains Completed.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogWarning("FOMS returned HTTP {Status} for liquidation callback on request {RequestId}: {Body}", (int)res.StatusCode, detail.RequestId, responseBody);
+            return ApiResponseDTO<bool>.Failure($"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}");
+        }
+        catch (Exception ex)
+        {
+            detail.FomsSyncStatus = "Failed";
+            detail.LastSyncError = ex.Message;
+            detail.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            if (reviewerId.HasValue)
+            {
+                try
+                {
+                    await _notificationService.SendNotificationAsync(
+                        reviewerId.Value,
+                        NotificationType.TaskUpdated,
+                        "FOMS Liquidation Sync Failed",
+                        $"Liquidation correction callback for {detail.RequestId} could not be synced to FOMS: {ex.Message}. Task remains Completed.",
+                        taskId);
+                }
+                catch (Exception notifEx)
+                {
+                    _logger.LogWarning(notifEx, "Failed to send sync failure notification for task {TaskId}", taskId);
+                }
+            }
+
+            _logger.LogError(ex, "Exception sending liquidation callback for request {RequestId}", detail.RequestId);
+            return ApiResponseDTO<bool>.Failure($"Failed to contact FOMS: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Manually retries sending the liquidation correction callback to FOMS.
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> RetryLiquidationCorrectionCallbackAsync(Guid taskId, Guid? reviewerId = null)
+    {
+        return await SendLiquidationCorrectionCallbackAsync(taskId, reviewerId, null);
+    }
+
+    /// <summary>
+    /// Integration 5: Retrieves liquidation correction details for a specific STARS task.
+    /// </summary>
+    public async Task<ApiResponseDTO<TaskFomsLiquidationDetail>> GetLiquidationDetailAsync(Guid taskId)
+    {
+        var detail = await _db.TaskFomsLiquidationDetails
+            .Include(d => d.Task)
+            .FirstOrDefaultAsync(d => d.TaskId == taskId);
+
+        if (detail == null)
+            return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("Liquidation correction detail not found for this task");
+
+        return ApiResponseDTO<TaskFomsLiquidationDetail>.Success(detail);
+    }
+
+    /// <summary>
+    /// Integration 5: Retrieves all liquidation correction tasks with SQL projection.
+    /// </summary>
+    public async Task<ApiResponseDTO<object>> GetLiquidationTasksAsync(bool includeTestData = false)
+    {
+        var items = await _db.TaskFomsLiquidationDetails
+            .AsNoTracking()
+            .Where(d => includeTestData ||
+                        (!d.RequestId.StartsWith("LIQ-2026-LIVE-") &&
+                         !d.RequestId.StartsWith("LIQ-REJ-") &&
+                         !d.RequestId.StartsWith("PROBE-") &&
+                         !d.Requester.Contains("[INTEGRATION-TEST]")))
+            .OrderByDescending(d => d.CreatedAt)
+            .Select(d => new
+            {
+                id = $"live-liq-{d.TaskId}",
+                taskId = d.TaskId,
+                taskNumber = d.Task != null ? d.Task.TaskNumber : "TK-LIQ",
+                requestId = d.RequestId,
+                liquidationId = d.LiquidationId,
+                requester = d.Requester,
+                requesterEmployeeId = d.RequesterEmployeeId,
+                deliveryReference = d.DeliveryReference,
+                liquidationStatus = d.LiquidationStatus,
+                correctionReason = d.CorrectionReason,
+                dueDate = d.DueDate,
+                amount = d.Amount,
+                totalLiquidatedAmount = d.Amount,
+                voucherReference = d.VoucherReference,
+                leftoverCashReturned = d.LeftoverCashReturned,
+                reimbursementDue = d.ReimbursementDue,
+                expenseSummary = d.ExpenseSummary,
+                supportingNotes = d.SupportingNotes,
+                description = d.Task != null ? d.Task.Description : null,
+                correctionStatus = d.CorrectionStatus,
+                correctedReceiptsUrl = d.CorrectedReceiptsUrl,
+                resolutionRemarks = d.ResolutionRemarks,
+                fomsSyncStatus = d.FomsSyncStatus,
+                lastSyncedAt = d.LastSyncedAt,
+                lastSyncError = d.LastSyncError,
+                createdAt = d.CreatedAt,
+                updatedAt = d.UpdatedAt,
+                assignedCoordinatorName = d.Task != null
+                    ? d.Task.Assignments
+                        .Select(a => a.AssignedUser != null
+                            ? (a.AssignedUser.FirstName + " " + a.AssignedUser.LastName).Trim()
+                            : null)
+                        .FirstOrDefault() ?? "Unassigned"
+                    : "Unassigned",
+                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted",
+                priorityLevel = d.Priority ?? (d.Task != null ? d.Task.PriorityLevel.ToString() : "High")
+            })
+            .ToListAsync();
+
+        return ApiResponseDTO<object>.Success(items);
+    }
+
+    internal static bool IsTestMockFomsRecord(string? accountId, string? clientName, string? invoiceNo, string? title = null)
+    {
+        static bool HasExplicitTestMarker(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            var v = s.Trim();
+            return v.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("PROBE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("CLI-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("CLI-OVERDUE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("BATCH-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("LIQ-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("LIQ-REJ-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool HasSyntheticLiveInvoicePrefix(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            var v = s.Trim();
+            return v.StartsWith("INV-2026-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("INV-DISP-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("INV-INACT-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsSyntheticTestClient(string? accId, string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(accId)) return true;
+            var n = (name ?? string.Empty).Trim();
+            var a = (accId ?? string.Empty).Trim();
+            return n.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Horizon Retail Holdings", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Trans-Pacific Express Cargo", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Inactive Defunct Trading", StringComparison.OrdinalIgnoreCase) ||
+                   n.Contains("Security Test", StringComparison.OrdinalIgnoreCase) ||
+                   a.StartsWith("CLI-LIVE-", StringComparison.OrdinalIgnoreCase) ||
+                   a.StartsWith("CLI-OVERDUE-", StringComparison.OrdinalIgnoreCase) ||
+                   a.StartsWith("CLI-INACT-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (HasExplicitTestMarker(accountId) || HasExplicitTestMarker(clientName) || HasExplicitTestMarker(invoiceNo) || HasExplicitTestMarker(title))
+        {
+            return true;
+        }
+
+        if ((HasSyntheticLiveInvoicePrefix(invoiceNo) || HasSyntheticLiveInvoicePrefix(title)) &&
+            IsSyntheticTestClient(accountId, clientName))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string Truncate(string s) => s.Length <= 300 ? s : s[..300];
+}
+
+

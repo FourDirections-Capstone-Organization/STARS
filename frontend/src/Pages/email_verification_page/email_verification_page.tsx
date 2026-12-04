@@ -1,35 +1,88 @@
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import axios from "axios";
+import api from "../../api";
+import { autoCorrectEmail, cleanEmail } from "../../utils/emailHelper";
 import "./email_verification_page.css";
 
 type VerifyState = "verifying" | "success" | "error";
+
 function VerifyEmail() {
     const [searchParams] = useSearchParams();
     const [state, setState] = useState<VerifyState>("verifying");
+    const [errorMessage, setErrorMessage] = useState<string>("");
+    const [resendEmail, setResendEmail] = useState("");
+    const [resending, setResending] = useState(false);
+    const [resendSuccess, setResendSuccess] = useState(false);
+    const [resendError, setResendError] = useState("");
+    const [resendCooldown, setResendCooldown] = useState(0);
     const navigate = useNavigate();
     const hasVerified = useRef(false);
+
+    useEffect(() => {
+        if (resendCooldown <= 0) return;
+        const interval = setInterval(() => {
+            setResendCooldown(prev => Math.max(0, prev - 1));
+        }, 1000);
+        return () => clearInterval(interval);
+    }, [resendCooldown]);
 
     useEffect(() => {
         if (hasVerified.current) return; 
         hasVerified.current = true;    
 
         const verifyEmail = async () => {
-            const token = searchParams.get("token");
+            const rawToken = searchParams.get("token");
+            const token = rawToken?.trim();
             if (!token) {
+                setErrorMessage("No verification token was provided in the link.");
                 setState("error");
                 return;
             }
             try {
-                await axios.get(`/api/authentication/verify-email?token=${token}`);
-                setState("success");
+                const res = await api.post('/api/email-verification/verify', { token });
+                if (res.data?.isSuccess) {
+                    setState("success");
+                } else {
+                    setErrorMessage(res.data?.message || "Verification failed. The link may have expired or is invalid.");
+                    setState("error");
+                }
             } catch (error: any) {
-                console.log("Error response:", error.response?.data); 
+                const msg = error.response?.data?.message || error.message || "We couldn't verify your email address. The link may be invalid or expired.";
+                setErrorMessage(msg);
                 setState("error");
             }
         };
         verifyEmail();
     }, [searchParams]);
+
+    const handleResend = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!resendEmail.trim() || resendCooldown > 0 || resending) return;
+        setResending(true);
+        setResendError("");
+        setResendSuccess(false);
+        try {
+            const raw = resendEmail.trim();
+            const val = raw.includes('@') ? cleanEmail(raw) : raw;
+            await api.post('/api/email-verification/resend', {
+                identifier: val,
+                employeeID: val,
+                email: val.includes('@') ? val : undefined,
+            });
+            setResendSuccess(true);
+            setResendCooldown(60);
+        } catch (err: any) {
+            const msg = err.response?.data?.message || err.message || "Failed to resend verification email.";
+            setResendError(msg);
+            const match = msg.match(/(\d+)\s*second/i);
+            if (match) {
+                const sec = parseInt(match[1], 10);
+                if (sec > 0) setResendCooldown(sec);
+            }
+        } finally {
+            setResending(false);
+        }
+    };
 
     return (
         <div className="ev-page">
@@ -133,13 +186,60 @@ function VerifyEmail() {
                                     </svg>
                                     <div>
                                         <p className="ev-alert-title">Verification Failed</p>
-                                        <p className="ev-alert-desc">The link may be invalid or expired.</p>
+                                        <p className="ev-alert-desc">{errorMessage || "The link may be invalid or expired."}</p>
                                     </div>
                                 </div>
+
+                                <form onSubmit={handleResend} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12, marginBottom: 12 }}>
+                                    <label style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
+                                        Need a new verification link? Enter your email or employee ID:
+                                    </label>
+                                    <div style={{ display: 'flex', gap: 8 }}>
+                                        <input
+                                            type="text"
+                                            value={resendEmail}
+                                            onChange={e => setResendEmail(e.target.value)}
+                                            onBlur={() => {
+                                                if (resendEmail.includes('@')) {
+                                                    const corrected = autoCorrectEmail(resendEmail);
+                                                    if (corrected.wasCorrected) {
+                                                        setResendEmail(corrected.email);
+                                                    }
+                                                }
+                                            }}
+                                            placeholder="e.g. employee@company.com or 0001"
+                                            style={{
+                                                flex: 1,
+                                                padding: '8px 12px',
+                                                borderRadius: 6,
+                                                border: '1px solid var(--border)',
+                                                fontSize: 13,
+                                                background: 'var(--bg-input)',
+                                                color: 'var(--text-primary)'
+                                            }}
+                                        />
+                                        <button
+                                            type="submit"
+                                            disabled={resending || resendCooldown > 0 || !resendEmail.trim()}
+                                            className="ev-btn ev-btn--primary"
+                                            style={{ padding: '8px 14px', fontSize: 12, width: 'auto', whiteSpace: 'nowrap' }}
+                                        >
+                                            {resending ? 'Sending...' : resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend'}
+                                        </button>
+                                    </div>
+                                    {resendSuccess && (
+                                        <span style={{ fontSize: 12, color: '#01B574' }}>
+                                            ✓ Verification email resent! Please check your inbox.
+                                        </span>
+                                    )}
+                                    {resendError && (
+                                        <span style={{ fontSize: 12, color: '#E31A1A' }}>
+                                            {resendError}
+                                        </span>
+                                    )}
+                                </form>
+
                                 <div className="ev-btn-group">
-                                    <a href="/resend-verification" className="ev-btn ev-btn--dark">
-                                        Resend Verification Email
-                                    </a>
                                     <a href="/" className="ev-btn ev-btn--outline">
                                         Back to Login
                                     </a>

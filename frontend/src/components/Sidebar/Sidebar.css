@@ -1,0 +1,760 @@
+/* ================================================================
+   Sidebar.css — Speedex OneUI
+   Canonical sidebar stylesheet. Imported by Sidebar.tsx.
+   All design tokens sourced from global.css — do NOT redeclare here.
+
+   Shared across: DMS · TARS · FinSys
+   Tokens used: --sw, --sc, --hh, --sidebar-bg, --teal, --teal-bg,
+     --navy, --border, --s0, --s1, --ts, --tt, --tm, --tp,
+     --r-sm, --r-full, --mt-std, --mt-enter, --ease-std,
+     --z-overlay, --z-modal, --sh3, --fh, --fb, --warn, --err, etc.
+   ================================================================ */
+
+/* ── App Layout Shell ────────────────────────────────────────────────────── */
+
+.app-layout {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+  background: var(--s2);
+}
+
+.main-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.main-area > main {
+  flex: 1;
+  padding: 2rem 1.5rem;
+}
+
+/* ── Sidebar Shell ───────────────────────────────────────────────────────── */
+
+.sidebar {
+  width: var(--sw, 272px);
+  background: var(--sidebar-bg, #0B1437);
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: width var(--mt-std, 200ms) var(--ease-std, cubic-bezier(0.4, 0, 0.2, 1));
+  z-index: 50;
+  border-right: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.sidebar.collapsed {
+  width: var(--sc, 64px);
+}
+
+/* ── Logo Header ─────────────────────────────────────────────────────────── */
+
+.sidebar-logo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  min-height: var(--hh, 70px);
+  overflow: hidden;
+  width: 100%;
+}
+
+.collapsed .sidebar-logo {
+  padding: 14px 0;
+  justify-content: center;
+}
+
+.logo-img-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  overflow: hidden;
+  transition: all 0.25s;
+  text-align: center;
+}
+
+.collapsed .logo-img-wrapper {
+  display: none !important;
+}
+
+.sidebar-logo-img {
+  max-height: 38px;
+  max-width: 180px;
+  width: auto;
+  object-fit: contain;
+  margin: 0 auto;
+  display: block;
+}
+
+/* ── Toggle Collapse Button ──────────────────────────────────────────────── */
+
+.sb-toggle-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm, 8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  transition: all 0.2s;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  position: absolute;
+  right: 14px;
+}
+
+.sb-toggle-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  transform: scale(1.05);
+}
+
+.sb-toggle-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.collapsed .sb-toggle-btn {
+  position: static;
+  margin: 0 auto;
+}
+
+/* ── Sidebar Navigation Scrollable Area ──────────────────────────────────── */
+
+.sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar { width: 3px; }
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+}
+
+/* ── Section Group Labels ────────────────────────────────────────────────── */
+
+.nav-module-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: rgba(255, 255, 255, 0.35);
+  text-transform: uppercase;
+  padding: 16px 12px 6px;
+  margin-top: 8px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+  overflow: hidden;
+  display: block;
+  max-height: 40px;
+  transition: opacity 0.25s, max-height 0.25s, padding 0.25s, margin-top 0.25s;
+  flex-shrink: 0;
+  line-height: 1.2;
+}
+
+.sidebar-nav > .nav-module-label:first-of-type {
+  border-top: none;
+  margin-top: 0;
+  padding-top: 8px;
+}
+
+.collapsed .nav-module-label {
+  opacity: 0;
+  max-height: 0;
+  padding: 0;
+  margin-top: 0;
+  border-top: none;
+}
+
+/* ── Nav Item ────────────────────────────────────────────────────────────── */
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--r-sm, 8px);
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  position: relative;
+  transition: all 0.2s;
+  white-space: nowrap;
+  border-left: 3px solid transparent;
+  flex-shrink: 0;
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.9);
+  border-left-color: rgba(0, 169, 157, 0.35);
+}
+
+.nav-item.active {
+  background: rgba(0, 169, 157, 0.12);
+  color: #fff;
+  border-left-color: var(--teal, #00A99D);
+}
+
+/* White focus rings on dark sidebar background */
+.nav-item:focus-visible,
+.nav-sub-item:focus-visible,
+.profile-card:focus-visible,
+.sb-toggle-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  border-radius: var(--r-sm, 8px);
+}
+
+/* ── Nav Icon ────────────────────────────────────────────────────────────── */
+
+.nav-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
+
+.nav-item:hover .nav-icon,
+.nav-item.active .nav-icon { opacity: 1; }
+
+/* Collapsed dot fallback for badges */
+.nav-icon-badge-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--sidebar-bg, #0B1437);
+}
+
+.nav-icon-badge-dot.teal    { background-color: var(--teal, #00A99D); }
+.nav-icon-badge-dot.warn    { background-color: var(--warn, #D97706); }
+.nav-icon-badge-dot.error   { background-color: var(--err,  #DC2626); }
+.nav-icon-badge-dot.default { background-color: var(--tt,   #6B7280); }
+
+/* ── Nav Label ───────────────────────────────────────────────────────────── */
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.3;
+  word-break: break-word;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  transition: opacity 0.25s;
+}
+
+.collapsed .nav-label {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Nav Badge (count pills) ─────────────────────────────────────────────── */
+
+.nav-badge {
+  background: var(--err, #DC2626);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: var(--r-full, 9999px);
+  min-width: 17px;
+  text-align: center;
+  flex-shrink: 0;
+  transition: opacity 0.25s;
+}
+
+.nav-badge.teal { background: var(--teal, #00A99D); }
+.nav-badge.warn { background: var(--warn, #D97706); }
+
+.collapsed .nav-badge { opacity: 0; }
+
+/* ── Nav Chevron ─────────────────────────────────────────────────────────── */
+
+.nav-chevron {
+  font-size: 11px;
+  opacity: 0.5;
+  transition: transform 0.2s;
+}
+
+/* ── Sub-items List ──────────────────────────────────────────────────────── */
+
+.nav-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 8px 4px 28px;
+  padding-left: 10px;
+  border-left: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
+.nav-sub-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.55);
+  text-decoration: none;
+  border-radius: var(--r-sm, 8px);
+  transition: all 0.15s;
+  text-align: left;
+}
+
+.nav-sub-label {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.nav-favorites-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.14);
+}
+
+.nav-favorites-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 10px;
+}
+
+.nav-favorites-clear-btn {
+  background: none;
+  border: none;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.nav-favorites-clear-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.nav-favorites-label {
+  display: flex !important;
+  align-items: center;
+  padding-top: 4px !important;
+  margin-top: 0 !important;
+  border-top: none !important;
+  color: rgba(251, 191, 36, 0.85) !important;
+}
+
+.nav-sub-item:hover {
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.nav-sub-item.active {
+  color: #ffffff;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ── Sidebar Footer ──────────────────────────────────────────────────────── */
+
+.sidebar-footer {
+  padding: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* ── Profile Card ────────────────────────────────────────────────────────── */
+
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--r-sm, 8px);
+  cursor: pointer;
+  transition: background 0.2s;
+  overflow: hidden;
+  min-width: 0;
+  color: rgba(255, 255, 255, 0.85);
+  border: 1px solid transparent;
+}
+
+.profile-card:hover,
+.profile-card.active {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.04);
+}
+
+.profile-av {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm, 8px);
+  background: linear-gradient(135deg, var(--teal, #00A99D), var(--navy, #1A2238));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--fh, 'Montserrat', sans-serif);
+  font-weight: 800;
+  font-size: 12px;
+  color: #fff;
+  flex-shrink: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+}
+
+.profile-info {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  transition: opacity 0.25s;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+.collapsed .profile-info { opacity: 0; }
+
+.profile-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-role {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.35);
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The up/down selector chevron must never shrink or get clipped by the
+   profile card's overflow-hidden when the name is long. */
+.profile-selector-icon {
+  flex-shrink: 0;
+}
+
+/* ── Profile Popover Dropdown ────────────────────────────────────────────── */
+
+.sidebar-profile-dropdown {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 8px;
+  width: 256px;
+  background: var(--s0, #ffffff);
+  border: 1px solid var(--border, #E2E8F0);
+  border-radius: 12px;
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.12), var(--sh3, 0 8px 24px rgba(15, 23, 42, 0.08));
+  padding: 6px;
+  z-index: var(--z-modal, 100);
+  display: flex;
+  flex-direction: column;
+  animation: sidebarPopoverIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sidebar-profile-dropdown.collapsed {
+  width: 200px;
+  left: 56px;
+  bottom: 8px;
+}
+
+@keyframes sidebarPopoverIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.dropdown-identity {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+.dropdown-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--navy, #1A2238);
+}
+
+.dropdown-role {
+  font-size: 11px;
+  color: var(--tt, #6B7280);
+}
+
+.dropdown-divider {
+  height: 1px;
+  background-color: var(--border, #E2E8F0);
+  margin: 4px 6px;
+}
+
+.dropdown-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ts, #374151);
+  cursor: pointer;
+  transition: all 150ms;
+  text-align: left;
+}
+
+.dropdown-option:hover {
+  background-color: var(--s1, #F7F9FF);
+  color: var(--teal, #00A99D);
+}
+
+.dropdown-option i {
+  font-size: 14px;
+  opacity: 0.7;
+}
+
+.dropdown-option.logout { color: var(--err, #DC2626); }
+
+.dropdown-option.logout:hover {
+  background-color: var(--err-bg, rgba(220, 38, 38, 0.08));
+  color: #b91c1c;
+}
+
+/* ── Favorites Star Pin Button ───────────────────────────────────────────── */
+
+.sb-pin-btn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  opacity: 0;
+  transition: all 120ms ease;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  margin-left: 6px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+}
+
+.sb-pin-btn:hover {
+  color: rgba(255, 255, 255, 0.9) !important;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.sb-pin-btn.active {
+  opacity: 1 !important;
+  color: #FBBF24 !important;
+  text-shadow: 0 0 6px rgba(251, 191, 36, 0.4);
+}
+
+/* Always show pin button for pinned items */
+.sb-pin-btn.active:hover {
+  color: #f59e0b !important;
+  background: rgba(251, 191, 36, 0.15);
+}
+
+.sb-unpin-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(255, 255, 255, 0.85) !important;
+  opacity: 1 !important;
+}
+
+.sb-unpin-btn:hover {
+  background: rgba(239, 68, 68, 0.22) !important;
+  color: #fca5a5 !important;
+}
+
+/* Hover-reveal for unpinned items (Salesforce-style) */
+.nav-item:hover .sb-pin-btn,
+.nav-sub-item:hover .sb-pin-btn { opacity: 0.7; }
+.nav-item:hover .sb-pin-btn.active,
+.nav-sub-item:hover .sb-pin-btn.active { opacity: 1 !important; }
+
+/* ── Collapsed Tooltip (icon-only mode) ──────────────────────────────────── */
+
+.collapsed .nav-item { position: relative; }
+
+.collapsed .nav-item::after {
+  content: attr(data-tooltip);
+  position: fixed;
+  left: 74px;
+  background: #0B1437;
+  color: #ffffff;
+  font-size: 11px;
+  font-family: var(--fb, sans-serif);
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-6px) scale(0.95);
+  transition: all 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+  z-index: 10000;
+}
+
+.collapsed .nav-item:hover::after {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+/* ── Mobile Close Button ─────────────────────────────────────────────────── */
+.sb-close-mobile-btn {
+  display: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm, 8px);
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05);
+  margin-left: auto;
+  font-size: 16px;
+  transition: all 0.2s ease;
+}
+
+.sb-close-mobile-btn:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #ef4444;
+}
+
+/* ── Mobile Drawer (≤ 768px) ─────────────────────────────────────────────── */
+
+@media (max-width: 768px) {
+  .sidebar {
+    position: fixed;
+    left: -100%;
+    top: 0;
+    height: 100vh;
+    height: 100dvh;
+    width: min(290px, 85vw);
+    transition: left var(--mt-enter, 280ms) var(--ease-std, cubic-bezier(0.4, 0, 0.2, 1)), box-shadow 280ms ease;
+    z-index: var(--z-overlay, 1000);
+    box-shadow: none;
+  }
+
+  .sidebar.mobile-open {
+    left: 0;
+    box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(11, 20, 55, 0.6);
+    z-index: calc(var(--z-overlay, 1000) - 1);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    animation: fadeIn 0.2s ease-out;
+  }
+
+  .sb-desktop-toggle {
+    display: none !important;
+  }
+
+  .sb-close-mobile-btn {
+    display: flex;
+  }
+
+  .main-area {
+    margin-left: 0;
+  }
+}
+
+/* ── Tablet (769px – 1024px): icon-only or drawer support ───────────────── */
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .sidebar:not(.mobile-open) {
+    width: var(--sc, 64px);
+  }
+}
+
+/* ── Dark mode legacy support ────────────────────────────────────────────── */
+
+html.dark .sidebar { border-right-color: var(--border); }
+
+/* ── Role Badge ──────────────────────────────────────────────── */
+.sidebar-role-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 16px;
+    margin: 8px 16px 4px;
+    background: rgba(0, 181, 116, 0.15);
+    border-radius: var(--r-full, 9999px);
+    color: #05cd99;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.role-dot-inner {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #05cd99;
+    flex-shrink: 0;
+}
+
+.collapsed .sidebar-role-badge {
+    display: none;
+}

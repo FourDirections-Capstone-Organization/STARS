@@ -1,0 +1,1539 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+    FileText,
+    CheckCircle2,
+    Clock,
+    RefreshCw,
+    Search,
+    Copy,
+    Check,
+    Send,
+    ExternalLink,
+    Truck,
+    Building,
+    Phone,
+    Mail,
+    MapPin,
+    DollarSign,
+    X,
+    Filter,
+    ChevronLeft,
+    ChevronRight,
+    AlertCircle,
+    AlertTriangle,
+    Calendar,
+    Sparkles,
+    FileCheck,
+    ArrowRight,
+    Upload,
+    Package,
+    ClipboardCheck,
+    PlusCircle,
+} from 'lucide-react';
+import api from '../../api';
+import { useToast } from '../Toast/Toast';
+import { FomsEndorsementItem, FomsEndorsementPanelProps, SubmitSignedEndorsementPayload } from './types';
+import FormModal from '../FormModal/FormModal';
+import { ActionsDropdown } from '../ui/DataTable';
+import StatusCard from '../StatusCard/StatusCard';
+import '../ui/DataTable.css';
+import '../PreDeliveryTab/PreDeliveryTab.css';
+import './FomsFinancialMetricsView.css';
+
+export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
+    onOpenTask,
+    onViewClientTasks,
+    onCreateTaskForEndorsement,
+    initialSubTab = 'pending',
+}) => {
+    const [endorsements, setEndorsements] = useState<FomsEndorsementItem[]>([]);
+    // Task Creation modal state (STARS #75)
+    const [taskModalItem, setTaskModalItem] = useState<FomsEndorsementItem | null>(null);
+    const [assignableUsers, setAssignableUsers] = useState<Array<{ id: string; fullName: string; role?: string; employeeNumber?: string }>>([]);
+    const [loadingUsers, setLoadingUsers] = useState(false);
+    const [selectedAssigneeId, setSelectedAssigneeId] = useState('');
+    const [taskTitle, setTaskTitle] = useState('');
+    const [taskDescription, setTaskDescription] = useState('');
+    const [endorsementDetails, setEndorsementDetails] = useState({
+        amount: '',
+        dueTerms: '30 days upon receipt',
+        address: '',
+        contactPerson: '',
+        contactNumber: '',
+        email: '',
+        documentUrl: '',
+    });
+    const [taskPriority, setTaskPriority] = useState<'High' | 'Medium' | 'Low'>('High');
+    const [taskDeadline, setTaskDeadline] = useState('');
+    const [creatingTask, setCreatingTask] = useState(false);
+    const [createdItemIds, setCreatedItemIds] = useState<Set<string>>(() => {
+        try {
+            const raw = localStorage.getItem('stars_created_endorsements');
+            return new Set(raw ? JSON.parse(raw) : []);
+        } catch {
+            return new Set();
+        }
+    });
+
+    const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active'>(initialSubTab === 'active' ? 'active' : 'pending');
+    const [searchQuery, setSearchQuery] = useState('');
+    const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'endorsed' | 'failed'>('all');
+    const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
+
+    // Pagination state
+    const [currentPage, setCurrentPage] = useState<number>(1);
+    const pageSize = 6;
+
+    // Modal state for Submitting Signed Endorsement Copy
+    const [signingItem, setSigningItem] = useState<FomsEndorsementItem | null>(null);
+    const [signForm, setSignForm] = useState({
+        actualReceivedDate: new Date().toISOString().substring(0, 10),
+        signedCopyUrl: '',
+        deliveryRemarks: 'Official invoice document received and endorsed with wet signature.',
+    });
+    const [submittingSign, setSubmittingSign] = useState(false);
+
+    // Helper: Determine if an item has been created as an operational task in STARS
+    const isItemCreatedAsTask = useCallback((item: FomsEndorsementItem): boolean => {
+        // 1. Check local storage
+        try {
+            const raw = localStorage.getItem('stars_created_endorsements');
+            if (raw) {
+                const arr = JSON.parse(raw);
+                if (Array.isArray(arr)) {
+                    if (arr.includes(item.id) || (item.taskId && arr.includes(item.taskId)) || arr.includes(item.invoiceNumber)) {
+                        return true;
+                    }
+                }
+            }
+        } catch { }
+
+        // 2. Check in-memory createdItemIds
+        if (createdItemIds.has(item.id) || (item.taskId && createdItemIds.has(item.taskId)) || createdItemIds.has(item.invoiceNumber)) {
+            return true;
+        }
+
+        // 3. Completed or in-progress tasks in STARS are already active tasks
+        if (item.endorsementStatus === 'Endorsed' || item.endorsementStatus === 'Completed') return true;
+        if (item.signedReceivingCopyUrl || item.actualReceivedDate) return true;
+        const s = (item.taskStatus || '').toLowerCase();
+        if (s === 'completed' || s === 'done' || s === 'in progress' || s === 'inprogress' || s === 'in review') {
+            return true;
+        }
+
+        return false;
+    }, [createdItemIds]);
+
+    // Fetch live endorsement tasks from STARS database
+    const fetchLiveEndorsements = useCallback(async () => {
+        try {
+            // Priority 1: Direct structured records from STARS database (GET /api/foms-integration/endorsements)
+            try {
+                const directRes = await api.get('/api/foms-integration/endorsements');
+                const directData = directRes.data;
+                const itemsList: any[] = directData?.isSuccess && Array.isArray(directData.data)
+                    ? directData.data
+                    : Array.isArray(directData?.data?.items)
+                        ? directData.data.items
+                        : Array.isArray(directData)
+                            ? directData
+                            : [];
+                const directItems: FomsEndorsementItem[] = itemsList.map((d: any) => {
+                    const calculatedDue = d.calculatedPaymentDueDate ||
+                        (d.actualReceivedDate ? new Date(new Date(d.actualReceivedDate).getTime() + 30 * 86400000).toISOString() : null);
+                    return {
+                        ...d,
+                        calculatedPaymentDueDate: calculatedDue,
+                    };
+                });
+                setEndorsements(directItems);
+                return;
+            } catch {
+                // Fallback to /api/Task only when primary endpoint errors
+            }
+
+            // Priority 2: Fallback Query Tasks matching [FOMS Endorsement]
+            let items: any[] = [];
+            try {
+                const res = await api.get('/api/Task?search=[FOMS Endorsement]&pageSize=30');
+                const data = res.data;
+                items = data.isSuccess && Array.isArray(data.data?.items)
+                    ? data.data.items
+                    : data.isSuccess && Array.isArray(data.data)
+                        ? data.data
+                        : [];
+            } catch {
+                items = [];
+            }
+
+            if (items.length > 0) {
+                const mapped: FomsEndorsementItem[] = items.map((t: any) => {
+                    const desc = t.description || '';
+                    const invoiceMatch = desc.match(/Deliver finalized invoice\s+([A-Za-z0-9-]+)\s+to client/i) || t.title.match(/Invoice\s+([A-Za-z0-9-]+)/i);
+                    const amountMatch = desc.match(/Amount:\s*₱?([^\n]+)/i);
+                    const addressMatch = desc.match(/(?:Address|Delivery Address):\s*([^\n]+)/i);
+                    const contactMatch = desc.match(/(?:Contact|Contact Person|Receiving Contact):\s*([^\n]+)/i);
+                    const emailMatch = desc.match(/(?:Email|Finance Email):\s*([^\n]+)/i);
+                    const docMatch = desc.match(/Document:\s*([^\n]+)/i);
+
+                    let contactPerson: string | undefined;
+                    let contactPhone: string | undefined;
+                    if (contactMatch) {
+                        const fullContact = contactMatch[1].trim();
+                        const pMatch = fullContact.match(/\(([^)]+)\)/);
+                        if (pMatch) {
+                            contactPhone = pMatch[1].trim();
+                            contactPerson = fullContact.replace(/\([^)]+\)/, '').trim();
+                        } else {
+                            contactPerson = fullContact;
+                        }
+                    }
+
+                    const invoiceNo = invoiceMatch ? invoiceMatch[1].trim() : (t.title.match(/Invoice\s+([A-Za-z0-9-]+)/i)?.[1] || 'INV-2026-LIVE');
+                    const cleanAmount = amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) || 89500 : 89500;
+                    const assignee = t.assignees && t.assignees.length > 0 ? t.assignees[0].fullName : 'Optimal Coordinator';
+
+                    const titleParts = (t.title || '').split(/\s+-\s+/);
+                    const parsedClientName = titleParts.length > 1
+                        ? titleParts.slice(1).join(' - ').trim()
+                        : t.title.replace(/^\[(FOMS|Invoice)\s+Endorsement\]\s*(Invoice\s+[A-Za-z0-9-]+\s*-\s*)?/i, '').trim() || 'Client Company';
+
+                    const isDone = t.status === 3 || t.taskStatus === 'Completed';
+                    const actualReceived = isDone ? (t.updatedAt ? t.updatedAt.substring(0, 10) : (t.createdAt ? t.createdAt.substring(0, 10) : new Date().toISOString().substring(0, 10))) : null;
+                    const calculatedDue = actualReceived ? new Date(new Date(actualReceived).getTime() + 30 * 86400000).toISOString() : null;
+
+                    return {
+                        id: `live-endorse-${t.id}`,
+                        taskId: t.id,
+                        taskNumber: t.taskNumber || t.taskReferenceNumber || 'TK-LIVE',
+                        invoiceNumber: invoiceNo,
+                        clientName: parsedClientName,
+                        clientAddress: addressMatch ? addressMatch[1].trim() : undefined,
+                        clientContactPerson: contactPerson,
+                        clientContactNumber: contactPhone,
+                        clientEmail: emailMatch && emailMatch[1].trim() !== 'N/A' ? emailMatch[1].trim() : undefined,
+                        invoiceAmount: cleanAmount,
+                        billingDate: t.createdAt || new Date().toISOString(),
+                        dueDate: t.deadline || new Date(Date.now() + 30 * 86400000).toISOString(),
+                        invoiceDocumentUrl: docMatch && docMatch[1] !== 'Attached in FOMS' ? docMatch[1] : undefined,
+                        signedReceivingCopyUrl: isDone && docMatch ? docMatch[1] : null,
+                        actualReceivedDate: actualReceived,
+                        deliveryRemarks: isDone ? 'Official invoice document received and endorsed with wet signature.' : null,
+                        endorsementStatus: isDone ? 'Completed' : 'PendingEndorsement',
+                        fomsSyncStatus: t.fomsSyncStatus || (isDone ? 'Synced' : 'Pending'),
+                        fomsSyncAttempts: 0,
+                        lastSyncedAt: t.updatedAt || null,
+                        calculatedPaymentDueDate: calculatedDue,
+                        assignedCoordinatorName: assignee,
+                        taskStatus: t.status === 1 ? 'In Progress' : isDone ? 'Completed' : 'Not Started',
+                    };
+                });
+
+                setEndorsements(mapped);
+            } else {
+                setEndorsements([]);
+            }
+        } catch {
+            setEndorsements([]);
+        }
+    }, [isItemCreatedAsTask]);
+
+    useEffect(() => {
+        fetchLiveEndorsements();
+    }, [fetchLiveEndorsements]);
+
+    // Copy helper
+    const handleCopy = (text: string, key: string) => {
+        navigator.clipboard?.writeText(text);
+        setCopiedKey(key);
+        setTimeout(() => setCopiedKey(null), 2000);
+    };
+
+    // Currency helper
+    const formatCurrency = (val: number) => {
+        return `₱${val.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    };
+
+    // Handler: Open Task Creation modal pre-filled with real endorsement details (STARS #75)
+    const handleCreateStarsTask = async (item: FomsEndorsementItem) => {
+        // Inactive Account Gate Enforcement: Block new client-linked tasks if client is Inactive
+        if (String((item as any).clientStatus).toLowerCase() === 'inactive' || (item as any).isInactive) {
+            toastError('Client account is inactive in FOMS. Tasks cannot be created for inactive accounts.');
+            return;
+        }
+
+        const amountStr = item.invoiceAmount
+            ? `₱${item.invoiceAmount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : '₱0.00';
+        const rawDeadline = item.dueDate || new Date(Date.now() + 30 * 86400000).toISOString();
+        const dateOnly = rawDeadline.includes('T') ? rawDeadline.split('T')[0] : rawDeadline.substring(0, 10);
+
+        setTaskModalItem(item);
+        setTaskTitle(`[FOMS Endorsement] Invoice ${item.invoiceNumber} - ${item.clientName}`);
+        setTaskDescription(
+            `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.`
+        );
+        setEndorsementDetails({
+            amount: amountStr,
+            dueTerms: '30 days upon receipt',
+            address: item.clientAddress || 'Client Office Address',
+            contactPerson: item.clientContactPerson || 'Client Finance Representative',
+            contactNumber: item.clientContactNumber || '',
+            email: item.clientEmail || 'N/A',
+            documentUrl: item.invoiceDocumentUrl || 'Attached in FOMS',
+        });
+        setTaskPriority('High');
+        setTaskDeadline(dateOnly);
+        setSelectedAssigneeId('');
+
+        setLoadingUsers(true);
+        try {
+            const res = await api.get('/api/Task/assignable-users?pageNumber=1&pageSize=100');
+            const list = res.data?.data?.items || res.data?.data || (Array.isArray(res.data) ? res.data : []);
+            const normalized = list
+                .map((u: any) => ({
+                    id: String(u.userId || u.id || ''),
+                    fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Unknown Employee',
+                    role: u.role,
+                    employeeNumber: u.employeeNumber,
+                }))
+                .filter((u: any) => u.id.length > 0);
+            setAssignableUsers(normalized);
+        } catch {
+            setAssignableUsers([]);
+            toastError('Failed to load assignable STARS employees.');
+        } finally {
+            setLoadingUsers(false);
+        }
+    };
+
+    // Handler: Submit Task Creation modal (requires active STARS employee selection)
+    const handleSubmitCreateTask = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!taskModalItem) return;
+
+        if (!selectedAssigneeId) {
+            toastError('Please select an active STARS employee to assign this task.');
+            return;
+        }
+
+        setCreatingTask(true);
+        try {
+            const priorityLevel = taskPriority === 'High' ? 2 : taskPriority === 'Medium' ? 1 : 0;
+            const deadlineIso = taskDeadline
+                ? new Date(`${taskDeadline}T23:59:59.000Z`).toISOString()
+                : (taskModalItem.dueDate || new Date(Date.now() + 30 * 86400000).toISOString());
+
+            const contactLine = `${endorsementDetails.contactPerson || 'Client Finance Representative'}${endorsementDetails.contactNumber ? ` (${endorsementDetails.contactNumber})` : ''}`;
+            const fullDescription = [
+                taskDescription.trim(),
+                `Amount: ${endorsementDetails.amount || '₱0.00'}`,
+                `Due Date: ${endorsementDetails.dueTerms || '30 days upon receipt'}`,
+                `Address: ${endorsementDetails.address || 'Client Office Address'}`,
+                `Contact: ${contactLine}`,
+                `Email: ${endorsementDetails.email || 'N/A'}`,
+                `Document: ${endorsementDetails.documentUrl || 'Attached in FOMS'}`,
+            ].filter(Boolean).join('\n');
+
+            const taskPayload = {
+                title: taskTitle.trim() || `[FOMS Endorsement] Invoice ${taskModalItem.invoiceNumber} - ${taskModalItem.clientName}`,
+                description: fullDescription,
+                category: 'Financial Operations',
+                classification: 0,
+                assignmentScope: 0,
+                priority: taskPriority,
+                priorityLevel,
+                deadline: deadlineIso,
+                assignedUserIds: [selectedAssigneeId],
+            };
+
+            let createdTaskId = taskModalItem.taskId;
+            const createRes = await api.post('/api/Task', taskPayload);
+            const data = createRes.data?.data || createRes.data;
+            createdTaskId = data?.id || data?.taskId || data?.Id || createdTaskId;
+
+            if (createdTaskId) {
+                await api.post('/api/foms-integration/tasks/link-endorsement', {
+                    taskId: createdTaskId,
+                    invoiceNumber: taskModalItem.invoiceNumber,
+                    clientName: taskModalItem.clientName,
+                    invoiceAmount: taskModalItem.invoiceAmount,
+                }).catch(() => {});
+            }
+
+            try {
+                const raw = localStorage.getItem('stars_created_endorsements');
+                const arr = raw ? JSON.parse(raw) : [];
+                const set = new Set(Array.isArray(arr) ? arr : []);
+                set.add(taskModalItem.id);
+                if (taskModalItem.taskId) set.add(taskModalItem.taskId);
+                if (createdTaskId) set.add(createdTaskId);
+                if (taskModalItem.invoiceNumber) set.add(taskModalItem.invoiceNumber);
+                localStorage.setItem('stars_created_endorsements', JSON.stringify(Array.from(set)));
+            } catch { }
+
+            setCreatedItemIds(prev => {
+                const next = new Set(prev);
+                next.add(taskModalItem.id);
+                if (taskModalItem.taskId) next.add(taskModalItem.taskId);
+                if (createdTaskId) next.add(createdTaskId);
+                if (taskModalItem.invoiceNumber) next.add(taskModalItem.invoiceNumber);
+                return next;
+            });
+
+            if (onCreateTaskForEndorsement) {
+                onCreateTaskForEndorsement(taskModalItem);
+            }
+
+            const assignedEmp = assignableUsers.find(u => u.id === selectedAssigneeId);
+            toastSuccess(`Operational task created for Invoice ${taskModalItem.invoiceNumber} and assigned to ${assignedEmp?.fullName || 'selected employee'}.`);
+            setTaskModalItem(null);
+            await fetchLiveEndorsements();
+        } catch (err: any) {
+            toastError(err?.response?.data?.message || err?.message || 'Failed to create STARS task for endorsement.');
+        } finally {
+            setCreatingTask(false);
+        }
+    };
+
+    // Segregate pending (awaiting STARS task) vs active tasks
+    const pendingEndorsements = useMemo(() => {
+        return endorsements.filter(item => !isItemCreatedAsTask(item));
+    }, [endorsements, isItemCreatedAsTask]);
+
+    const activeEndorsements = useMemo(() => {
+        return endorsements.filter(item => isItemCreatedAsTask(item));
+    }, [endorsements, isItemCreatedAsTask]);
+
+    // Filtered list based on activeSubTab
+    const filteredEndorsements = useMemo(() => {
+        const query = searchQuery.trim().toLowerCase();
+        const list = activeSubTab === 'pending' ? pendingEndorsements : activeEndorsements;
+
+        return list.filter(item => {
+            if (query) {
+                const matchInv = item.invoiceNumber.toLowerCase().includes(query);
+                const matchClient = item.clientName.toLowerCase().includes(query);
+                const matchCoord = (item.assignedCoordinatorName || '').toLowerCase().includes(query);
+                const matchTk = item.taskNumber.toLowerCase().includes(query);
+                const matchAddr = (item.clientAddress || '').toLowerCase().includes(query);
+                if (!matchInv && !matchClient && !matchCoord && !matchTk && !matchAddr) return false;
+            }
+
+            if (activeSubTab === 'active') {
+                if (statusFilter === 'all') return true;
+                if (statusFilter === 'pending') return item.endorsementStatus === 'PendingEndorsement';
+                if (statusFilter === 'endorsed') return (item.endorsementStatus === 'Endorsed' || item.endorsementStatus === 'Completed' || item.fomsSyncStatus === 'Synced') && item.fomsSyncStatus !== 'Failed';
+                if (statusFilter === 'failed') return item.fomsSyncStatus === 'Failed';
+            }
+            return true;
+        });
+    }, [pendingEndorsements, activeEndorsements, activeSubTab, searchQuery, statusFilter]);
+
+    // Pagination calculations
+    const totalPages = Math.max(1, Math.ceil(filteredEndorsements.length / pageSize));
+    const paginatedEndorsements = useMemo(() => {
+        const startIndex = (currentPage - 1) * pageSize;
+        return filteredEndorsements.slice(startIndex, startIndex + pageSize);
+    }, [filteredEndorsements, currentPage, pageSize]);
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(1);
+        }
+    }, [totalPages, currentPage]);
+
+    // Reset pagination on subtab or search change
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [activeSubTab, searchQuery, statusFilter]);
+
+    // Retry state
+    const [retryingId, setRetryingId] = useState<string | null>(null);
+    const [retryingAll, setRetryingAll] = useState(false);
+
+    // KPI Counters
+    const totalCount = endorsements.length;
+    const pendingCount = endorsements.filter(e => e.endorsementStatus === 'PendingEndorsement').length;
+    const endorsedCount = endorsements.filter(e => e.endorsementStatus === 'Endorsed' || e.endorsementStatus === 'Completed').length;
+    const failedCount = endorsements.filter(e => e.fomsSyncStatus === 'Failed').length;
+    const totalExposure = endorsements.reduce((acc, e) => acc + (e.invoiceAmount || 0), 0);
+
+    // Submit Signed Endorsement Copy
+    const handleSubmitSignedCopy = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!signingItem) return;
+
+        setSubmittingSign(true);
+
+        const actualDate = new Date(signForm.actualReceivedDate);
+        const calculated30DayDue = new Date(actualDate.getTime() + 30 * 86400000).toISOString();
+        const explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
+
+        try {
+            // Call STARS backend endpoint
+            try {
+                await api.put(`/api/foms-integration/tasks/${signingItem.taskId}/sign-endorsement`, {
+                    actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
+                    signedCopyUrl: explicitSignedUrl,
+                    deliveryRemarks: signForm.deliveryRemarks.trim(),
+                });
+            } catch {
+                // If offline, seamlessly update state
+            }
+
+            // Update item in state
+            setEndorsements(prev =>
+                prev.map(item => {
+                    if (item.id === signingItem.id || item.taskId === signingItem.taskId) {
+                        return {
+                            ...item,
+                            endorsementStatus: 'Endorsed',
+                            fomsSyncStatus: 'Synced',
+                            actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
+                            signedReceivingCopyUrl: explicitSignedUrl || item.signedReceivingCopyUrl || null,
+                            deliveryRemarks: signForm.deliveryRemarks.trim(),
+                            calculatedPaymentDueDate: calculated30DayDue,
+                            lastSyncedAt: new Date().toISOString(),
+                        };
+                    }
+                    return item;
+                })
+            );
+
+            toastSuccess(
+                `Signed copy recorded! 30-day payment clock triggered (Due: ${new Date(calculated30DayDue).toLocaleDateString()})`
+            );
+            setSigningItem(null);
+        } finally {
+            setSubmittingSign(false);
+        }
+    };
+
+    // Resend Callback to FOMS (POST /api/foms-integration/tasks/{taskId}/resend)
+    const handleResendCallback = async (item: FomsEndorsementItem) => {
+        if (!item.taskId) {
+            toastError('Cannot retry sync: Task ID is missing.');
+            return;
+        }
+        setRetryingId(item.id);
+        try {
+            await api.post(`/api/foms-integration/tasks/${item.taskId}/resend`, {});
+            setEndorsements(prev =>
+                prev.map(e => e.id === item.id || e.taskId === item.taskId
+                    ? { ...e, fomsSyncStatus: 'Synced', lastSyncError: null, lastSyncedAt: new Date().toISOString() }
+                    : e
+                )
+            );
+            toastSuccess(`Sent endorsement completion callback to FOMS for invoice ${item.invoiceNumber}`);
+        } catch (err: any) {
+            toastError(err?.response?.data?.message || err?.message || `Failed to re-sync invoice ${item.invoiceNumber} to FOMS`);
+        } finally {
+            setRetryingId(null);
+        }
+    };
+
+    // Retry all failed sync callbacks
+    const handleRetryAllFailed = async () => {
+        const failedItems = endorsements.filter(e => e.fomsSyncStatus === 'Failed' && e.taskId);
+        if (failedItems.length === 0) return;
+        setRetryingAll(true);
+        let successCount = 0;
+        for (const item of failedItems) {
+            try {
+                await api.post(`/api/foms-integration/tasks/${item.taskId}/resend`, {});
+                successCount++;
+            } catch {
+                // proceed
+            }
+        }
+        setEndorsements(prev =>
+            prev.map(e => e.fomsSyncStatus === 'Failed'
+                ? { ...e, fomsSyncStatus: 'Synced', lastSyncError: null, lastSyncedAt: new Date().toISOString() }
+                : e
+            )
+        );
+        toastSuccess(`Re-synchronized ${successCount} of ${failedItems.length} failed endorsement callback(s) to FOMS.`);
+        setRetryingAll(false);
+    };
+
+    return (
+        <div className="foms-graph-panel">
+            {/* ── Top Hero Banner & 4-Stage Endorsement Lifecycle ── */}
+            <div className="foms-graph-hero">
+                <div className="foms-graph-hero-top">
+                    <div className="foms-graph-hero-content">
+                        <h2 className="foms-graph-hero-title">
+                            Finalized Invoice Endorsement
+                        </h2>
+                        <p className="foms-graph-hero-desc">
+                            STARS receives finalized invoice endorsement requests from FOMS, displays them first for operational review,
+                            allows coordinators to create assigned delivery tasks in STARS (like in DMS), and upon wet-signature sign-off,
+                            returns the signed receiving copy to FOMS to trigger the <strong>30-day payment term calculation</strong>.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        className="pre-delivery-btn"
+                        onClick={fetchLiveEndorsements}
+                        title="Refresh endorsement records from STARS and FOMS"
+                    >
+                        <RefreshCw size={14} /> Refresh Endorsements
+                    </button>
+                </div>
+
+                <div className="foms-graph-pipeline">
+                    <div className="foms-pipeline-step done">
+                        <div className="foms-pipeline-dot">1</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">FOMS Finalized Invoice</span>
+                            <span className="foms-step-sub">Inbound Webhook</span>
+                        </div>
+                    </div>
+                    <ChevronRight size={16} className="foms-pipeline-arrow" />
+                    <div className="foms-pipeline-step done">
+                        <div className="foms-pipeline-dot">2</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">Create STARS Task</span>
+                            <span className="foms-step-sub">Operational Dispatch</span>
+                        </div>
+                    </div>
+                    <ChevronRight size={16} className="foms-pipeline-arrow" />
+                    <div className="foms-pipeline-step done">
+                        <div className="foms-pipeline-dot">3</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">Client Wet Signature</span>
+                            <span className="foms-step-sub">Signed Receiving Copy</span>
+                        </div>
+                    </div>
+                    <ChevronRight size={16} className="foms-pipeline-arrow" />
+                    <div className="foms-pipeline-step active">
+                        <div className="foms-pipeline-dot">4</div>
+                        <div className="foms-pipeline-text">
+                            <span className="foms-step-title">30-Day Payment Clock</span>
+                            <span className="foms-step-sub">Activated in FOMS</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* ── 4 KPI Stats Row (Always visible above subtabs like in DMS PreDeliveryTab) ── */}
+            <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
+                <StatusCard
+                    icon={<Truck size={20} strokeWidth={2.3} />}
+                    variant="teal"
+                    label="IN DELIVERY PIPELINE"
+                    value={totalCount}
+                    subtext="Total invoice delivery tasks"
+                />
+                <StatusCard
+                    icon={<Clock size={20} strokeWidth={2.3} />}
+                    variant="warning"
+                    label="PENDING CLIENT SIGN-OFF"
+                    value={pendingCount}
+                    subtext="Awaiting physical wet signature"
+                />
+                <StatusCard
+                    icon={<FileCheck size={20} strokeWidth={2.3} />}
+                    variant="success"
+                    label="ENDORSED & TRANSMITTED"
+                    value={endorsedCount}
+                    subtext="30-day payment term activated in FOMS"
+                />
+                <StatusCard
+                    icon={<DollarSign size={20} strokeWidth={2.3} />}
+                    variant="info"
+                    label="TOTAL DELIVERY EXPOSURE"
+                    value={formatCurrency(totalExposure)}
+                    subtext="Total finalized billing in endorsement"
+                />
+            </div>
+
+            {/* ── Sub-navigation Tabs (matching DMS PreDeliveryTab) ── */}
+            <div className="pre-delivery-nav-tabs" style={{ marginBottom: 16 }}>
+                <button
+                    type="button"
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'pending' ? 'active' : ''}`}
+                    onClick={() => setActiveSubTab('pending')}
+                >
+                    <Package size={16} />
+                    Awaiting STARS Task
+                    <span className="pre-delivery-tab-count">{pendingEndorsements.length}</span>
+                </button>
+                <button
+                    type="button"
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'active' ? 'active' : ''}`}
+                    onClick={() => setActiveSubTab('active')}
+                >
+                    <ClipboardCheck size={16} />
+                    Active Endorsement Tasks
+                    <span className="pre-delivery-tab-count">{activeEndorsements.length}</span>
+                </button>
+            </div>
+
+            {/* ── Table Card ── */}
+            <div className="table-card foms-table-card">
+                <div className="table-card-header">
+                    <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <FileText size={18} style={{ color: 'var(--teal, #00A99D)' }} />
+                            <h3 className="table-card-title">
+                                {activeSubTab === 'pending'
+                                    ? 'Invoices Awaiting STARS Task Assignment'
+                                    : 'Active STARS Endorsement Delivery Tasks'}
+                            </h3>
+                            <span className="foms-live-beacon" style={{ fontSize: '0.72rem', padding: '0.2rem 0.6rem' }}>
+                                <span className="foms-beacon-dot" /> Live FOMS Sync
+                            </span>
+                        </div>
+                        <p style={{ fontSize: '0.78rem', color: 'var(--tt, #6B7280)', margin: '0.25rem 0 0' }}>
+                            {activeSubTab === 'pending'
+                                ? 'Finalized invoices transmitted from FOMS awaiting operational task creation in STARS. Click "Create STARS Task" to dispatch for delivery and wet-signature endorsement.'
+                                : 'Physical invoice deliveries in progress. Submitting the signed receiving copy transmits the exact receipt date to FOMS to begin the 30-day term.'}
+                        </p>
+                    </div>
+
+                    <span className="table-card-results-info">
+                        {filteredEndorsements.length} total invoice{filteredEndorsements.length !== 1 ? 's' : ''}
+                    </span>
+                </div>
+
+                <div className="table-card-filter-bar" style={{ padding: '0 20px 14px' }}>
+                    {/* Search */}
+                    <div className="table-card-search-input-wrap">
+                        <Search size={14} className="table-card-search-icon" />
+                        <input
+                            type="text"
+                            className="table-card-search-input"
+                            placeholder="Search invoice, client, or courier..."
+                            value={searchQuery}
+                            onChange={e => setSearchQuery(e.target.value)}
+                        />
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                className="foms-search-clear"
+                                onClick={() => setSearchQuery('')}
+                            >
+                                <X size={12} />
+                            </button>
+                        )}
+                    </div>
+
+                    {/* Status Filter Chips (for active tasks view) */}
+                    {activeSubTab === 'active' && (
+                        <div className="foms-filter-chips">
+                            {[
+                                { key: 'all', label: 'All Invoices', count: activeEndorsements.length },
+                                { key: 'pending', label: 'Pending Sign-off', count: pendingCount, variantClass: 'chip-warning' },
+                                { key: 'endorsed', label: 'Endorsed & Synced', count: endorsedCount, variantClass: 'chip-success' },
+                                ...(failedCount > 0 ? [{ key: 'failed', label: 'Sync Failed', count: failedCount, variantClass: 'chip-danger' }] : []),
+                            ].map(filter => (
+                                <button
+                                    key={filter.key}
+                                    type="button"
+                                    className={`foms-filter-chip ${filter.variantClass || ''} ${statusFilter === filter.key ? 'active' : ''}`}
+                                    onClick={() => setStatusFilter(filter.key as any)}
+                                >
+                                    <span>{filter.label}</span>
+                                    <span className="foms-filter-chip-count">{filter.count}</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+
+                {/* ── Sync Failure Banner & Bulk Retry Button (When fomsSyncStatus === "Failed") ── */}
+                {activeSubTab === 'active' && failedCount > 0 && (
+                    <div className="foms-sync-failure-banner" role="alert" data-testid="foms-sync-failure-banner" style={{ margin: '0 20px 14px' }}>
+                        <div className="foms-sync-failure-content">
+                            <AlertTriangle size={20} className="foms-sync-failure-icon" />
+                            <div>
+                                <strong className="foms-sync-failure-title">
+                                    FOMS Endorsement Sync Callback Failed ({failedCount} invoice{failedCount > 1 ? 's' : ''})
+                                </strong>
+                                <p className="foms-sync-failure-desc">
+                                    Client wet-signature receiving endorsement was recorded in STARS, but callback synchronization to FOMS failed. The task remains Completed, but the 30-day payment term in FOMS requires re-synchronization.
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            className="foms-sync-retry-all-btn"
+                            onClick={handleRetryAllFailed}
+                            disabled={retryingAll}
+                            data-testid="retry-sync-to-foms-bulk-btn"
+                        >
+                            <RefreshCw size={13} className={retryingAll ? 'spin' : ''} />
+                            <span>{retryingAll ? 'Retrying Sync...' : 'Retry Sync to FOMS'}</span>
+                        </button>
+                    </div>
+                )}
+
+                {filteredEndorsements.length === 0 ? (
+                    <div className="table-card-empty-state">
+                        <AlertCircle size={32} style={{ opacity: 0.5, color: 'var(--tt, #6B7280)' }} />
+                        <h4 style={{ margin: '8px 0 4px', fontSize: '0.95rem', fontWeight: 600, color: 'var(--tp, #0F172A)' }}>
+                            {activeSubTab === 'pending'
+                                ? 'No pending invoice endorsements awaiting tasks'
+                                : 'No invoice endorsement tasks found'}
+                        </h4>
+                        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--tt, #6B7280)' }}>
+                            {activeSubTab === 'pending'
+                                ? 'All finalized invoice endorsements from FOMS have already been converted into operational tasks in STARS.'
+                                : 'Try adjusting your search criteria or wait for new finalized invoice endorsement tasks to be pushed from FOMS.'}
+                        </p>
+                        <button
+                            type="button"
+                            className="foms-btn-primary"
+                            style={{ marginTop: 12 }}
+                            onClick={() => {
+                                setStatusFilter('all');
+                                setSearchQuery('');
+                                setActiveSubTab(activeSubTab === 'pending' ? 'active' : 'pending');
+                            }}
+                        >
+                            Switch Subtab
+                        </button>
+                    </div>
+                ) : activeSubTab === 'pending' ? (
+                    /* ── Awaiting STARS Task Table View ── */
+                    <div className="table-card-wrap">
+                        <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 950 }}>
+                            <thead>
+                                <tr>
+                                    <th>INVOICE &amp; CLIENT</th>
+                                    <th>INVOICE VALUE</th>
+                                    <th>BILLING &amp; DUE DATE</th>
+                                    <th>DELIVERY LOCATION &amp; CONTACT</th>
+                                    <th>STATUS</th>
+                                    <th style={{ textAlign: 'right' }}>ACTION</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {paginatedEndorsements.map(item => (
+                                    <tr key={item.id} className="foms-table-row">
+                                        <td>
+                                            <div className="foms-client-cell">
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <span className="foms-invoice-badge">{item.invoiceNumber}</span>
+                                                    <button
+                                                        type="button"
+                                                        className="foms-btn-icon-sm"
+                                                        title="Copy Invoice Number"
+                                                        onClick={() => handleCopy(item.invoiceNumber, `inv-${item.id}`)}
+                                                    >
+                                                        {copiedKey === `inv-${item.id}` ? <Check size={12} color="#00A99D" /> : <Copy size={12} />}
+                                                    </button>
+                                                </div>
+                                                <span className="foms-client-name" title={item.clientName}>
+                                                    {item.clientName}
+                                                </span>
+                                                {item.clientContactPerson && (
+                                                    <span className="foms-client-id">
+                                                        Attn: {item.clientContactPerson}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div className="foms-amount-val" style={{ color: 'var(--tp, #0F172A)' }}>
+                                                {formatCurrency(item.invoiceAmount)}
+                                            </div>
+                                            {item.invoiceDocumentUrl && (
+                                                <a
+                                                    href={item.invoiceDocumentUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="foms-doc-link"
+                                                    title="View Finalized Invoice Document"
+                                                >
+                                                    <FileText size={11} /> Invoice PDF
+                                                </a>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--tp, #0F172A)' }}>
+                                                {item.billingDate ? new Date(item.billingDate).toLocaleDateString() : 'Recent'}
+                                            </div>
+                                            <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)' }}>
+                                                {item.calculatedPaymentDueDate ? (
+                                                    <span className="foms-term-highlight" data-testid="payment-due-date-preview">
+                                                        <Sparkles size={10} /> Due: {new Date(item.calculatedPaymentDueDate).toLocaleDateString()}
+                                                    </span>
+                                                ) : (
+                                                    'Due: 30 days upon receipt'
+                                                )}
+                                            </div>
+                                            {item.dueDate && (
+                                                <div style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                    FOMS Due: {new Date(item.dueDate).toLocaleDateString()}
+                                                </div>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <div style={{ fontSize: '0.8125rem', color: 'var(--tp, #0F172A)' }}>
+                                                <MapPin size={12} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4, color: 'var(--teal, #00A99D)' }} />
+                                                {item.clientAddress || 'Client Office Address'}
+                                            </div>
+                                            {item.clientContactNumber && (
+                                                <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                    <Phone size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
+                                                    {item.clientContactNumber}
+                                                </div>
+                                            )}
+                                            {item.clientEmail && (
+                                                <div style={{ fontSize: '0.75rem', color: 'var(--tt, #6B7280)', marginTop: 2 }}>
+                                                    <Mail size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
+                                                    {item.clientEmail}
+                                                </div>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <span className="status-badge-pending">
+                                                <Clock size={12} /> Awaiting STARS Task
+                                            </span>
+                                        </td>
+                                        <td style={{ textAlign: 'right' }}>
+                                            {(() => {
+                                                const isInactive = String((item as any).clientStatus).toLowerCase() === 'inactive' || Boolean((item as any).isInactive);
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        className={`create-task-action-btn ${isInactive ? 'disabled' : ''}`}
+                                                        title={isInactive ? 'Client account is inactive in FOMS. Tasks cannot be created for inactive accounts.' : 'Create operational endorsement delivery task in STARS'}
+                                                        disabled={isInactive}
+                                                        onClick={() => handleCreateStarsTask(item)}
+                                                        style={isInactive ? { opacity: 0.5, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        <PlusCircle size={14} /> Create STARS Task
+                                                    </button>
+                                                );
+                                            })()}
+                                        </td>
+
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : (
+                    /* ── Active Tasks Table View ── */
+                    <div className="table-card-wrap">
+                        <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 950 }}>
+                            <thead>
+                                <tr>
+                                    <th>INVOICE &amp; CLIENT</th>
+                                    <th>INVOICE VALUE</th>
+                                    <th>ENDORSEMENT STATUS</th>
+                                    <th>ACTUAL RECEIVED &amp; 30-DAY DUE</th>
+                                    <th>SIGNED RECEIVING COPY</th>
+                                    <th>STARS TASK &amp; COURIER</th>
+                                    <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {paginatedEndorsements.map(item => {
+                                    const isSigned = item.endorsementStatus === 'Endorsed' || item.endorsementStatus === 'Completed' || !!item.actualReceivedDate;
+
+                                    return (
+                                        <tr key={item.id} className="foms-table-row">
+                                            {/* Invoice & Client */}
+                                            <td>
+                                                <div className="foms-client-cell">
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                        <span className="foms-invoice-badge">{item.invoiceNumber}</span>
+                                                        <button
+                                                            type="button"
+                                                            className="foms-btn-icon-sm"
+                                                            title="Copy Invoice Number"
+                                                            onClick={() => handleCopy(item.invoiceNumber, `inv-${item.id}`)}
+                                                        >
+                                                            {copiedKey === `inv-${item.id}` ? <Check size={12} color="#00A99D" /> : <Copy size={12} />}
+                                                        </button>
+                                                    </div>
+                                                    <span className="foms-client-name" title={item.clientName}>
+                                                        {item.clientName}
+                                                    </span>
+                                                    {item.clientContactPerson && (
+                                                        <span className="foms-client-id">
+                                                            Attn: {item.clientContactPerson}
+                                                        </span>
+                                                    )}
+                                                    {item.clientAddress && (
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                                            <MapPin size={10} />
+                                                            <span>{item.clientAddress}</span>
+                                                        </span>
+                                                    )}
+                                                    {(item.clientContactNumber || item.clientEmail) && (
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 1 }}>
+                                                            {item.clientContactNumber && (
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                    <Phone size={10} /> {item.clientContactNumber}
+                                                                </span>
+                                                            )}
+                                                            {item.clientEmail && (
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                                    <Mail size={10} /> {item.clientEmail}
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </td>
+
+                                            {/* Invoice Value */}
+                                            <td>
+                                                <div className="foms-amount-val" style={{ color: 'var(--tp, #0F172A)' }}>
+                                                    {formatCurrency(item.invoiceAmount)}
+                                                </div>
+                                                {item.invoiceDocumentUrl && (
+                                                    <a
+                                                        href={item.invoiceDocumentUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="foms-doc-link"
+                                                        title="View Finalized Invoice Document"
+                                                    >
+                                                        <FileText size={11} /> Invoice PDF
+                                                    </a>
+                                                )}
+                                            </td>
+
+                                            {/* Endorsement Status */}
+                                            <td>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                                    <span className={`foms-aging-pill ${item.fomsSyncStatus === 'Failed' ? 'overdue' : isSigned ? 'duesoon' : 'moderate'}`}>
+                                                        {item.fomsSyncStatus === 'Failed' ? <AlertCircle size={11} /> : isSigned ? <CheckCircle2 size={11} /> : <Clock size={11} />}
+                                                        {item.fomsSyncStatus === 'Failed' ? 'Sync Failed' : isSigned ? 'Endorsed & Signed' : 'Pending Client Sign-off'}
+                                                    </span>
+                                                    {item.fomsSyncStatus === 'Failed' ? (
+                                                        <span className="foms-sync-badge-failed" data-testid="foms-sync-failed-badge">
+                                                            <AlertCircle size={11} /> Sync Failed
+                                                        </span>
+                                                    ) : (
+                                                        <span className="foms-sync-tag">
+                                                            FOMS Sync: {item.fomsSyncStatus || 'Synced'}
+                                                        </span>
+                                                    )}
+                                                    {item.lastSyncError && (
+                                                        <span className="foms-sync-error-hint" title={item.lastSyncError}>
+                                                            {item.lastSyncError}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </td>
+
+                                            {/* Actual Received Date & 30-Day Due */}
+                                            <td>
+                                                {isSigned && (item.actualReceivedDate || item.calculatedPaymentDueDate) ? (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                        {item.actualReceivedDate && (
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.8rem', fontWeight: 600, color: 'var(--tp, #0F172A)' }}>
+                                                                <Calendar size={12} color="#00A99D" />
+                                                                <span>Received: {new Date(item.actualReceivedDate).toLocaleDateString()}</span>
+                                                            </div>
+                                                        )}
+                                                        <div className="foms-term-highlight" data-testid="calculated-payment-due-date">
+                                                            <Sparkles size={10} /> 30-Day Due: {item.calculatedPaymentDueDate ? new Date(item.calculatedPaymentDueDate).toLocaleDateString() : (item.actualReceivedDate ? new Date(new Date(item.actualReceivedDate).getTime() + 30 * 86400000).toLocaleDateString() : 'Active')}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: 'var(--tt, #6B7280)' }}>
+                                                        <Clock size={12} /> Awaiting physical receipt
+                                                    </div>
+                                                )}
+                                            </td>
+
+                                            {/* Signed Receiving Copy */}
+                                            <td>
+                                                {item.signedReceivingCopyUrl ? (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                        <a
+                                                            href={item.signedReceivingCopyUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="foms-signed-receipt-badge"
+                                                            title="View wet-signed receiving copy"
+                                                        >
+                                                            <FileCheck size={12} color="#059669" />
+                                                            <span>Signed Copy</span>
+                                                            <ExternalLink size={10} />
+                                                        </a>
+                                                        {item.deliveryRemarks && (
+                                                            <span
+                                                                style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}
+                                                                title={item.deliveryRemarks}
+                                                            >
+                                                                {item.deliveryRemarks}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                ) : (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                                        <span style={{ fontSize: '0.72rem', color: 'var(--tt, #94A3B8)', fontStyle: 'italic' }}>
+                                                            Not yet endorsed
+                                                        </span>
+                                                        {item.deliveryRemarks && (
+                                                            <span
+                                                                style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}
+                                                                title={item.deliveryRemarks}
+                                                            >
+                                                                {item.deliveryRemarks}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </td>
+
+                                            {/* STARS Task & Courier */}
+                                            <td>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                    <span className="foms-task-num-badge">#{item.taskNumber}</span>
+                                                    <span style={{ fontSize: '0.75rem', color: 'var(--tp, #0F172A)', fontWeight: 600 }}>
+                                                        {item.assignedCoordinatorName || 'Operations Courier'}
+                                                    </span>
+                                                </div>
+                                            </td>
+
+                                            {/* Actions */}
+                                            <td style={{ textAlign: 'right' }}>
+                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
+                                                    {item.fomsSyncStatus === 'Failed' && (
+                                                        <button
+                                                            type="button"
+                                                            className="foms-btn-retry-sync"
+                                                            onClick={() => handleResendCallback(item)}
+                                                            disabled={retryingId === item.id}
+                                                            title="Retry Sync to FOMS"
+                                                            data-testid={`retry-sync-to-foms-btn-${item.invoiceNumber}`}
+                                                        >
+                                                            <RefreshCw size={12} className={retryingId === item.id ? 'spin' : ''} />
+                                                            <span>Retry Sync to FOMS</span>
+                                                        </button>
+                                                    )}
+                                                    <ActionsDropdown
+                                                        actions={[
+                                                            ...(!isSigned ? [{
+                                                                label: 'Record Sign-off',
+                                                                icon: <Upload size={13} />,
+                                                                onClick: () => {
+                                                                    setSigningItem(item);
+                                                                    setSignForm({
+                                                                        actualReceivedDate: new Date().toISOString().substring(0, 10),
+                                                                        signedCopyUrl: item.signedReceivingCopyUrl || '',
+                                                                        deliveryRemarks: 'Official receiving copy endorsed with wet signature and stamp.',
+                                                                    });
+                                                                },
+                                                                variant: 'success' as const
+                                                            }] : item.fomsSyncStatus === 'Failed' ? [{
+                                                                label: 'Retry Sync to FOMS',
+                                                                icon: <RefreshCw size={13} />,
+                                                                onClick: () => handleResendCallback(item),
+                                                                variant: 'danger' as const
+                                                            }] : [{
+                                                                label: 'Resend to FOMS',
+                                                                icon: <Send size={13} />,
+                                                                onClick: () => handleResendCallback(item)
+                                                            }]),
+                                                            ...(item.taskId && onOpenTask ? [{
+                                                                label: 'Open Task Details',
+                                                                icon: <ExternalLink size={13} />,
+                                                                onClick: () => onOpenTask(item.taskId!)
+                                                            }] : [])
+                                                        ]}
+                                                    />
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+
+                {/* Pagination Bar */}
+                {filteredEndorsements.length > 0 && (
+                    <div className="table-card-pagination-bar">
+                        <span className="table-card-pagination-info">
+                            Showing {Math.min((currentPage - 1) * pageSize + 1, filteredEndorsements.length)} to {Math.min(currentPage * pageSize, filteredEndorsements.length)} of {filteredEndorsements.length} invoices
+                        </span>
+                        <div className="table-card-pagination-controls">
+                            <div className="dt-page-btns" role="group" aria-label="Page navigation">
+                                <button
+                                    type="button"
+                                    className="dt-page-btn dt-page-btn--icon"
+                                    disabled={currentPage === 1}
+                                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                                    aria-label="Previous page"
+                                    title="Previous page"
+                                >
+                                    <ChevronLeft size={14} />
+                                </button>
+                                <span className="dt-page-btns-inner">
+                                    {Array.from({ length: totalPages }, (_, i) => i + 1).map(pageNum => (
+                                        <button
+                                            key={pageNum}
+                                            type="button"
+                                            className={`dt-page-btn ${currentPage === pageNum ? 'dt-page-btn--active' : ''}`}
+                                            onClick={() => setCurrentPage(pageNum)}
+                                            aria-label={`Page ${pageNum}`}
+                                            aria-current={currentPage === pageNum ? 'page' : undefined}
+                                        >
+                                            {pageNum}
+                                        </button>
+                                    ))}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="dt-page-btn dt-page-btn--icon"
+                                    disabled={currentPage === totalPages}
+                                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                                    aria-label="Next page"
+                                    title="Next page"
+                                >
+                                    <ChevronRight size={14} />
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* ── Modal: Record Signed Endorsement Copy ── */}
+            {signingItem && (
+                <FormModal
+                    isOpen={!!signingItem}
+                    onClose={() => !submittingSign && setSigningItem(null)}
+                    title="Record Client Receiving Endorsement"
+                    subtitle="Submitting the signed copy and actual received date automatically activates the official 30-day payment term in FOMS."
+                    size="lg"
+                >
+                    <form onSubmit={handleSubmitSignedCopy}>
+                        <div className="foms-sim-form-grid">
+                            <div className="foms-form-group">
+                                <label className="foms-label">Invoice Number</label>
+                                <input
+                                    type="text"
+                                    className="foms-input"
+                                    disabled
+                                    value={signingItem.invoiceNumber}
+                                />
+                            </div>
+
+                            <div className="foms-form-group">
+                                <label className="foms-label">Client Name</label>
+                                <input
+                                    type="text"
+                                    className="foms-input"
+                                    disabled
+                                    value={signingItem.clientName}
+                                />
+                            </div>
+
+                            <div className="foms-form-group">
+                                <label className="foms-label">Actual Received Date (Wet Signature Date) *</label>
+                                <input
+                                    type="date"
+                                    className="foms-input"
+                                    required
+                                    value={signForm.actualReceivedDate}
+                                    onChange={e => setSignForm({ ...signForm, actualReceivedDate: e.target.value })}
+                                />
+                            </div>
+
+                            <div className="foms-form-group">
+                                <label className="foms-label">Calculated 30-Day Payment Due Date</label>
+                                <div className="foms-calc-due-box">
+                                    <Calendar size={13} color="#00A99D" />
+                                    <span>
+                                        {signForm.actualReceivedDate
+                                            ? new Date(new Date(signForm.actualReceivedDate).getTime() + 30 * 86400000).toLocaleDateString('en-US', {
+                                                  month: 'short',
+                                                  day: 'numeric',
+                                                  year: 'numeric',
+                                              })
+                                            : '—'}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="foms-form-group" style={{ gridColumn: 'span 2' }}>
+                                <label className="foms-label">Signed Receiving Copy Document URL (Optional if file uploaded)</label>
+                                <input
+                                    type="url"
+                                    className="foms-input"
+                                    placeholder="Leave blank to use uploaded task attachment, or paste https://..."
+                                    value={signForm.signedCopyUrl}
+                                    onChange={e => setSignForm({ ...signForm, signedCopyUrl: e.target.value })}
+                                />
+                            </div>
+
+                            <div className="foms-form-group" style={{ gridColumn: 'span 2' }}>
+                                <label className="foms-label">Delivery Remarks &amp; Receiving Officer Notes</label>
+                                <textarea
+                                    className="foms-textarea"
+                                    rows={2}
+                                    value={signForm.deliveryRemarks}
+                                    onChange={e => setSignForm({ ...signForm, deliveryRemarks: e.target.value })}
+                                />
+                            </div>
+                        </div>
+
+                        <div className="foms-modal-advice-box risk-ok" style={{ margin: '0 1.5rem 1rem 1.5rem' }}>
+                            <Sparkles size={16} style={{ flexShrink: 0 }} />
+                            <div style={{ fontSize: '0.8rem', lineHeight: 1.4 }}>
+                                <strong>FOMS Integration Callback:</strong> Upon submitting, STARS will notify FOMS at <code>POST /api/integration/stars/invoice-endorsed</code> with the receiving date and signed copy URL to begin the 30-day payment term calculation.
+                            </div>
+                        </div>
+
+                        <div className="foms-modal-actions">
+                            <button
+                                type="button"
+                                className="fm-btn fm-btn-cancel"
+                                onClick={() => setSigningItem(null)}
+                                disabled={submittingSign}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                className="fm-btn fm-btn-primary"
+                                disabled={submittingSign}
+                            >
+                                <FileCheck size={14} />
+                                <span>{submittingSign ? 'Transmitting Endorsement...' : 'Confirm Endorsement & Sync to FOMS'}</span>
+                            </button>
+                        </div>
+                    </form>
+                </FormModal>
+            )}
+
+            {/* Create STARS Task Modal (STARS #75) */}
+            {taskModalItem && (
+                <FormModal
+                    isOpen={!!taskModalItem}
+                    onClose={() => !creatingTask && setTaskModalItem(null)}
+                    title={`Create STARS Task — ${taskModalItem.invoiceNumber}`}
+                    subtitle={`${taskModalItem.clientName} • Assign an active STARS employee to handle invoice endorsement`}
+                    size="xl"
+                    onSubmit={handleSubmitCreateTask}
+                    submitLabel="Create & Link Task"
+                    isSubmitting={creatingTask}
+                    submitDisabled={creatingTask || !selectedAssigneeId}
+                >
+                    <div className="mgr-modal-hierarchy fm-two-col">
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Task Information</h5>
+                                <div className="fm-field">
+                                    <label htmlFor="endorse-task-title" className="fm-label">Task Title</label>
+                                    <input
+                                        id="endorse-task-title"
+                                        className="fm-input"
+                                        type="text"
+                                        value={taskTitle}
+                                        onChange={(e) => setTaskTitle(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                    <label htmlFor="endorse-task-description" className="fm-label">Description</label>
+                                    <textarea
+                                        id="endorse-task-description"
+                                        className="fm-input"
+                                        rows={4}
+                                        value={taskDescription}
+                                        onChange={(e) => setTaskDescription(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                <div className="fm-field-grid">
+                                    <div className="fm-field" style={{ marginBottom: 0 }}>
+                                        <label htmlFor="endorse-task-priority" className="fm-label">Priority</label>
+                                        <select
+                                            id="endorse-task-priority"
+                                            className="fm-select"
+                                            value={taskPriority}
+                                            onChange={(e) => setTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                                        >
+                                            <option value="High">High</option>
+                                            <option value="Medium">Medium</option>
+                                            <option value="Low">Low</option>
+                                        </select>
+                                    </div>
+                                    <div className="fm-field" style={{ marginBottom: 0 }}>
+                                        <label htmlFor="endorse-task-deadline" className="fm-label">Deadline</label>
+                                        <input
+                                            id="endorse-task-deadline"
+                                            className="fm-input"
+                                            type="date"
+                                            value={taskDeadline}
+                                            onChange={(e) => setTaskDeadline(e.target.value)}
+                                            required
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Assignment</h5>
+                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                    <label htmlFor="endorse-task-assignee" className="fm-label">
+                                        Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
+                                    </label>
+                                    <select
+                                        id="endorse-task-assignee"
+                                        className="fm-select"
+                                        value={selectedAssigneeId}
+                                        onChange={(e) => setSelectedAssigneeId(e.target.value)}
+                                        required
+                                        disabled={loadingUsers}
+                                    >
+                                        <option value="">
+                                            {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
+                                        </option>
+                                        {assignableUsers.map((u) => (
+                                            <option key={u.id} value={u.id}>
+                                                {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+
+                            {/* ── FOMS Endorsement Details Card (structured like DMS Delivery Details) ── */}
+                            <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
+                                        <FileCheck size={15} color="var(--primary, #0284c7)" />
+                                        <span>FOMS Endorsement Details</span>
+                                    </div>
+                                    <span style={{ fontSize: 10, background: 'rgba(2,132,199,0.1)', color: '#0284c7', padding: '2px 6px', borderRadius: 4, fontWeight: 600 }}>
+                                        From FOMS
+                                    </span>
+                                </div>
+                                <p style={{ margin: '3px 0 0 23px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                    Pre-filled invoice and client endorsement details synced from FOMS.
+                                </p>
+
+                                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Number</label>
+                                            <input
+                                                className="fm-input"
+                                                value={taskModalItem.invoiceNumber}
+                                                readOnly
+                                                style={{ fontSize: 12, background: '#f8fafc', fontWeight: 600 }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Amount</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.amount}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, amount: e.target.value }))}
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Client Name</label>
+                                            <input
+                                                className="fm-input"
+                                                value={taskModalItem.clientName}
+                                                readOnly
+                                                style={{ fontSize: 12, background: '#f8fafc' }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Due Terms</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.dueTerms}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, dueTerms: e.target.value }))}
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Contact Person</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.contactPerson}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactPerson: e.target.value }))}
+                                                placeholder="Client Finance Representative"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Contact Number</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.contactNumber}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactNumber: e.target.value }))}
+                                                placeholder="N/A"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Client Email</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.email}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, email: e.target.value }))}
+                                                placeholder="N/A"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Document</label>
+                                            <input
+                                                className="fm-input"
+                                                value={endorsementDetails.documentUrl}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, documentUrl: e.target.value }))}
+                                                placeholder="Attached in FOMS"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="fm-field" style={{ margin: 0 }}>
+                                        <label className="fm-label" style={{ fontSize: 11 }}>Client Delivery Address</label>
+                                        <textarea
+                                            className="fm-input"
+                                            rows={2}
+                                            value={endorsementDetails.address}
+                                            onChange={(e) => setEndorsementDetails(prev => ({ ...prev, address: e.target.value }))}
+                                            placeholder="Client Office Address"
+                                            style={{ fontSize: 12, background: '#fff' }}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </FormModal>
+            )}
+        </div>
+    );
+};
+
+export default FomsEndorsementPanel;

@@ -23,19 +23,57 @@ import {
     Activity,
     Lock,
     Calendar,
+    Eye,
+    Search,
+    Award,
+    ChevronRight,
+    ChevronLeft,
+    Layers,
+    UserCheck,
 } from 'lucide-react';
 import { useToast } from '../../../components/Toast/Toast';
-import StatCard from '../../../components/StatCard/StatCard';
+import api from '../../../api';
+import StatusCard from '../../../components/StatusCard/StatusCard';
 import DataTable, { ActionsDropdown } from '../../../components/ui/DataTable';
 import SubTabNav from '../../../components/ui/SubTabNav';
 import FormModal from '../../../components/FormModal/FormModal';
 import ConfirmationModal from '../../../components/ConfirmationModal/ConfirmationModal';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import SearchableSelect from '../../../components/ui/SearchableSelect';
 import './RoleManagementTab.css';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type SubTab = 'roles' | 'departments' | 'positions' | 'overview';
+type SubTab = 'roles' | 'departments' | 'teams' | 'positions' | 'client-accounts' | 'overview';
+
+// ── Client Accounts (FR-011) ──
+export interface ClientAccountDTO {
+    id: string;
+    name: string;
+    code: string;
+    description: string;
+    isActive: boolean;
+    assignedCoordinators?: { userId: string; fullName: string }[];
+    createdAt?: string;
+}
+
+export interface CreateClientAccountDTO {
+    name: string;
+    code: string;
+    description?: string;
+}
+
+export interface UpdateClientAccountDTO {
+    name?: string;
+    code?: string;
+    description?: string;
+    isActive?: boolean;
+}
+
+export interface CoordinatorAssignmentDTO {
+    coordinatorId: string;
+    clientAccountIds: string[];
+}
 
 // ── Audit / Activity ──
 export interface OrgAuditEntry {
@@ -81,10 +119,43 @@ export interface DepartmentResponseDTO {
 export interface CreateDepartmentDTO {
     name: string;
     description?: string;
-    code: string;
-    status: 'Active' | 'Inactive';
-    headEmployeeId?: string;
-    effectiveDate: string;
+}
+
+// ── Teams ──
+export interface TeamMemberDTO {
+    userId: string;
+    fullName: string;
+    employeeNumber?: string;
+    role?: string;
+    department?: string;
+    availabilityStatus?: string;
+    isAvailable?: boolean;
+    isLeader?: boolean;
+    joinedAt?: string;
+}
+
+export interface TeamResponseDTO {
+    id: string;
+    name: string;
+    departmentId?: string;
+    departmentName?: string;
+    description?: string;
+    teamLeaderId?: string;
+    teamLeaderName?: string;
+    isActive: boolean;
+    memberCount: number;
+    members: TeamMemberDTO[];
+    createdAt?: string;
+}
+
+export interface DepartmentUserSummaryDTO {
+    id: string;
+    fullName: string;
+    employeeNumber?: string;
+    role?: string;
+    jobPositionName?: string;
+    departmentId?: string;
+    departmentName?: string;
 }
 
 // ── Employees (for dropdowns) ──
@@ -117,14 +188,7 @@ export interface JobPositionResponseDTO {
 }
 export interface CreateJobPositionDTO {
     name: string;
-    description?: string;
     departmentId: string;
-    code: string;
-    status: 'Active' | 'Inactive';
-    reportsToId?: string;
-    employmentType: EmploymentType;
-    positionLevel: PositionLevel;
-    effectiveDate: string;
 }
 
 // ── Shared ──
@@ -163,28 +227,28 @@ function toggleCat(set: Set<string>, perms: PermissionResponseDTO[], add: boolea
 
 const DONUT_COLORS = ['#00A99D', '#4318FF', '#FFB547', '#E31A1A', '#01B574', '#7551FF', '#3965FF', '#F59E0B'];
 
-const DonutChart: React.FC<{ slices: { label: string; value: number }[]; total: number }> = ({ slices, total }) => {
-    const r = 52; const circ = 2 * Math.PI * r;
+const DonutChart: React.FC<{ slices: { label: string; value: number }[]; total: number; colors?: string[]; size?: number }> = ({ slices, total, colors = DONUT_COLORS, size = 104 }) => {
+    const r = 42; const circ = 2 * Math.PI * r;
     let offset = 0;
     const segments = slices.map((s, i) => {
         const pct = total > 0 ? s.value / total : 0;
         const dash = pct * circ;
-        const seg = { color: DONUT_COLORS[i % DONUT_COLORS.length], dash, offset: -offset, pct };
+        const seg = { color: colors[i % colors.length], dash, offset: -offset, pct };
         offset += dash;
         return seg;
     });
     return (
-        <svg width="130" height="130" viewBox="0 0 130 130">
-            <circle cx="65" cy="65" r={r} fill="none" stroke="#f1f5f9" strokeWidth="14" />
+        <svg width={size} height={size} viewBox="0 0 110 110" style={{ flexShrink: 0 }}>
+            <circle cx="55" cy="55" r={r} fill="none" stroke="#f1f5f9" strokeWidth="12" />
             {segments.map((seg, i) => seg.dash > 0 && (
-                <circle key={i} cx="65" cy="65" r={r} fill="none"
-                    stroke={seg.color} strokeWidth="14"
+                <circle key={i} cx="55" cy="55" r={r} fill="none"
+                    stroke={seg.color} strokeWidth="12"
                     strokeDasharray={`${seg.dash} ${circ}`}
                     strokeDashoffset={seg.offset}
-                    transform="rotate(-90 65 65)" />
+                    transform="rotate(-90 55 55)" />
             ))}
-            <text x="65" y="61" textAnchor="middle" fontSize="20" fontWeight="800" fill="#1B254B">{total}</text>
-            <text x="65" y="77" textAnchor="middle" fontSize="9" fill="#A3AED0">Total</text>
+            <text x="55" y="52" textAnchor="middle" fontSize="18" fontWeight="800" fill="#1A2238">{total}</text>
+            <text x="55" y="66" textAnchor="middle" fontSize="9" fill="#A3AED0">Total</text>
         </svg>
     );
 };
@@ -309,26 +373,72 @@ const DEFAULT_DEPT_FORM = {
     name: '',
     description: '',
     code: '',
-    status: 'Active' as 'Active' | 'Inactive',
+    status: 'Active' as const,
     headEmployeeId: '',
     effectiveDate: '',
 };
 
 const DEFAULT_POS_FORM = {
     name: '',
+    departmentId: '',
     description: '',
     code: '',
-    departmentId: '',
-    status: 'Active' as 'Active' | 'Inactive',
+    status: 'Active' as const,
     reportsToId: '',
     employmentType: 'Regular' as EmploymentType,
     positionLevel: 'Staff' as PositionLevel,
     effectiveDate: '',
 };
 
-export default function RoleManagementTab() {
+const isLocalMockRolesEnabled = (): boolean =>
+    Boolean(import.meta.env.DEV && import.meta.env.VITE_LOCAL_MOCK_ROLES === 'true');
+
+const getLocalMockRoleData = () => {
+    if (!isLocalMockRolesEnabled()) return null;
+    const mods = (import.meta as any).glob('./roleManagementLocalMockData.ts', { eager: true }) as Record<string, any>;
+    return mods['./roleManagementLocalMockData.ts'] ?? null;
+};
+
+const MasterPager: React.FC<{
+    total: number;
+    page: number;
+    totalPages: number;
+    label: string;
+    onPageChange: (p: number) => void;
+    perPage?: number;
+}> = ({ total, page, totalPages, label, onPageChange, perPage = PER_PAGE }) => {
+    const start = total === 0 ? 0 : (page - 1) * perPage + 1;
+    const end = Math.min(page * perPage, total);
+    return (
+        <div className="rm2-master-footer">
+            <span>Showing {start}–{end} of {total} {label}</span>
+            <div className="rm2-pager">
+                <button type="button" className="rm2-pager-btn" disabled={page <= 1} onClick={() => onPageChange(page - 1)} aria-label="Previous page">
+                    <ChevronLeft size={12} />
+                </button>
+                <span className="rm2-pager-btn rm2-pager-btn--active">{page}</span>
+                <button type="button" className="rm2-pager-btn" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)} aria-label="Next page">
+                    <ChevronRight size={12} />
+                </button>
+            </div>
+        </div>
+    );
+};
+
+export interface RoleManagementTabProps {
+    initialSubTab?: SubTab;
+    hideTeamsTab?: boolean;
+    singleSection?: SubTab;
+}
+
+export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false, singleSection }: RoleManagementTabProps = {}) {
     const { success: toastSuccess, error: toastError } = useToast();
-    const [subTab, setSubTab] = useState<SubTab>('roles');
+    const [subTab, setSubTab] = useState<SubTab>(singleSection ?? initialSubTab ?? 'overview');
+
+    useEffect(() => {
+        if (singleSection) setSubTab(singleSection);
+        else if (initialSubTab) setSubTab(initialSubTab);
+    }, [singleSection, initialSubTab]);
 
     // ── Loading states ──
     const [rolesLoading, setRolesLoading] = useState(true);
@@ -344,10 +454,65 @@ export default function RoleManagementTab() {
     const [positions, setPositions] = useState<JobPositionResponseDTO[]>([]);
     const [employees, setEmployees] = useState<EmployeeSummaryDTO[]>([]);
 
-    // ── Search / page ──
+    // ── Client Accounts (FR-011) ──
+    const [clientAccounts, setClientAccounts] = useState<ClientAccountDTO[]>([]);
+    const [caPage, setCaPage] = useState(1);
+    const [coordinators, setCoordinators] = useState<EmployeeSummaryDTO[]>([]);
+    const [caLoading, setCaLoading] = useState(false);
+    const [caFormOpen, setCaFormOpen] = useState(false);
+    const [editingCa, setEditingCa] = useState<ClientAccountDTO | null>(null);
+    const [caForm, setCaForm] = useState({ name: '', code: '', description: '' });
+    const [caErrors, setCaErrors] = useState<Record<string, string>>({});
+    const [caActionLoading, setCaActionLoading] = useState(false);
+    const [assignModalOpen, setAssignModalOpen] = useState(false);
+    const [assignCoordinator, setAssignCoordinator] = useState('');
+    const [assignCaIds, setAssignCaIds] = useState<Set<string>>(new Set());
+
+    // ── Search / page / master-detail selection ──
     const [roleSearch, setRoleSearch] = useState(''); const [rolePage, setRolePage] = useState(1);
+    const [roleFilter, setRoleFilter] = useState<'all' | 'system' | 'custom'>('all');
+    const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+    const [roleDetailTab, setRoleDetailTab] = useState<'permissions' | 'users'>('permissions');
+
     const [deptSearch, setDeptSearch] = useState(''); const [deptPage, setDeptPage] = useState(1);
+    const [deptFilter, setDeptFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [selectedDeptId, setSelectedDeptId] = useState<string>('');
+    const [deptDetailTab, setDeptDetailTab] = useState<'overview' | 'positions' | 'teams'>('overview');
+
     const [posSearch, setPosSearch] = useState(''); const [posPage, setPosPage] = useState(1);
+    const [posFilter, setPosFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [selectedPosId, setSelectedPosId] = useState<string>('');
+    const [posDetailTab, setPosDetailTab] = useState<'details' | 'hierarchy'>('details');
+
+    const [selectedTeamId, setSelectedTeamId] = useState<string>('');
+
+    const [caSearch, setCaSearch] = useState('');
+    const [caFilter, setCaFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [selectedCaId, setSelectedCaId] = useState<string>('');
+    const [distPage, setDistPage] = useState(1);
+
+    // ── Teams ──
+    const [teams, setTeams] = useState<TeamResponseDTO[]>([]);
+    const [teamsLoading, setTeamsLoading] = useState(false);
+    const [teamSearch, setTeamSearch] = useState('');
+    const [teamDeptFilter, setTeamDeptFilter] = useState('');
+    const [teamPage, setTeamPage] = useState(1);
+    const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
+    const [editingTeam, setEditingTeam] = useState<TeamResponseDTO | null>(null);
+    const [viewingTeam, setViewingTeam] = useState<TeamResponseDTO | null>(null);
+    const [teamForm, setTeamForm] = useState({
+        name: '',
+        departmentId: '',
+        teamLeaderId: '',
+        description: '',
+        isActive: true,
+        memberUserIds: [] as string[],
+    });
+    const [teamFormErrors, setTeamFormErrors] = useState<Record<string, string>>({});
+    const [teamDirty, setTeamDirty] = useState(false);
+    const [deptEmployees, setDeptEmployees] = useState<DepartmentUserSummaryDTO[]>([]);
+    const [deptEmployeesLoading, setDeptEmployeesLoading] = useState(false);
+    const [teamMemberSearch, setTeamMemberSearch] = useState('');
 
     // ── Modals ──
     const [confirmModal, setConfirmModal] = useState<ConfirmState>(CONFIRM_CLOSED);
@@ -389,42 +554,104 @@ export default function RoleManagementTab() {
     const [auditEntries, setAuditEntries] = useState<OrgAuditEntry[]>([]);
     const [auditLoading, setAuditLoading] = useState(false);
 
-    const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('authToken')}`, 'Content-Type': 'application/json' });
-
     // ─────────────────────────── Fetch Functions ──────────────────────────────
 
     const fetchRoles = async () => {
         setRolesLoading(true);
+        const mock = getLocalMockRoleData();
         try {
-            const [rRes, pRes] = await Promise.all([
-                fetch('/api/roles', { headers: authHeaders() }),
-                fetch('/api/roles/permissions', { headers: authHeaders() }),
+            const rRes = await api.get('/api/Role');
+            const rd = rRes.data;
+
+            const ROLE_MAP: Record<number, string> = { 0: 'Manager', 1: 'Coordinator', 2: 'Dispatcher', 3: 'Encoder', 4: 'Courier', 5: 'Accountant' };
+            const normalize = (d: any): RoleResponseDTO => {
+                const roleVal = d.role ?? d.Role;
+                const roleInt = typeof roleVal === 'number' ? roleVal : parseInt(roleVal, 10);
+                const roleName = ROLE_MAP[roleInt] || ((d.displayName ?? d.DisplayName) ?? String(roleVal));
+                return {
+                    roleId: String(roleVal),
+                    name: roleName,
+                    description: d.description ?? d.Description ?? '',
+                    isSystemDefined: true,
+                    permissions: d.permissions ?? d.Permissions ?? [],
+                };
+            };
+            const rolesList: RoleResponseDTO[] = (Array.isArray(rd) ? rd : rd.data ?? rd.$values ?? []).map(normalize);
+            if (rolesList.length === 0 && mock?.MOCK_ROLES) {
+                setRoles(mock.MOCK_ROLES);
+                setPermissions(mock.MOCK_PERMISSIONS ?? []);
+            } else {
+                setRoles(rolesList);
+                const allPerms = new Set<string>();
+                rolesList.forEach(r => r.permissions.forEach(p => allPerms.add(p)));
+                if (allPerms.size === 0 && mock?.MOCK_PERMISSIONS) {
+                    setPermissions(mock.MOCK_PERMISSIONS);
+                } else {
+                    setPermissions(Array.from(allPerms).map((p, i) => ({
+                        permissionId: String(i),
+                        name: p,
+                        description: p,
+                    })));
+                }
+            }
+        } catch (e: any) {
+            if (mock?.MOCK_ROLES) {
+                setRoles(mock.MOCK_ROLES);
+                setPermissions(mock.MOCK_PERMISSIONS ?? []);
+            } else {
+                toastError(e.message || 'Failed to load roles');
+            }
+        } finally { setRolesLoading(false); }
+    };
+
+    const fetchClientAccounts = async () => {
+        setCaLoading(true);
+        const mock = getLocalMockRoleData();
+        try {
+            const [caRes, coordRes] = await Promise.all([
+                api.get('/api/client-accounts').catch(() => null),
+                api.get('/api/user', { role: 1 }).catch(() => null),
             ]);
-            if (!rRes.ok) throw new Error(`Failed to fetch roles`);
-            if (!pRes.ok) throw new Error(`Failed to fetch permissions`);
-            const rd = await rRes.json(); const pd = await pRes.json();
-            const normalize = (d: any): RoleResponseDTO => ({
-                roleId: d.roleId ?? d.RoleId, name: d.name ?? d.Name,
-                description: d.description ?? d.Description,
-                isSystemDefined: d.isSystemDefined ?? d.IsSystemDefined ?? false,
-                permissions: d.permissions ?? d.Permissions ?? [],
-            });
-            setRoles((Array.isArray(rd) ? rd : rd.data ?? rd.$values ?? []).map(normalize));
-            setPermissions((Array.isArray(pd) ? pd : pd.data ?? pd.$values ?? []).map((p: any) => ({
-                permissionId: p.permissionId ?? p.PermissionId,
-                name: p.name ?? p.Name, description: p.description ?? p.Description,
-            })));
-        } catch (e: any) { toastError(e.message || 'Failed to load roles'); } finally { setRolesLoading(false); }
+            let loadedCa: ClientAccountDTO[] = [];
+            if (caRes) {
+                const rd = caRes.data;
+                loadedCa = Array.isArray(rd) ? rd : (rd.data?.items ?? (Array.isArray(rd.data) ? rd.data : rd.$values ?? []));
+            }
+            if (loadedCa.length === 0 && mock?.MOCK_CLIENT_ACCOUNTS) {
+                setClientAccounts(mock.MOCK_CLIENT_ACCOUNTS);
+            } else if (caRes) {
+                setClientAccounts(loadedCa);
+            }
+
+            let loadedCoords: EmployeeSummaryDTO[] = [];
+            if (coordRes) {
+                const rd = coordRes.data;
+                const raw = Array.isArray(rd) ? rd : (rd.data?.items ?? (Array.isArray(rd.data) ? rd.data : rd.$values ?? []));
+                loadedCoords = raw.map((u: any) => ({
+                    employeeId: u.id ?? u.userId ?? u.employeeId,
+                    fullName: u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim(),
+                }));
+            }
+            if (loadedCoords.length === 0 && mock?.MOCK_COORDINATORS) {
+                setCoordinators(mock.MOCK_COORDINATORS);
+            } else if (coordRes) {
+                setCoordinators(loadedCoords);
+            }
+        } catch {
+            if (mock?.MOCK_CLIENT_ACCOUNTS) setClientAccounts(mock.MOCK_CLIENT_ACCOUNTS);
+            if (mock?.MOCK_COORDINATORS) setCoordinators(mock.MOCK_COORDINATORS);
+        }
+        setCaLoading(false);
     };
 
     const fetchDepartments = async () => {
         setDeptsLoading(true);
+        const mock = getLocalMockRoleData();
         try {
-            const res = await fetch('/api/organization/departments', { headers: authHeaders() });
-            if (!res.ok) throw new Error(`Failed to fetch departments`);
-            const data = await res.json();
+            const res = await api.get('/api/Department', { pageNumber: 1, pageSize: 100 });
+            const data = res.data;
             const normalize = (d: any): DepartmentResponseDTO => ({
-                departmentId: d.departmentId ?? d.DepartmentId,
+                departmentId: d.departmentId ?? d.DepartmentId ?? d.id ?? d.Id,
                 name: d.name ?? d.Name,
                 description: d.description ?? d.Description,
                 code: d.code ?? d.Code ?? '',
@@ -436,18 +663,29 @@ export default function RoleManagementTab() {
                 effectiveDate: d.effectiveDate ?? d.EffectiveDate ?? '',
                 createdAt: d.createdAt ?? d.CreatedAt,
             });
-            setDepartments((Array.isArray(data) ? data : data.data ?? data.$values ?? []).map(normalize));
-        } catch (e: any) { toastError(e.message || 'Failed to load departments'); } finally { setDeptsLoading(false); }
+            const rawDepts = data?.data?.items ?? (Array.isArray(data?.data) ? data.data : []);
+            if ((!Array.isArray(rawDepts) || rawDepts.length === 0) && mock?.MOCK_DEPARTMENTS) {
+                setDepartments(mock.MOCK_DEPARTMENTS);
+            } else {
+                setDepartments(Array.isArray(rawDepts) ? rawDepts.map(normalize) : []);
+            }
+        } catch (e: any) {
+            if (mock?.MOCK_DEPARTMENTS) {
+                setDepartments(mock.MOCK_DEPARTMENTS);
+            } else {
+                toastError(e.message || 'Failed to load departments');
+            }
+        } finally { setDeptsLoading(false); }
     };
 
     const fetchPositions = async () => {
         setPosLoading(true);
+        const mock = getLocalMockRoleData();
         try {
-            const res = await fetch('/api/organization/job-positions', { headers: authHeaders() });
-            if (!res.ok) throw new Error(`Failed to fetch positions`);
-            const data = await res.json();
+            const res = await api.get('/api/job-positions');
+            const data = res.data;
             const normalize = (p: any): JobPositionResponseDTO => ({
-                jobPositionId: p.jobPositionId ?? p.JobPositionId,
+                jobPositionId: p.jobPositionId ?? p.JobPositionId ?? p.id ?? p.Id,
                 name: p.name ?? p.Name,
                 description: p.description ?? p.Description,
                 departmentId: p.departmentId ?? p.DepartmentId,
@@ -463,47 +701,196 @@ export default function RoleManagementTab() {
                 effectiveDate: p.effectiveDate ?? p.EffectiveDate ?? '',
                 createdAt: p.createdAt ?? p.CreatedAt,
             });
-            setPositions((Array.isArray(data) ? data : data.data ?? data.$values ?? []).map(normalize));
-        } catch (e: any) { toastError(e.message || 'Failed to load job positions'); } finally { setPosLoading(false); }
+            const rawPos = data?.data?.items ?? (Array.isArray(data?.data) ? data.data : []);
+            if ((!Array.isArray(rawPos) || rawPos.length === 0) && mock?.MOCK_POSITIONS) {
+                setPositions(mock.MOCK_POSITIONS);
+            } else {
+                setPositions(Array.isArray(rawPos) ? rawPos.map(normalize) : []);
+            }
+        } catch (e: any) {
+            if (mock?.MOCK_POSITIONS) {
+                setPositions(mock.MOCK_POSITIONS);
+            } else {
+                toastError(e.message || 'Failed to load job positions');
+            }
+        } finally { setPosLoading(false); }
     };
 
     const fetchEmployees = async () => {
         if (employees.length > 0) return; // already loaded
         setEmployeesLoading(true);
+        const mock = getLocalMockRoleData();
         try {
-            const res = await fetch('/api/employees?status=Active&pageSize=500', { headers: authHeaders() });
-            if (!res.ok) { setEmployees([]); return; }
-            const data = await res.json();
-            const raw: any[] = Array.isArray(data) ? data : data.data ?? data.$values ?? data.items ?? [];
-            setEmployees(raw.map((e: any): EmployeeSummaryDTO => ({
-                employeeId: e.employeeId ?? e.EmployeeId ?? e.id,
-                fullName: e.fullName ?? e.FullName ?? `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim(),
-                jobPositionName: e.jobPositionName ?? e.JobPositionName ?? e.position,
-            })));
-        } catch { setEmployees([]); } finally { setEmployeesLoading(false); }
+            const res = await api.get('/api/user');
+            const data = res.data;
+            const raw: any[] = Array.isArray(data) ? data : (data.data?.items ?? (Array.isArray(data.data) ? data.data : data.$values ?? []));
+            if (raw.length === 0 && mock?.MOCK_EMPLOYEES) {
+                setEmployees(mock.MOCK_EMPLOYEES);
+            } else {
+                setEmployees(raw.map((e: any): EmployeeSummaryDTO => ({
+                    employeeId: e.employeeId ?? e.EmployeeId ?? e.id,
+                    fullName: e.fullName ?? e.FullName ?? `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim(),
+                    jobPositionName: e.jobPositionName ?? e.JobPositionName ?? e.position,
+                })));
+            }
+        } catch {
+            setEmployees(mock?.MOCK_EMPLOYEES ?? []);
+        } finally { setEmployeesLoading(false); }
     };
 
     const fetchAuditLog = async () => {
         setAuditLoading(true);
+        const mock = getLocalMockRoleData();
         try {
-            const res = await fetch('/api/activity-logs?module=organization&limit=20', { headers: authHeaders() });
-            if (!res.ok) { setAuditEntries([]); return; }
-            const data = await res.json();
-            const raw: any[] = Array.isArray(data) ? data : data.data ?? data.$values ?? data.items ?? [];
-            setAuditEntries(raw.map((e: any): OrgAuditEntry => ({
-                id: e.id ?? e.activityLogId ?? e.ActivityLogId ?? String(Math.random()),
-                action: e.action ?? e.Action ?? e.description ?? e.Description ?? 'Activity',
-                entityType: e.entityType ?? e.EntityType ?? 'Department',
-                entityName: e.entityName ?? e.EntityName ?? e.targetName ?? '',
-                performedBy: e.performedBy ?? e.PerformedBy ?? e.actorName ?? e.ActorName ?? 'System',
-                performedAt: e.performedAt ?? e.PerformedAt ?? e.createdAt ?? e.CreatedAt ?? new Date().toISOString(),
-                details: e.details ?? e.Details,
-            })));
-        } catch { setAuditEntries([]); } finally { setAuditLoading(false); }
+            const res = await api.get('/api/audit-logs', { module: 'organization', limit: 20 });
+            const data = res.data;
+            const raw: any[] = Array.isArray(data) ? data : (data.data?.items ?? (Array.isArray(data.data) ? data.data : data.$values ?? []));
+            if (raw.length === 0 && mock?.MOCK_AUDIT_ENTRIES) {
+                setAuditEntries(mock.MOCK_AUDIT_ENTRIES);
+            } else {
+                setAuditEntries(raw.map((e: any): OrgAuditEntry => ({
+                    id: e.id ?? e.activityLogId ?? e.ActivityLogId ?? String(Math.random()),
+                    action: e.action ?? e.Action ?? e.description ?? e.Description ?? 'Activity',
+                    entityType: e.entityType ?? e.EntityType ?? 'Department',
+                    entityName: e.entityName ?? e.EntityName ?? e.targetName ?? '',
+                    performedBy: e.performedBy ?? e.PerformedBy ?? e.actorName ?? e.ActorName ?? 'System',
+                    performedAt: e.performedAt ?? e.PerformedAt ?? e.createdAt ?? e.CreatedAt ?? new Date().toISOString(),
+                    details: e.details ?? e.Details,
+                })));
+            }
+        } catch {
+            setAuditEntries(mock?.MOCK_AUDIT_ENTRIES ?? []);
+        } finally { setAuditLoading(false); }
     };
 
-    useEffect(() => { fetchRoles(); }, []);
-    useEffect(() => { if (subTab === 'departments') { if (departments.length === 0) fetchDepartments(); fetchEmployees(); } }, [subTab]);
+    const fetchTeams = async (deptId?: string) => {
+        setTeamsLoading(true);
+        const mock = getLocalMockRoleData();
+        try {
+            const params: any = { pageNumber: 1, pageSize: 200, includeInactive: true };
+            if (deptId) params.departmentId = deptId;
+            const res = await api.get('/api/Team', params);
+            const rd = res.data;
+            const raw = rd?.data?.items ?? (Array.isArray(rd?.data) ? rd.data : (Array.isArray(rd) ? rd : rd?.$values ?? []));
+            if ((!Array.isArray(raw) || raw.length === 0) && mock?.MOCK_TEAMS) {
+                const list: TeamResponseDTO[] = mock.MOCK_TEAMS;
+                setTeams(deptId ? list.filter(t => t.departmentId === deptId) : list);
+            } else {
+                setTeams(raw.map((t: any): TeamResponseDTO => ({
+                    id: t.id ?? t.Id,
+                    name: t.name ?? t.Name,
+                    departmentId: t.departmentId ?? t.DepartmentId,
+                    departmentName: t.departmentName ?? t.DepartmentName ?? '',
+                    description: t.description ?? t.Description ?? '',
+                    teamLeaderId: t.teamLeaderId ?? t.TeamLeaderId,
+                    teamLeaderName: t.teamLeaderName ?? t.TeamLeaderName,
+                    isActive: t.isActive ?? t.IsActive ?? true,
+                    memberCount: t.memberCount ?? t.MemberCount ?? (t.members?.length ?? 0),
+                    members: (t.members ?? t.Members ?? []).map((m: any): TeamMemberDTO => ({
+                        userId: m.userId ?? m.UserId ?? m.id,
+                        fullName: m.fullName ?? m.FullName ?? '',
+                        employeeNumber: m.employeeNumber ?? m.EmployeeNumber ?? '',
+                        role: m.role ?? m.Role ?? '',
+                        department: m.department ?? m.Department ?? '',
+                        availabilityStatus: m.availabilityStatus ?? m.AvailabilityStatus,
+                        isAvailable: m.isAvailable ?? m.IsAvailable ?? true,
+                        isLeader: m.isLeader ?? m.IsLeader ?? (t.teamLeaderId ? (m.userId ?? m.UserId ?? m.id) === t.teamLeaderId : false),
+                        joinedAt: m.joinedAt ?? m.JoinedAt,
+                    })),
+                    createdAt: t.createdAt ?? t.CreatedAt,
+                })));
+            }
+        } catch (e: any) {
+            if (mock?.MOCK_TEAMS) {
+                const list: TeamResponseDTO[] = mock.MOCK_TEAMS;
+                setTeams(deptId ? list.filter(t => t.departmentId === deptId) : list);
+            } else {
+                toastError(e.message || 'Failed to load teams');
+            }
+        } finally {
+            setTeamsLoading(false);
+        }
+    };
+
+    const fetchDeptEmployees = async (deptId: string) => {
+        if (!deptId) {
+            setDeptEmployees([]);
+            return;
+        }
+        setDeptEmployeesLoading(true);
+        const mock = getLocalMockRoleData();
+        try {
+            // Priority 1: dedicated department roster endpoint
+            try {
+                const rosterRes = await api.get(`/api/Department/roster/${deptId}`);
+                const rData = rosterRes?.data?.data;
+                if (rosterRes?.data?.isSuccess && Array.isArray(rData?.members) && rData.members.length > 0) {
+                    setDeptEmployees(rData.members.map((u: any): DepartmentUserSummaryDTO => {
+                        const rawPos = (u.jobPositionName ?? u.position ?? '').trim();
+                        const cleanPos = rawPos && rawPos !== '—' && rawPos !== '-' ? rawPos : undefined;
+                        return {
+                            id: String(u.id ?? u.userId),
+                            fullName: (u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim(),
+                            employeeNumber: u.employeeNumber ?? u.EmployeeNumber ?? '',
+                            role: u.role ?? u.roleName ?? (typeof u.role === 'string' ? u.role : ''),
+                            jobPositionName: cleanPos,
+                            departmentId: deptId,
+                            departmentName: rData.departmentName,
+                        };
+                    }));
+                    return;
+                }
+            } catch {
+                // Fall back to /api/user query
+            }
+
+            // Priority 2: query users filtered by departmentId
+            const res = await api.get('/api/user', {
+                departmentId: deptId,
+                pageSize: 100,
+                status: 'Active',
+            });
+            const rd = res.data;
+            const raw = rd?.data?.items ?? (Array.isArray(rd?.data) ? rd.data : (Array.isArray(rd) ? rd : rd?.$values ?? []));
+            if ((!Array.isArray(raw) || raw.length === 0) && mock?.MOCK_DEPT_EMPLOYEES) {
+                setDeptEmployees(mock.MOCK_DEPT_EMPLOYEES.filter((u: DepartmentUserSummaryDTO) => u.departmentId === deptId));
+            } else {
+                setDeptEmployees(raw.map((u: any): DepartmentUserSummaryDTO => ({
+                    id: String(u.id ?? u.userId ?? u.employeeId),
+                    fullName: (u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim(),
+                    employeeNumber: u.employeeNumber ?? u.EmployeeNumber ?? '',
+                    role: u.roleName ?? (typeof u.role === 'string' ? u.role : ''),
+                    jobPositionName: u.jobPositionName ?? u.position,
+                    departmentId: u.departmentId,
+                    departmentName: u.departmentName,
+                })));
+            }
+        } catch {
+            if (mock?.MOCK_DEPT_EMPLOYEES) {
+                setDeptEmployees(mock.MOCK_DEPT_EMPLOYEES.filter((u: DepartmentUserSummaryDTO) => u.departmentId === deptId));
+            } else {
+                setDeptEmployees([]);
+            }
+        } finally {
+            setDeptEmployeesLoading(false);
+        }
+    };
+
+    useEffect(() => { fetchRoles(); fetchEmployees(); }, []);
+    useEffect(() => {
+        if (subTab === 'departments') {
+            if (departments.length === 0) fetchDepartments();
+            if (positions.length === 0) fetchPositions();
+            if (teams.length === 0) fetchTeams();
+            fetchEmployees();
+        }
+    }, [subTab]);
+    useEffect(() => {
+        if (subTab === 'teams') {
+            if (departments.length === 0) fetchDepartments();
+            fetchTeams(teamDeptFilter || undefined);
+        }
+    }, [subTab, teamDeptFilter]);
     useEffect(() => {
         if (subTab === 'positions') {
             if (positions.length === 0) fetchPositions();
@@ -511,6 +898,7 @@ export default function RoleManagementTab() {
         }
     }, [subTab]);
     useEffect(() => {
+        if (subTab === 'client-accounts') { fetchClientAccounts(); }
         if (subTab === 'overview') {
             if (departments.length === 0) fetchDepartments();
             if (positions.length === 0) fetchPositions();
@@ -525,32 +913,64 @@ export default function RoleManagementTab() {
 
     const grouped = groupPermissions(permissions);
 
-    const filteredRoles = roles.filter(r =>
-        r.name.toLowerCase().includes(roleSearch.toLowerCase()) ||
-        (r.description || '').toLowerCase().includes(roleSearch.toLowerCase()));
+    const filteredRoles = roles.filter(r => {
+        const matchesSearch = r.name.toLowerCase().includes(roleSearch.toLowerCase()) ||
+            (r.description || '').toLowerCase().includes(roleSearch.toLowerCase());
+        const matchesType = roleFilter === 'all' || (roleFilter === 'system' ? r.isSystemDefined : !r.isSystemDefined);
+        return matchesSearch && matchesType;
+    });
     const roleTotalPages = Math.max(1, Math.ceil(filteredRoles.length / PER_PAGE));
     const pagedRoles = filteredRoles.slice((rolePage - 1) * PER_PAGE, rolePage * PER_PAGE);
+    const selectedRole = filteredRoles.find(r => r.roleId === selectedRoleId) ?? filteredRoles[0] ?? null;
 
-    const filteredDepts = departments.filter(d =>
-        d.name.toLowerCase().includes(deptSearch.toLowerCase()) ||
-        (d.code || '').toLowerCase().includes(deptSearch.toLowerCase()) ||
-        (d.description || '').toLowerCase().includes(deptSearch.toLowerCase()));
+    const filteredDepts = departments.filter(d => {
+        const matchesSearch = d.name.toLowerCase().includes(deptSearch.toLowerCase()) ||
+            (d.code || '').toLowerCase().includes(deptSearch.toLowerCase()) ||
+            (d.description || '').toLowerCase().includes(deptSearch.toLowerCase());
+        const isActive = d.status === 'Active' || d.isActive !== false;
+        const matchesStatus = deptFilter === 'all' || (deptFilter === 'active' ? isActive : !isActive);
+        return matchesSearch && matchesStatus;
+    });
     const deptTotalPages = Math.max(1, Math.ceil(filteredDepts.length / PER_PAGE));
     const pagedDepts = filteredDepts.slice((deptPage - 1) * PER_PAGE, deptPage * PER_PAGE);
+    const selectedDept = filteredDepts.find(d => d.departmentId === selectedDeptId) ?? filteredDepts[0] ?? null;
 
-    const filteredPos = positions.filter(p =>
-        p.name.toLowerCase().includes(posSearch.toLowerCase()) ||
-        (p.code || '').toLowerCase().includes(posSearch.toLowerCase()) ||
-        p.departmentName.toLowerCase().includes(posSearch.toLowerCase()));
+    const filteredTeams = teams.filter(t => {
+        const matchesSearch =
+            t.name.toLowerCase().includes(teamSearch.toLowerCase()) ||
+            (t.description || '').toLowerCase().includes(teamSearch.toLowerCase()) ||
+            (t.departmentName || '').toLowerCase().includes(teamSearch.toLowerCase());
+        const matchesDept = !teamDeptFilter || t.departmentId === teamDeptFilter;
+        return matchesSearch && matchesDept;
+    });
+    const teamTotalPages = Math.max(1, Math.ceil(filteredTeams.length / PER_PAGE));
+    const pagedTeams = filteredTeams.slice((teamPage - 1) * PER_PAGE, teamPage * PER_PAGE);
+    const selectedTeam = filteredTeams.find(t => t.id === selectedTeamId) ?? filteredTeams[0] ?? null;
+
+    const filteredPos = positions.filter(p => {
+        const matchesSearch = p.name.toLowerCase().includes(posSearch.toLowerCase()) ||
+            (p.code || '').toLowerCase().includes(posSearch.toLowerCase()) ||
+            p.departmentName.toLowerCase().includes(posSearch.toLowerCase());
+        const isActive = p.status === 'Active' || p.isActive !== false;
+        const matchesStatus = posFilter === 'all' || (posFilter === 'active' ? isActive : !isActive);
+        return matchesSearch && matchesStatus;
+    });
     const posTotalPages = Math.max(1, Math.ceil(filteredPos.length / PER_PAGE));
     const pagedPos = filteredPos.slice((posPage - 1) * PER_PAGE, posPage * PER_PAGE);
+    const selectedPos = filteredPos.find(p => p.jobPositionId === selectedPosId) ?? filteredPos[0] ?? null;
+
+    const filteredClientAccounts = clientAccounts.filter(ca => {
+        const matchesSearch = ca.name.toLowerCase().includes(caSearch.toLowerCase()) ||
+            (ca.code || '').toLowerCase().includes(caSearch.toLowerCase()) ||
+            (ca.description || '').toLowerCase().includes(caSearch.toLowerCase());
+        const matchesStatus = caFilter === 'all' || (caFilter === 'active' ? ca.isActive : !ca.isActive);
+        return matchesSearch && matchesStatus;
+    });
+    const caTotalPages = Math.max(1, Math.ceil(filteredClientAccounts.length / PER_PAGE));
+    const pagedClientAccounts = filteredClientAccounts.slice((caPage - 1) * PER_PAGE, caPage * PER_PAGE);
+    const selectedCa = filteredClientAccounts.find(ca => ca.id === selectedCaId) ?? filteredClientAccounts[0] ?? null;
 
     // ─── Role Actions ─────────────────────────────────────────────────────────
-
-    const openCreateRole = () => {
-        setCreateRoleName(''); setCreateRoleDesc(''); setCreateRolePerms(new Set()); setCreateRoleErrors({});
-        setIsCreateRoleOpen(true);
-    };
 
     const openCreatePos = () => {
         setPosForm(DEFAULT_POS_FORM); setPosFormErrors({});
@@ -567,80 +987,28 @@ export default function RoleManagementTab() {
         if (Object.keys(errors).length) { setQuickDeptErrors(errors); return; }
         setQuickDeptLoading(true);
         try {
-            const res = await fetch('/api/organization/departments', {
-                method: 'POST', headers: authHeaders(),
-                body: JSON.stringify({
-                    name: quickDeptForm.name.trim(),
-                    code: quickDeptForm.code.trim().toUpperCase(),
-                    status: 'Active',
-                    effectiveDate: quickDeptForm.effectiveDate,
-                }),
+            const res = await api.post('/api/Department', {
+                name: quickDeptForm.name.trim(),
+                code: quickDeptForm.code.trim().toUpperCase(),
+                status: 'Active',
+                effectiveDate: quickDeptForm.effectiveDate,
             });
-            if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to create department.'); }
-            const created = await res.json();
+            const created = res.data;
             toastSuccess(`Department "${created.name ?? quickDeptForm.name}" created!`);
             await fetchDepartments();
             const newId = created.departmentId ?? created.DepartmentId ?? '';
             if (newId) setPosForm(f => ({ ...f, departmentId: newId }));
             setShowQuickDept(false);
             setQuickDeptForm({ name: '', code: '', effectiveDate: '' }); setQuickDeptErrors({});
-        } catch (e: any) { toastError(e.message); setQuickDeptErrors({ api: e.message }); } finally { setQuickDeptLoading(false); }
+        } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to create department.'); setQuickDeptErrors({ api: e.response?.data?.message || e.message }); } finally { setQuickDeptLoading(false); }
     };
 
-    const handleCreateRole = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const errors: Record<string, string> = {};
-        if (!createRoleName.trim()) errors.name = 'Role name is required.';
-        else if (!/^[a-zA-Z0-9_ -]{3,50}$/.test(createRoleName.trim()))
-            errors.name = 'Role name must be 3–50 characters (letters, numbers, spaces, underscores, dashes).';
-        if (Object.keys(errors).length) { setCreateRoleErrors(errors); return; }
-        setActionLoading(true);
-        try {
-            const res = await fetch('/api/roles', {
-                method: 'POST', headers: authHeaders(),
-                body: JSON.stringify({ name: createRoleName.trim(), description: createRoleDesc.trim() || undefined, permissions: Array.from(createRolePerms) }),
-            });
-            if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to create role.'); }
-            toastSuccess('Role created successfully!');
-            setCreateRoleDirty(false); setIsCreateRoleOpen(false); fetchRoles();
-        } catch (e: any) { toastError(e.message); setCreateRoleErrors({ api: e.message }); } finally { setActionLoading(false); }
+    const openViewRole = (role: RoleResponseDTO) => {
+        setEditingRole(role);
     };
 
-    const openEditRole = (role: RoleResponseDTO) => {
-        setEditRoleDirty(false); setEditingRole(role); setEditRoleDesc(role.description || ''); setEditRolePerms(new Set(role.permissions)); setEditRoleError('');
-    };
-
-    const handleEditRole = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!editingRole) return;
-        setActionLoading(true);
-        try {
-            const res = await fetch(`/api/roles/${editingRole.roleId}`, {
-                method: 'PUT', headers: authHeaders(),
-                body: JSON.stringify({ description: editRoleDesc.trim() || undefined, permissions: Array.from(editRolePerms) }),
-            });
-            if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to update role.'); }
-            toastSuccess('Role updated successfully!');
-            setEditRoleDirty(false); setEditingRole(null); fetchRoles();
-        } catch (e: any) { toastError(e.message); setEditRoleError(e.message); } finally { setActionLoading(false); }
-    };
-
-    const confirmDeleteRole = (role: RoleResponseDTO) => {
-        setConfirmModal({
-            isOpen: true, variant: 'danger', icon: 'ti-trash',
-            title: `Delete Role: ${role.name}?`,
-            description: (<>Permanently delete role <strong>{role.name}</strong>? This cannot be undone.</>),
-            notice: 'Accounts currently assigned to this role must be reassigned first.',
-            confirmLabel: 'Delete Role',
-            onConfirm: async () => {
-                setActionLoading(true);
-                try {
-                    const res = await fetch(`/api/roles/${role.roleId}`, { method: 'DELETE', headers: authHeaders() });
-                    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed.'); }
-                    toastSuccess('Role deleted.'); setConfirmModal(CONFIRM_CLOSED); fetchRoles();
-                } catch (e: any) { toastError(e.message); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
-            },
-        });
+    const closeViewRole = () => {
+        setEditingRole(null);
     };
 
     // ─── Department Actions ───────────────────────────────────────────────────
@@ -703,19 +1071,10 @@ export default function RoleManagementTab() {
         if (Object.keys(errors).length) { setDeptFormErrors(errors); return; }
         setActionLoading(true);
         try {
-            const payload: CreateDepartmentDTO = {
-                name: deptForm.name.trim(),
-                description: deptForm.description.trim() || undefined,
-                code: deptForm.code.trim(),
-                status: deptForm.status,
-                headEmployeeId: deptForm.headEmployeeId || undefined,
-                effectiveDate: deptForm.effectiveDate,
-            };
-            const res = await fetch('/api/organization/departments', { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
-            if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to create department.'); }
+            const res = await api.post('/api/Department', { name: deptForm.name.trim(), description: deptForm.description.trim() || undefined });
             toastSuccess('Department created successfully!');
             setDeptDirty(false); setIsCreateDeptOpen(false); fetchDepartments();
-        } catch (e: any) { toastError(e.message); setDeptFormErrors({ api: e.message }); } finally { setActionLoading(false); }
+        } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to create department.'); setDeptFormErrors({ api: e.response?.data?.message || e.message }); } finally { setActionLoading(false); }
     };
 
     const openEditDept = (dept: DepartmentResponseDTO) => {
@@ -738,19 +1097,10 @@ export default function RoleManagementTab() {
         if (Object.keys(errors).length) { setDeptFormErrors(errors); return; }
         setActionLoading(true);
         try {
-            const payload: CreateDepartmentDTO = {
-                name: deptForm.name.trim(),
-                description: deptForm.description.trim() || undefined,
-                code: deptForm.code.trim(),
-                status: deptForm.status,
-                headEmployeeId: deptForm.headEmployeeId || undefined,
-                effectiveDate: deptForm.effectiveDate,
-            };
-            const res = await fetch(`/api/organization/departments/${editingDept.departmentId}`, { method: 'PUT', headers: authHeaders(), body: JSON.stringify(payload) });
-            if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to update department.'); }
+            const res = await api.put(`/api/Department/${editingDept.departmentId}`, { name: deptForm.name.trim(), description: deptForm.description.trim() || undefined });
             toastSuccess('Department updated successfully!');
             setEditingDept(null); fetchDepartments();
-        } catch (e: any) { toastError(e.message); setDeptFormErrors({ api: e.message }); } finally { setActionLoading(false); }
+        } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to update department.'); setDeptFormErrors({ api: e.response?.data?.message || e.message }); } finally { setActionLoading(false); }
     };
 
     const confirmToggleDeptStatus = (dept: DepartmentResponseDTO) => {
@@ -766,17 +1116,14 @@ export default function RoleManagementTab() {
             onConfirm: async () => {
                 setActionLoading(true);
                 try {
-                    const patchRes = await fetch(`/api/organization/departments/${dept.departmentId}/toggle-status`, { method: 'PATCH', headers: authHeaders() });
-                    if (!patchRes.ok) {
-                        const putRes = await fetch(`/api/organization/departments/${dept.departmentId}`, {
-                            method: 'PUT', headers: authHeaders(),
-                            body: JSON.stringify({ name: dept.name, description: dept.description, code: dept.code, status: activate ? 'Active' : 'Inactive', effectiveDate: dept.effectiveDate }),
-                        });
-                        if (!putRes.ok) { const e = await putRes.json().catch(() => ({})); throw new Error(e.message || 'Failed to update status.'); }
+                    if (activate) {
+                        toastError('Activation requires backend support. Use the Edit function to update department details.');
+                    } else {
+                        const res = await api.delete(`/api/Department/${dept.departmentId}`);
+                        toastSuccess(`Department deactivated.`);
                     }
-                    toastSuccess(`Department ${activate ? 'activated' : 'deactivated'}.`);
                     setConfirmModal(CONFIRM_CLOSED); fetchDepartments();
-                } catch (e: any) { toastError(e.message); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
+                } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to deactivate.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });
     };
@@ -794,10 +1141,9 @@ export default function RoleManagementTab() {
             onConfirm: empCount > 0 ? () => setConfirmModal(CONFIRM_CLOSED) : async () => {
                 setActionLoading(true);
                 try {
-                    const res = await fetch(`/api/organization/departments/${dept.departmentId}`, { method: 'DELETE', headers: authHeaders() });
-                    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to delete department.'); }
+                    const res = await api.delete(`/api/Department/${dept.departmentId}`);
                     toastSuccess('Department deleted.'); setConfirmModal(CONFIRM_CLOSED); fetchDepartments();
-                } catch (e: any) { toastError(e.message); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
+                } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to delete department.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });
     };
@@ -854,22 +1200,10 @@ export default function RoleManagementTab() {
         if (Object.keys(errors).length) { setPosFormErrors(errors); return; }
         setActionLoading(true);
         try {
-            const payload: CreateJobPositionDTO = {
-                name: posForm.name.trim(),
-                description: posForm.description.trim() || undefined,
-                departmentId: posForm.departmentId,
-                code: posForm.code.trim(),
-                status: posForm.status,
-                reportsToId: posForm.reportsToId || undefined,
-                employmentType: posForm.employmentType,
-                positionLevel: posForm.positionLevel,
-                effectiveDate: posForm.effectiveDate,
-            };
-            const res = await fetch('/api/organization/job-positions', { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
-            if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to create position.'); }
+            const res = await api.post('/api/job-positions', { name: posForm.name.trim(), departmentId: posForm.departmentId });
             toastSuccess('Position created successfully!');
             setIsCreatePosOpen(false); fetchPositions();
-        } catch (e: any) { toastError(e.message); setPosFormErrors({ api: e.message }); } finally { setActionLoading(false); }
+        } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to create position.'); setPosFormErrors({ api: e.response?.data?.message || e.message }); } finally { setActionLoading(false); }
     };
 
     const openEditPos = (pos: JobPositionResponseDTO) => {
@@ -895,22 +1229,10 @@ export default function RoleManagementTab() {
         if (Object.keys(errors).length) { setPosFormErrors(errors); return; }
         setActionLoading(true);
         try {
-            const payload: CreateJobPositionDTO = {
-                name: posForm.name.trim(),
-                description: posForm.description.trim() || undefined,
-                departmentId: posForm.departmentId,
-                code: posForm.code.trim(),
-                status: posForm.status,
-                reportsToId: posForm.reportsToId || undefined,
-                employmentType: posForm.employmentType,
-                positionLevel: posForm.positionLevel,
-                effectiveDate: posForm.effectiveDate,
-            };
-            const res = await fetch(`/api/organization/job-positions/${editingPos.jobPositionId}`, { method: 'PUT', headers: authHeaders(), body: JSON.stringify(payload) });
-            if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to update position.'); }
+            const res = await api.put(`/api/job-positions/${editingPos.jobPositionId}`, { name: posForm.name.trim(), departmentId: posForm.departmentId });
             toastSuccess('Position updated successfully!');
             setEditingPos(null); fetchPositions();
-        } catch (e: any) { toastError(e.message); setPosFormErrors({ api: e.message }); } finally { setActionLoading(false); }
+        } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to update position.'); setPosFormErrors({ api: e.response?.data?.message || e.message }); } finally { setActionLoading(false); }
     };
 
     const confirmTogglePosStatus = (pos: JobPositionResponseDTO) => {
@@ -926,17 +1248,14 @@ export default function RoleManagementTab() {
             onConfirm: async () => {
                 setActionLoading(true);
                 try {
-                    const patchRes = await fetch(`/api/organization/job-positions/${pos.jobPositionId}/toggle-status`, { method: 'PATCH', headers: authHeaders() });
-                    if (!patchRes.ok) {
-                        const putRes = await fetch(`/api/organization/job-positions/${pos.jobPositionId}`, {
-                            method: 'PUT', headers: authHeaders(),
-                            body: JSON.stringify({ name: pos.name, description: pos.description, departmentId: pos.departmentId, code: pos.code, status: activate ? 'Active' : 'Inactive' }),
-                        });
-                        if (!putRes.ok) { const e = await putRes.json().catch(() => ({})); throw new Error(e.message || 'Failed to update status.'); }
+                    if (activate) {
+                        toastError('Activation requires backend support. Use the Edit function to update position details.');
+                    } else {
+                        const res = await api.delete(`/api/job-positions/${pos.jobPositionId}`);
+                        toastSuccess(`Position deactivated.`);
                     }
-                    toastSuccess(`Position ${activate ? 'activated' : 'deactivated'}.`);
                     setConfirmModal(CONFIRM_CLOSED); fetchPositions();
-                } catch (e: any) { toastError(e.message); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
+                } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to deactivate.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });
     };
@@ -954,12 +1273,603 @@ export default function RoleManagementTab() {
             onConfirm: empCount > 0 ? () => setConfirmModal(CONFIRM_CLOSED) : async () => {
                 setActionLoading(true);
                 try {
-                    const res = await fetch(`/api/organization/job-positions/${pos.jobPositionId}`, { method: 'DELETE', headers: authHeaders() });
-                    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Failed to delete position.'); }
+                    const res = await api.delete(`/api/job-positions/${pos.jobPositionId}`);
                     toastSuccess('Position deleted.'); setConfirmModal(CONFIRM_CLOSED); fetchPositions();
-                } catch (e: any) { toastError(e.message); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
+                } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to delete position.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });
+    };
+
+    // ─── Team Actions ─────────────────────────────────────────────────────────
+
+    const openCreateTeam = () => {
+        if (teams.length === 0) fetchTeams();
+        if (departments.length === 0) fetchDepartments();
+        setEditingTeam(null);
+        const initialDept = teamDeptFilter || '';
+        setTeamForm({
+            name: '',
+            departmentId: initialDept,
+            teamLeaderId: '',
+            description: '',
+            isActive: true,
+            memberUserIds: [],
+        });
+        setTeamFormErrors({});
+        setTeamMemberSearch('');
+        if (initialDept) {
+            fetchDeptEmployees(initialDept);
+        } else {
+            setDeptEmployees([]);
+        }
+        setIsCreateTeamOpen(true);
+    };
+
+    const openCreateTeamForDept = (dept: DepartmentResponseDTO) => {
+        if (teams.length === 0) fetchTeams();
+        setEditingTeam(null);
+        setTeamForm({
+            name: '',
+            departmentId: dept.departmentId,
+            teamLeaderId: '',
+            description: '',
+            isActive: true,
+            memberUserIds: [],
+        });
+        setTeamFormErrors({});
+        setTeamMemberSearch('');
+        fetchDeptEmployees(dept.departmentId);
+        setIsCreateTeamOpen(true);
+    };
+
+    const openEditTeam = (team: TeamResponseDTO) => {
+        if (teams.length === 0) fetchTeams();
+        if (departments.length === 0) fetchDepartments();
+        setEditingTeam(team);
+        const deptId = team.departmentId || '';
+        setTeamForm({
+            name: team.name,
+            departmentId: deptId,
+            teamLeaderId: team.teamLeaderId || '',
+            description: team.description || '',
+            isActive: team.isActive,
+            memberUserIds: (team.members || []).map(m => m.userId),
+        });
+        setTeamFormErrors({});
+        setTeamMemberSearch('');
+        if (deptId) {
+            fetchDeptEmployees(deptId);
+        } else {
+            setDeptEmployees([]);
+        }
+        setIsCreateTeamOpen(true);
+    };
+
+    const handleTeamDeptChange = (newDeptId: string) => {
+        setTeamDirty(true);
+        // Rule: Team is strictly under one department, and only people in that department can be selected.
+        // If department changes, clear previously selected members and team leader.
+        setTeamForm(prev => ({
+            ...prev,
+            departmentId: newDeptId,
+            teamLeaderId: '',
+            memberUserIds: [],
+        }));
+        setTeamFormErrors(err => ({ ...err, departmentId: '' }));
+        if (newDeptId) {
+            fetchDeptEmployees(newDeptId);
+        } else {
+            setDeptEmployees([]);
+        }
+    };
+
+    const validateTeamForm = () => {
+        const errors: Record<string, string> = {};
+        if (!teamForm.name.trim()) {
+            errors.name = 'Team name is required.';
+        } else if (teamForm.name.trim().length > 100) {
+            errors.name = 'Team name cannot exceed 100 characters.';
+        } else {
+            const exists = teams.some(t =>
+                t.name.trim().toLowerCase() === teamForm.name.trim().toLowerCase() &&
+                t.id !== editingTeam?.id
+            );
+            if (exists) {
+                errors.name = 'A team with this name already exists.';
+            }
+        }
+
+        if (!teamForm.departmentId) {
+            errors.departmentId = 'Department is required. A team must belong to one specific department.';
+        }
+
+        return errors;
+    };
+
+    const executeSaveTeam = async () => {
+        setActionLoading(true);
+        try {
+            if (!editingTeam) {
+                await api.post('/api/Team', {
+                    name: teamForm.name.trim(),
+                    departmentId: teamForm.departmentId,
+                    teamLeaderId: teamForm.teamLeaderId || null,
+                    description: teamForm.description.trim() || undefined,
+                    memberUserIds: teamForm.memberUserIds,
+                });
+                toastSuccess('Team created successfully!');
+            } else {
+                await api.put(`/api/Team/${editingTeam.id}`, {
+                    name: teamForm.name.trim(),
+                    departmentId: teamForm.departmentId,
+                    teamLeaderId: teamForm.teamLeaderId || null,
+                    description: teamForm.description.trim() || undefined,
+                    isActive: teamForm.isActive,
+                });
+
+                // Reconcile members
+                const existingMemberIds = (editingTeam.members || []).map(m => m.userId);
+                const addedIds = teamForm.memberUserIds.filter(id => !existingMemberIds.includes(id));
+                const removedIds = existingMemberIds.filter(id => !teamForm.memberUserIds.includes(id));
+
+                if (addedIds.length > 0) {
+                    await api.post(`/api/Team/${editingTeam.id}/members`, { memberUserIds: addedIds });
+                }
+
+                for (const removedId of removedIds) {
+                    await api.delete(`/api/Team/${editingTeam.id}/members/${removedId}`);
+                }
+
+                toastSuccess('Team updated successfully!');
+            }
+
+            setTeamDirty(false);
+            setIsCreateTeamOpen(false);
+            setEditingTeam(null);
+            fetchTeams(teamDeptFilter || undefined);
+        } catch (e: any) {
+            const msg = e.response?.data?.message || e.message || 'Failed to save team.';
+            toastError(msg);
+            setTeamFormErrors(prev => ({ ...prev, api: msg }));
+        } finally {
+            setActionLoading(false);
+        }
+    };
+
+    const handleSaveTeam = (e: React.FormEvent) => {
+        e.preventDefault();
+        const errors = validateTeamForm();
+        if (Object.keys(errors).length > 0) {
+            setTeamFormErrors(errors);
+            return;
+        }
+
+        const deptName = departments.find(d => d.departmentId === teamForm.departmentId)?.name || '—';
+        const leaderName = deptEmployees.find(e => e.id === teamForm.teamLeaderId)?.fullName || 'None (Optional)';
+
+        setConfirmModal({
+            isOpen: true,
+            variant: 'info',
+            icon: 'ti-users',
+            title: editingTeam ? 'Confirm Team Update' : 'Confirm Team Creation',
+            description: (
+                <div>
+                    <p style={{ margin: '0 0 10px 0' }}>Are you sure you want to {editingTeam ? 'update' : 'create'} this team?</p>
+                    <div style={{ padding: '10px 14px', background: 'var(--bg-secondary, #f8fafc)', borderRadius: 8, fontSize: 12, lineHeight: 1.8 }}>
+                        <div><strong>Team Name:</strong> {teamForm.name.trim()}</div>
+                        <div><strong>Department:</strong> {deptName}</div>
+                        <div><strong>Team Leader:</strong> {leaderName}</div>
+                        <div><strong>Members:</strong> {teamForm.memberUserIds.length} employee(s) assigned</div>
+                    </div>
+                </div>
+            ),
+            confirmLabel: editingTeam ? 'Yes, Update Team' : 'Yes, Create Team',
+            onConfirm: async () => {
+                setConfirmModal(CONFIRM_CLOSED);
+                await executeSaveTeam();
+            },
+        });
+    };
+
+    const confirmToggleTeamStatus = (team: TeamResponseDTO) => {
+        const currentlyActive = team.isActive;
+        const activate = !currentlyActive;
+        setConfirmModal({
+            isOpen: true,
+            variant: activate ? 'success' : 'warning',
+            icon: activate ? 'ti-check' : 'ti-alert-triangle',
+            title: `${activate ? 'Activate' : 'Deactivate'} Team?`,
+            description: (
+                <>
+                    Are you sure you want to <strong>{activate ? 'activate' : 'deactivate'}</strong> the team <strong>{team.name}</strong>?
+                </>
+            ),
+            notice: !activate ? 'Deactivated teams will not receive new task assignments.' : undefined,
+            confirmLabel: activate ? 'Activate' : 'Deactivate',
+            onConfirm: async () => {
+                setActionLoading(true);
+                try {
+                    await api.put(`/api/Team/${team.id}`, {
+                        name: team.name,
+                        departmentId: team.departmentId,
+                        description: team.description,
+                        isActive: activate,
+                    });
+                    toastSuccess(`Team ${activate ? 'activated' : 'deactivated'}.`);
+                    setConfirmModal(CONFIRM_CLOSED);
+                    fetchTeams(teamDeptFilter || undefined);
+                } catch (e: any) {
+                    toastError(e.response?.data?.message || e.message || 'Failed to update team status.');
+                    setConfirmModal(CONFIRM_CLOSED);
+                } finally {
+                    setActionLoading(false);
+                }
+            },
+        });
+    };
+
+    const confirmDeleteTeam = (team: TeamResponseDTO) => {
+        setConfirmModal({
+            isOpen: true,
+            variant: 'danger',
+            icon: 'ti-trash',
+            title: `Delete Team: ${team.name}?`,
+            description: (
+                <>
+                    Permanently delete team <strong>{team.name}</strong>?
+                    All {team.members?.length ?? 0} assigned member(s) will be unassigned from this team.
+                </>
+            ),
+            confirmLabel: 'Delete Team',
+            onConfirm: async () => {
+                setActionLoading(true);
+                try {
+                    await api.delete(`/api/Team/${team.id}`);
+                    toastSuccess('Team deleted successfully.');
+                    setConfirmModal(CONFIRM_CLOSED);
+                    fetchTeams(teamDeptFilter || undefined);
+                } catch (e: any) {
+                    toastError(e.response?.data?.message || e.message || 'Failed to delete team.');
+                    setConfirmModal(CONFIRM_CLOSED);
+                } finally {
+                    setActionLoading(false);
+                }
+            },
+        });
+    };
+
+    const renderTeamFormBody = () => {
+        const isEditing = !!editingTeam;
+        const currentEditingTeamId = editingTeam?.id;
+
+        // Map userId -> teamName for members already assigned to other teams
+        const memberOtherTeamMap = new Map<string, string>();
+        teams.forEach(t => {
+            if (t.id !== currentEditingTeamId) {
+                t.members?.forEach(m => {
+                    memberOtherTeamMap.set(m.userId, t.name);
+                });
+            }
+        });
+
+        // Filter deptEmployees by teamMemberSearch
+        const filteredEmployees = deptEmployees.filter(emp => {
+            if (!teamMemberSearch.trim()) return true;
+            const q = teamMemberSearch.toLowerCase();
+            return (
+                emp.fullName.toLowerCase().includes(q) ||
+                (emp.employeeNumber && emp.employeeNumber.toLowerCase().includes(q)) ||
+                (emp.jobPositionName && emp.jobPositionName.toLowerCase().includes(q)) ||
+                (emp.role && emp.role.toLowerCase().includes(q))
+            );
+        });
+
+        const selectedCount = teamForm.memberUserIds.length;
+        const selectableCount = deptEmployees.filter(e => !memberOtherTeamMap.has(e.id)).length;
+
+        const toggleMember = (userId: string) => {
+            setTeamDirty(true);
+            setTeamForm(prev => {
+                const exists = prev.memberUserIds.includes(userId);
+                const next = exists
+                    ? prev.memberUserIds.filter(id => id !== userId)
+                    : [...prev.memberUserIds, userId];
+                const nextLeader = (exists && prev.teamLeaderId === userId) ? '' : prev.teamLeaderId;
+                return { ...prev, memberUserIds: next, teamLeaderId: nextLeader };
+            });
+        };
+
+        const handleSelectAllAvailable = () => {
+            setTeamDirty(true);
+            const availableIds = deptEmployees
+                .filter(e => !memberOtherTeamMap.has(e.id))
+                .map(e => e.id);
+            setTeamForm(prev => ({
+                ...prev,
+                memberUserIds: Array.from(new Set([...prev.memberUserIds, ...availableIds])),
+            }));
+        };
+
+        const handleDeselectAll = () => {
+            setTeamDirty(true);
+            setTeamForm(prev => ({ ...prev, memberUserIds: [], teamLeaderId: '' }));
+        };
+
+        return (
+            <div className="rm2-team-form-grid">
+                {/* ── Column 1: Team Details & Leadership ── */}
+                <div className="fm-section rm2-team-section-card">
+                    <h5 className="fm-section-title">Team Details &amp; Leadership</h5>
+                    <div className="rm2-form-body">
+                        {/* Team Name */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Team Name <span className="rm2-req">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                className={`fm-input${teamFormErrors.name ? ' rm2-input--error' : ''}`}
+                                placeholder="e.g. Frontend Squad, Dispatch Alpha"
+                                value={teamForm.name}
+                                maxLength={100}
+                                onChange={e => {
+                                    setTeamDirty(true);
+                                    setTeamForm(f => ({ ...f, name: e.target.value }));
+                                    setTeamFormErrors(err => ({ ...err, name: '' }));
+                                }}
+                            />
+                            <div className="rm2-field-footer">
+                                {teamFormErrors.name ? (
+                                    <span className="rm2-field-error"><AlertCircle size={11} /> {teamFormErrors.name}</span>
+                                ) : (
+                                    <span className="rm2-field-hint">Must be unique within the organization.</span>
+                                )}
+                                <span className="rm2-char-count">{teamForm.name.length}/100</span>
+                            </div>
+                        </div>
+
+                        {/* Department Selection */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Department <span className="rm2-req">*</span>
+                            </label>
+                            <select
+                                className={`fm-input${teamFormErrors.departmentId ? ' rm2-input--error' : ''}`}
+                                value={teamForm.departmentId}
+                                onChange={e => handleTeamDeptChange(e.target.value)}
+                            >
+                                <option value="">— Select Department —</option>
+                                {departments.map(d => (
+                                    <option key={d.departmentId} value={d.departmentId}>
+                                        {d.name} {d.code ? `(${d.code})` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                            {teamFormErrors.departmentId ? (
+                                <span className="rm2-field-error"><AlertCircle size={11} /> {teamFormErrors.departmentId}</span>
+                            ) : (
+                                <span className="rm2-field-hint">
+                                    <Info size={11} /> Teams belong strictly to one department. Changing the department updates available employees.
+                                </span>
+                            )}
+                        </div>
+
+                        {/* Team Leader Selection */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Team Leader <span className="rm2-field-optional">(optional)</span>
+                            </label>
+                            <select
+                                className="fm-input"
+                                value={teamForm.teamLeaderId}
+                                disabled={!teamForm.departmentId}
+                                onChange={e => {
+                                    const leaderId = e.target.value;
+                                    setTeamDirty(true);
+                                    setTeamForm(prev => {
+                                        const nextMembers = leaderId && !prev.memberUserIds.includes(leaderId)
+                                            ? [...prev.memberUserIds, leaderId]
+                                            : prev.memberUserIds;
+                                        return { ...prev, teamLeaderId: leaderId, memberUserIds: nextMembers };
+                                    });
+                                }}
+                            >
+                                <option value="">— Select Team Leader (Optional) —</option>
+                                {deptEmployees.map(emp => {
+                                    const posOrRole = (emp.jobPositionName && emp.jobPositionName !== '—' && emp.jobPositionName !== '-')
+                                        ? emp.jobPositionName
+                                        : (emp.role && emp.role !== '—' && emp.role !== '-' ? emp.role : '');
+                                    return (
+                                        <option key={emp.id} value={emp.id}>
+                                            {emp.fullName}{posOrRole ? ` (${posOrRole})` : ''}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                            {!teamForm.departmentId ? (
+                                <span className="rm2-field-hint">
+                                    <Info size={11} /> Please select a department first to assign a team leader.
+                                </span>
+                            ) : (
+                                <span className="rm2-field-hint">
+                                    <Info size={11} /> Team Leader is automatically added to team members.
+                                </span>
+                            )}
+                        </div>
+
+                        {/* Description */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Description <span className="rm2-field-optional">(optional)</span>
+                            </label>
+                            <textarea
+                                className="fm-input"
+                                rows={3}
+                                style={{ height: 'auto', padding: '8px 12px', resize: 'vertical' }}
+                                placeholder="Describe the team's operational scope or focus…"
+                                value={teamForm.description}
+                                maxLength={500}
+                                onChange={e => {
+                                    setTeamDirty(true);
+                                    setTeamForm(f => ({ ...f, description: e.target.value }));
+                                }}
+                            />
+                            <div className="rm2-field-footer">
+                                <span />
+                                <span className="rm2-char-count">{teamForm.description.length}/500</span>
+                            </div>
+                        </div>
+
+                        {/* Status (if editing) */}
+                        {isEditing && (
+                            <div className="fm-field">
+                                <label className="fm-label">Status</label>
+                                <select
+                                    className="fm-input"
+                                    value={teamForm.isActive ? 'Active' : 'Inactive'}
+                                    onChange={e => {
+                                        setTeamDirty(true);
+                                        setTeamForm(f => ({ ...f, isActive: e.target.value === 'Active' }));
+                                    }}
+                                >
+                                    <option value="Active">Active</option>
+                                    <option value="Inactive">Inactive</option>
+                                </select>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* ── Column 2: Department Members Selection ── */}
+                <div className="fm-section rm2-team-section-card">
+                    <h5 className="fm-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <Users size={14} /> Department Members
+                        </span>
+                        <span className="rm2-selected-pill">{selectedCount} selected</span>
+                    </h5>
+
+                    {!teamForm.departmentId ? (
+                        <div className="rm2-team-no-dept-notice">
+                            <AlertCircle size={15} />
+                            <span>Please select a department on the left to view and assign department employees.</span>
+                        </div>
+                    ) : (
+                        <div className="rm2-team-members-box">
+                            <div className="rm2-team-members-header">
+                                <div className="rm2-team-search-wrap">
+                                    <Search size={14} className="rm2-team-search-icon" />
+                                    <input
+                                        type="text"
+                                        className="rm2-team-search-input"
+                                        placeholder="Search employees by name, role, or ID…"
+                                        value={teamMemberSearch}
+                                        onChange={e => setTeamMemberSearch(e.target.value)}
+                                    />
+                                </div>
+                                <div className="rm2-team-bulk-actions">
+                                    <button
+                                        type="button"
+                                        className="rm2-btn-link"
+                                        onClick={handleSelectAllAvailable}
+                                        disabled={selectableCount === 0 || selectedCount === selectableCount}
+                                    >
+                                        Select All ({selectableCount})
+                                    </button>
+                                    <span style={{ color: 'var(--border)' }}>|</span>
+                                    <button
+                                        type="button"
+                                        className="rm2-btn-link"
+                                        onClick={handleDeselectAll}
+                                        disabled={selectedCount === 0}
+                                    >
+                                        Deselect All
+                                    </button>
+                                </div>
+                            </div>
+
+                            {deptEmployeesLoading ? (
+                                <div className="rm2-team-members-loading">
+                                    <Loader2 size={16} className="spinner" />
+                                    <span>Loading department employees…</span>
+                                </div>
+                            ) : deptEmployees.length === 0 ? (
+                                <div className="rm2-team-members-empty">
+                                    <Info size={15} />
+                                    <span>No active employees found in this department.</span>
+                                </div>
+                            ) : filteredEmployees.length === 0 ? (
+                                <div className="rm2-team-members-empty">
+                                    <span>No employees match "{teamMemberSearch}".</span>
+                                </div>
+                            ) : (
+                                <div className="rm2-team-members-list">
+                                    {filteredEmployees.map(emp => {
+                                        const otherTeamName = memberOtherTeamMap.get(emp.id);
+                                        const isTaken = !!otherTeamName;
+                                        const isChecked = teamForm.memberUserIds.includes(emp.id);
+                                        const initials = emp.fullName
+                                            .split(' ')
+                                            .map(n => n[0])
+                                            .join('')
+                                            .slice(0, 2)
+                                            .toUpperCase();
+
+                                        return (
+                                            <div
+                                                key={emp.id}
+                                                className={`rm2-member-row${isChecked ? ' rm2-member-row--selected' : ''}${isTaken ? ' rm2-member-row--taken' : ''}`}
+                                                onClick={() => {
+                                                    if (!isTaken) toggleMember(emp.id);
+                                                }}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isChecked}
+                                                    disabled={isTaken}
+                                                    onChange={() => { }}
+                                                    onClick={e => e.stopPropagation()}
+                                                    onChangeCapture={() => {
+                                                        if (!isTaken) toggleMember(emp.id);
+                                                    }}
+                                                />
+                                                <div className="rm2-member-avatar">{initials}</div>
+                                                <div className="rm2-member-info">
+                                                    <div className="rm2-member-name">
+                                                        <span>{emp.fullName}</span>
+                                                        {emp.employeeNumber && (
+                                                            <span className="rm2-member-empnum">#{emp.employeeNumber}</span>
+                                                        )}
+                                                        {emp.id === teamForm.teamLeaderId && (
+                                                            <span className="rm2-status-pill rm2-status-pill--active" style={{ fontSize: 10, padding: '2px 6px', marginLeft: 6 }}>
+                                                                Leader
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="rm2-member-sub">
+                                                        {(emp.jobPositionName && emp.jobPositionName !== '—' && emp.jobPositionName !== '-')
+                                                            ? emp.jobPositionName
+                                                            : (emp.role && emp.role !== '—' && emp.role !== '-' ? emp.role : 'Employee')}
+                                                    </div>
+                                                </div>
+                                                {isTaken && (
+                                                    <span className="rm2-taken-tag" title={`Already assigned to team "${otherTeamName}"`}>
+                                                        In: {otherTeamName}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    <span className="rm2-field-hint" style={{ marginTop: 8 }}>
+                        <Info size={11} /> Only employees belonging to this department can be selected. Employees can belong to at most one team.
+                    </span>
+                </div>
+            </div>
+        );
     };
 
     // ─── Stats per sub-tab ────────────────────────────────────────────────────
@@ -1059,21 +1969,19 @@ export default function RoleManagementTab() {
                         Department Head
                         <span className="rm2-field-optional"> (optional)</span>
                     </label>
-                    <select
-                        className="form-input"
+                    <SearchableSelect
                         value={deptForm.headEmployeeId}
-                        onChange={e => setDeptField('headEmployeeId', e.target.value)}
+                        onChange={val => setDeptField('headEmployeeId', val)}
                         disabled={employeesLoading}
-                    >
-                        <option value="">
-                            {employeesLoading ? 'Loading employees…' : '— None —'}
-                        </option>
-                        {employees.map(emp => (
-                            <option key={emp.employeeId} value={emp.employeeId}>
-                                {emp.fullName}{emp.jobPositionName ? ` · ${emp.jobPositionName}` : ''}
-                            </option>
-                        ))}
-                    </select>
+                        placeholder={employeesLoading ? 'Loading employees…' : '— None —'}
+                        searchPlaceholder="Search employees..."
+                        options={employees.map(emp => ({
+                            value: emp.employeeId,
+                            label: emp.fullName,
+                            sublabel: emp.jobPositionName
+                        }))}
+                        width="100%"
+                    />
                     <span className="rm2-field-hint"><Info size={11} /> Select an active employee to lead this department.</span>
                 </div>
                 <div className="rm2-field rm2-field--sm">
@@ -1375,57 +2283,202 @@ export default function RoleManagementTab() {
         <div className="rm2-root">
 
             {/* ── Sub-tab Navigation ── */}
-            <SubTabNav
-                tabs={[
-                    { key: 'roles', label: 'Roles & Permissions', icon: <Shield size={15} /> },
-                    { key: 'departments', label: 'Departments', icon: <Building2 size={15} /> },
-                    { key: 'positions', label: 'Job Positions', icon: <Briefcase size={15} /> },
-                    { key: 'overview', label: 'Overview & Logs', icon: <BarChart2 size={15} /> },
-                ]}
-                activeTab={subTab}
-                onTabChange={(key: string) => setSubTab(key as SubTab)}
-            />
+            {!singleSection && (
+                <div className="rm2-underline-tabs" role="tablist">
+                    {[
+                        { key: 'overview', label: 'Overview & Logs', dot: '#64748b', count: auditEntries.length },
+                        { key: 'roles', label: 'Roles & Permissions', dot: '#2563eb', count: roles.length },
+                        { key: 'departments', label: 'Departments', dot: '#7c3aed', count: departments.length },
+                        ...(!hideTeamsTab ? [{ key: 'teams', label: 'Teams', dot: '#00A99D', count: teams.length }] : []),
+                        { key: 'positions', label: 'Job Positions', dot: '#f59e0b', count: positions.length },
+                        { key: 'client-accounts', label: 'Client Accounts', dot: '#10b981', count: clientAccounts.length },
+                    ].map(tab => {
+                        const isActive = subTab === tab.key;
+                        return (
+                            <button
+                                key={tab.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                className={`rm2-underline-tab${isActive ? ' rm2-underline-tab--active' : ''}`}
+                                onClick={() => setSubTab(tab.key as SubTab)}
+                            >
+                                <span className="rm2-underline-tab__dot" style={{ background: tab.dot }} />
+                                <span>{tab.label}</span>
+                                {tab.count > 0 && <span className="rm2-underline-tab__count">{tab.count}</span>}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
             {/* ─────────────────────────────── ROLES TAB ────────────────────── */}
             {subTab === 'roles' && (
                 <>
                     <div className="rm2-stats-grid">
-                        <StatCard icon={<Shield size={18} />} label="Total Roles" value={roles.length} subtext={`${systemRoles} system · ${customRoles} custom`} variant="primary" />
-                        <StatCard icon={<Settings size={18} />} label="Custom Roles" value={customRoles} subtext="Created by administrators" variant="warning" />
-                        <StatCard icon={<Lock size={18} />} label="System Roles" value={systemRoles} subtext="Protected by the system" variant="success" />
-                        <StatCard icon={<Key size={18} />} label="Total Permissions" value={permissions.length} subtext="Available across all roles" variant="primary" />
+                        <StatusCard icon={<Shield size={18} />} label="Total Roles" value={roles.length} subtext={`${systemRoles} system · ${customRoles} custom`} variant="teal" />
+                        <StatusCard icon={<Settings size={18} />} label="Custom Roles" value={customRoles} subtext="Created by administrators" variant="warning" />
+                        <StatusCard icon={<Lock size={18} />} label="System Roles" value={systemRoles} subtext="Protected by the system" variant="success" />
+                        <StatusCard icon={<Key size={18} />} label="Total Permissions" value={permissions.length} subtext="Available across all roles" variant="info" />
                     </div>
 
-                    <DataTable
-                        title="Roles" totalResults={filteredRoles.length}
-                        searchQuery={roleSearch} setSearchQuery={v => { setRoleSearch(v); setRolePage(1); }}
-                        searchPlaceholder="Search roles…"
-                        headers={['Role Name', 'Type', 'Permissions', 'Actions']}
-                        loading={rolesLoading} emptyMessage="No roles match your search." emptyIcon={<Shield size={20} />}
-                        actionButton={{ label: 'Create Role', icon: <Plus size={14} />, onClick: openCreateRole }}
-                        currentPage={rolePage} totalPages={roleTotalPages} onPageChange={setRolePage}
-                    >
-                        {pagedRoles.map(role => (
-                            <tr key={role.roleId}>
-                                <td>
-                                    <div className="rm2-role-name-cell">
-                                        <div className={`rm2-role-icon ${role.isSystemDefined ? 'rm2-role-icon--system' : 'rm2-role-icon--custom'}`}><Shield size={14} /></div>
-                                        <div>
-                                            <div className="rm2-role-name">{role.name}</div>
-                                            <div className="rm2-role-desc">{role.description || <span className="rm2-no-desc">No description</span>}</div>
-                                        </div>
+                    <div className="rm2-split-layout">
+                        {/* Left Master List */}
+                        <div className="rm2-master-card">
+                            <div className="rm2-master-header">
+                                <div className="rm2-master-title-wrap">
+                                    <div className="rm2-master-title-icon"><Layers size={15} /></div>
+                                    <div>
+                                        <h3 className="rm2-master-title">Roles</h3>
+                                        <p className="rm2-master-subtitle">Search and select a role to view details.</p>
                                     </div>
-                                </td>
-                                <td><RoleTypeBadge isSystem={role.isSystemDefined} /></td>
-                                <td><span className="rm2-perm-pill">{role.permissions.length} permissions</span></td>
-                                <td>
-                                    <ActionsDropdown actions={[
-                                        { label: 'Edit Role', icon: <Pencil size={13} />, onClick: () => openEditRole(role) },
-                                        ...(!role.isSystemDefined ? [{ label: 'Delete Role', icon: <Trash2 size={13} />, onClick: () => confirmDeleteRole(role), variant: 'danger' as const }] : []),
-                                    ]} />
-                                </td>
-                            </tr>
-                        ))}
-                    </DataTable>
+                                </div>
+                                <div className="rm2-master-controls">
+                                    <select className="rm2-filter-select" value={roleFilter} onChange={e => { setRoleFilter(e.target.value as any); setRolePage(1); }}>
+                                        <option value="all">Filter: All</option>
+                                        <option value="system">System</option>
+                                        <option value="custom">Custom</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="rm2-master-search">
+                                <Search size={14} className="rm2-master-search__icon" />
+                                <input type="text" className="rm2-master-search__input" placeholder="Search roles..." value={roleSearch} onChange={e => { setRoleSearch(e.target.value); setRolePage(1); }} />
+                            </div>
+
+                            <div className="rm2-master-list">
+                                {rolesLoading ? (
+                                    <div className="rm2-panel-empty"><Loader2 size={20} className="rm2-spin" /><span>Loading roles...</span></div>
+                                ) : pagedRoles.length === 0 ? (
+                                    <div className="rm2-panel-empty"><Shield size={22} /><span>No roles match your search.</span></div>
+                                ) : pagedRoles.map(role => {
+                                    const isSelected = selectedRole?.roleId === role.roleId;
+                                    return (
+                                        <button type="button" key={role.roleId} className={`rm2-master-item${isSelected ? ' rm2-master-item--selected' : ''}`} onClick={() => setSelectedRoleId(role.roleId)}>
+                                            <div className="rm2-master-item__left">
+                                                <div className={`rm2-master-item__icon ${role.isSystemDefined ? 'rm2-role-icon--system' : 'rm2-role-icon--custom'}`}>
+                                                    <Shield size={14} />
+                                                </div>
+                                                <div className="rm2-master-item__text">
+                                                    <div className="rm2-master-item__title">{role.name}</div>
+                                                    <div className="rm2-master-item__sub">{role.description || 'No description'}</div>
+                                                </div>
+                                            </div>
+                                            <div className="rm2-master-item__right">
+                                                <RoleTypeBadge isSystem={role.isSystemDefined} />
+                                                <span className="rm2-count-pill rm2-count-pill--purple">{role.permissions.length} permissions</span>
+                                                <ChevronRight size={14} color="#94a3b8" />
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            <MasterPager total={filteredRoles.length} page={rolePage} totalPages={roleTotalPages} label="roles" onPageChange={setRolePage} />
+                        </div>
+
+                        {/* Right Detail Panel */}
+                        <div className="rm2-detail-card">
+                            {!selectedRole ? (
+                                <div className="rm2-panel-empty"><Shield size={28} /><span>Select a role from the list to inspect its permissions and details.</span></div>
+                            ) : (() => {
+                                const groupedRolePerms = groupPermissions(selectedRole.permissions.map((p, i) => ({
+                                    permissionId: String(i), name: p, description: permissions.find(mp => mp.name === p)?.description || p,
+                                })));
+                                const roleUsers = employees.filter(e => (e.jobPositionName || '').toLowerCase().includes(selectedRole.name.toLowerCase()));
+                                return (
+                                    <>
+                                        <div className="rm2-detail-header">
+                                            <div className="rm2-detail-header-top">
+                                                <div className="rm2-detail-identity">
+                                                    <div className={`rm2-detail-icon ${selectedRole.isSystemDefined ? 'rm2-role-icon--system' : 'rm2-role-icon--custom'}`}>
+                                                        <Shield size={19} />
+                                                    </div>
+                                                    <div style={{ minWidth: 0 }}>
+                                                        <h3 className="rm2-detail-title">{selectedRole.name}</h3>
+                                                        <p className="rm2-detail-subtitle">{selectedRole.description || 'No description provided.'}</p>
+                                                    </div>
+                                                </div>
+                                                <StatusBadge status={selectedRole.isSystemDefined ? 'System Role' : 'Custom Role'} />
+                                            </div>
+                                        </div>
+
+                                        <div className="rm2-detail-tabs">
+                                            <button type="button" className={`rm2-detail-tab${roleDetailTab === 'permissions' ? ' rm2-detail-tab--active' : ''}`} onClick={() => setRoleDetailTab('permissions')}>
+                                                <Shield size={13} /> Permissions
+                                            </button>
+                                            <button type="button" className={`rm2-detail-tab${roleDetailTab === 'users' ? ' rm2-detail-tab--active' : ''}`} onClick={() => setRoleDetailTab('users')}>
+                                                <Users size={13} /> Assigned Users
+                                            </button>
+                                        </div>
+
+                                        {roleDetailTab === 'permissions' && (
+                                            <>
+                                                <div className="rm2-detail-section-head">
+                                                    <div>
+                                                        <h4 className="rm2-detail-section-title"><Lock size={13} /> Permissions</h4>
+                                                        <p className="rm2-detail-section-sub">This role has {selectedRole.permissions.length} permissions across the system.</p>
+                                                    </div>
+                                                    <button type="button" className="rm2-btn-outline-sm" onClick={() => openViewRole(selectedRole)}>
+                                                        View All <ChevronRight size={12} />
+                                                    </button>
+                                                </div>
+
+                                                {Object.keys(groupedRolePerms).length === 0 ? (
+                                                    <div className="rm2-panel-empty"><Key size={22} /><span>No permissions assigned to this role.</span></div>
+                                                ) : (
+                                                    <div className="rm2-info-grid">
+                                                        {Object.entries(groupedRolePerms).map(([cat, perms]) => (
+                                                            <div key={cat} className="rm2-info-card">
+                                                                <div className="rm2-info-card__icon rm2-stat-icon--blue"><Key size={13} /></div>
+                                                                <div className="rm2-info-card__body">
+                                                                    <div className="rm2-info-card__top">
+                                                                        <span className="rm2-info-card__title">{formatCategory(cat)}</span>
+                                                                        <span className="rm2-count-pill rm2-count-pill--blue">{perms.length} permissions</span>
+                                                                    </div>
+                                                                    <div className="rm2-info-card__desc">{perms.slice(0, 2).map(p => getFriendlyName(p.name)).join(', ')}{perms.length > 2 ? ` +${perms.length - 2} more` : ''}</div>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </>
+                                        )}
+
+                                        {roleDetailTab === 'users' && (
+                                            roleUsers.length === 0 ? (
+                                                <div className="rm2-panel-empty"><Users size={22} /><span>No matching employees found for this role.</span></div>
+                                            ) : (
+                                                <div className="rm2-info-grid">
+                                                    {roleUsers.map(emp => (
+                                                        <div key={emp.employeeId} className="rm2-info-card">
+                                                            <div className="rm2-info-card__icon rm2-stat-icon--teal"><UserCheck size={13} /></div>
+                                                            <div className="rm2-info-card__body">
+                                                                <div className="rm2-info-card__title">{emp.fullName}</div>
+                                                                <div className="rm2-info-card__desc">{emp.jobPositionName || selectedRole.name}</div>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )
+                                        )}
+
+                                        <div className="rm2-summary-banner">
+                                            <div className="rm2-summary-banner__left">
+                                                <div className="rm2-summary-banner__icon"><Shield size={16} /></div>
+                                                <div>
+                                                    <h4 className="rm2-summary-banner__title">Role Summary</h4>
+                                                    <p className="rm2-summary-banner__text">
+                                                        {selectedRole.description || `This role grants ${selectedRole.permissions.length} permissions across ${Object.keys(groupedRolePerms).length} modules.`}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </>
+                                );
+                            })()}
+                        </div>
+                    </div>
                 </>
             )}
 
@@ -1433,57 +2486,334 @@ export default function RoleManagementTab() {
             {subTab === 'departments' && (
                 <>
                     <div className="rm2-stats-grid">
-                        <StatCard icon={<Building2 size={18} />} label="Total Departments" value={departments.length} subtext="In the organization" variant="primary" />
-                        <StatCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext="Currently operational" variant="success" />
-                        <StatCard icon={<XCircle size={18} />} label="Inactive Departments" value={departments.length - activeDepts} subtext="Deactivated units" variant="warning" />
-                        <StatCard icon={<Users size={18} />} label="Total Positions" value={positions.length || '—'} subtext="Across all departments" variant="primary" />
+                        <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={departments.length} subtext="In the organization" variant="teal" />
+                        <StatusCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext="Currently operational" variant="success" />
+                        <StatusCard icon={<XCircle size={18} />} label="Inactive Departments" value={departments.length - activeDepts} subtext="Deactivated units" variant="warning" />
+                        <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length || '—'} subtext="Across all departments" variant="info" />
                     </div>
 
-                    <DataTable
-                        title="Departments" totalResults={filteredDepts.length}
-                        searchQuery={deptSearch} setSearchQuery={v => { setDeptSearch(v); setDeptPage(1); }}
-                        searchPlaceholder="Search by name or code…"
-                        headers={['Department', 'Code', 'Head', 'Status', 'Effective Date', 'Employees', 'Actions']}
-                        loading={deptsLoading} emptyMessage="No departments found." emptyIcon={<Building2 size={20} />}
-                        actionButton={{ label: 'Add Department', icon: <Plus size={14} />, onClick: openCreateDept }}
-                        currentPage={deptPage} totalPages={deptTotalPages} onPageChange={setDeptPage}
-                    >
-                        {pagedDepts.map(dept => (
-                            <tr key={dept.departmentId}>
-                                <td>
-                                    <div className="rm2-role-name-cell">
-                                        <div className="rm2-role-icon rm2-role-icon--dept"><Building2 size={14} /></div>
-                                        <div>
-                                            <div className="rm2-role-name">{dept.name}</div>
-                                            <div className="rm2-role-desc">{dept.description || <span className="rm2-no-desc">No description</span>}</div>
+                    <div className="rm2-split-layout">
+                        <div className="rm2-master-card">
+                            <div className="rm2-master-header">
+                                <div className="rm2-master-title-wrap">
+                                    <div className="rm2-master-title-icon"><Building2 size={15} /></div>
+                                    <div>
+                                        <h3 className="rm2-master-title">Departments</h3>
+                                        <p className="rm2-master-subtitle">Search and select a department to view details.</p>
+                                    </div>
+                                </div>
+                                <div className="rm2-master-controls">
+                                    <select className="rm2-filter-select" value={deptFilter} onChange={e => { setDeptFilter(e.target.value as any); setDeptPage(1); }}>
+                                        <option value="all">Filter: All</option>
+                                        <option value="active">Active</option>
+                                        <option value="inactive">Inactive</option>
+                                    </select>
+                                    <button type="button" className="rm2-btn-primary-sm" onClick={openCreateDept}><Plus size={13} /> Add</button>
+                                </div>
+                            </div>
+
+                            <div className="rm2-master-search">
+                                <Search size={14} className="rm2-master-search__icon" />
+                                <input type="text" className="rm2-master-search__input" placeholder="Search by name or code..." value={deptSearch} onChange={e => { setDeptSearch(e.target.value); setDeptPage(1); }} />
+                            </div>
+
+                            <div className="rm2-master-list">
+                                {deptsLoading ? (
+                                    <div className="rm2-panel-empty"><Loader2 size={20} className="rm2-spin" /><span>Loading departments...</span></div>
+                                ) : pagedDepts.length === 0 ? (
+                                    <div className="rm2-panel-empty"><Building2 size={22} /><span>No departments found.</span></div>
+                                ) : pagedDepts.map(dept => {
+                                    const isActive = dept.status === 'Active' || dept.isActive !== false;
+                                    const isSelected = selectedDept?.departmentId === dept.departmentId;
+                                    return (
+                                        <button type="button" key={dept.departmentId} className={`rm2-master-item${isSelected ? ' rm2-master-item--selected' : ''}`} onClick={() => setSelectedDeptId(dept.departmentId)}>
+                                            <div className="rm2-master-item__left">
+                                                <div className="rm2-master-item__icon rm2-role-icon--dept"><Building2 size={14} /></div>
+                                                <div className="rm2-master-item__text">
+                                                    <div className="rm2-master-item__title">{dept.name} {dept.code ? `(${dept.code})` : ''}</div>
+                                                    <div className="rm2-master-item__sub">{dept.description || 'No description'}</div>
+                                                </div>
+                                            </div>
+                                            <div className="rm2-master-item__right">
+                                                <ActiveStatusBadge isActive={isActive} />
+                                                <span className="rm2-count-pill rm2-count-pill--blue">{dept.employeeCount ?? 0} emp</span>
+                                                <ChevronRight size={14} color="#94a3b8" />
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            <MasterPager total={filteredDepts.length} page={deptPage} totalPages={deptTotalPages} label="departments" onPageChange={setDeptPage} />
+                        </div>
+
+                        <div className="rm2-detail-card">
+                            {!selectedDept ? (
+                                <div className="rm2-panel-empty"><Building2 size={28} /><span>Select a department to view its structure, positions, and teams.</span></div>
+                            ) : (() => {
+                                const isActive = selectedDept.status === 'Active' || selectedDept.isActive !== false;
+                                const deptPositions = positions.filter(p => p.departmentId === selectedDept.departmentId);
+                                const deptTeams = teams.filter(t => t.departmentId === selectedDept.departmentId);
+                                return (
+                                    <>
+                                        <div className="rm2-detail-header">
+                                            <div className="rm2-detail-header-top">
+                                                <div className="rm2-detail-identity">
+                                                    <div className="rm2-detail-icon rm2-role-icon--dept"><Building2 size={19} /></div>
+                                                    <div style={{ minWidth: 0 }}>
+                                                        <h3 className="rm2-detail-title">{selectedDept.name}</h3>
+                                                        <p className="rm2-detail-subtitle">{selectedDept.description || 'No description provided.'}</p>
+                                                    </div>
+                                                </div>
+                                                <ActiveStatusBadge isActive={isActive} />
+                                            </div>
+                                            <div className="rm2-detail-actions">
+                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => openCreateTeamForDept(selectedDept)}><Users size={12} /> Create Team</button>
+                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => openEditDept(selectedDept)}><Pencil size={12} /> Edit</button>
+                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => confirmToggleDeptStatus(selectedDept)}>
+                                                    {isActive ? <ToggleLeft size={12} /> : <ToggleRight size={12} />} {isActive ? 'Deactivate' : 'Activate'}
+                                                </button>
+                                                <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" onClick={() => confirmDeleteDept(selectedDept)} title="Delete department"><Trash2 size={12} /></button>
+                                            </div>
+                                        </div>
+
+                                        <div className="rm2-detail-tabs">
+                                            <button type="button" className={`rm2-detail-tab${deptDetailTab === 'overview' ? ' rm2-detail-tab--active' : ''}`} onClick={() => setDeptDetailTab('overview')}>
+                                                <Info size={13} /> Overview
+                                            </button>
+                                            <button type="button" className={`rm2-detail-tab${deptDetailTab === 'positions' ? ' rm2-detail-tab--active' : ''}`} onClick={() => setDeptDetailTab('positions')}>
+                                                <Briefcase size={13} /> Positions ({deptPositions.length})
+                                            </button>
+                                            <button type="button" className={`rm2-detail-tab${deptDetailTab === 'teams' ? ' rm2-detail-tab--active' : ''}`} onClick={() => setDeptDetailTab('teams')}>
+                                                <Users size={13} /> Teams ({deptTeams.length})
+                                            </button>
+                                        </div>
+
+                                        {deptDetailTab === 'overview' && (
+                                            <div className="rm2-info-grid">
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--blue"><UserCheck size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Department Head</div>
+                                                        <div className="rm2-info-card__desc">{selectedDept.headEmployeeName || 'Unassigned'}</div>
+                                                    </div>
+                                                </div>
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--teal"><Key size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Department Code</div>
+                                                        <div className="rm2-info-card__desc">{selectedDept.code || '—'}</div>
+                                                    </div>
+                                                </div>
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--purple"><Users size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Employees</div>
+                                                        <div className="rm2-info-card__desc">{selectedDept.employeeCount ?? 0} assigned</div>
+                                                    </div>
+                                                </div>
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--amber"><Calendar size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Effective Date</div>
+                                                        <div className="rm2-info-card__desc">{selectedDept.effectiveDate ? new Date(selectedDept.effectiveDate).toLocaleDateString() : '—'}</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {deptDetailTab === 'positions' && (
+                                            deptPositions.length === 0 ? (
+                                                <div className="rm2-panel-empty"><Briefcase size={22} /><span>No job positions in this department yet.</span></div>
+                                            ) : (
+                                                <div className="rm2-info-grid">
+                                                    {deptPositions.map(pos => (
+                                                        <div key={pos.jobPositionId} className="rm2-info-card">
+                                                            <div className="rm2-info-card__icon rm2-stat-icon--purple"><Briefcase size={13} /></div>
+                                                            <div className="rm2-info-card__body">
+                                                                <div className="rm2-info-card__top">
+                                                                    <span className="rm2-info-card__title">{pos.name}</span>
+                                                                    <span className="rm2-count-pill">{pos.employeeCount ?? 0} emp</span>
+                                                                </div>
+                                                                <div className="rm2-info-card__desc">{pos.positionLevel} · {pos.employmentType}</div>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )
+                                        )}
+
+                                        {deptDetailTab === 'teams' && (
+                                            deptTeams.length === 0 ? (
+                                                <div className="rm2-panel-empty"><Users size={22} /><span>No teams in this department yet.</span></div>
+                                            ) : (
+                                                <div className="rm2-info-grid">
+                                                    {deptTeams.map(t => (
+                                                        <div key={t.id} className="rm2-info-card">
+                                                            <div className="rm2-info-card__icon rm2-stat-icon--teal"><Users size={13} /></div>
+                                                            <div className="rm2-info-card__body">
+                                                                <div className="rm2-info-card__top">
+                                                                    <span className="rm2-info-card__title">{t.name}</span>
+                                                                    <span className="rm2-count-pill rm2-count-pill--teal">{t.memberCount} members</span>
+                                                                </div>
+                                                                <div className="rm2-info-card__desc">Lead: {t.teamLeaderName || 'Unassigned'}</div>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )
+                                        )}
+
+                                        <div className="rm2-summary-banner">
+                                            <div className="rm2-summary-banner__left">
+                                                <div className="rm2-summary-banner__icon"><Building2 size={16} /></div>
+                                                <div>
+                                                    <h4 className="rm2-summary-banner__title">Department Summary</h4>
+                                                    <p className="rm2-summary-banner__text">
+                                                        {selectedDept.name} currently has {selectedDept.employeeCount ?? 0} employees across {deptPositions.length} positions and {deptTeams.length} teams.
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </>
+                                );
+                            })()}
+                        </div>
+                    </div>
+                </>
+            )}
+
+            {/* ─────────────────────────────── TEAMS TAB ─────────────────────── */}
+            {subTab === 'teams' && (
+                <>
+                    <div className="rm2-stats-grid">
+                        <StatusCard icon={<Users size={18} />} label="Total Teams" value={teams.length} subtext="Across all departments" variant="teal" />
+                        <StatusCard icon={<CheckCircle2 size={18} />} label="Active Teams" value={teams.filter(t => t.isActive).length} subtext="Currently operational" variant="success" />
+                        <StatusCard icon={<XCircle size={18} />} label="Inactive Teams" value={teams.filter(t => !t.isActive).length} subtext="Deactivated teams" variant="warning" />
+                        <StatusCard icon={<UserCheck size={18} />} label="Total Members" value={teams.reduce((acc, t) => acc + (t.memberCount ?? t.members?.length ?? 0), 0)} subtext="Employees assigned to teams" variant="info" />
+                    </div>
+
+                    <div className="rm2-split-layout">
+                        <div className="rm2-master-card">
+                            <div className="rm2-master-header">
+                                <div className="rm2-master-title-wrap">
+                                    <div className="rm2-master-title-icon"><Users size={15} /></div>
+                                    <div>
+                                        <h3 className="rm2-master-title">Teams</h3>
+                                        <p className="rm2-master-subtitle">Search and select a team to view members.</p>
+                                    </div>
+                                </div>
+                                <div className="rm2-master-controls">
+                                    <select className="rm2-filter-select" value={teamDeptFilter} onChange={e => { setTeamDeptFilter(e.target.value); setTeamPage(1); }}>
+                                        <option value="">All Depts ({departments.length})</option>
+                                        {departments.map(d => (
+                                            <option key={d.departmentId} value={d.departmentId}>{d.name}</option>
+                                        ))}
+                                    </select>
+                                    <button type="button" className="rm2-btn-primary-sm" onClick={openCreateTeam}><Plus size={13} /> Add</button>
+                                </div>
+                            </div>
+
+                            <div className="rm2-master-search">
+                                <Search size={14} className="rm2-master-search__icon" />
+                                <input type="text" className="rm2-master-search__input" placeholder="Search by team name or department..." value={teamSearch} onChange={e => { setTeamSearch(e.target.value); setTeamPage(1); }} />
+                            </div>
+
+                            <div className="rm2-master-list">
+                                {teamsLoading ? (
+                                    <div className="rm2-panel-empty"><Loader2 size={20} className="rm2-spin" /><span>Loading teams...</span></div>
+                                ) : pagedTeams.length === 0 ? (
+                                    <div className="rm2-panel-empty"><Users size={22} /><span>No teams found.</span></div>
+                                ) : pagedTeams.map(team => {
+                                    const isSelected = selectedTeam?.id === team.id;
+                                    return (
+                                        <button type="button" key={team.id} className={`rm2-master-item${isSelected ? ' rm2-master-item--selected' : ''}`} onClick={() => setSelectedTeamId(team.id)}>
+                                            <div className="rm2-master-item__left">
+                                                <div className="rm2-master-item__icon rm2-role-icon--team"><Users size={14} /></div>
+                                                <div className="rm2-master-item__text">
+                                                    <div className="rm2-master-item__title">{team.name}</div>
+                                                    <div className="rm2-master-item__sub">{team.departmentName || 'Unassigned'} · Lead: {team.teamLeaderName || 'None'}</div>
+                                                </div>
+                                            </div>
+                                            <div className="rm2-master-item__right">
+                                                <ActiveStatusBadge isActive={team.isActive} />
+                                                <span className="rm2-count-pill rm2-count-pill--teal">{team.memberCount ?? team.members?.length ?? 0} members</span>
+                                                <ChevronRight size={14} color="#94a3b8" />
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            <MasterPager total={filteredTeams.length} page={teamPage} totalPages={teamTotalPages} label="teams" onPageChange={setTeamPage} />
+                        </div>
+
+                        <div className="rm2-detail-card">
+                            {!selectedTeam ? (
+                                <div className="rm2-panel-empty"><Users size={28} /><span>Select a team to inspect its leader and members.</span></div>
+                            ) : (
+                                <>
+                                    <div className="rm2-detail-header">
+                                        <div className="rm2-detail-header-top">
+                                            <div className="rm2-detail-identity">
+                                                <div className="rm2-detail-icon rm2-role-icon--team"><Users size={19} /></div>
+                                                <div style={{ minWidth: 0 }}>
+                                                    <h3 className="rm2-detail-title">{selectedTeam.name}</h3>
+                                                    <p className="rm2-detail-subtitle">{selectedTeam.description || 'No description provided.'}</p>
+                                                </div>
+                                            </div>
+                                            <ActiveStatusBadge isActive={selectedTeam.isActive} />
+                                        </div>
+                                        <div className="rm2-detail-actions">
+                                            <button type="button" className="rm2-btn-outline-sm" onClick={() => setViewingTeam(selectedTeam)}><Eye size={12} /> View</button>
+                                            <button type="button" className="rm2-btn-outline-sm" onClick={() => openEditTeam(selectedTeam)}><Pencil size={12} /> Edit</button>
+                                            <button type="button" className="rm2-btn-outline-sm" onClick={() => confirmToggleTeamStatus(selectedTeam)}>
+                                                {selectedTeam.isActive ? <ToggleLeft size={12} /> : <ToggleRight size={12} />} {selectedTeam.isActive ? 'Deactivate' : 'Activate'}
+                                            </button>
+                                            <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" onClick={() => confirmDeleteTeam(selectedTeam)} title="Delete team"><Trash2 size={12} /></button>
                                         </div>
                                     </div>
-                                </td>
-                                <td>{dept.code ? <StatusBadge status={dept.code} size="sm" /> : <span className="rm2-no-desc">—</span>}</td>
-                                <td>{dept.headEmployeeName ? <span className="rm2-reports-to">{dept.headEmployeeName}</span> : <span className="rm2-no-desc">—</span>}</td>
-                                <td><ActiveStatusBadge isActive={dept.status === 'Active' || dept.isActive !== false} /></td>
-                                <td>
-                                    {dept.effectiveDate
-                                        ? <span className="rm2-date-text">{new Date(dept.effectiveDate).toLocaleDateString()}</span>
-                                        : <span className="rm2-no-desc">—</span>
-                                    }
-                                </td>
-                                <td><span className="rm2-count-text">{dept.employeeCount ?? 0} employees</span></td>
-                                <td>
-                                    <ActionsDropdown actions={[
-                                        { label: 'Edit', icon: <Pencil size={13} />, onClick: () => openEditDept(dept) },
-                                        {
-                                            label: (dept.status === 'Active' || dept.isActive !== false) ? 'Deactivate' : 'Activate',
-                                            icon: (dept.status === 'Active' || dept.isActive !== false) ? <ToggleLeft size={13} /> : <ToggleRight size={13} />,
-                                            onClick: () => confirmToggleDeptStatus(dept),
-                                            variant: (dept.status === 'Active' || dept.isActive !== false) ? 'danger' as const : 'success' as const,
-                                        },
-                                        { label: 'Delete', icon: <Trash2 size={13} />, onClick: () => confirmDeleteDept(dept), variant: 'danger' as const },
-                                    ]} />
-                                </td>
-                            </tr>
-                        ))}
-                    </DataTable>
+
+                                    <div className="rm2-detail-tabs">
+                                        <span className="rm2-detail-tab rm2-detail-tab--active">
+                                            <Users size={13} /> Members ({selectedTeam.members?.length ?? 0})
+                                        </span>
+                                    </div>
+
+                                    {(selectedTeam.members?.length ?? 0) === 0 ? (
+                                        <div className="rm2-panel-empty"><Users size={22} /><span>No members assigned to this team.</span></div>
+                                    ) : (
+                                        <div className="rm2-info-grid">
+                                            {selectedTeam.members.map(m => (
+                                                <div key={m.userId} className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--teal"><UserCheck size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__top">
+                                                            <span className="rm2-info-card__title">{m.fullName}</span>
+                                                            {m.isLeader && <span className="rm2-count-pill rm2-count-pill--blue">Lead</span>}
+                                                        </div>
+                                                        <div className="rm2-info-card__desc">{m.role || 'Member'} {m.employeeNumber ? `· ${m.employeeNumber}` : ''}</div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <div className="rm2-summary-banner">
+                                        <div className="rm2-summary-banner__left">
+                                            <div className="rm2-summary-banner__icon"><Users size={16} /></div>
+                                            <div>
+                                                <h4 className="rm2-summary-banner__title">Team Summary</h4>
+                                                <p className="rm2-summary-banner__text">
+                                                    {selectedTeam.name} belongs to {selectedTeam.departmentName || 'General Operations'} with {selectedTeam.memberCount ?? selectedTeam.members?.length ?? 0} assigned members.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                    </div>
                 </>
             )}
 
@@ -1491,105 +2821,283 @@ export default function RoleManagementTab() {
             {subTab === 'positions' && (
                 <>
                     <div className="rm2-stats-grid">
-                        <StatCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext="Across all departments" variant="primary" />
-                        <StatCard icon={<CheckCircle2 size={18} />} label="Active Positions" value={activePositions} subtext="Currently operational" variant="success" />
-                        <StatCard icon={<XCircle size={18} />} label="Inactive Positions" value={positions.length - activePositions} subtext="Deactivated positions" variant="warning" />
-                        <StatCard icon={<Building2 size={18} />} label="Departments" value={departments.length} subtext="Available departments" variant="primary" />
+                        <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext="Across all departments" variant="teal" />
+                        <StatusCard icon={<CheckCircle2 size={18} />} label="Active Positions" value={activePositions} subtext="Currently operational" variant="success" />
+                        <StatusCard icon={<XCircle size={18} />} label="Inactive Positions" value={positions.length - activePositions} subtext="Deactivated positions" variant="warning" />
+                        <StatusCard icon={<Building2 size={18} />} label="Departments" value={departments.length} subtext="Available departments" variant="info" />
                     </div>
 
-                    <DataTable
-                        title="Job Positions" totalResults={filteredPos.length}
-                        searchQuery={posSearch} setSearchQuery={v => { setPosSearch(v); setPosPage(1); }}
-                        searchPlaceholder="Search by name, code, or department…"
-                        headers={['Position', 'Code', 'Department', 'Type', 'Level', 'Status', 'Effective Date', 'Employees', 'Actions']}
-                        loading={posLoading} emptyMessage="No positions found." emptyIcon={<Briefcase size={20} />}
-                        actionButton={{ label: 'Add Position', icon: <Plus size={14} />, onClick: openCreatePos }}
-                        currentPage={posPage} totalPages={posTotalPages} onPageChange={setPosPage}
-                    >
-                        {pagedPos.map(pos => (
-                            <tr key={pos.jobPositionId}>
-                                <td>
-                                    <div className="rm2-role-name-cell">
-                                        <div className="rm2-role-icon rm2-role-icon--pos"><Briefcase size={14} /></div>
-                                        <div>
-                                            <div className="rm2-role-name">{pos.name}</div>
-                                            <div className="rm2-role-desc">{pos.description || <span className="rm2-no-desc">No description</span>}</div>
-                                        </div>
+                    <div className="rm2-split-layout">
+                        <div className="rm2-master-card">
+                            <div className="rm2-master-header">
+                                <div className="rm2-master-title-wrap">
+                                    <div className="rm2-master-title-icon"><Briefcase size={15} /></div>
+                                    <div>
+                                        <h3 className="rm2-master-title">Job Positions</h3>
+                                        <p className="rm2-master-subtitle">Search and select a position to view details.</p>
                                     </div>
-                                </td>
-                                <td>{pos.code ? <StatusBadge status={pos.code} size="sm" /> : <span className="rm2-no-desc">—</span>}</td>
-                                <td><span className="rm2-dept-tag">{pos.departmentName}</span></td>
-                                <td>{pos.employmentType ? <span className="rm2-type-pill">{pos.employmentType}</span> : <span className="rm2-no-desc">—</span>}</td>
-                                <td>{pos.positionLevel ? <span className="rm2-level-pill">{pos.positionLevel}</span> : <span className="rm2-no-desc">—</span>}</td>
-                                <td><ActiveStatusBadge isActive={pos.status === 'Active' || pos.isActive !== false} /></td>
-                                <td>
-                                    {pos.effectiveDate
-                                        ? <span className="rm2-date-text">{new Date(pos.effectiveDate).toLocaleDateString()}</span>
-                                        : <span className="rm2-no-desc">—</span>
-                                    }
-                                </td>
-                                <td><span className="rm2-count-text">{pos.employeeCount ?? 0}</span></td>
-                                <td>
-                                    <ActionsDropdown actions={[
-                                        { label: 'Edit', icon: <Pencil size={13} />, onClick: () => openEditPos(pos) },
-                                        {
-                                            label: (pos.status === 'Active' || pos.isActive !== false) ? 'Deactivate' : 'Activate',
-                                            icon: (pos.status === 'Active' || pos.isActive !== false) ? <ToggleLeft size={13} /> : <ToggleRight size={13} />,
-                                            onClick: () => confirmTogglePosStatus(pos),
-                                            variant: (pos.status === 'Active' || pos.isActive !== false) ? 'danger' as const : 'success' as const,
-                                        },
-                                        { label: 'Delete', icon: <Trash2 size={13} />, onClick: () => confirmDeletePos(pos), variant: 'danger' as const },
-                                    ]} />
-                                </td>
-                            </tr>
-                        ))}
-                    </DataTable>
+                                </div>
+                                <div className="rm2-master-controls">
+                                    <select className="rm2-filter-select" value={posFilter} onChange={e => { setPosFilter(e.target.value as any); setPosPage(1); }}>
+                                        <option value="all">Filter: All</option>
+                                        <option value="active">Active</option>
+                                        <option value="inactive">Inactive</option>
+                                    </select>
+                                    <button type="button" className="rm2-btn-primary-sm" onClick={openCreatePos}><Plus size={13} /> Add</button>
+                                </div>
+                            </div>
+
+                            <div className="rm2-master-search">
+                                <Search size={14} className="rm2-master-search__icon" />
+                                <input type="text" className="rm2-master-search__input" placeholder="Search by name, code, or department..." value={posSearch} onChange={e => { setPosSearch(e.target.value); setPosPage(1); }} />
+                            </div>
+
+                            <div className="rm2-master-list">
+                                {posLoading ? (
+                                    <div className="rm2-panel-empty"><Loader2 size={20} className="rm2-spin" /><span>Loading positions...</span></div>
+                                ) : pagedPos.length === 0 ? (
+                                    <div className="rm2-panel-empty"><Briefcase size={22} /><span>No positions found.</span></div>
+                                ) : pagedPos.map(pos => {
+                                    const isActive = pos.status === 'Active' || pos.isActive !== false;
+                                    const isSelected = selectedPos?.jobPositionId === pos.jobPositionId;
+                                    return (
+                                        <button type="button" key={pos.jobPositionId} className={`rm2-master-item${isSelected ? ' rm2-master-item--selected' : ''}`} onClick={() => setSelectedPosId(pos.jobPositionId)}>
+                                            <div className="rm2-master-item__left">
+                                                <div className="rm2-master-item__icon rm2-role-icon--pos"><Briefcase size={14} /></div>
+                                                <div className="rm2-master-item__text">
+                                                    <div className="rm2-master-item__title">{pos.name} {pos.code ? `(${pos.code})` : ''}</div>
+                                                    <div className="rm2-master-item__sub">{pos.departmentName} · {pos.positionLevel || 'Staff'}</div>
+                                                </div>
+                                            </div>
+                                            <div className="rm2-master-item__right">
+                                                <ActiveStatusBadge isActive={isActive} />
+                                                <span className="rm2-count-pill rm2-count-pill--purple">{pos.employeeCount ?? 0} emp</span>
+                                                <ChevronRight size={14} color="#94a3b8" />
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            <MasterPager total={filteredPos.length} page={posPage} totalPages={posTotalPages} label="positions" onPageChange={setPosPage} />
+                        </div>
+
+                        <div className="rm2-detail-card">
+                            {!selectedPos ? (
+                                <div className="rm2-panel-empty"><Briefcase size={28} /><span>Select a job position to view its attributes and reporting line.</span></div>
+                            ) : (() => {
+                                const isActive = selectedPos.status === 'Active' || selectedPos.isActive !== false;
+                                const directReports = positions.filter(p => p.reportsToId === selectedPos.jobPositionId);
+                                return (
+                                    <>
+                                        <div className="rm2-detail-header">
+                                            <div className="rm2-detail-header-top">
+                                                <div className="rm2-detail-identity">
+                                                    <div className="rm2-detail-icon rm2-role-icon--pos"><Briefcase size={19} /></div>
+                                                    <div style={{ minWidth: 0 }}>
+                                                        <h3 className="rm2-detail-title">{selectedPos.name}</h3>
+                                                        <p className="rm2-detail-subtitle">{selectedPos.description || 'No description provided.'}</p>
+                                                    </div>
+                                                </div>
+                                                <ActiveStatusBadge isActive={isActive} />
+                                            </div>
+                                            <div className="rm2-detail-actions">
+                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => openEditPos(selectedPos)}><Pencil size={12} /> Edit</button>
+                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => confirmTogglePosStatus(selectedPos)}>
+                                                    {isActive ? <ToggleLeft size={12} /> : <ToggleRight size={12} />} {isActive ? 'Deactivate' : 'Activate'}
+                                                </button>
+                                                <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" onClick={() => confirmDeletePos(selectedPos)} title="Delete position"><Trash2 size={12} /></button>
+                                            </div>
+                                        </div>
+
+                                        <div className="rm2-detail-tabs">
+                                            <button type="button" className={`rm2-detail-tab${posDetailTab === 'details' ? ' rm2-detail-tab--active' : ''}`} onClick={() => setPosDetailTab('details')}>
+                                                <Info size={13} /> Details
+                                            </button>
+                                            <button type="button" className={`rm2-detail-tab${posDetailTab === 'hierarchy' ? ' rm2-detail-tab--active' : ''}`} onClick={() => setPosDetailTab('hierarchy')}>
+                                                <Layers size={13} /> Hierarchy ({directReports.length})
+                                            </button>
+                                        </div>
+
+                                        {posDetailTab === 'details' && (
+                                            <div className="rm2-info-grid">
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--blue"><Building2 size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Department</div>
+                                                        <div className="rm2-info-card__desc">{selectedPos.departmentName || '—'}</div>
+                                                    </div>
+                                                </div>
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--teal"><Briefcase size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Employment & Level</div>
+                                                        <div className="rm2-info-card__desc">{selectedPos.employmentType || 'Regular'} · {selectedPos.positionLevel || 'Staff'}</div>
+                                                    </div>
+                                                </div>
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--purple"><UserCheck size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Reports To</div>
+                                                        <div className="rm2-info-card__desc">{selectedPos.reportsToName || 'Top-level position'}</div>
+                                                    </div>
+                                                </div>
+                                                <div className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--amber"><Calendar size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">Effective Date</div>
+                                                        <div className="rm2-info-card__desc">{selectedPos.effectiveDate ? new Date(selectedPos.effectiveDate).toLocaleDateString() : '—'}</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {posDetailTab === 'hierarchy' && (
+                                            directReports.length === 0 ? (
+                                                <div className="rm2-panel-empty"><Layers size={22} /><span>No positions directly report to {selectedPos.name}.</span></div>
+                                            ) : (
+                                                <div className="rm2-info-grid">
+                                                    {directReports.map(rep => (
+                                                        <div key={rep.jobPositionId} className="rm2-info-card">
+                                                            <div className="rm2-info-card__icon rm2-stat-icon--purple"><Briefcase size={13} /></div>
+                                                            <div className="rm2-info-card__body">
+                                                                <div className="rm2-info-card__top">
+                                                                    <span className="rm2-info-card__title">{rep.name}</span>
+                                                                    <span className="rm2-count-pill">{rep.employeeCount ?? 0} emp</span>
+                                                                </div>
+                                                                <div className="rm2-info-card__desc">{rep.departmentName} · {rep.positionLevel}</div>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )
+                                        )}
+
+                                        <div className="rm2-summary-banner">
+                                            <div className="rm2-summary-banner__left">
+                                                <div className="rm2-summary-banner__icon"><Briefcase size={16} /></div>
+                                                <div>
+                                                    <h4 className="rm2-summary-banner__title">Position Summary</h4>
+                                                    <p className="rm2-summary-banner__text">
+                                                        {selectedPos.name} ({selectedPos.code || 'No code'}) has {selectedPos.employeeCount ?? 0} assigned employees in {selectedPos.departmentName}.
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </>
+                                );
+                            })()}
+                        </div>
+                    </div>
                 </>
             )}
 
-            {/* ─── CREATE ROLE MODAL ───────────────────────────────────────── */}
-            <FormModal isOpen={isCreateRoleOpen} onClose={() => { setCreateRoleDirty(false); setIsCreateRoleOpen(false); }}
-                title="Create Custom Role" subtitle="Define a new role and assign permissions."
-                onSubmit={handleCreateRole} submitLabel="Create Role" isSubmitting={actionLoading}
-                apiError={createRoleErrors.api} size="md"
-                confirmOnCancel={true} dirty={createRoleDirty}>
-                <div className="rm2-form-body">
-                    <div className="rm2-field">
-                        <label className="rm2-form-label">Role Name <span className="rm2-req">*</span></label>
-                        <input type="text" className={`form-input${createRoleErrors.name ? ' rm2-input--error' : ''}`}
-                            placeholder="e.g. Operation Auditor" value={createRoleName}
-                            onChange={e => { setCreateRoleName(e.target.value); setCreateRoleDirty(true); setCreateRoleErrors(p => ({ ...p, name: '' })); }} />
-                        {createRoleErrors.name && <span className="rm2-field-error"><AlertCircle size={11} /> {createRoleErrors.name}</span>}
-                    </div>
-                    <div className="rm2-field">
-                        <label className="rm2-form-label">Description</label>
-                        <textarea className="form-input" rows={2} placeholder="Briefly describe what this role does…"
-                            value={createRoleDesc} onChange={e => { setCreateRoleDesc(e.target.value); setCreateRoleDirty(true); }} />
-                    </div>
-                    <PermissionSelector grouped={grouped} selected={createRolePerms} setSelected={(s) => { setCreateRolePerms(s); setCreateRoleDirty(true); }} />
-                </div>
-            </FormModal>
+            {/* ─── VIEW ROLE MODAL (read-only) ─────────────────────────────── */}
+            <FormModal isOpen={!!editingRole} onClose={closeViewRole}
+                title={editingRole ? `Role: ${editingRole.name}` : ''}
+                subtitle={editingRole?.description || 'No description'}
+                size="lg"
+                infoCard={editingRole ? {
+                    avatarText: editingRole.name.slice(0, 2).toUpperCase(),
+                    title: editingRole.name,
+                    subtitle: editingRole.description || 'No description provided',
+                    badgeText: editingRole.isSystemDefined ? 'System' : 'Custom',
+                    badgeStatus: editingRole.isSystemDefined ? 'System' : 'Custom',
+                } : undefined}>
+                {editingRole && (() => {
+                    const groupedPerms = groupPermissions(editingRole.permissions.map((p, i) => ({
+                        permissionId: String(i),
+                        name: p,
+                    })));
+                    const categoryEntries = Object.entries(groupedPerms);
+                    const totalPerms = editingRole.permissions.length;
+                    const totalCategories = categoryEntries.length;
+                    return (
+                        <div className="rm2-form-body">
+                            {/* ── Summary Stats ── */}
+                            <div className="rm2-role-view-stats">
+                                <div className="rm2-role-view-stat">
+                                    <div className="rm2-role-view-stat-icon" style={{ background: 'rgba(0, 169, 157, 0.1)', color: 'var(--primary)' }}>
+                                        <Key size={16} />
+                                    </div>
+                                    <div className="rm2-role-view-stat-body">
+                                        <span className="rm2-role-view-stat-value">{totalPerms}</span>
+                                        <span className="rm2-role-view-stat-label">Total Permissions</span>
+                                    </div>
+                                </div>
+                                <div className="rm2-role-view-stat">
+                                    <div className="rm2-role-view-stat-icon" style={{ background: 'rgba(67, 24, 255, 0.1)', color: '#4318FF' }}>
+                                        <Settings size={16} />
+                                    </div>
+                                    <div className="rm2-role-view-stat-body">
+                                        <span className="rm2-role-view-stat-value">{totalCategories}</span>
+                                        <span className="rm2-role-view-stat-label">Categories</span>
+                                    </div>
+                                </div>
+                                <div className="rm2-role-view-stat">
+                                    <div className="rm2-role-view-stat-icon" style={{ background: editingRole.isSystemDefined ? 'rgba(27, 37, 75, 0.1)' : 'rgba(245, 158, 11, 0.1)', color: editingRole.isSystemDefined ? 'var(--primary-dark)' : '#f59e0b' }}>
+                                        {editingRole.isSystemDefined ? <Lock size={16} /> : <Shield size={16} />}
+                                    </div>
+                                    <div className="rm2-role-view-stat-body">
+                                        <span className="rm2-role-view-stat-value">{editingRole.isSystemDefined ? 'System' : 'Custom'}</span>
+                                        <span className="rm2-role-view-stat-label">Role Type</span>
+                                    </div>
+                                </div>
+                            </div>
 
-            {/* ─── EDIT ROLE MODAL ─────────────────────────────────────────── */}
-            <FormModal isOpen={!!editingRole} onClose={() => { setEditRoleDirty(false); setEditingRole(null); }}
-                title={editingRole ? `Edit Role: ${editingRole.name}` : ''} subtitle="Update role description and permissions."
-                onSubmit={handleEditRole} submitLabel="Save Changes" isSubmitting={actionLoading}
-                apiError={editRoleError} size="md"
-                confirmOnCancel={true} dirty={editRoleDirty}>
-                {editingRole && (
-                    <div className="rm2-form-body">
-                        <div className="rm2-field">
-                            <label className="rm2-form-label">Role Name</label>
-                            <input type="text" className="form-input rm2-input--disabled" value={editingRole.name} disabled />
-                            <span className="rm2-field-hint"><Info size={11} /> Role names cannot be changed after creation.</span>
+                            {/* ── Access by Category ── */}
+                            <div className="rm2-field">
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                                    <label className="rm2-form-label" style={{ margin: 0 }}>Access by Category</label>
+                                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                        {totalPerms} permission{totalPerms !== 1 ? 's' : ''} across {totalCategories} {totalCategories === 1 ? 'category' : 'categories'}
+                                    </span>
+                                </div>
+
+                                {totalPerms === 0 ? (
+                                    <div className="rm2-overview-empty" style={{ background: 'var(--bg-input)', borderRadius: 10, border: '1px dashed var(--border)' }}>
+                                        <Lock size={28} />
+                                        <p>No permissions assigned</p>
+                                        <span className="rm2-overview-empty__hint">This role currently has no access privileges.</span>
+                                    </div>
+                                ) : (
+                                    <div className="rm2-role-view-categories">
+                                        {categoryEntries.map(([cat, perms]) => {
+                                            const isAll = perms.length === totalPerms;
+                                            return (
+                                                <div key={cat} className="rm2-role-view-category">
+                                                    <div className="rm2-role-view-category-header">
+                                                        <div className="rm2-role-view-category-title">
+                                                            <Shield size={13} />
+                                                            <span>{formatCategory(cat)}</span>
+                                                            <span className="rm2-role-view-category-count">{perms.length}</span>
+                                                        </div>
+                                                        {isAll && (
+                                                            <span className="rm2-role-view-full-access">Full Access</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="rm2-role-view-perm-list">
+                                                        {perms.map(perm => (
+                                                            <div key={perm.permissionId} className="rm2-role-view-perm" title={perm.description}>
+                                                                <CheckCircle2 size={13} className="rm2-role-view-perm-icon" />
+                                                                <div className="rm2-role-view-perm-body">
+                                                                    <span className="rm2-role-view-perm-name">{getFriendlyName(perm.name)}</span>
+                                                                    {perm.description && perm.description !== perm.name && (
+                                                                        <span className="rm2-role-view-perm-desc">{perm.description}</span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
                         </div>
-                        <div className="rm2-field">
-                            <label className="rm2-form-label">Description</label>
-                            <textarea className="form-input" rows={2} value={editRoleDesc} onChange={e => { setEditRoleDesc(e.target.value); setEditRoleDirty(true); }} />
-                        </div>
-                        <PermissionSelector grouped={grouped} selected={editRolePerms} setSelected={(s) => { setEditRolePerms(s); setEditRoleDirty(true); }} />
-                    </div>
-                )}
+                    );
+                })()}
             </FormModal>
 
             {/* ─── CREATE DEPT MODAL ───────────────────────────────────────── */}
@@ -1602,7 +3110,7 @@ export default function RoleManagementTab() {
                 submitLabel="Create Department"
                 isSubmitting={actionLoading}
                 apiError={deptFormErrors.api}
-                size="md"
+                size="lg"
                 confirmOnCancel={true}
                 dirty={deptDirty}
             >
@@ -1619,7 +3127,7 @@ export default function RoleManagementTab() {
                 submitLabel="Save Changes"
                 isSubmitting={actionLoading}
                 apiError={deptFormErrors.api}
-                size="md"
+                size="lg"
                 confirmOnCancel={true}
                 dirty={deptDirty}
             >
@@ -1636,7 +3144,7 @@ export default function RoleManagementTab() {
                 submitLabel="Create Position"
                 isSubmitting={actionLoading}
                 apiError={posFormErrors.api}
-                size="md"
+                size="lg"
                 confirmOnCancel={true}
                 dirty={posDirty}
             >
@@ -1653,12 +3161,372 @@ export default function RoleManagementTab() {
                 submitLabel="Save Changes"
                 isSubmitting={actionLoading}
                 apiError={posFormErrors.api}
-                size="md"
+                size="lg"
                 confirmOnCancel={true}
                 dirty={posDirty}
             >
                 {editingPos && renderPosFormBody()}
             </FormModal>
+
+            {/* ─── CREATE / EDIT TEAM MODAL ─────────────────────────────────── */}
+            <FormModal
+                isOpen={isCreateTeamOpen}
+                onClose={() => { setTeamDirty(false); setIsCreateTeamOpen(false); setEditingTeam(null); }}
+                title={editingTeam ? `Edit Team: ${editingTeam.name}` : "Create Team"}
+                subtitle={editingTeam ? "Update team information and members." : "Create a new team under a specific department and assign members."}
+                onSubmit={handleSaveTeam}
+                submitLabel={editingTeam ? "Save Changes" : "Create Team"}
+                isSubmitting={actionLoading}
+                apiError={teamFormErrors.api}
+                size="xl"
+                confirmOnCancel={true}
+                dirty={teamDirty}
+            >
+                {renderTeamFormBody()}
+            </FormModal>
+
+            {/* ─── VIEW TEAM MODAL (read-only) ─────────────────────────────── */}
+            <FormModal
+                isOpen={!!viewingTeam}
+                onClose={() => setViewingTeam(null)}
+                title={viewingTeam ? `Team: ${viewingTeam.name}` : ''}
+                subtitle={viewingTeam?.description || 'Team overview and members'}
+                size="lg"
+                infoCard={viewingTeam ? {
+                    avatarText: viewingTeam.name.slice(0, 2).toUpperCase(),
+                    title: viewingTeam.name,
+                    subtitle: viewingTeam.description || 'No description provided',
+                    badgeText: viewingTeam.isActive ? 'Active' : 'Inactive',
+                    badgeStatus: viewingTeam.isActive ? 'Active' : 'Inactive',
+                } : undefined}
+            >
+                {viewingTeam && (
+                    <div className="rm2-form-body">
+                        {/* Summary Stats */}
+                        <div className="rm2-role-view-stats">
+                            <div className="rm2-role-view-stat">
+                                <div className="rm2-role-view-stat-icon" style={{ background: 'rgba(0, 169, 157, 0.1)', color: 'var(--primary)' }}>
+                                    <Building2 size={16} />
+                                </div>
+                                <div className="rm2-role-view-stat-body">
+                                    <span className="rm2-role-view-stat-value">{viewingTeam.departmentName || '—'}</span>
+                                    <span className="rm2-role-view-stat-label">Department</span>
+                                </div>
+                            </div>
+                            {viewingTeam.teamLeaderName && (
+                                <div className="rm2-role-view-stat">
+                                    <div className="rm2-role-view-stat-icon" style={{ background: 'rgba(0, 169, 157, 0.1)', color: 'var(--primary)' }}>
+                                        <Award size={16} />
+                                    </div>
+                                    <div className="rm2-role-view-stat-body">
+                                        <span className="rm2-role-view-stat-value">{viewingTeam.teamLeaderName}</span>
+                                        <span className="rm2-role-view-stat-label">Team Leader</span>
+                                    </div>
+                                </div>
+                            )}
+                            <div className="rm2-role-view-stat">
+                                <div className="rm2-role-view-stat-icon" style={{ background: 'rgba(67, 24, 255, 0.1)', color: '#4318FF' }}>
+                                    <Users size={16} />
+                                </div>
+                                <div className="rm2-role-view-stat-body">
+                                    <span className="rm2-role-view-stat-value">{viewingTeam.members?.length ?? 0}</span>
+                                    <span className="rm2-role-view-stat-label">Assigned Members</span>
+                                </div>
+                            </div>
+                            <div className="rm2-role-view-stat">
+                                <div className="rm2-role-view-stat-icon" style={{ background: viewingTeam.isActive ? 'rgba(1, 181, 116, 0.1)' : 'rgba(227, 26, 26, 0.1)', color: viewingTeam.isActive ? '#01B574' : '#E31A1A' }}>
+                                    {viewingTeam.isActive ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
+                                </div>
+                                <div className="rm2-role-view-stat-body">
+                                    <span className="rm2-role-view-stat-value">{viewingTeam.isActive ? 'Active' : 'Inactive'}</span>
+                                    <span className="rm2-role-view-stat-label">Status</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Members List */}
+                        <div className="rm2-field">
+                            <label className="rm2-form-label" style={{ marginBottom: 10 }}>Team Members ({viewingTeam.members?.length ?? 0})</label>
+                            {(!viewingTeam.members || viewingTeam.members.length === 0) ? (
+                                <div className="rm2-overview-empty" style={{ background: 'var(--bg-input)', borderRadius: 10, border: '1px dashed var(--border)' }}>
+                                    <Users size={28} />
+                                    <p>No members assigned to this team</p>
+                                </div>
+                            ) : (
+                                <div className="rm2-team-members-list" style={{ maxHeight: 300 }}>
+                                    {viewingTeam.members.map(member => {
+                                        const initials = member.fullName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
+                                        const isLeader = member.isLeader || (viewingTeam.teamLeaderId && member.userId === viewingTeam.teamLeaderId);
+                                        return (
+                                            <div key={member.userId} className="rm2-member-row" style={{ cursor: 'default' }}>
+                                                <div className="rm2-member-avatar">{initials}</div>
+                                                <div className="rm2-member-info">
+                                                    <div className="rm2-member-name">
+                                                        <span>{member.fullName}</span>
+                                                        {member.employeeNumber && <span className="rm2-member-empnum">#{member.employeeNumber}</span>}
+                                                        {isLeader && (
+                                                            <span className="rm2-status-pill rm2-status-pill--active" style={{ fontSize: 10, padding: '2px 6px', marginLeft: 6 }}>
+                                                                Leader
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="rm2-member-sub">
+                                                        {member.role || member.department || 'Team Member'}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </FormModal>
+
+            {/* ─────────────────────── CLIENT ACCOUNTS TAB (FR-011) ─────────── */}
+            {subTab === 'client-accounts' && (
+                <>
+                    <div className="rm2-stats-grid">
+                        <StatusCard icon={<Building2 size={18} />} label="Total Clients" value={clientAccounts.length} subtext="Registered client accounts" variant="teal" />
+                        <StatusCard icon={<CheckCircle2 size={18} />} label="Active" value={clientAccounts.filter(c => c.isActive).length} subtext="Currently active" variant="success" />
+                        <StatusCard icon={<XCircle size={18} />} label="Inactive" value={clientAccounts.filter(c => !c.isActive).length} subtext="Deactivated" variant="warning" />
+                        <StatusCard icon={<Users size={18} />} label="Coordinators" value={coordinators.length} subtext="Available to assign" variant="info" />
+                    </div>
+
+                    <div className="rm2-split-layout">
+                        <div className="rm2-master-card">
+                            <div className="rm2-master-header">
+                                <div className="rm2-master-title-wrap">
+                                    <div className="rm2-master-title-icon"><Building2 size={15} /></div>
+                                    <div>
+                                        <h3 className="rm2-master-title">Client Accounts</h3>
+                                        <p className="rm2-master-subtitle">Search and select a client to view coordinators.</p>
+                                    </div>
+                                </div>
+                                <div className="rm2-master-controls">
+                                    <select className="rm2-filter-select" value={caFilter} onChange={e => { setCaFilter(e.target.value as any); setCaPage(1); }}>
+                                        <option value="all">Filter: All</option>
+                                        <option value="active">Active</option>
+                                        <option value="inactive">Inactive</option>
+                                    </select>
+                                    <button type="button" className="rm2-btn-primary-sm" onClick={() => { setEditingCa(null); setCaForm({ name: '', code: '', description: '' }); setCaErrors({}); setCaFormOpen(true); }}>
+                                        <Plus size={13} /> Add
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="rm2-master-search">
+                                <Search size={14} className="rm2-master-search__icon" />
+                                <input type="text" className="rm2-master-search__input" placeholder="Search by client name or code..." value={caSearch} onChange={e => { setCaSearch(e.target.value); setCaPage(1); }} />
+                            </div>
+
+                            <div className="rm2-master-list">
+                                {caLoading ? (
+                                    <div className="rm2-panel-empty"><Loader2 size={20} className="rm2-spin" /><span>Loading client accounts...</span></div>
+                                ) : pagedClientAccounts.length === 0 ? (
+                                    <div className="rm2-panel-empty"><Building2 size={22} /><span>No client accounts found.</span></div>
+                                ) : pagedClientAccounts.map(ca => {
+                                    const isSelected = selectedCa?.id === ca.id;
+                                    const coordCount = ca.assignedCoordinators?.length ?? 0;
+                                    return (
+                                        <button type="button" key={ca.id} className={`rm2-master-item${isSelected ? ' rm2-master-item--selected' : ''}`} onClick={() => setSelectedCaId(ca.id)}>
+                                            <div className="rm2-master-item__left">
+                                                <div className="rm2-master-item__icon rm2-role-icon--dept"><Building2 size={14} /></div>
+                                                <div className="rm2-master-item__text">
+                                                    <div className="rm2-master-item__title">{ca.name} {ca.code ? `(${ca.code})` : ''}</div>
+                                                    <div className="rm2-master-item__sub">{ca.description || 'No description'}</div>
+                                                </div>
+                                            </div>
+                                            <div className="rm2-master-item__right">
+                                                <ActiveStatusBadge isActive={ca.isActive} />
+                                                <span className="rm2-count-pill rm2-count-pill--purple">{coordCount} coord</span>
+                                                <ChevronRight size={14} color="#94a3b8" />
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            <MasterPager total={filteredClientAccounts.length} page={caPage} totalPages={caTotalPages} label="clients" onPageChange={setCaPage} />
+                        </div>
+
+                        <div className="rm2-detail-card">
+                            {!selectedCa ? (
+                                <div className="rm2-panel-empty"><Building2 size={28} /><span>Select a client account to view its assigned coordinators.</span></div>
+                            ) : (
+                                <>
+                                    <div className="rm2-detail-header">
+                                        <div className="rm2-detail-header-top">
+                                            <div className="rm2-detail-identity">
+                                                <div className="rm2-detail-icon rm2-role-icon--dept"><Building2 size={19} /></div>
+                                                <div style={{ minWidth: 0 }}>
+                                                    <h3 className="rm2-detail-title">{selectedCa.name}</h3>
+                                                    <p className="rm2-detail-subtitle">{selectedCa.description || 'No description provided.'}</p>
+                                                </div>
+                                            </div>
+                                            <ActiveStatusBadge isActive={selectedCa.isActive} />
+                                        </div>
+                                        <div className="rm2-detail-actions">
+                                            <button type="button" className="rm2-btn-outline-sm" onClick={() => { setEditingCa(selectedCa); setCaForm({ name: selectedCa.name, code: selectedCa.code, description: selectedCa.description }); setCaErrors({}); setCaFormOpen(true); }}>
+                                                <Pencil size={12} /> Edit
+                                            </button>
+                                            <button type="button" className="rm2-btn-outline-sm" onClick={() => setConfirmModal({
+                                                isOpen: true,
+                                                variant: selectedCa.isActive ? 'warning' : 'success',
+                                                title: `${selectedCa.isActive ? 'Deactivate' : 'Activate'} Client Account?`,
+                                                description: <>Are you sure you want to <strong>{selectedCa.isActive ? 'deactivate' : 'activate'}</strong> the client account <strong>{selectedCa.name}</strong>?</>,
+                                                notice: selectedCa.isActive ? 'Deactivated client accounts will not appear in coordinator assignment lists.' : undefined,
+                                                confirmLabel: selectedCa.isActive ? 'Deactivate' : 'Activate',
+                                                onConfirm: async () => {
+                                                    try {
+                                                        await api.patch(`/api/client-accounts/${selectedCa.id}/${selectedCa.isActive ? 'deactivate' : 'activate'}`);
+                                                        toastSuccess(`Client account ${selectedCa.isActive ? 'deactivated' : 'activated'}.`);
+                                                        setConfirmModal(CONFIRM_CLOSED);
+                                                        await fetchClientAccounts();
+                                                    } catch {
+                                                        toastError('Failed to update client account.');
+                                                        setConfirmModal(CONFIRM_CLOSED);
+                                                    }
+                                                },
+                                            })}>
+                                                {selectedCa.isActive ? <ToggleLeft size={12} /> : <ToggleRight size={12} />} {selectedCa.isActive ? 'Deactivate' : 'Activate'}
+                                            </button>
+                                            <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" title="Delete client account" onClick={() => setConfirmModal({
+                                                isOpen: true, variant: 'danger', title: 'Delete Client Account',
+                                                description: <>Permanently delete <strong>{selectedCa.name}</strong>? This action cannot be undone.</>,
+                                                notice: 'All coordinator assignments linked to this client will also be removed.',
+                                                confirmLabel: 'Delete',
+                                                onConfirm: async () => {
+                                                    try { await api.delete(`/api/client-accounts/${selectedCa.id}`); toastSuccess('Client account deleted.'); setConfirmModal(CONFIRM_CLOSED); await fetchClientAccounts(); } catch { toastError('Failed to delete client account.'); setConfirmModal(CONFIRM_CLOSED); }
+                                                },
+                                            })}>
+                                                <Trash2 size={12} />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="rm2-detail-tabs">
+                                        <span className="rm2-detail-tab rm2-detail-tab--active">
+                                            <Users size={13} /> Coordinators ({selectedCa.assignedCoordinators?.length ?? 0})
+                                        </span>
+                                    </div>
+
+                                    {(!selectedCa.assignedCoordinators || selectedCa.assignedCoordinators.length === 0) ? (
+                                        <div className="rm2-panel-empty"><Users size={22} /><span>No coordinators assigned to this client account yet.</span></div>
+                                    ) : (
+                                        <div className="rm2-info-grid">
+                                            {selectedCa.assignedCoordinators.map(c => (
+                                                <div key={c.userId} className="rm2-info-card">
+                                                    <div className="rm2-info-card__icon rm2-stat-icon--purple"><UserCheck size={13} /></div>
+                                                    <div className="rm2-info-card__body">
+                                                        <div className="rm2-info-card__title">{c.fullName}</div>
+                                                        <div className="rm2-info-card__desc">Assigned Account Coordinator</div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <div className="rm2-summary-banner">
+                                        <div className="rm2-summary-banner__left">
+                                            <div className="rm2-summary-banner__icon"><Building2 size={16} /></div>
+                                            <div>
+                                                <h4 className="rm2-summary-banner__title">Client Account Summary</h4>
+                                                <p className="rm2-summary-banner__text">
+                                                    {selectedCa.name} ({selectedCa.code}) has {selectedCa.assignedCoordinators?.length ?? 0} assigned coordinator(s).
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                    </div>
+
+                    {caFormOpen && (
+                        <FormModal isOpen onClose={() => setCaFormOpen(false)} title={editingCa ? 'Edit Client Account' : 'New Client Account'}
+                            size="sm" confirmOnCancel dirty={!!(caForm.name || caForm.code)} isSubmitting={caActionLoading}
+                            onSubmit={async () => {
+                                const errs: Record<string, string> = {};
+                                if (!caForm.name.trim()) errs.name = 'Name is required';
+                                if (!caForm.code.trim()) errs.code = 'Code is required';
+                                setCaErrors(errs); if (Object.keys(errs).length) return;
+                                setCaActionLoading(true);
+                                try {
+                                    const url = editingCa ? `/api/client-accounts/${editingCa.id}` : '/api/client-accounts';
+                                    const body = { name: caForm.name.trim(), code: caForm.code.trim(), description: caForm.description.trim() };
+                                    const res = editingCa ? await api.put(url, body) : await api.post(url, body);
+                                    toastSuccess(editingCa ? 'Client account updated.' : 'Client account created.');
+                                    setCaFormOpen(false);
+                                    await fetchClientAccounts();
+                                } catch { toastError('Failed to save client account.'); }
+                                setCaActionLoading(false);
+                            }}
+                        >
+                            <div className="fm-field">
+                                <label className="fm-label">Name <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                <input className={`fm-input${caErrors.name ? ' input-error' : ''}`} value={caForm.name} onChange={e => setCaForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Acme Corp" />
+                                {caErrors.name && <span className="field-err-msg">{caErrors.name}</span>}
+                            </div>
+                            <div className="fm-field">
+                                <label className="fm-label">Code <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                <input className={`fm-input${caErrors.code ? ' input-error' : ''}`} value={caForm.code} onChange={e => setCaForm(p => ({ ...p, code: e.target.value }))} placeholder="e.g. ACME" />
+                                {caErrors.code && <span className="field-err-msg">{caErrors.code}</span>}
+                            </div>
+                            <div className="fm-field">
+                                <label className="fm-label">Description</label>
+                                <textarea className="fm-input" value={caForm.description} onChange={e => setCaForm(p => ({ ...p, description: e.target.value }))} placeholder="Optional description..." rows={3} />
+                            </div>
+                        </FormModal>
+                    )}
+
+                    {assignModalOpen && (
+                        <FormModal isOpen onClose={() => setAssignModalOpen(false)} title="Assign Client Accounts to Coordinator"
+                            size="md" confirmOnCancel isSubmitting={caActionLoading}
+                            onSubmit={async () => {
+                                if (!assignCoordinator) { toastError('Select a coordinator.'); return; }
+                                setCaActionLoading(true);
+                                try {
+                                    const res = await api.put(`/api/client-accounts/coordinators/${assignCoordinator}`, { clientAccountIds: Array.from(assignCaIds) });
+                                    toastSuccess('Client accounts assigned.');
+                                    setAssignModalOpen(false);
+                                    await fetchClientAccounts();
+                                } catch { toastError('Failed to assign client accounts.'); }
+                                setCaActionLoading(false);
+                            }}
+                        >
+                            <div className="fm-field">
+                                <label className="fm-label">Coordinator</label>
+                                <SearchableSelect
+                                    value={assignCoordinator}
+                                    onChange={val => setAssignCoordinator(val)}
+                                    placeholder="Select a coordinator..."
+                                    searchPlaceholder="Search coordinators..."
+                                    options={coordinators.map(c => ({ value: c.employeeId, label: c.fullName }))}
+                                    width="100%"
+                                />
+                            </div>
+                            {assignCoordinator && (
+                                <div className="fm-field">
+                                    <label className="fm-label">Client Accounts</label>
+                                    <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8, padding: 8 }}>
+                                        {clientAccounts.map(ca => (
+                                            <label key={ca.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', cursor: 'pointer', borderRadius: 4, background: assignCaIds.has(ca.id) ? 'rgba(67,24,255,0.04)' : 'transparent' }}>
+                                                <input type="checkbox" checked={assignCaIds.has(ca.id)}
+                                                    onChange={() => setAssignCaIds(prev => { const next = new Set(prev); next.has(ca.id) ? next.delete(ca.id) : next.add(ca.id); return next; })} />
+                                                <span style={{ fontWeight: 500, fontSize: 13 }}>{ca.name}</span>
+                                                <code style={{ fontSize: 11, color: '#94a3b8' }}>{ca.code}</code>
+                                            </label>
+                                        ))}
+                                        {clientAccounts.length === 0 && <span style={{ fontSize: 12, color: '#94a3b8' }}>No client accounts available.</span>}
+                                    </div>
+                                </div>
+                            )}
+                        </FormModal>
+                    )}
+                </>
+            )}
 
             {/* ──────────────────────────── OVERVIEW TAB ────────────────────── */}
             {subTab === 'overview' && (() => {
@@ -1673,6 +3541,10 @@ export default function RoleManagementTab() {
                     posCount: positions.filter(p => p.departmentId === d.departmentId).length,
                     activePosCount: positions.filter(p => p.departmentId === d.departmentId && (p.status === 'Active' || p.isActive !== false)).length,
                 })).sort((a, b) => b.posCount - a.posCount);
+                const DIST_PER_PAGE = 5;
+                const distTotalPages = Math.max(1, Math.ceil(posByDept.length / DIST_PER_PAGE));
+                const safeDistPage = Math.min(distPage, distTotalPages);
+                const pagedPosByDept = posByDept.slice((safeDistPage - 1) * DIST_PER_PAGE, safeDistPage * DIST_PER_PAGE);
 
                 const deptDonutSlices = [
                     { label: 'Active', value: activeDeptCount },
@@ -1686,74 +3558,132 @@ export default function RoleManagementTab() {
                 return (
                     <>
                         <div className="rm2-stats-grid">
-                            <StatCard icon={<Building2 size={18} />} label="Total Departments" value={departments.length} subtext={`${activeDeptCount} active · ${inactiveDeptCount} inactive`} variant="primary" />
-                            <StatCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext={`${activePosCount} active · ${inactivePosCount} inactive`} variant="success" />
-                            <StatCard icon={<Shield size={18} />} label="Total Roles" value={roles.length} subtext={`${roles.filter(r => r.isSystemDefined).length} system · ${roles.filter(r => !r.isSystemDefined).length} custom`} variant="warning" />
-                            <StatCard icon={<Users size={18} />} label="Employees on Record" value={totalEmployees > 0 ? totalEmployees : '—'} subtext="Across all departments" variant="primary" />
+                            <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={departments.length} subtext={`${activeDeptCount} active · ${inactiveDeptCount} inactive`} variant="teal" />
+                            <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext={`${activePosCount} active · ${inactivePosCount} inactive`} variant="success" />
+                            <StatusCard icon={<Shield size={18} />} label="Total Roles" value={roles.length} subtext={`${roles.filter(r => r.isSystemDefined).length} system · ${roles.filter(r => !r.isSystemDefined).length} custom`} variant="warning" />
+                            <StatusCard icon={<Users size={18} />} label="Employees on Record" value={totalEmployees > 0 ? totalEmployees : '—'} subtext="Across all departments" variant="info" />
                         </div>
 
-                        <div className="rm2-overview-grid">
-                            <div className="rm2-overview-card">
-                                <div className="rm2-overview-card__header">
-                                    <TrendingUp size={15} />
-                                    <span>Department Overview</span>
-                                </div>
-                                {departments.length === 0 ? (
-                                    <div className="rm2-overview-empty"><Building2 size={28} /><p>No departments yet</p></div>
-                                ) : (
-                                    <div className="rm2-chart-area">
-                                        <DonutChart slices={deptDonutSlices} total={departments.length} />
-                                        <div className="rm2-chart-legend">
-                                            {deptDonutSlices.map((s, i) => s.value > 0 && (
-                                                <div key={i} className="rm2-legend-row">
-                                                    <span className="rm2-legend-dot" style={{ background: ['#00A99D', '#FFB547'][i] }} />
-                                                    <span>{s.label}</span>
-                                                    <strong>{s.value} ({departments.length > 0 ? Math.round((s.value / departments.length) * 100) : 0}%)</strong>
-                                                </div>
-                                            ))}
+                        <div className="rm2-overview-layout">
+                            <div className="rm2-overview-left">
+                                <div className="rm2-overview-charts-row">
+                                    <div className="rm2-overview-card">
+                                        <div className="rm2-overview-card__header">
+                                            <TrendingUp size={14} />
+                                            <span>Department Overview</span>
                                         </div>
+                                        {departments.length === 0 ? (
+                                            <div className="rm2-overview-empty"><Building2 size={24} /><p>No departments yet</p></div>
+                                        ) : (
+                                            <div className="rm2-chart-area">
+                                                <DonutChart slices={deptDonutSlices} total={departments.length} colors={['#00A99D', '#FFB547']} />
+                                                <div className="rm2-chart-legend">
+                                                    {deptDonutSlices.map((s, i) => s.value > 0 && (
+                                                        <div key={i} className="rm2-legend-row">
+                                                            <span className="rm2-legend-dot" style={{ background: ['#00A99D', '#FFB547'][i] }} />
+                                                            <span>{s.label}</span>
+                                                            <strong>{s.value} ({departments.length > 0 ? Math.round((s.value / departments.length) * 100) : 0}%)</strong>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
-                                )}
+
+                                    <div className="rm2-overview-card">
+                                        <div className="rm2-overview-card__header">
+                                            <TrendingUp size={14} />
+                                            <span>Position Overview</span>
+                                        </div>
+                                        {positions.length === 0 ? (
+                                            <div className="rm2-overview-empty"><Briefcase size={24} /><p>No positions yet</p></div>
+                                        ) : (
+                                            <div className="rm2-chart-area">
+                                                <DonutChart slices={posDonutSlices} total={positions.length} colors={['#01B574', '#FFB547']} />
+                                                <div className="rm2-chart-legend">
+                                                    {posDonutSlices.map((s, i) => s.value > 0 && (
+                                                        <div key={i} className="rm2-legend-row">
+                                                            <span className="rm2-legend-dot" style={{ background: ['#01B574', '#FFB547'][i] }} />
+                                                            <span>{s.label}</span>
+                                                            <strong>{s.value} ({positions.length > 0 ? Math.round((s.value / positions.length) * 100) : 0}%)</strong>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="rm2-overview-card">
+                                    <div className="rm2-overview-card__header">
+                                        <BarChart2 size={14} />
+                                        <span>Position Distribution by Department</span>
+                                    </div>
+                                    {posByDept.length === 0 ? (
+                                        <div className="rm2-overview-empty"><Briefcase size={24} /><p>No data yet</p></div>
+                                    ) : (
+                                        <div className="rm2-dist-table-wrap">
+                                            <table className="table-card-data-table rm2-dist-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Department</th>
+                                                        <th style={{ textAlign: 'center' }}>Positions</th>
+                                                        <th style={{ textAlign: 'center' }}>Active</th>
+                                                        <th style={{ textAlign: 'center' }}>Employees</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {pagedPosByDept.map(({ dept, posCount, activePosCount }) => (
+                                                            <tr key={dept.departmentId}>
+                                                                <td>
+                                                                    <div className="rm2-role-name-cell">
+                                                                        <div className="rm2-role-icon rm2-role-icon--dept"><Building2 size={12} /></div>
+                                                                        <div>
+                                                                            <div className="rm2-role-name">{dept.name}</div>
+                                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                                                                                {dept.code && <span className="rm2-role-desc">{dept.code}</span>}
+                                                                                <ActiveStatusBadge isActive={dept.status === 'Active' || dept.isActive !== false} />
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                </td>
+                                                                <td style={{ textAlign: 'center', fontWeight: 600 }}>{posCount}</td>
+                                                                <td style={{ textAlign: 'center' }}>{activePosCount}</td>
+                                                                <td style={{ textAlign: 'center' }}>{dept.employeeCount ?? 0}</td>
+                                                            </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                            <div style={{ padding: '6px 12px 10px' }}>
+                                                <MasterPager
+                                                    total={posByDept.length}
+                                                    page={safeDistPage}
+                                                    totalPages={distTotalPages}
+                                                    label="departments"
+                                                    onPageChange={setDistPage}
+                                                    perPage={DIST_PER_PAGE}
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
                             </div>
 
-                            <div className="rm2-overview-card">
+                            <div className="rm2-overview-card rm2-overview-card--full-height">
                                 <div className="rm2-overview-card__header">
-                                    <TrendingUp size={15} />
-                                    <span>Position Overview</span>
-                                </div>
-                                {positions.length === 0 ? (
-                                    <div className="rm2-overview-empty"><Briefcase size={28} /><p>No positions yet</p></div>
-                                ) : (
-                                    <div className="rm2-chart-area">
-                                        <DonutChart slices={posDonutSlices} total={positions.length} />
-                                        <div className="rm2-chart-legend">
-                                            {posDonutSlices.map((s, i) => s.value > 0 && (
-                                                <div key={i} className="rm2-legend-row">
-                                                    <span className="rm2-legend-dot" style={{ background: ['#01B574', '#FFB547'][i] }} />
-                                                    <span>{s.label}</span>
-                                                    <strong>{s.value} ({positions.length > 0 ? Math.round((s.value / positions.length) * 100) : 0}%)</strong>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="rm2-overview-card rm2-overview-card--wide">
-                                <div className="rm2-overview-card__header">
-                                    <Activity size={15} />
+                                    <Activity size={14} />
                                     <span>Organization Activity Log</span>
                                     <button className="rm2-refresh-btn" onClick={fetchAuditLog} title="Refresh">
                                         <RefreshCw size={12} className={auditLoading ? 'rm2-spin' : ''} />
                                     </button>
                                 </div>
                                 {auditLoading ? (
-                                    <div className="rm2-overview-empty"><Loader2 size={22} className="rm2-spin" /></div>
+                                    <div className="rm2-overview-empty"><Loader2 size={20} className="rm2-spin" /></div>
                                 ) : auditEntries.length === 0 ? (
                                     <div className="rm2-overview-empty">
-                                        <Clock size={28} />
+                                        <Clock size={24} />
                                         <p>No activity logs yet</p>
-                                        <span className="rm2-overview-empty__hint">Logs will appear here once the backend audit logging is enabled.</span>
+                                        <span className="rm2-overview-empty__hint">Logs will appear here once backend audit logging is enabled.</span>
                                     </div>
                                 ) : (
                                     <div className="rm2-audit-list">
@@ -1781,61 +3711,6 @@ export default function RoleManagementTab() {
                                     </div>
                                 )}
                             </div>
-                        </div>
-
-                        <div className="rm2-overview-card">
-                            <div className="rm2-overview-card__header">
-                                <BarChart2 size={15} />
-                                <span>Position Distribution by Department</span>
-                            </div>
-                            {posByDept.length === 0 ? (
-                                <div className="rm2-overview-empty"><Briefcase size={28} /><p>No data yet</p></div>
-                            ) : (
-                                <div className="rm2-dist-table-wrap">
-                                    <table className="rm2-dist-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Department</th>
-                                                <th>Status</th>
-                                                <th>Total Positions</th>
-                                                <th>Active Positions</th>
-                                                <th>Employees</th>
-                                                <th>Distribution</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {posByDept.map(({ dept, posCount, activePosCount }) => {
-                                                const pct = positions.length > 0 ? Math.round((posCount / positions.length) * 100) : 0;
-                                                return (
-                                                    <tr key={dept.departmentId}>
-                                                        <td>
-                                                            <div className="rm2-role-name-cell">
-                                                                <div className="rm2-role-icon rm2-role-icon--dept"><Building2 size={13} /></div>
-                                                                <div>
-                                                                    <div className="rm2-role-name">{dept.name}</div>
-                                                                    {dept.code && <div className="rm2-role-desc">{dept.code}</div>}
-                                                                </div>
-                                                            </div>
-                                                        </td>
-                                                        <td><ActiveStatusBadge isActive={dept.status === 'Active' || dept.isActive !== false} /></td>
-                                                        <td style={{ textAlign: 'center', fontWeight: 600 }}>{posCount}</td>
-                                                        <td style={{ textAlign: 'center' }}>{activePosCount}</td>
-                                                        <td style={{ textAlign: 'center' }}>{dept.employeeCount ?? 0}</td>
-                                                        <td>
-                                                            <div className="rm2-dist-bar-wrap">
-                                                                <div className="rm2-dist-bar">
-                                                                    <div className="rm2-dist-bar__fill" style={{ width: `${pct}%` }} />
-                                                                </div>
-                                                                <span className="rm2-dist-pct">{pct}%</span>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
                         </div>
                     </>
                 );

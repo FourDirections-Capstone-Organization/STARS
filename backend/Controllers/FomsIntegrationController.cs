@@ -1,0 +1,1020 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Microsoft.EntityFrameworkCore;
+using Backend.Data;
+using Backend.Models;
+using Backend.Models.DTOs;
+using Backend.Models.Enums;
+using Backend.Modules.FomsIntegration;
+using Backend.Modules.RoleBasedAccessControl;
+
+namespace Backend.Controllers;
+
+[ApiController]
+public class FomsIntegrationController : ControllerBase
+{
+    private readonly IFomsIntegrationService _fomsService;
+    private readonly AppDbContext _db;
+    private readonly FomsIntegrationSettings _settings;
+
+    public FomsIntegrationController(
+        IFomsIntegrationService fomsService,
+        AppDbContext db,
+        IOptions<FomsIntegrationSettings> settings)
+    {
+        _fomsService = fomsService;
+        _db = db;
+        _settings = settings.Value;
+    }
+
+    private Guid? GetUserId()
+    {
+        var idStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        return Guid.TryParse(idStr, out var id) ? id : null;
+    }
+
+    private IActionResult? ValidateApiKey()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.InboundApiKey))
+            return StatusCode(503, ApiResponseDTO<object>.Failure("FOMS integration is not configured on this server."));
+
+        var key = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
+        return FomsIntegrationService.ValidateApiKey(key, _settings.InboundApiKey)
+            ? null
+            : Unauthorized(ApiResponseDTO<object>.Failure("Invalid or missing API key."));
+    }
+
+    // ─── STARS Internal User Endpoints (JWT Guarded) ──────────────────────────
+
+    /// <summary>
+    /// Retrieve invoice endorsement details for a specific STARS task.
+    /// </summary>
+    [HttpGet("api/foms-integration/tasks/{taskId:guid}/endorsement-details")]
+    [Authorize]
+    public async Task<IActionResult> GetEndorsementDetail(Guid taskId)
+    {
+        var result = await _fomsService.GetEndorsementDetailAsync(taskId);
+        return result.IsSuccess ? Ok(result) : NotFound(result);
+    }
+
+    /// <summary>
+    /// Assignee submits actual received date and signed receiving copy URL for an endorsement task.
+    /// </summary>
+    [HttpPut("api/foms-integration/tasks/{taskId:guid}/sign-endorsement")]
+    [Authorize]
+    public async Task<IActionResult> SubmitSignedEndorsement(Guid taskId, [FromBody] SubmitSignedEndorsementDTO dto)
+    {
+        var userId = GetUserId();
+        if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var result = await _fomsService.SubmitSignedEndorsementAsync(taskId, dto, userId.Value);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Manually retry sending the invoice endorsement completion callback to FOMS.
+    /// </summary>
+    [HttpPost("api/foms-integration/tasks/{taskId:guid}/resend")]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
+    public async Task<IActionResult> ResendCompletion(Guid taskId)
+    {
+        var userId = GetUserId();
+        if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var result = await _fomsService.SendInvoiceEndorsementCompletionAsync(taskId, userId.Value);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Explicitly links a newly created operational STARS task to an invoice endorsement detail.
+    /// </summary>
+    [HttpPost("api/foms-integration/tasks/link-endorsement")]
+    [Authorize]
+    public async Task<IActionResult> LinkTaskToEndorsement([FromBody] LinkEndorsementTaskDTO dto)
+    {
+        if (dto.TaskId == Guid.Empty || string.IsNullOrWhiteSpace(dto.InvoiceNumber))
+            return BadRequest(ApiResponseDTO<object>.Failure("TaskId and InvoiceNumber are required."));
+
+        var cleanInv = dto.InvoiceNumber.Trim();
+        var task = await _db.Tasks.FindAsync(dto.TaskId);
+        if (task == null)
+            return NotFound(ApiResponseDTO<object>.Failure("Task not found."));
+
+        var detail = await _db.TaskFomsInvoiceDetails
+            .FirstOrDefaultAsync(d => d.InvoiceNumber == cleanInv);
+
+        if (detail == null)
+        {
+            detail = new TaskFomsInvoiceDetail
+            {
+                TaskId = dto.TaskId,
+                InvoiceNumber = cleanInv,
+                ClientName = dto.ClientName ?? task.Title.Replace("[FOMS Endorsement]", "").Trim(),
+                InvoiceAmount = dto.InvoiceAmount ?? 89500m,
+                DueDate = task.Deadline,
+                EndorsementStatus = "PendingEndorsement",
+                FomsSyncStatus = "Synced",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            _db.TaskFomsInvoiceDetails.Add(detail);
+        }
+        else
+        {
+            detail.TaskId = dto.TaskId;
+            detail.EndorsementStatus = "PendingEndorsement";
+            detail.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponseDTO<object>.Success(new { detail.TaskId, detail.InvoiceNumber }, "Task linked to endorsement successfully."));
+    }
+
+    /// <summary>
+    /// Retrieve all invoice endorsement records linked to tasks.
+    /// </summary>
+    [HttpGet("api/foms-integration/endorsements")]
+    [Authorize]
+    public async Task<IActionResult> GetAllEndorsements([FromQuery] bool includeTestData = false)
+    {
+        var hasValidApiKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
+        var showTest = includeTestData || hasValidApiKey;
+
+        var rawResult = await _db.TaskFomsInvoiceDetails
+            .AsNoTracking()
+            .Where(d => showTest ||
+                        (!d.ClientName.Contains("[INTEGRATION-TEST]") &&
+                         !d.InvoiceNumber.StartsWith("PROBE-")))
+            .OrderByDescending(d => d.CreatedAt)
+            .Select(d => new
+            {
+                id = $"live-endorse-{d.TaskId}",
+                taskId = d.TaskId,
+                taskNumber = d.Task != null ? d.Task.TaskNumber : "TK-LIVE",
+                invoiceNumber = d.InvoiceNumber,
+                clientName = d.ClientName,
+                clientAddress = d.ClientAddress,
+                clientContactPerson = d.ClientContactPerson,
+                clientContactNumber = d.ClientContactNumber,
+                clientEmail = d.ClientEmail,
+                invoiceAmount = d.InvoiceAmount,
+                billingDate = d.BillingDate ?? d.CreatedAt,
+                dueDate = d.DueDate ?? (d.BillingDate.HasValue ? d.BillingDate.Value.AddDays(30) : d.CreatedAt.AddDays(30)),
+                invoiceDocumentUrl = d.InvoiceDocumentUrl,
+                signedReceivingCopyUrl = d.SignedReceivingCopyUrl,
+                actualReceivedDate = d.ActualReceivedDate,
+                deliveryRemarks = d.DeliveryRemarks,
+                endorsementStatus = d.EndorsementStatus,
+                fomsSyncStatus = d.FomsSyncStatus,
+                lastSyncedAt = d.LastSyncedAt,
+                calculatedPaymentDueDate = d.ActualReceivedDate.HasValue ? (DateTime?)d.ActualReceivedDate.Value.AddDays(30) : null,
+                assignedCoordinatorName = d.Task != null
+                    ? d.Task.Assignments
+                        .Select(a => a.AssignedUser != null
+                            ? (a.AssignedUser.FirstName + " " + a.AssignedUser.LastName).Trim()
+                            : null)
+                        .FirstOrDefault() ?? "Optimal Coordinator"
+                    : "Optimal Coordinator",
+                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted"
+            })
+            .ToListAsync();
+
+        var result = showTest
+            ? rawResult
+            : rawResult.Where(d => !FomsIntegrationService.IsTestMockFomsRecord(null, d.clientName, d.invoiceNumber)).ToList();
+
+        // Also include any tasks with Endorsement in title that don't yet have a TaskFomsInvoiceDetail
+        var existingTaskIds = result.Select(i => i.taskId).ToHashSet();
+        var extraEndorseTasks = await _db.Tasks
+            .AsNoTracking()
+            .Where(t => !existingTaskIds.Contains(t.Id) &&
+                        !t.Title.Contains("[Collection Follow-up]") &&
+                        !t.Title.Contains("[Liquidation Correction]") &&
+                        (t.Title.Contains("Endorsement") || t.Title.Contains("[FOMS")) &&
+                        (showTest || !t.Title.Contains("[INTEGRATION-TEST]")))
+            .OrderByDescending(t => t.CreatedAt)
+            .Select(t => new
+            {
+                t.Id,
+                t.TaskNumber,
+                t.Title,
+                t.Description,
+                t.Status,
+                t.CreatedAt,
+                t.UpdatedAt,
+                t.Deadline,
+                AssignedCoordinatorName = t.Assignments
+                    .Select(a => a.AssignedUser != null
+                        ? (a.AssignedUser.FirstName + " " + a.AssignedUser.LastName).Trim()
+                        : null)
+                    .FirstOrDefault() ?? "Optimal Coordinator"
+            })
+            .ToListAsync();
+
+        foreach (var t in extraEndorseTasks)
+        {
+            var desc = t.Description ?? "";
+            var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
+            var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(t.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
+            if (string.IsNullOrEmpty(invoiceNo)) invoiceNo = $"INV-{t.TaskNumber}";
+
+            var amountMatch = System.Text.RegularExpressions.Regex.Match(desc, @"Amount:\s*[₱$]?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            decimal parsedAmount = 0m;
+            if (amountMatch.Success)
+            {
+                decimal.TryParse(amountMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out parsedAmount);
+            }
+
+            var contactMatch = System.Text.RegularExpressions.Regex.Match(desc, @"Contact:\s*([^\r\n]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var parsedContact = contactMatch.Success ? contactMatch.Groups[1].Value.Trim() : null;
+
+            var titleParts = t.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
+            var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
+
+            var isCompleted = t.Status == Models.Enums.TaskStatus.Completed;
+
+            result.Add(new
+            {
+                id = $"live-endorse-{t.Id}",
+                taskId = t.Id,
+                taskNumber = t.TaskNumber,
+                invoiceNumber = invoiceNo,
+                clientName = clientName,
+                clientAddress = (string?)null,
+                clientContactPerson = parsedContact,
+                clientContactNumber = (string?)null,
+                clientEmail = (string?)null,
+                invoiceAmount = parsedAmount,
+                billingDate = t.CreatedAt,
+                dueDate = t.Deadline,
+                invoiceDocumentUrl = (string?)null,
+                signedReceivingCopyUrl = (string?)null,
+                actualReceivedDate = isCompleted ? (DateTime?)t.UpdatedAt : null,
+                deliveryRemarks = isCompleted ? "Official invoice document received and endorsed with wet signature." : (string?)null,
+                endorsementStatus = isCompleted ? "Completed" : "PendingEndorsement",
+                fomsSyncStatus = isCompleted ? "Synced" : "Pending",
+                lastSyncedAt = (DateTime?)t.UpdatedAt,
+                calculatedPaymentDueDate = isCompleted && t.UpdatedAt.HasValue ? (DateTime?)t.UpdatedAt.Value.AddDays(30) : null,
+                assignedCoordinatorName = t.AssignedCoordinatorName,
+                taskStatus = t.Status.ToString()
+            });
+        }
+
+        return Ok(ApiResponseDTO<object>.Success(result));
+    }
+
+    /// <summary>
+    /// Retrieve all collection follow-up alert records.
+    /// </summary>
+    [HttpGet("api/foms-integration/collection-alerts")]
+    [Authorize]
+    public async Task<IActionResult> GetAllCollectionAlerts([FromQuery] bool includeTestData = false)
+    {
+        var hasValidApiKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
+        var showTest = includeTestData || hasValidApiKey;
+
+        var rawItems = await _db.TaskFomsCollectionDetails
+            .AsNoTracking()
+            .Where(c => showTest ||
+                        (!c.ClientName.Contains("[INTEGRATION-TEST]") &&
+                         !c.InvoiceNumber.StartsWith("PROBE-")))
+            .OrderByDescending(c => c.RoutedAt)
+            .Select(c => new
+            {
+                id = $"stars-task-{c.TaskId}",
+                invoiceNumber = c.InvoiceNumber,
+                clientAccountId = c.ClientAccountId,
+                clientName = c.ClientName,
+                clientContactPerson = c.ClientContactPerson,
+                clientContactNumber = c.ClientContactNumber,
+                clientAddress = c.ClientAddress,
+                amountDue = c.AmountDue,
+                dueDate = c.DueDate,
+                daysOverdue = c.DaysOverdue,
+                agingStatus = c.AgingStatus,
+                alertTimestamp = c.RoutedAt,
+                remarks = "Imported from active STARS database collection task.",
+                starsTaskId = c.TaskId,
+                starsTaskNumber = c.Task != null ? c.Task.TaskNumber : "TK-COLLECT",
+                assignedCoordinatorName = c.Task != null
+                    ? c.Task.Assignments
+                        .Where(a => a.AssignedUser != null)
+                        .Select(a => (a.AssignedUser!.FirstName + " " + a.AssignedUser!.LastName).Trim())
+                        .FirstOrDefault() ?? "Optimal Coordinator"
+                    : "Optimal Coordinator",
+                taskStatus = c.Task != null ? c.Task.Status.ToString() : "NotStarted",
+                priorityLevel = c.Task != null ? c.Task.PriorityLevel.ToString() : "Urgent",
+                workloadAtRouting = 2,
+                routingStatus = "Routed & Assigned"
+            })
+            .ToListAsync();
+
+        var items = showTest
+            ? rawItems
+            : rawItems.Where(c => !FomsIntegrationService.IsTestMockFomsRecord(c.clientAccountId, c.clientName, c.invoiceNumber)).ToList();
+
+        var result = items.ToList();
+
+        // Also include any tasks with Collection Follow-up in title that don't yet have a TaskFomsCollectionDetail
+        var existingCollectionTaskIds = rawItems.Select(i => i.starsTaskId).ToHashSet();
+        var extraCollectionTasks = await _db.Tasks
+            .AsNoTracking()
+            .Where(t => !existingCollectionTaskIds.Contains(t.Id) &&
+                        !_db.TaskFomsCollectionDetails.Any(c => c.TaskId == t.Id) &&
+                        (t.Title.Contains("Collection") || t.Title.Contains("Follow-up")) &&
+                        (showTest ||
+                         (!t.Title.Contains("[INTEGRATION-TEST]") &&
+                          !t.Title.StartsWith("PROBE-"))))
+            .OrderByDescending(t => t.CreatedAt)
+            .Select(t => new
+            {
+                t.Id,
+                t.TaskNumber,
+                t.Title,
+                t.Description,
+                t.Deadline,
+                t.CreatedAt,
+                t.Status,
+                t.PriorityLevel,
+                AssignedCoordinatorName = t.Assignments
+                    .Where(a => a.AssignedUser != null)
+                    .Select(a => (a.AssignedUser!.FirstName + " " + a.AssignedUser!.LastName).Trim())
+                    .FirstOrDefault()
+            })
+            .ToListAsync();
+
+        foreach (var t in extraCollectionTasks)
+        {
+            var desc = t.Description ?? "";
+            var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
+            var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(t.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
+            if (string.IsNullOrEmpty(invoiceNo)) invoiceNo = $"INV-{t.TaskNumber}";
+
+            var titleParts = t.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
+            var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
+
+            if (!showTest && FomsIntegrationService.IsTestMockFomsRecord(null, clientName, invoiceNo, t.Title))
+            {
+                continue;
+            }
+
+            var amtMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Amount\s*Due|Amount):\s*(?:PHP|₱)?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var parsedAmount = amtMatch.Success && decimal.TryParse(amtMatch.Groups[1].Value.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsedAmt)
+                ? parsedAmt
+                : 0m;
+
+            result.Add(new
+            {
+                id = $"stars-task-{t.Id}",
+                invoiceNumber = invoiceNo,
+                clientAccountId = $"CLI-{invoiceNo}",
+                clientName = clientName,
+                clientContactPerson = (string?)null,
+                clientContactNumber = (string?)null,
+                clientAddress = (string?)null,
+                amountDue = parsedAmount,
+                dueDate = (DateTime?)t.Deadline,
+                daysOverdue = 15,
+                agingStatus = "1-30",
+                alertTimestamp = t.CreatedAt,
+                remarks = "Imported from active STARS database collection task.",
+                starsTaskId = t.Id,
+                starsTaskNumber = t.TaskNumber ?? "TK-COLLECT",
+                assignedCoordinatorName = !string.IsNullOrWhiteSpace(t.AssignedCoordinatorName)
+                    ? t.AssignedCoordinatorName!
+                    : "Optimal Coordinator",
+                taskStatus = t.Status.ToString(),
+                priorityLevel = t.PriorityLevel.ToString(),
+                workloadAtRouting = 2,
+                routingStatus = "Routed & Assigned"
+            });
+        }
+
+        return Ok(ApiResponseDTO<object>.Success(result));
+    }
+
+    /// <summary>
+    /// Coordinator submits collection follow-up outcome (Promised to Pay, Disputed, Unreachable) and dispatches callback to FOMS (Integration 3 / FOMS FR-033).
+    /// </summary>
+    [HttpPost("api/foms-integration/tasks/{taskId:guid}/collection-outcome")]
+    [Authorize]
+    public async Task<IActionResult> SubmitCollectionOutcome(Guid taskId, [FromBody] SubmitCollectionOutcomeDTO dto)
+    {
+        var userId = GetUserId();
+        if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var user = await _db.Users.FindAsync(userId.Value);
+        var coordinatorName = user != null
+            ? $"{user.FirstName} {user.LastName}".Trim()
+            : "STARS Coordinator";
+
+        var result = await _fomsService.SendCollectionOutcomeAsync(taskId, dto, userId.Value, coordinatorName);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 4: Retrieves synchronized client accounts with role-based scoping (Manager sees all, Coordinator sees assigned).
+    /// Accessible via Manager/Coordinator JWT session or pre-shared X-Api-Key (M2M).
+    /// </summary>
+    [HttpGet("api/foms-integration/clients")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetClientAccounts([FromQuery] string? role = null, [FromQuery] Guid? coordinatorId = null, [FromQuery] bool includeTestData = false)
+    {
+        var apiKey = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
+        bool hasApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
+
+        UserRole userRole;
+        Guid? userId = null;
+
+        if (hasApiKey)
+        {
+            if (!string.IsNullOrWhiteSpace(role) && Enum.TryParse<UserRole>(role, true, out var parsedRole))
+            {
+                userRole = parsedRole;
+                userId = coordinatorId;
+            }
+            else
+            {
+                userRole = UserRole.Manager;
+            }
+        }
+        else
+        {
+            if (User.Identity?.IsAuthenticated != true)
+                return Unauthorized(ApiResponseDTO<object>.Failure("Authentication required."));
+
+            var roleStr = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (!Enum.TryParse<UserRole>(roleStr, true, out userRole) ||
+                (userRole != UserRole.Coordinator && userRole != UserRole.Manager))
+            {
+                return StatusCode(403, ApiResponseDTO<object>.Failure("Forbidden: Insufficient permissions."));
+            }
+            userId = GetUserId();
+        }
+
+        var hasValidApiKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
+        var showTest = includeTestData || hasValidApiKey;
+        var result = await _fomsService.GetClientAccountsAsync(userRole, userId, showTest);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Integration 4: Retrieves a specific client account profile with role-based scoping.
+    /// Accessible via Manager/Coordinator JWT session or pre-shared X-Api-Key (M2M).
+    /// </summary>
+    [HttpGet("api/foms-integration/clients/{clientAccountId}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetClientAccount(string clientAccountId, [FromQuery] string? role = null, [FromQuery] Guid? coordinatorId = null)
+    {
+        var apiKey = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
+        bool hasApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
+
+        UserRole userRole;
+        Guid? userId = null;
+
+        if (hasApiKey)
+        {
+            if (!string.IsNullOrWhiteSpace(role) && Enum.TryParse<UserRole>(role, true, out var parsedRole))
+            {
+                userRole = parsedRole;
+                userId = coordinatorId;
+            }
+            else
+            {
+                userRole = UserRole.Manager;
+            }
+        }
+        else
+        {
+            if (User.Identity?.IsAuthenticated != true)
+                return Unauthorized(ApiResponseDTO<object>.Failure("Authentication required."));
+
+            var roleStr = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (!Enum.TryParse<UserRole>(roleStr, true, out userRole) ||
+                (userRole != UserRole.Coordinator && userRole != UserRole.Manager))
+            {
+                return StatusCode(403, ApiResponseDTO<object>.Failure("Forbidden: Insufficient permissions."));
+            }
+            userId = GetUserId();
+        }
+
+        var result = await _fomsService.GetClientAccountByIdAsync(clientAccountId, userRole, userId);
+        if (!result.IsSuccess)
+        {
+            if (result.Message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+                return NotFound(result);
+            if (result.Message.Contains("denied", StringComparison.OrdinalIgnoreCase))
+                return StatusCode(403, result);
+            return BadRequest(result);
+        }
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Integration 4: Manager assigns a Coordinator to manage a synchronized FOMS client account (FR-011).
+    /// Accessible by Manager JWT or pre-shared X-Api-Key (M2M).
+    /// </summary>
+    [HttpPut("api/foms-integration/clients/{clientAccountId}/assign-coordinator")]
+    [AllowAnonymous]
+    public async Task<IActionResult> AssignClientCoordinator(string clientAccountId, [FromBody] AssignClientCoordinatorDTO dto)
+    {
+        var apiKey = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
+        bool hasApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
+
+        Guid managerUserId;
+        if (hasApiKey)
+        {
+            var mgr = await _db.Users.FirstOrDefaultAsync(u => u.Role == UserRole.Manager);
+            managerUserId = dto.ManagerUserId ?? mgr?.Id ?? Guid.NewGuid();
+        }
+        else
+        {
+            if (User.Identity?.IsAuthenticated != true)
+                return Unauthorized(ApiResponseDTO<object>.Failure("Authentication required."));
+
+            var roleStr = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (!string.Equals(roleStr, nameof(UserRole.Manager), StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(403, ApiResponseDTO<object>.Failure("Forbidden: Manager role required."));
+            }
+
+            var userId = GetUserId();
+            if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token."));
+            managerUserId = userId.Value;
+        }
+
+        var result = await _fomsService.AssignClientCoordinatorAsync(clientAccountId, dto.CoordinatorId, managerUserId);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// <summary>
+    /// Explicitly links a newly created operational STARS task to a FOMS liquidation correction record.
+    /// </summary>
+    [HttpPost("api/foms-integration/tasks/link-liquidation")]
+    [Authorize]
+    public async Task<IActionResult> LinkTaskToLiquidation([FromBody] LinkLiquidationTaskDTO dto)
+    {
+        if (dto.TaskId == Guid.Empty || string.IsNullOrWhiteSpace(dto.RequestId))
+            return BadRequest(ApiResponseDTO<object>.Failure("TaskId and RequestId are required."));
+
+        var cleanReqId = dto.RequestId.Trim();
+        var task = await _db.Tasks.FindAsync(dto.TaskId);
+        if (task == null)
+            return NotFound(ApiResponseDTO<object>.Failure("Task not found."));
+
+        var detail = await _db.TaskFomsLiquidationDetails
+            .FirstOrDefaultAsync(d => d.RequestId == cleanReqId);
+
+        if (detail == null)
+        {
+            detail = new TaskFomsLiquidationDetail
+            {
+                TaskId = dto.TaskId,
+                RequestId = cleanReqId,
+                Requester = dto.Requester?.Trim() ?? "Assigned Personnel",
+                RequesterEmployeeId = dto.RequesterEmployeeId?.Trim(),
+                DeliveryReference = dto.DeliveryReference?.Trim(),
+                LiquidationStatus = dto.LiquidationStatus?.Trim() ?? "For Correction",
+                CorrectionReason = dto.CorrectionReason?.Trim() ?? "Receipt verification discrepancy",
+                DueDate = task.Deadline,
+                Amount = dto.Amount,
+                Priority = task.PriorityLevel.ToString(),
+                CorrectionStatus = "PendingCorrection",
+                FomsSyncStatus = "Pending",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            _db.TaskFomsLiquidationDetails.Add(detail);
+        }
+        else
+        {
+            var oldTaskId = detail.TaskId;
+            detail.TaskId = dto.TaskId;
+            detail.CorrectionStatus = "PendingCorrection";
+            detail.FomsSyncStatus = "Pending";
+            detail.Priority ??= task.PriorityLevel.ToString();
+            detail.UpdatedAt = DateTime.UtcNow;
+
+            if (oldTaskId != Guid.Empty && oldTaskId != dto.TaskId)
+            {
+                var oldTask = await _db.Tasks.FindAsync(oldTaskId);
+                if (oldTask != null && oldTask.Status == Models.Enums.TaskStatus.NotStarted)
+                {
+                    var hasComments = await _db.TaskComments.AnyAsync(c => c.TaskId == oldTaskId);
+                    if (!hasComments)
+                    {
+                        var oldAssignments = await _db.TaskAssignments.Where(a => a.TaskId == oldTaskId).ToListAsync();
+                        if (oldAssignments.Count > 0)
+                            _db.TaskAssignments.RemoveRange(oldAssignments);
+                        _db.Tasks.Remove(oldTask);
+                    }
+                }
+            }
+        }
+
+        // Ensure all 6 structured liquidation details are visible in the converted task description
+        var extraLines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(detail.VoucherReference) && (task.Description == null || !task.Description.Contains("Voucher", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Voucher / Trip Reference: {detail.VoucherReference}");
+        if (detail.Amount.HasValue && (task.Description == null || !task.Description.Contains("Total Liquidated Amount", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Total Liquidated Amount: ₱{detail.Amount.Value:N2}");
+        if (detail.LeftoverCashReturned.HasValue && (task.Description == null || !task.Description.Contains("Leftover Cash Returned", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Leftover Cash Returned: ₱{detail.LeftoverCashReturned.Value:N2}");
+        if (detail.ReimbursementDue.HasValue && (task.Description == null || !task.Description.Contains("Reimbursement Due", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Reimbursement Due: ₱{detail.ReimbursementDue.Value:N2}");
+        if (!string.IsNullOrWhiteSpace(detail.ExpenseSummary) && (task.Description == null || !task.Description.Contains("Expense Summary", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Purpose / Expense Summary: {detail.ExpenseSummary}");
+        if (!string.IsNullOrWhiteSpace(detail.SupportingNotes) && (task.Description == null || !task.Description.Contains("Supporting Notes", StringComparison.OrdinalIgnoreCase)))
+            extraLines.Add($"Supporting Notes / Receipt Remarks: {detail.SupportingNotes}");
+
+        if (extraLines.Count > 0)
+        {
+            task.Description = string.IsNullOrWhiteSpace(task.Description)
+                ? string.Join("\n", extraLines)
+                : $"{task.Description.TrimEnd()}\n{string.Join("\n", extraLines)}";
+        }
+
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponseDTO<object>.Success(new { detail.TaskId, detail.RequestId }, "Task linked to liquidation correction successfully."));
+    }
+
+    /// <summary>
+    /// Integration 1 & 5 (Public Signed Download): Streams a STARS TaskAttachment to FOMS users
+    /// when presented with a valid HMAC-SHA256 signature, X-Api-Key, or authenticated JWT.
+    /// </summary>
+    [HttpGet("api/foms-integration/attachments/{attachmentId:guid}/{fileName?}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> DownloadSignedAttachment(Guid attachmentId, string? fileName, [FromQuery] string? sig = null)
+    {
+        var isAuthenticated = User?.Identity?.IsAuthenticated == true;
+        var hasValidKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
+        var hasValidSig = _fomsService.ValidateAttachmentSignature(attachmentId, sig);
+
+        if (!isAuthenticated && !hasValidKey && !hasValidSig)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid or missing attachment signature"));
+
+        var attachment = await _db.TaskAttachments
+            .AsNoTracking()
+            .Where(a => a.Id == attachmentId)
+            .Select(a => new { a.FilePath, a.FileName })
+            .FirstOrDefaultAsync();
+
+        if (attachment == null)
+        {
+            attachment = await _db.TaskCommentAttachments
+                .AsNoTracking()
+                .Where(a => a.Id == attachmentId)
+                .Select(a => new { a.FilePath, a.FileName })
+                .FirstOrDefaultAsync();
+        }
+
+        if (attachment == null || string.IsNullOrWhiteSpace(attachment.FilePath) || !System.IO.File.Exists(attachment.FilePath))
+            return NotFound(ApiResponseDTO<object>.Failure("Attachment not found"));
+
+        var ext = Path.GetExtension(attachment.FileName).ToLowerInvariant();
+        var contentType = ext switch
+        {
+            ".pdf" => "application/pdf",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            _ => "application/octet-stream"
+        };
+
+        var safeDownloadName = string.IsNullOrWhiteSpace(attachment.FileName) ? "attachment" : Path.GetFileName(attachment.FileName);
+        Response.Headers.ContentDisposition = $"inline; filename=\"{safeDownloadName}\"";
+        var bytes = await System.IO.File.ReadAllBytesAsync(attachment.FilePath);
+        return File(bytes, contentType);
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Retrieve all liquidation correction tasks.
+    /// </summary>
+    [HttpGet("api/foms-integration/liquidation-tasks")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetLiquidationTasks([FromQuery] bool includeTestData = false)
+    {
+        var apiKey = Request.Headers["X-Api-Key"].FirstOrDefault();
+        var hasValidApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
+        if (!hasValidApiKey && User.Identity?.IsAuthenticated != true)
+        {
+            return Unauthorized(ApiResponseDTO<object>.Failure("Authentication required"));
+        }
+
+        var result = await _fomsService.GetLiquidationTasksAsync(includeTestData || hasValidApiKey);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Retrieve liquidation correction details for a specific STARS task.
+    /// </summary>
+    [HttpGet("api/foms-integration/liquidation-tasks/{taskId:guid}")]
+    [Authorize]
+    public async Task<IActionResult> GetLiquidationDetail(Guid taskId)
+    {
+        var result = await _fomsService.GetLiquidationDetailAsync(taskId);
+        return result.IsSuccess ? Ok(result) : NotFound(result);
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Coordinator or Assignee submits corrected receipts and resolution notes.
+    /// </summary>
+    [HttpPost("api/foms-integration/liquidation-tasks/{taskId:guid}/submit-correction")]
+    [Authorize]
+    public async Task<IActionResult> SubmitLiquidationCorrection(Guid taskId, [FromBody] SubmitLiquidationCorrectionDTO dto)
+    {
+        var userId = GetUserId();
+        if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var result = await _fomsService.SubmitLiquidationCorrectionAsync(taskId, dto, userId.Value);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Coordinator/Manager authorizes completion and dispatches callback to FOMS.
+    /// </summary>
+    [HttpPost("api/foms-integration/liquidation-tasks/{taskId:guid}/callback")]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
+    public async Task<IActionResult> SendLiquidationCallback(Guid taskId, [FromBody] SubmitLiquidationCorrectionDTO? dto)
+    {
+        var userId = GetUserId();
+        if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var result = await _fomsService.SendLiquidationCorrectionCallbackAsync(taskId, userId.Value, dto);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 5 (STARS Internal): Manually retry sending the liquidation correction callback to FOMS.
+    /// </summary>
+    [HttpPost("api/foms-integration/liquidation-tasks/{taskId:guid}/retry")]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
+    public async Task<IActionResult> RetryLiquidationCallback(Guid taskId)
+    {
+        var userId = GetUserId();
+        if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var result = await _fomsService.RetryLiquidationCorrectionCallbackAsync(taskId, userId.Value);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    // ─── Machine-to-Machine Endpoints (API Key Guarded) ──────────────────────
+
+    /// <summary>
+    /// Integration 1: FOMS pushes a finalized invoice to STARS to create an endorsement task.
+    /// </summary>
+    [HttpPost("api/integration/foms/endorsement-request")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ReceiveEndorsementRequest([FromBody] FomsEndorsementRequestDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var result = await _fomsService.CreateEndorsementTaskAsync(dto);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 2: FOMS pushes real-time invoice and payment status updates to STARS.
+    /// </summary>
+    [HttpPost("api/integration/foms/payment-status")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ReceivePaymentStatus([FromBody] FomsPaymentStatusDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var result = await _fomsService.ProcessPaymentStatusWebhookAsync(dto);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 3: FOMS aging logic pushes an overdue receivable alert to STARS.
+    /// STARS creates a Collection Follow-up task and routes it to the optimal Coordinator.
+    /// </summary>
+    [HttpPost("api/integration/foms/overdue-alert")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ReceiveOverdueAlert([FromBody] FomsOverdueAlertDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var result = await _fomsService.ProcessOverdueAlertWebhookAsync(dto);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 4: FOMS pushes client account lifecycle updates (create/update/deactivate) to STARS.
+    /// Machine-to-machine endpoint guarded by pre-shared X-Api-Key.
+    /// </summary>
+    [HttpPost("api/integration/foms/client-sync")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ReceiveClientSync([FromBody] FomsClientSyncDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var result = await _fomsService.ProcessClientSyncWebhookAsync(dto);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 4: Bulk/full load client account synchronization from FOMS to STARS.
+    /// Machine-to-machine endpoint guarded by pre-shared X-Api-Key.
+    /// </summary>
+    [HttpPost("api/integration/foms/client-sync/batch")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ReceiveClientBatchSync([FromBody] FomsClientBatchSyncDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var result = await _fomsService.ProcessClientBatchSyncWebhookAsync(dto);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Integration 5: FOMS flags an overdue, rejected, or invalid expense liquidation for correction.
+    /// STARS creates a Liquidation Correction task and routes it via Graph Routing to the optimal Coordinator.
+    /// </summary>
+    [HttpPost("api/integration/foms/liquidation-correction")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ReceiveLiquidationCorrection([FromBody] FomsLiquidationCorrectionRequestDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var result = await _fomsService.CreateLiquidationCorrectionTaskAsync(dto);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Dashboard summary reporting aggregated client balances and overdue invoices.
+    /// Accessible via API Key (M2M) or Manager/Coordinator JWT session.
+    /// Supports role-based scoping (Coordinators see managed accounts, Managers/API see company-wide).
+    /// </summary>
+    [HttpGet("api/integration/foms/dashboard-summary")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetDashboardSummary()
+    {
+        var apiKey = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
+        bool hasApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
+
+        Guid? userId = null;
+        Backend.Models.Enums.UserRole? userRole = null;
+
+        if (!hasApiKey)
+        {
+            var isUserAuth = User.Identity?.IsAuthenticated == true;
+
+            if (!isUserAuth)
+                return Unauthorized(ApiResponseDTO<object>.Failure("Authentication required (valid API key or authenticated user session)."));
+
+            userId = GetUserId();
+            var userRoleStr = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (Enum.TryParse<Backend.Models.Enums.UserRole>(userRoleStr, true, out var parsedRole))
+            {
+                userRole = parsedRole;
+            }
+        }
+
+        var result = await _fomsService.GetDashboardFinancialSummaryAsync(userId, userRole, includeTestData: hasApiKey);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Machine-to-machine trigger: Simulates or triggers Integration 1 completion callback to FOMS for testing.
+    /// </summary>
+    [HttpPost("api/integration/foms/dispatch-completion")]
+    [AllowAnonymous]
+    public async Task<IActionResult> TriggerDispatchCompletion([FromBody] TriggerEndorsementCompletionDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var explicitSubmission = dto.ActualReceivedDate.HasValue
+            ? new SubmitSignedEndorsementDTO
+            {
+                ActualReceivedDate = dto.ActualReceivedDate.Value,
+                SignedCopyUrl = dto.SignedCopyUrl,
+                DeliveryRemarks = dto.DeliveryRemarks
+            }
+            : null;
+
+        var result = await _fomsService.SendInvoiceEndorsementCompletionAsync(dto.TaskId, null, explicitSubmission);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Machine-to-machine trigger: Simulates or triggers Integration 3 collection outcome callback to FOMS for testing.
+    /// </summary>
+    [HttpPost("api/integration/foms/dispatch-collection-outcome")]
+    [AllowAnonymous]
+    public async Task<IActionResult> TriggerDispatchCollectionOutcome([FromBody] TriggerCollectionOutcomeDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var submitDto = new SubmitCollectionOutcomeDTO
+        {
+            Outcome = dto.Outcome,
+            PromisedPaymentDate = dto.PromisedPaymentDate,
+            ActionTaken = dto.ActionTaken,
+            Notes = dto.Notes
+        };
+
+        var coordinatorId = dto.CoordinatorId ?? Guid.Empty;
+        var coordinatorName = dto.CoordinatorName ?? "STARS Coordinator";
+
+        var result = await _fomsService.SendCollectionOutcomeAsync(dto.TaskId, submitDto, coordinatorId, coordinatorName);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Machine-to-machine trigger: Simulates or triggers Integration 4 coordinator assignment for testing.
+    /// </summary>
+    [HttpPost("api/integration/foms/dispatch-assign-coordinator")]
+    [AllowAnonymous]
+    public async Task<IActionResult> TriggerDispatchAssignCoordinator([FromBody] TriggerAssignCoordinatorDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var mgr = await _db.Users.FirstOrDefaultAsync(u => u.Role == UserRole.Manager);
+        var managerUserId = dto.ManagerUserId ?? mgr?.Id ?? Guid.NewGuid();
+
+        var result = await _fomsService.AssignClientCoordinatorAsync(dto.ClientAccountId, dto.CoordinatorId, managerUserId);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Machine-to-machine trigger: Simulates or triggers Integration 5 liquidation correction callback to FOMS for testing.
+    /// </summary>
+    [HttpPost("api/integration/foms/dispatch-liquidation-callback")]
+    [AllowAnonymous]
+    public async Task<IActionResult> TriggerDispatchLiquidationCallback([FromBody] TriggerLiquidationCorrectionDTO dto)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        var explicitSubmission = !string.IsNullOrWhiteSpace(dto.CorrectedReceiptsUrl) || !string.IsNullOrWhiteSpace(dto.Remarks)
+            ? new SubmitLiquidationCorrectionDTO
+            {
+                CorrectedReceiptsUrl = dto.CorrectedReceiptsUrl ?? "https://stars.speedex.com/receipts/placeholder.jpg",
+                Remarks = dto.Remarks
+            }
+            : null;
+
+        var result = await _fomsService.SendLiquidationCorrectionCallbackAsync(dto.TaskId, dto.CoordinatorId, explicitSubmission);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Cross-system uniqueness probe: checks whether an email or employee number is already in use in STARS.
+    /// Authenticated by shared X-Api-Key.
+    /// </summary>
+    [HttpGet("api/integration/check-user-exists")]
+    [AllowAnonymous]
+    public async Task<IActionResult> CheckUserExists([FromQuery] string? email, [FromQuery] string? employeeNumber)
+    {
+        var authError = ValidateApiKey();
+        if (authError != null) return authError;
+
+        if (string.IsNullOrWhiteSpace(email) && string.IsNullOrWhiteSpace(employeeNumber))
+            return BadRequest(new { exists = false, message = "Either email or employeeNumber must be provided." });
+
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            var emailLower = email.Trim().ToLower();
+            var existsByEmail = await _db.Users.AnyAsync(u => u.Email.ToLower() == emailLower);
+            if (existsByEmail)
+                return Ok(new { exists = true, system = "STARS", matchedBy = "email" });
+        }
+
+        if (!string.IsNullOrWhiteSpace(employeeNumber))
+        {
+            var empLower = employeeNumber.Trim().ToLower();
+            var existsByEmp = await _db.Users.AnyAsync(u => u.EmployeeNumber.ToLower() == empLower);
+            if (existsByEmp)
+                return Ok(new { exists = true, system = "STARS", matchedBy = "employeeNumber" });
+        }
+
+        return Ok(new { exists = false, system = "STARS", matchedBy = "none" });
+    }
+}
+
+public class LinkLiquidationTaskDTO
+{
+    public Guid TaskId { get; set; }
+    public string RequestId { get; set; } = string.Empty;
+    public string? Requester { get; set; }
+    public string? RequesterEmployeeId { get; set; }
+    public string? DeliveryReference { get; set; }
+    public string? LiquidationStatus { get; set; }
+    public string? CorrectionReason { get; set; }
+    public decimal? Amount { get; set; }
+}
