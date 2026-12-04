@@ -217,14 +217,16 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             val != null ? `₱${Number(val).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : fallback;
 
         const voucherMatch = desc.match(/Voucher\s*\/\s*Trip Reference:\s*([^\n]+)/i) || desc.match(/Delivery\/Trip Reference:\s*([^\n]+)/i);
-        const purposeMatch = desc.match(/Purpose\s*\/\s*Expense Summary:\s*([^\n]+)/i);
-        const notesMatch = desc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
+        const purposeMatch = desc.match(/Expense Summary:\s*([^\n]+)/i); // matches both "Expense Summary:" and legacy "Purpose / Expense Summary:"
+        const purposeOnlyMatch = desc.match(/(?:^|\n)Purpose:\s*([^\n]+)/i); // distinct "Purpose:" line (not the legacy combined label)
+        const notesMatch =desc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
 
         const voucherReference = item.voucherReference || (voucherMatch ? voucherMatch[1].trim() : null) || item.deliveryReference || item.requestId;
         const totalLiquidatedAmount = item.amount != null ? item.amount : parseMoney(/(?:Total Liquidated Amount|Amount):\s*₱?([^\n]+)/i);
         const leftoverCashReturned = item.leftoverCashReturned != null ? item.leftoverCashReturned : parseMoney(/Leftover Cash Returned:\s*₱?([^\n]+)/i);
         const reimbursementDue = item.reimbursementDue != null ? item.reimbursementDue : parseMoney(/Reimbursement Due:\s*₱?([^\n]+)/i);
         const expenseSummary = item.expenseSummary || (purposeMatch ? purposeMatch[1].trim() : null) || '';
+        const purpose = item.purpose || (purposeOnlyMatch ? purposeOnlyMatch[1].trim() : null) || '';
         const supportingNotes = item.supportingNotes || (notesMatch ? notesMatch[1].trim() : null) || item.resolutionRemarks || '';
 
         return {
@@ -235,6 +237,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             leftoverCashFormatted: formatMoney(leftoverCashReturned, '₱0.00'),
             reimbursementDue,
             reimbursementDueFormatted: formatMoney(reimbursementDue, '₱0.00'),
+            purpose,
             expenseSummary,
             supportingNotes,
         };
@@ -256,7 +259,8 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             `Total Liquidated Amount: ${meta.totalLiquidatedFormatted}\n` +
             `Leftover Cash Returned: ${meta.leftoverCashFormatted}\n` +
             `Reimbursement Due: ${meta.reimbursementDueFormatted}\n` +
-            (meta.expenseSummary ? `Purpose / Expense Summary: ${meta.expenseSummary}\n` : '') +
+            (meta.purpose ? `Purpose: ${meta.purpose}\n` : '') +
+            (meta.expenseSummary ? `Expense Summary: ${meta.expenseSummary}\n` : '') +
             `Due Date: ${item.dueDate ? item.dueDate.substring(0, 10) : 'N/A'}\n` +
             (meta.supportingNotes ? `Supporting Notes / Receipt Remarks: ${meta.supportingNotes}` : '')
         );
@@ -606,8 +610,12 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                         <div style={{ fontWeight: 600, color: '#0f172a', marginTop: 2 }}>{meta.reimbursementDueFormatted}</div>
                                     </div>
                                     <div style={{ gridColumn: '1 / -1' }}>
-                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Purpose / Expense Summary</div>
-                                        <div style={{ color: '#0f172a', marginTop: 2 }}>{meta.expenseSummary}</div>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Purpose</div>
+                                        <div style={{ color: '#0f172a', marginTop: 2 }}>{meta.purpose || '—'}</div>
+                                    </div>
+                                    <div style={{ gridColumn: '1 / -1' }}>
+                                        <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Expense Summary</div>
+                                        <div style={{ color: '#0f172a', marginTop: 2 }}>{meta.expenseSummary || '—'}</div>
                                     </div>
                                     <div style={{ gridColumn: '1 / -1' }}>
                                         <div style={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase' }}>Supporting Notes / Receipt Remarks</div>
@@ -830,7 +838,12 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                                 </div>
 
                                                 <div className="fm-field" style={{ margin: 0 }}>
-                                                    <label className="fm-label" style={{ fontSize: 11 }}>Purpose / Expense Summary</label>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Purpose</label>
+                                                    <input className="fm-input" value={meta.purpose} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                </div>
+
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Expense Summary</label>
                                                     <input className="fm-input" value={meta.expenseSummary} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
                                                 </div>
 

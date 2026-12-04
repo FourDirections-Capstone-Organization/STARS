@@ -56,6 +56,10 @@ public class TaskFomsLiquidationDetail
     [Column(TypeName = "decimal(18,2)")]
     public decimal? ReimbursementDue { get; set; }
 
+    /// <summary>Expense category / purpose of the trip (distinct from the line-item ExpenseSummary).</summary>
+    [MaxLength(500)]
+    public string? Purpose { get; set; }
+
     [MaxLength(1000)]
     public string? ExpenseSummary { get; set; }
 

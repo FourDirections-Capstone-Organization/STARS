@@ -34,8 +34,10 @@ export const ManagerCoordinatorAssignmentDrawer: React.FC<ManagerCoordinatorAssi
             if (Array.isArray(data)) {
                 const coordList: CoordinatorOption[] = data
                     .filter((u: any) => {
-                        const r = String(u.role || u.Role || '').toLowerCase();
-                        return !r || r.includes('coordinator');
+                        // Strictly Coordinator-role, active users only (Defect #82-3)
+                        const r = String(u.role ?? u.Role ?? '').trim().toLowerCase();
+                        const active = u.isActive ?? u.IsActive;
+                        return r === 'coordinator' && active !== false;
                     })
                     .map((u: any) => ({
                         id: u.userId || u.id || u.accountId || u.Id || '',

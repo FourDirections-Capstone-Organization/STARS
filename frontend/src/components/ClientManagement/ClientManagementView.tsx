@@ -61,9 +61,8 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
             if (effectiveRole) queryParams.role = effectiveRole;
             if (effectiveUserId) queryParams.coordinatorId = effectiveUserId;
 
-            const res = await api.get('/api/foms-integration/clients', {
-                params: queryParams,
-            });
+            // api.get(url, params) already wraps the 2nd argument in { params }
+            const res = await api.get('/api/foms-integration/clients', queryParams);
 
             const data = res.data?.data || res.data || [];
             if (Array.isArray(data)) {
