@@ -5874,6 +5874,7 @@ export default function Dashboard() {
                             teamMembers={reportTeamMembers}
                             initialDepartments={reportFilterDepartments}
                             initialEmployees={reportFilterEmployees}
+                            canConfigureKpis
                             onNavigateToTab={(tab) => handleNavChange(tab as any)}
                             onViewTask={openManagerTaskById}
                         />

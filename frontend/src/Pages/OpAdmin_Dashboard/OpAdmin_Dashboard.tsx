@@ -5641,12 +5641,15 @@ export const ReportsTab: React.FC<{
     initialEmployees?: ReportFilterOption[];
     onNavigateToTab?: (tab: NavTab) => void;
     onNavigateToConfig?: () => void;
+    /** FR-063: only the Manager workspace may expose KPI Configuration entry points. */
+    canConfigureKpis?: boolean;
     onViewTask?: (taskId: string) => void;
-}> = ({ teamMembers, tasks, initialDepartments, initialEmployees, onNavigateToTab, onNavigateToConfig, onViewTask }) => {
+}> = ({ teamMembers, tasks, initialDepartments, initialEmployees, onNavigateToTab, onNavigateToConfig, canConfigureKpis = false, onViewTask }) => {
     const { success, error } = useToast();
     const [reportSubTab, setReportSubTab] = useState<'kpi-tracking' | 'performance-report' | 'foms-export' | 'task-completion' | 'operational-summary' | 'dms-performance'>('kpi-tracking');
 
     const handleConfigClick = () => {
+        if (!canConfigureKpis) return;
         if (onNavigateToTab) {
             onNavigateToTab('kpi_configuration');
         } else if (onNavigateToConfig) {
@@ -6904,7 +6907,7 @@ export const ReportsTab: React.FC<{
                     {kpiViewMode === 'drilldown' ? (
                         <KpiDrillDownView
                             departments={departments.map(d => ({ id: d.id, name: d.name }))}
-                            onNavigateToConfig={handleConfigClick}
+                            onNavigateToConfig={canConfigureKpis ? handleConfigClick : undefined}
                             viewModeControls={
                                 <div className="kpi-mode-toggle-bar" role="group" aria-label="KPI View Mode">
                                     <button
@@ -6977,16 +6980,18 @@ export const ReportsTab: React.FC<{
                                                     <span>Legacy SLA Overview</span>
                                                 </button>
                                             </div>
-                                            <button
-                                                type="button"
-                                                className="kpi-header-config-btn"
-                                                onClick={handleConfigClick}
-                                                title="Configure KPI weights and thresholds"
-                                                data-testid="kpi-nav-to-config-btn"
-                                            >
-                                                <Sliders size={14} />
-                                                <span>Configure KPIs</span>
-                                            </button>
+                                            {canConfigureKpis && (
+                                                <button
+                                                    type="button"
+                                                    className="kpi-header-config-btn"
+                                                    onClick={handleConfigClick}
+                                                    title="Configure KPI weights and thresholds"
+                                                    data-testid="kpi-nav-to-config-btn"
+                                                >
+                                                    <Sliders size={14} />
+                                                    <span>Configure KPIs</span>
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                     <div className="report-filter-bar">
@@ -12194,7 +12199,7 @@ export default function OpsAdminDashboard() {
                         tasks={tasks}
                         teamMembers={teamMembers}
                         onNavigateToTab={tab => { if (tab !== 'kpi_configuration') handleNavChange(tab); }}
-                        onViewTask={(taskId) => {
+                                                onViewTask={(taskId) => {
                             setTaskReturnTab('reports');
                             handleOpenTaskById(taskId);
                         }}

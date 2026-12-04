@@ -189,6 +189,17 @@ public static class DatabaseStartupDdl
             ""OverallGreenThreshold"" double precision NOT NULL DEFAULT 85.0,
             ""OverallAmberThreshold"" double precision NOT NULL DEFAULT 70.0,
             ""OverallRedThreshold"" double precision NOT NULL DEFAULT 60.0,
+            ""VersionNumber"" integer NOT NULL DEFAULT 1,
+            ""ParentConfigurationId"" uuid NULL,
+            ""OnTimeGraceWindowMinutes"" integer NOT NULL DEFAULT 0,
+            ""ExcludeOnHoldTime"" boolean NOT NULL DEFAULT true,
+            ""ExcludeCancelledTasks"" boolean NOT NULL DEFAULT true,
+            ""ExcludeCustomerCausedFailures"" boolean NOT NULL DEFAULT true,
+            ""ReportingPeriodType"" character varying(20) NOT NULL DEFAULT 'Monthly',
+            ""CalendarType"" character varying(20) NOT NULL DEFAULT 'Calendar',
+            ""FiscalYearStartMonth"" integer NOT NULL DEFAULT 1,
+            ""MinimumTaskCount"" integer NOT NULL DEFAULT 0,
+            ""NewHireGraceDays"" integer NOT NULL DEFAULT 0,
             ""CreatedById"" uuid NULL REFERENCES ""Users"" (""Id"") ON DELETE SET NULL,
             ""CreatedAt"" timestamp with time zone NOT NULL,
             ""UpdatedAt"" timestamp with time zone NOT NULL
@@ -201,6 +212,29 @@ public static class DatabaseStartupDdl
         CREATE INDEX IF NOT EXISTS ""IX_KpiConfigurations_IsActive_EffectiveStartDate_EffectiveEndDate"" ON ""KpiConfigurations"" (""IsActive"", ""EffectiveStartDate"", ""EffectiveEndDate"");
         CREATE INDEX IF NOT EXISTS ""IX_KpiConfigurations_DepartmentId"" ON ""KpiConfigurations"" (""DepartmentId"");
         CREATE INDEX IF NOT EXISTS ""IX_KpiConfigurations_TargetRole"" ON ""KpiConfigurations"" (""TargetRole"");
+
+        -- Role-Based KPI Versioning & Calculation Parameters (20261204183947_AddRoleBasedKpiVersioningAndCalcParams)
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""VersionNumber"" integer NOT NULL DEFAULT 1;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""ParentConfigurationId"" uuid NULL;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""OnTimeGraceWindowMinutes"" integer NOT NULL DEFAULT 0;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""ExcludeOnHoldTime"" boolean NOT NULL DEFAULT true;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""ExcludeCancelledTasks"" boolean NOT NULL DEFAULT true;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""ExcludeCustomerCausedFailures"" boolean NOT NULL DEFAULT true;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""ReportingPeriodType"" character varying(20) NOT NULL DEFAULT 'Monthly';
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""CalendarType"" character varying(20) NOT NULL DEFAULT 'Calendar';
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""FiscalYearStartMonth"" integer NOT NULL DEFAULT 1;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""MinimumTaskCount"" integer NOT NULL DEFAULT 0;
+        ALTER TABLE ""KpiConfigurations"" ADD COLUMN IF NOT EXISTS ""NewHireGraceDays"" integer NOT NULL DEFAULT 0;
+        DO $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'FK_KpiConfigurations_KpiConfigurations_ParentConfigurationId') THEN
+                ALTER TABLE ""KpiConfigurations""
+                    ADD CONSTRAINT ""FK_KpiConfigurations_KpiConfigurations_ParentConfigurationId""
+                    FOREIGN KEY (""ParentConfigurationId"") REFERENCES ""KpiConfigurations"" (""Id"") ON DELETE SET NULL;
+            END IF;
+        END $$;
+        CREATE INDEX IF NOT EXISTS ""IX_KpiConfigurations_ParentConfigurationId"" ON ""KpiConfigurations"" (""ParentConfigurationId"");
+        CREATE INDEX IF NOT EXISTS ""IX_KpiConfigurations_TargetRole_IsActive_EffectiveStartDate"" ON ""KpiConfigurations"" (""TargetRole"", ""IsActive"", ""EffectiveStartDate"");
 
         CREATE TABLE IF NOT EXISTS ""KpiItems"" (
             ""Id"" uuid NOT NULL PRIMARY KEY,
@@ -463,9 +497,28 @@ public static class DatabaseStartupDdl
             ('20261114031305_AddDeliveryLogisticsAndCourierFullName', '9.0.0'),
             ('20261203095610_AddLiquidationStructuredDetailsAndPriority', '9.0.0'),
             ('20261203105039_AddUserLockoutFields', '9.0.0'),
-            ('20261204153323_AddLiquidationPurpose', '9.0.0')
+            ('20261204153323_AddLiquidationPurpose', '9.0.0'),
+            ('20261204183947_AddRoleBasedKpiVersioningAndCalcParams', '9.0.0')
         ON CONFLICT (""MigrationId"") DO NOTHING;
     ";
+
+    /// <summary>
+    /// Columns added to KpiConfigurations by 20261204183947_AddRoleBasedKpiVersioningAndCalcParams.
+    /// </summary>
+    public static readonly string[] KpiVersioningAndCalcParamColumns =
+    {
+        "VersionNumber",
+        "ParentConfigurationId",
+        "OnTimeGraceWindowMinutes",
+        "ExcludeOnHoldTime",
+        "ExcludeCancelledTasks",
+        "ExcludeCustomerCausedFailures",
+        "ReportingPeriodType",
+        "CalendarType",
+        "FiscalYearStartMonth",
+        "MinimumTaskCount",
+        "NewHireGraceDays",
+    };
 
     public static async Task ApplyStartupDdlAsync(AppDbContext db)
     {
@@ -531,6 +584,30 @@ public static class DatabaseStartupDdl
         if (!ddlSql.Contains("20261029111153_AddOverallThresholdsToKpiConfiguration", StringComparison.OrdinalIgnoreCase))
         {
             errors.Add("Missing migration history entry for 20261029111153_AddOverallThresholdsToKpiConfiguration.");
+        }
+
+        // Role-based KPI versioning & shared calculation parameters (FR-061, FR-062)
+        foreach (var column in KpiVersioningAndCalcParamColumns)
+        {
+            if (!ddlSql.Contains($"ALTER TABLE \"KpiConfigurations\" ADD COLUMN IF NOT EXISTS \"{column}\"", StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add($"Missing ALTER TABLE idempotent addition for {column}.");
+            }
+        }
+
+        if (!ddlSql.Contains("\"IX_KpiConfigurations_TargetRole_IsActive_EffectiveStartDate\"", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("Missing index IX_KpiConfigurations_TargetRole_IsActive_EffectiveStartDate.");
+        }
+
+        if (!ddlSql.Contains("\"FK_KpiConfigurations_KpiConfigurations_ParentConfigurationId\"", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("Missing self-referencing foreign key FK_KpiConfigurations_KpiConfigurations_ParentConfigurationId.");
+        }
+
+        if (!ddlSql.Contains("20261204183947_AddRoleBasedKpiVersioningAndCalcParams", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("Missing migration history entry for 20261204183947_AddRoleBasedKpiVersioningAndCalcParams.");
         }
 
         return errors;

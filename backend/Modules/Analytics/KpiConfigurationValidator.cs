@@ -8,6 +8,30 @@ public static class KpiConfigurationValidator
 {
     private const double Epsilon = 0.01;
 
+    /// <summary>Fixed-formula standard template codes (FR-056). Their formulas cannot be edited.</summary>
+    public static readonly IReadOnlySet<string> StandardMetricCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "OTIF",
+        "ORDER_ACCURACY",
+        "COMPLETION_RATE",
+        "TASK_COMPLETION_RATE",
+        "AHT",
+        "AVERAGE_HANDLING_TIME"
+    };
+
+    public static readonly IReadOnlyList<string> ReportingPeriodTypes =
+        new[] { "Daily", "Weekly", "Monthly", "Quarterly", "Annual", "YTD", "Custom" };
+
+    public static readonly IReadOnlyList<string> CalendarTypes = new[] { "Calendar", "Fiscal" };
+
+    /// <summary>Returns the canonical spelling of a value from an allowed list, or null when not allowed.</summary>
+    public static string? Canonicalize(string? value, IReadOnlyList<string> allowed)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        return allowed.FirstOrDefault(a => string.Equals(a, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static (bool IsValid, List<string> Errors) ValidateConfiguration(
         KpiConfigurationRequestDTO dto,
         bool requireProspectiveFutureStart = false,
@@ -33,11 +57,7 @@ public static class KpiConfigurationValidator
             }
         }
 
-        if (!dto.DepartmentId.HasValue || dto.DepartmentId.Value == Guid.Empty)
-        {
-            errors.Add("Department is required.");
-        }
-
+        // Role-first (FR-058): TargetRole is required, DepartmentId is an optional override scope.
         if (string.IsNullOrWhiteSpace(dto.TargetRole))
         {
             errors.Add("Target role is required.");
@@ -47,9 +67,9 @@ public static class KpiConfigurationValidator
             errors.Add($"Invalid target role '{dto.TargetRole}'.");
         }
 
-        // Prospective dates validation
+        // Prospective dates validation (FR-062)
         var now = referenceUtcNow ?? DateTime.UtcNow;
-        if (requireProspectiveFutureStart && dto.EffectiveStartDate < now.Date)
+        if (requireProspectiveFutureStart && dto.EffectiveStartDate.Date < now.Date)
         {
             errors.Add("Prospective configuration effective start date cannot be in the past.");
         }
@@ -65,19 +85,45 @@ public static class KpiConfigurationValidator
             errors.Add($"Overall Green threshold ({dto.OverallGreenThreshold}) must be >= Amber threshold ({dto.OverallAmberThreshold}), and Amber must be >= Red threshold ({dto.OverallRedThreshold}).");
         }
 
-        // Items validation
+        // Shared calculation parameters (FR-061)
+        if (dto.OnTimeGraceWindowMinutes < 0)
+        {
+            errors.Add("On-time grace window (minutes) cannot be negative.");
+        }
+
+        if (dto.MinimumTaskCount < 0)
+        {
+            errors.Add("Minimum task count cannot be negative.");
+        }
+
+        if (dto.NewHireGraceDays < 0)
+        {
+            errors.Add("New-hire grace period (days) cannot be negative.");
+        }
+
+        if (dto.FiscalYearStartMonth < 1 || dto.FiscalYearStartMonth > 12)
+        {
+            errors.Add("Fiscal year start month must be between 1 and 12.");
+        }
+
+        if (Canonicalize(dto.ReportingPeriodType, ReportingPeriodTypes) == null)
+        {
+            errors.Add($"Invalid reporting period '{dto.ReportingPeriodType}'. Allowed: {string.Join(", ", ReportingPeriodTypes)}.");
+        }
+
+        if (Canonicalize(dto.CalendarType, CalendarTypes) == null)
+        {
+            errors.Add($"Invalid calendar type '{dto.CalendarType}'. Allowed: {string.Join(", ", CalendarTypes)}.");
+        }
+
+        // Items validation (multiple KPIs per role are allowed; weights must total 100%)
         if (dto.Items == null || dto.Items.Count == 0)
         {
             errors.Add("At least one KPI item is required in the configuration.");
-            return (errors.Count == 0, errors);
+            return (false, errors.Distinct().ToList());
         }
 
-        if (dto.Items.Count > 1)
-        {
-            errors.Add("Only one KPI metric can be configured per role.");
-        }
-
-        // 100% weight sum validation
+        // 100% weight sum validation (FR-060)
         double totalWeight = Math.Round(dto.Items.Sum(i => i.Weight), 2);
         if (Math.Abs(totalWeight - 100.0) > Epsilon)
         {
@@ -140,10 +186,14 @@ public static class KpiConfigurationValidator
                     }
                 }
             }
+            else if (!string.IsNullOrWhiteSpace(item.MetricCode) && !StandardMetricCodes.Contains(item.MetricCode.Trim()))
+            {
+                // Non-custom items must reference one of the fixed standard templates (FR-056).
+                errors.Add($"Item[{i}] '{item.Name}': Unknown standard KPI template '{item.MetricCode}'. Use a standard template ({string.Join(", ", StandardMetricCodes)}) or enable a custom formula.");
+            }
         }
 
         var distinctErrors = errors.Distinct().ToList();
         return (distinctErrors.Count == 0, distinctErrors);
     }
 }
-

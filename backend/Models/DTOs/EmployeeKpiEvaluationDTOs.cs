@@ -17,6 +17,13 @@ public class EmployeeKpiEvaluationResultDTO
 
     public Guid? ConfigurationId { get; set; }
     public string? ConfigurationTitle { get; set; }
+    public int? ConfigurationVersion { get; set; }
+
+    /// <summary>
+    /// "Scored", "InsufficientData" (below minimum task count) or "NewHireGrace" (within new-hire grace period).
+    /// </summary>
+    public string ScoringStatus { get; set; } = "Scored";
+    public string? ScoringStatusReason { get; set; }
 
     public int TotalAssignedTasks { get; set; }
     public int CompletedTasksCount { get; set; }

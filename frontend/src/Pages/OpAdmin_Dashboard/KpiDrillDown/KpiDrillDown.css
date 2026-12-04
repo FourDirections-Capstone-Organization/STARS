@@ -1504,3 +1504,38 @@
     font-size: 9px;
     padding: 1px 5px;
 }
+
+/* Configuration version + eligibility badges (FR-061 / FR-062) */
+.kpi-version-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.65rem;
+    font-weight: 700;
+    color: var(--teal, #00a99d);
+    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
+    border: 1px solid var(--teal-ring, rgba(0, 169, 157, 0.3));
+}
+
+.kpi-scoring-status-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.kpi-scoring-status-badge--insufficient {
+    color: #92400e;
+    background: #fef3c7;
+    border: 1px solid #fcd34d;
+}
+
+.kpi-scoring-status-badge--grace {
+    color: #1e40af;
+    background: #dbeafe;
+    border: 1px solid #93c5fd;
+}

@@ -16,16 +16,40 @@ public class AuditLogAccessMiddleware
     {
         await _next(context);
 
-        if (context.Response.StatusCode == 403 &&
-            context.Request.Path.StartsWithSegments("/api/audit-logs") &&
-            context.Request.Method == "GET")
-        {
-            var userId = GetUserIdFromClaims(context);
-            var ipAddress = GetIpAddress(context);
+        if (context.Response.StatusCode != 403)
+            return;
 
-            await auditLogService.LogAccessDeniedAsync(userId, ipAddress, "AuditLog");
+        string? targetEntity = null;
+        if (context.Request.Path.StartsWithSegments("/api/audit-logs") && context.Request.Method == "GET")
+        {
+            targetEntity = "AuditLog";
         }
+        else if (IsKpiConfigurationPath(context.Request.Path))
+        {
+            // FR-063: KPI configuration is Manager-only; any rejected attempt (any HTTP method) is logged.
+            targetEntity = "KpiConfiguration";
+        }
+
+        if (targetEntity == null)
+            return;
+
+        var userId = GetUserIdFromClaims(context);
+        var ipAddress = GetIpAddress(context);
+
+        await auditLogService.LogAccessDeniedAsync(userId, ipAddress, targetEntity);
     }
+
+    private static readonly PathString[] KpiConfigurationPaths =
+    {
+        "/api/kpi/configurations",
+        "/api/kpi/formula",
+        "/api/kpi/variables",
+        "/api/kpi/test-formula",
+        "/api/kpi/departments"
+    };
+
+    private static bool IsKpiConfigurationPath(PathString path) =>
+        KpiConfigurationPaths.Any(p => path.StartsWithSegments(p));
 
     private static Guid? GetUserIdFromClaims(HttpContext context)
     {

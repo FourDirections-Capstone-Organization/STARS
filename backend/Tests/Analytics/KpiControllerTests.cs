@@ -726,7 +726,7 @@ public class KpiControllerTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task CreateConfiguration_WhenTargetRoleNotApplicableToDepartment_Returns400BadRequest()
+    public async System.Threading.Tasks.Task CreateConfiguration_IsRoleFirst_AcceptsAnyRoleForOptionalDepartmentOverride()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
@@ -739,18 +739,66 @@ public class KpiControllerTests
 
         var controller = CreateController(db: db);
         var request = CreateValidConfigurationRequest(coordDept.Id);
-        request.TargetRole = "Courier"; // Not applicable to Coordinator & Customer Service Team
+        request.TargetRole = "courier"; // Role-first (FR-058): department is an optional scope, not a role filter
+
+        var actionResult = await controller.CreateConfiguration(request);
+
+        var createdResult = actionResult.Should().BeOfType<CreatedAtActionResult>().Subject;
+        var response = createdResult.Value.Should().BeOfType<ApiResponseDTO<KpiConfigurationResponseDTO>>().Subject;
+        response.IsSuccess.Should().BeTrue();
+        response.Data!.TargetRole.Should().Be("Courier");
+        response.Data.VersionNumber.Should().Be(1);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task CreateConfiguration_WithoutDepartment_CreatesCompanyWideRoleSetAndAuditLog()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+        using var db = new AppDbContext(options);
+
+        var managerId = Guid.NewGuid();
+        var controller = CreateController(db: db, currentUserId: managerId);
+        var request = CreateValidConfigurationRequest();
+        request.DepartmentId = null;
+
+        var actionResult = await controller.CreateConfiguration(request);
+
+        var createdResult = actionResult.Should().BeOfType<CreatedAtActionResult>().Subject;
+        var response = createdResult.Value.Should().BeOfType<ApiResponseDTO<KpiConfigurationResponseDTO>>().Subject;
+        response.Data!.DepartmentId.Should().BeNull();
+
+        var audit = await db.AuditLogs.SingleAsync();
+        audit.ActionType.Should().Be(AuditActionType.Create);
+        audit.TargetEntity.Should().Be("KpiConfiguration");
+        audit.TargetEntityId.Should().Be(response.Data.Id);
+        audit.UserId.Should().Be(managerId);
+        audit.NewValue.Should().Contain(request.Title);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task CreateConfiguration_WhenEffectiveStartDateInPast_Returns400BadRequest()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+        using var db = new AppDbContext(options);
+
+        var controller = CreateController(db: db);
+        var request = CreateValidConfigurationRequest();
+        request.DepartmentId = null;
+        request.EffectiveStartDate = DateTime.UtcNow.AddDays(-2);
 
         var actionResult = await controller.CreateConfiguration(request);
 
         var badRequestResult = actionResult.Should().BeOfType<BadRequestObjectResult>().Subject;
-        var response = badRequestResult.Value.Should().BeOfType<ApiResponseDTO<KpiConfigurationResponseDTO>>().Subject;
-        response.IsSuccess.Should().BeFalse();
-        response.Message.Should().Contain("not applicable to department");
+        badRequestResult.Value.As<ApiResponseDTO<KpiConfigurationResponseDTO>>().Message.Should().Contain("cannot be in the past");
+        (await db.KpiConfigurations.CountAsync()).Should().Be(0);
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task CreateConfiguration_WhenMultipleMetricsSubmitted_Returns400BadRequest()
+    public async System.Threading.Tasks.Task CreateConfiguration_WhenMultipleMetricsSumTo100_PersistsAllItems()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
@@ -776,10 +824,11 @@ public class KpiControllerTests
 
         var actionResult = await controller.CreateConfiguration(request);
 
-        var badRequestResult = actionResult.Should().BeOfType<BadRequestObjectResult>().Subject;
-        var response = badRequestResult.Value.Should().BeOfType<ApiResponseDTO<KpiConfigurationResponseDTO>>().Subject;
-        response.IsSuccess.Should().BeFalse();
-        response.Message.Should().Contain("Only one KPI metric can be configured per role");
+        var createdResult = actionResult.Should().BeOfType<CreatedAtActionResult>().Subject;
+        var response = createdResult.Value.Should().BeOfType<ApiResponseDTO<KpiConfigurationResponseDTO>>().Subject;
+        response.IsSuccess.Should().BeTrue();
+        response.Data!.Items.Should().HaveCount(2);
+        response.Data.Items.Sum(i => i.Weight).Should().Be(100.0);
     }
 
     [Fact]
@@ -811,7 +860,7 @@ public class KpiControllerTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task UpdateConfiguration_WhenValid_UpdatesFieldsAndItems()
+    public async System.Threading.Tasks.Task UpdateConfiguration_WhenValid_CreatesNewImmutableVersionAndClosesPrevious()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
@@ -830,6 +879,7 @@ public class KpiControllerTests
             DepartmentId = dept.Id,
             TargetRole = "Courier",
             IsActive = true,
+            EffectiveStartDate = DateTime.UtcNow.AddMonths(-6),
             OverallGreenThreshold = 85.0,
             OverallAmberThreshold = 70.0,
             OverallRedThreshold = 60.0,
@@ -853,15 +903,135 @@ public class KpiControllerTests
         var response = okResult.Value.Should().BeOfType<ApiResponseDTO<KpiConfigurationResponseDTO>>().Subject;
 
         response.IsSuccess.Should().BeTrue();
-        response.Data!.Title.Should().Be("Updated 2026 Q4 Operations Config");
+        response.Data!.Id.Should().NotBe(configId);
+        response.Data.Title.Should().Be("Updated 2026 Q4 Operations Config");
         response.Data.OverallGreenThreshold.Should().Be(92.0);
+        response.Data.VersionNumber.Should().Be(2);
+        response.Data.ParentConfigurationId.Should().Be(configId);
         response.Data.Items.Should().HaveCount(1);
 
-        // Verify in DB
-        var updatedInDb = await db.KpiConfigurations.Include(c => c.Items).FirstAsync(c => c.Id == existingConfig.Id);
-        updatedInDb.Title.Should().Be("Updated 2026 Q4 Operations Config");
-        updatedInDb.OverallGreenThreshold.Should().Be(92.0);
-        updatedInDb.Items.Should().HaveCount(1);
+        // The previous version is preserved untouched except for its closed effective window.
+        db.ChangeTracker.Clear();
+        var previous = await db.KpiConfigurations.Include(c => c.Items).FirstAsync(c => c.Id == configId);
+        previous.Title.Should().Be("Old 2025 Config");
+        previous.OverallGreenThreshold.Should().Be(85.0);
+        previous.IsActive.Should().BeTrue();
+        previous.Items.Should().ContainSingle(i => i.Name == "Old Item");
+        previous.EffectiveEndDate.Should().Be(DateTime.SpecifyKind(updateRequest.EffectiveStartDate, DateTimeKind.Utc).AddSeconds(-1));
+
+        var audit = await db.AuditLogs.SingleAsync();
+        audit.ActionType.Should().Be(AuditActionType.Update);
+        audit.OldValue.Should().Contain("Old 2025 Config");
+        audit.NewValue.Should().Contain("Updated 2026 Q4 Operations Config");
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task UpdateConfiguration_WhenNewerVersionExists_Returns409Conflict()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+        using var db = new AppDbContext(options);
+
+        var controller = CreateController(db: db);
+        var request = CreateValidConfigurationRequest();
+        request.DepartmentId = null;
+
+        var v1 = (await controller.CreateConfiguration(request)).As<CreatedAtActionResult>()
+            .Value.As<ApiResponseDTO<KpiConfigurationResponseDTO>>().Data!;
+        var v2 = (await controller.UpdateConfiguration(v1.Id, request)).As<OkObjectResult>()
+            .Value.As<ApiResponseDTO<KpiConfigurationResponseDTO>>().Data!;
+        v2.VersionNumber.Should().Be(2);
+
+        var staleEdit = await controller.UpdateConfiguration(v1.Id, request);
+
+        staleEdit.Should().BeOfType<ConflictObjectResult>();
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task UpdateConfiguration_WhenRoleChanged_Returns400BadRequest()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+        using var db = new AppDbContext(options);
+
+        var controller = CreateController(db: db);
+        var request = CreateValidConfigurationRequest();
+        request.DepartmentId = null;
+        var v1 = (await controller.CreateConfiguration(request)).As<CreatedAtActionResult>()
+            .Value.As<ApiResponseDTO<KpiConfigurationResponseDTO>>().Data!;
+
+        request.TargetRole = "Encoder";
+        var result = await controller.UpdateConfiguration(v1.Id, request);
+
+        result.Should().BeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task GetRoleVersionHistory_ReturnsVersionsNewestFirst_AndRequiresValidRole()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+        using var db = new AppDbContext(options);
+
+        var controller = CreateController(db: db);
+        var request = CreateValidConfigurationRequest();
+        request.DepartmentId = null;
+        var v1 = (await controller.CreateConfiguration(request)).As<CreatedAtActionResult>()
+            .Value.As<ApiResponseDTO<KpiConfigurationResponseDTO>>().Data!;
+        await controller.UpdateConfiguration(v1.Id, request);
+
+        var other = CreateValidConfigurationRequest();
+        other.DepartmentId = null;
+        other.TargetRole = "Encoder";
+        await controller.CreateConfiguration(other);
+
+        var historyResult = await controller.GetRoleVersionHistory("courier");
+        var history = historyResult.Should().BeOfType<OkObjectResult>().Subject
+            .Value.As<ApiResponseDTO<List<KpiConfigurationResponseDTO>>>().Data!;
+        history.Select(h => h.VersionNumber).Should().Equal(2, 1);
+        history.Should().OnlyContain(h => h.TargetRole == "Courier");
+
+        (await controller.GetRoleVersionHistory("NotARole")).Should().BeOfType<BadRequestObjectResult>();
+        (await controller.GetRoleVersionHistory(null)).Should().BeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task DeleteConfiguration_WhenLatestVersionDeleted_ReopensParentAndLogsAudit()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+        using var db = new AppDbContext(options);
+
+        var v1Id = Guid.NewGuid();
+        db.KpiConfigurations.Add(new KpiConfiguration
+        {
+            Id = v1Id,
+            Title = "Courier v1",
+            TargetRole = "Courier",
+            IsActive = true,
+            EffectiveStartDate = DateTime.UtcNow.AddMonths(-3),
+            Items = new List<KpiItem> { new() { Name = "OTIF", MetricCode = "OTIF", Weight = 100, GreenThreshold = 90, AmberThreshold = 80, RedThreshold = 70 } }
+        });
+        await db.SaveChangesAsync();
+
+        var controller = CreateController(db: db);
+        var request = CreateValidConfigurationRequest();
+        request.DepartmentId = null;
+        var v2 = (await controller.UpdateConfiguration(v1Id, request)).As<OkObjectResult>()
+            .Value.As<ApiResponseDTO<KpiConfigurationResponseDTO>>().Data!;
+        (await db.KpiConfigurations.FindAsync(v1Id))!.EffectiveEndDate.Should().NotBeNull();
+
+        var deleteResult = await controller.DeleteConfiguration(v2.Id);
+
+        deleteResult.Should().BeOfType<OkObjectResult>();
+        db.ChangeTracker.Clear();
+        (await db.KpiConfigurations.FindAsync(v1Id))!.EffectiveEndDate.Should().BeNull();
+        (await db.AuditLogs.Where(a => a.ActionType == AuditActionType.Delete).SingleAsync())
+            .OldValue.Should().Contain(request.Title);
     }
 
     [Fact]

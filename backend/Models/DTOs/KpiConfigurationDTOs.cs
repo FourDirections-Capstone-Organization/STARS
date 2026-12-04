@@ -50,21 +50,29 @@ public class KpiItemRequestDTO : IValidatableObject
 
         if (IsLowerBetter)
         {
-            if (GreenThreshold > AmberThreshold || AmberThreshold > RedThreshold)
+            if (GreenThreshold >= AmberThreshold || AmberThreshold >= RedThreshold)
             {
                 yield return new ValidationResult(
-                    $"For metric '{Name}' (lower is better), Green threshold ({GreenThreshold}) must be <= Amber threshold ({AmberThreshold}), and Amber must be <= Red threshold ({RedThreshold}).",
+                    $"For metric '{Name}' (lower is better), thresholds must not overlap: Green ({GreenThreshold}) < Amber ({AmberThreshold}) < Red ({RedThreshold}).",
                     new[] { nameof(GreenThreshold), nameof(AmberThreshold), nameof(RedThreshold) });
             }
         }
         else
         {
-            if (GreenThreshold < AmberThreshold || AmberThreshold < RedThreshold)
+            if (GreenThreshold <= AmberThreshold || AmberThreshold <= RedThreshold)
             {
                 yield return new ValidationResult(
-                    $"For metric '{Name}', Green threshold ({GreenThreshold}) must be >= Amber threshold ({AmberThreshold}), and Amber must be >= Red threshold ({RedThreshold}).",
+                    $"For metric '{Name}' (higher is better), thresholds must not overlap: Green ({GreenThreshold}) > Amber ({AmberThreshold}) > Red ({RedThreshold}).",
                     new[] { nameof(GreenThreshold), nameof(AmberThreshold), nameof(RedThreshold) });
             }
+        }
+
+        if (!IsCustomFormula && !string.IsNullOrWhiteSpace(CustomFormula))
+        {
+            // Standard templates (FR-056) have fixed formulas that cannot be overridden.
+            yield return new ValidationResult(
+                $"Standard KPI template '{Name}' has a fixed formula; a custom formula cannot be supplied.",
+                new[] { nameof(CustomFormula) });
         }
 
         if (IsCustomFormula)
@@ -145,17 +153,27 @@ public class KpiConfigurationRequestDTO : IValidatableObject
     [Range(0.0, 100.0, ErrorMessage = "Overall Red threshold must be between 0 and 100.")]
     public double OverallRedThreshold { get; set; } = 60.0;
 
+    // Shared calculation parameters (FR-061)
+    public int OnTimeGraceWindowMinutes { get; set; } = 0;
+    public bool ExcludeOnHoldTime { get; set; } = true;
+    public bool ExcludeCancelledTasks { get; set; } = true;
+    public bool ExcludeCustomerCausedFailures { get; set; } = true;
+
+    [MaxLength(20)]
+    public string ReportingPeriodType { get; set; } = "Monthly";
+
+    [MaxLength(20)]
+    public string CalendarType { get; set; } = "Calendar";
+
+    public int FiscalYearStartMonth { get; set; } = 1;
+    public int MinimumTaskCount { get; set; } = 0;
+    public int NewHireGraceDays { get; set; } = 0;
+
     public List<KpiItemRequestDTO> Items { get; set; } = new();
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (!DepartmentId.HasValue || DepartmentId.Value == Guid.Empty)
-        {
-            yield return new ValidationResult(
-                "Department is required.",
-                new[] { nameof(DepartmentId) });
-        }
-
+        // DepartmentId is optional (role-first KPI sets, FR-058); TargetRole is required.
         if (string.IsNullOrWhiteSpace(TargetRole))
         {
             yield return new ValidationResult(
@@ -194,13 +212,6 @@ public class KpiConfigurationRequestDTO : IValidatableObject
         }
         else
         {
-            if (Items.Count > 1)
-            {
-                yield return new ValidationResult(
-                    "Only one KPI metric can be configured per role.",
-                    new[] { nameof(Items) });
-            }
-
             // 4. Weight sum validation (must sum to 100%)
             double totalWeight = Math.Round(Items.Sum(i => i.Weight), 2);
             if (Math.Abs(totalWeight - 100.0) > 0.01)
@@ -260,6 +271,22 @@ public class KpiConfigurationResponseDTO
     public double OverallGreenThreshold { get; set; }
     public double OverallAmberThreshold { get; set; }
     public double OverallRedThreshold { get; set; }
+
+    // Versioning (FR-062)
+    public int VersionNumber { get; set; } = 1;
+    public Guid? ParentConfigurationId { get; set; }
+
+    // Shared calculation parameters (FR-061)
+    public int OnTimeGraceWindowMinutes { get; set; }
+    public bool ExcludeOnHoldTime { get; set; } = true;
+    public bool ExcludeCancelledTasks { get; set; } = true;
+    public bool ExcludeCustomerCausedFailures { get; set; } = true;
+    public string ReportingPeriodType { get; set; } = "Monthly";
+    public string CalendarType { get; set; } = "Calendar";
+    public int FiscalYearStartMonth { get; set; } = 1;
+    public int MinimumTaskCount { get; set; }
+    public int NewHireGraceDays { get; set; }
+
     public Guid? CreatedById { get; set; }
     public string? CreatedByName { get; set; }
     public DateTime CreatedAt { get; set; }
