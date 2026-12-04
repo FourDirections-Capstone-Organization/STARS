@@ -15,7 +15,7 @@ namespace Backend.Controllers;
 
 /// <summary>
 /// Controller for managing performance evaluation templates, reviews, scoring, and workflow transitions.
-/// Enforces ManagerOnly policy on administrative actions and CanAccessEmployeeData guards on employee records.
+/// Enforces CoordinatorAndAbove policy on administrative actions and CanAccessEmployeeData guards on employee records.
 /// </summary>
 [ApiController]
 [Route("api/performance")]
@@ -55,7 +55,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators.
     /// </summary>
     [HttpGet("templates")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> GetAllTemplates(
         [FromQuery] bool? activeOnly,
         [FromQuery] Guid? departmentId,
@@ -83,7 +83,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators.
     /// </summary>
     [HttpGet("templates/{id:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> GetTemplateById(Guid id, CancellationToken cancellationToken = default)
     {
         var template = await _templateService.GetTemplateByIdAsync(id, cancellationToken);
@@ -101,7 +101,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators.
     /// </summary>
     [HttpPost("templates")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> CreateTemplate(
         [FromBody] EvaluationTemplate template,
         CancellationToken cancellationToken = default)
@@ -134,7 +134,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators.
     /// </summary>
     [HttpPut("templates/{id:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> UpdateTemplate(
         Guid id,
         [FromBody] EvaluationTemplate template,
@@ -165,7 +165,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators.
     /// </summary>
     [HttpDelete("templates/{id:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> DeleteTemplate(Guid id, CancellationToken cancellationToken = default)
     {
         var result = await _templateService.DeleteTemplateAsync(id, cancellationToken);
@@ -191,7 +191,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators.
     /// </summary>
     [HttpPost("reviews")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> CreateReview(
         [FromBody] CreatePerformanceReviewDTO request,
         CancellationToken cancellationToken = default)
@@ -211,8 +211,12 @@ public class PerformanceEvaluationController : ControllerBase
             return BadRequest(ApiResponseDTO<PerformanceReviewSummaryDTO>.Failure("Template ID is required."));
         }
 
-        var template = await _templateService.GetTemplateByIdAsync(request.TemplateId, cancellationToken);
-        if (template == null)
+        var templateTitle = await _context.EvaluationTemplates
+            .AsNoTracking()
+            .Where(t => t.Id == request.TemplateId)
+            .Select(t => t.Title)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (templateTitle == null)
         {
             return BadRequest(ApiResponseDTO<PerformanceReviewSummaryDTO>.Failure(
                 $"Evaluation template with ID '{request.TemplateId}' was not found."));
@@ -266,7 +270,7 @@ public class PerformanceEvaluationController : ControllerBase
         _context.PerformanceReviews.Add(review);
         await _context.SaveChangesAsync(cancellationToken);
 
-        var summary = MapToSummaryDTO(review, template.Title);
+        var summary = MapToSummaryDTO(review, templateTitle);
 
         return CreatedAtAction(
             nameof(GetReviewById),
@@ -297,14 +301,9 @@ public class PerformanceEvaluationController : ControllerBase
 
             var query = _context.PerformanceReviews
                 .AsNoTracking()
-                .Include(r => r.Template)
-                .Include(r => r.Department)
-                .Include(r => r.Team)
-                .Include(r => r.Employee)
-                .Include(r => r.Reviewer)
                 .AsQueryable();
 
-            if (!IsManagerOrAdmin())
+            if (!IsCoordinatorOrAbove())
             {
                 var currentUserId = GetCurrentUserId();
                 if (!currentUserId.HasValue)
@@ -359,12 +358,38 @@ public class PerformanceEvaluationController : ControllerBase
                 query = query.Where(r => r.EmployeeId == filter.EmployeeId.Value);
             }
 
-            var reviews = await query
+            var summaries = await query
                 .OrderByDescending(r => r.PeriodEnd)
                 .ThenByDescending(r => r.CreatedAt)
+                .Select(r => new PerformanceReviewSummaryDTO
+                {
+                    Id = r.Id,
+                    TemplateId = r.TemplateId,
+                    TemplateTitle = r.Template != null ? r.Template.Title : string.Empty,
+                    Title = r.Title,
+                    Description = r.Description,
+                    Scope = r.Scope,
+                    Status = r.Status,
+                    PeriodStart = r.PeriodStart,
+                    PeriodEnd = r.PeriodEnd,
+                    DepartmentId = r.DepartmentId,
+                    DepartmentName = r.Department != null ? r.Department.Name : null,
+                    TeamId = r.TeamId,
+                    TeamName = r.Team != null ? r.Team.Name : null,
+                    EmployeeId = r.EmployeeId,
+                    EmployeeName = r.Employee != null
+                        ? (r.Employee.FirstName + " " + r.Employee.LastName).Trim()
+                        : null,
+                    ReviewerId = r.ReviewerId,
+                    ReviewerName = r.Reviewer != null
+                        ? (r.Reviewer.FirstName + " " + r.Reviewer.LastName).Trim()
+                        : null,
+                    IsFinalized = r.Status == ReviewWorkflowStatus.Finalized,
+                    FinalizedAt = r.FinalizedAt,
+                    CreatedAt = r.CreatedAt,
+                    UpdatedAt = r.UpdatedAt
+                })
                 .ToListAsync(cancellationToken);
-
-            var summaries = reviews.Select(r => MapToSummaryDTO(r, r.Template?.Title ?? string.Empty)).ToList();
 
             return Ok(ApiResponseDTO<List<PerformanceReviewSummaryDTO>>.Success(summaries));
         }
@@ -384,10 +409,25 @@ public class PerformanceEvaluationController : ControllerBase
     [HttpGet("reviews/{id:guid}")]
     public async Task<IActionResult> GetReviewById(Guid id, CancellationToken cancellationToken = default)
     {
+        var isCoordinatorOrAbove = IsCoordinatorOrAbove();
+        var currentUserId = isCoordinatorOrAbove ? null : GetCurrentUserId();
+        if (!isCoordinatorOrAbove && !currentUserId.HasValue)
+        {
+            return Unauthorized(ApiResponseDTO<ReviewResultDTO>.Failure("User is not authenticated."));
+        }
+
         var review = await _context.PerformanceReviews
             .AsNoTracking()
-            .Include(r => r.Ratings)
-            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+            .Where(r => r.Id == id)
+            .Select(r => new
+            {
+                r.Id,
+                r.Scope,
+                r.EmployeeId,
+                HasRatingForCurrentUser = !isCoordinatorOrAbove &&
+                    r.Ratings.Any(rt => rt.EmployeeId == currentUserId!.Value)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
         if (review == null)
         {
@@ -395,17 +435,11 @@ public class PerformanceEvaluationController : ControllerBase
                 $"Performance review with ID '{id}' was not found."));
         }
 
-        if (!IsManagerOrAdmin())
+        if (!isCoordinatorOrAbove)
         {
-            var currentUserId = GetCurrentUserId();
-            if (!currentUserId.HasValue)
-            {
-                return Unauthorized(ApiResponseDTO<ReviewResultDTO>.Failure("User is not authenticated."));
-            }
-
             if (review.Scope == ReviewScope.Individual)
             {
-                if (review.EmployeeId != currentUserId.Value)
+                if (review.EmployeeId != currentUserId!.Value)
                 {
                     return StatusCode(
                         StatusCodes.Status403Forbidden,
@@ -415,8 +449,8 @@ public class PerformanceEvaluationController : ControllerBase
             }
             else
             {
-                var isIncluded = review.Ratings.Any(rt => rt.EmployeeId == currentUserId.Value) ||
-                                 review.EmployeeId == currentUserId.Value;
+                var isIncluded = review.HasRatingForCurrentUser ||
+                                 review.EmployeeId == currentUserId!.Value;
 
                 if (!isIncluded)
                 {
@@ -430,9 +464,8 @@ public class PerformanceEvaluationController : ControllerBase
 
         var result = await _scoringService.CalculateReviewScoreAsync(id, cancellationToken);
 
-        if (!IsManagerOrAdmin())
+        if (!isCoordinatorOrAbove)
         {
-            var currentUserId = GetCurrentUserId();
             result.Employees = result.Employees
                 .Where(e => e.EmployeeId == currentUserId!.Value)
                 .ToList();
@@ -480,7 +513,7 @@ public class PerformanceEvaluationController : ControllerBase
                         "Forbidden: You do not have permission to view another employee's performance score."));
             }
         }
-        else if (!IsManagerOrAdmin())
+        else if (!IsCoordinatorOrAbove())
         {
             var currentUserId = GetCurrentUserId();
             if (!currentUserId.HasValue)
@@ -572,7 +605,7 @@ public class PerformanceEvaluationController : ControllerBase
                         "Forbidden: You do not have permission to submit self-assessment ratings for another employee."));
             }
 
-            if (!IsManagerOrAdmin())
+            if (!IsCoordinatorOrAbove())
             {
                 var normalizedCheck = request.GetNormalizedRatings();
                 if (normalizedCheck.Any(r => r.ManagerScore.HasValue || !string.IsNullOrEmpty(r.ManagerComment)))
@@ -584,7 +617,7 @@ public class PerformanceEvaluationController : ControllerBase
         }
         else if (review.Status == ReviewWorkflowStatus.ManagerReview)
         {
-            if (!IsManagerOrAdmin())
+            if (!IsCoordinatorOrAbove())
             {
                 return StatusCode(
                     StatusCodes.Status403Forbidden,
@@ -615,17 +648,15 @@ public class PerformanceEvaluationController : ControllerBase
             }
         }
 
+        // Pre-fetch existing ratings in 1 query to avoid N+1 round-trips
+        var existingRatings = await _context.CriterionRatings
+            .Where(r => r.ReviewId == id && r.EmployeeId == targetEmployeeId.Value)
+            .ToDictionaryAsync(r => r.CriterionId, cancellationToken);
+
         // Upsert ratings
         foreach (var item in normalizedRatings)
         {
-            var existing = await _context.CriterionRatings
-                .FirstOrDefaultAsync(
-                    r => r.ReviewId == id &&
-                         r.EmployeeId == targetEmployeeId.Value &&
-                         r.CriterionId == item.CriterionId,
-                    cancellationToken);
-
-            if (existing == null)
+            if (!existingRatings.TryGetValue(item.CriterionId, out var existing))
             {
                 existing = new CriterionRating
                 {
@@ -636,6 +667,7 @@ public class PerformanceEvaluationController : ControllerBase
                     CreatedAt = DateTime.UtcNow
                 };
                 _context.CriterionRatings.Add(existing);
+                existingRatings[item.CriterionId] = existing;
             }
 
             if (review.Status == ReviewWorkflowStatus.SelfAssessment)
@@ -683,7 +715,7 @@ public class PerformanceEvaluationController : ControllerBase
                 $"Performance review with ID '{id}' was not found."));
         }
 
-        if (!IsManagerOrAdmin())
+        if (!IsCoordinatorOrAbove())
         {
             if (review.EmployeeId.HasValue && !CanAccessEmployeeData(review.EmployeeId.Value))
             {
@@ -732,7 +764,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators. Returns 422 if the evaluation template has AI recommendations disabled.
     /// </summary>
     [HttpPost("reviews/{reviewId:guid}/ai-recommend/{employeeId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> GenerateAiRecommendation(
         Guid reviewId,
         Guid employeeId,
@@ -766,7 +798,7 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators. Does NOT mutate review scores or review workflow status.
     /// </summary>
     [HttpPut("reviews/{reviewId:guid}/ai-recommend/{employeeId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> UpdateAiRecommendation(
         Guid reviewId,
         Guid employeeId,
@@ -833,7 +865,7 @@ public class PerformanceEvaluationController : ControllerBase
         }
 
         // Non-manager employees can only view recommendations that have been Approved
-        if (!IsManagerOrAdmin() && recommendation.Status != AiRecommendationStatus.Approved)
+        if (!IsCoordinatorOrAbove() && recommendation.Status != AiRecommendationStatus.Approved)
         {
             return StatusCode(
                 StatusCodes.Status403Forbidden,
@@ -894,14 +926,14 @@ public class PerformanceEvaluationController : ControllerBase
     /// Restricted to Managers and Administrators. Blocked if an AI recommendation is still in Pending status.
     /// </summary>
     [HttpPost("reviews/{reviewId:guid}/development-plan/{employeeId:guid}")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> CreateDevelopmentPlan(
         Guid reviewId,
         Guid employeeId,
         [FromBody] CreateDevelopmentPlanRequestDTO request,
         CancellationToken cancellationToken = default)
     {
-        if (!IsManagerOrAdmin())
+        if (!IsCoordinatorOrAbove())
         {
             return StatusCode(
                 StatusCodes.Status403Forbidden,
@@ -1027,7 +1059,7 @@ public class PerformanceEvaluationController : ControllerBase
                 $"Development plan item with ID '{itemId}' was not found."));
         }
 
-        var isManager = IsManagerOrAdmin();
+        var isManager = IsCoordinatorOrAbove();
         var currentUserId = GetCurrentUserId();
 
         if (!isManager)
@@ -1180,10 +1212,26 @@ public class PerformanceEvaluationController : ControllerBase
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var isCoordinatorOrAbove = IsCoordinatorOrAbove();
+        var currentUserId = isCoordinatorOrAbove ? null : GetCurrentUserId();
+        if (!isCoordinatorOrAbove && !currentUserId.HasValue)
+        {
+            return Unauthorized(ApiResponseDTO<object>.Failure("User is not authenticated."));
+        }
+
         var review = await _context.PerformanceReviews
             .AsNoTracking()
-            .Include(r => r.Ratings)
-            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+            .Where(r => r.Id == id)
+            .Select(r => new
+            {
+                r.Id,
+                r.Title,
+                r.Scope,
+                r.EmployeeId,
+                HasRatingForCurrentUser = !isCoordinatorOrAbove &&
+                    r.Ratings.Any(rt => rt.EmployeeId == currentUserId!.Value)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
         if (review == null)
         {
@@ -1191,17 +1239,11 @@ public class PerformanceEvaluationController : ControllerBase
                 $"Performance review with ID '{id}' was not found."));
         }
 
-        if (!IsManagerOrAdmin())
+        if (!isCoordinatorOrAbove)
         {
-            var currentUserId = GetCurrentUserId();
-            if (!currentUserId.HasValue)
-            {
-                return Unauthorized(ApiResponseDTO<object>.Failure("User is not authenticated."));
-            }
-
             if (review.Scope == ReviewScope.Individual)
             {
-                if (review.EmployeeId != currentUserId.Value)
+                if (review.EmployeeId != currentUserId!.Value)
                 {
                     return StatusCode(
                         StatusCodes.Status403Forbidden,
@@ -1211,8 +1253,8 @@ public class PerformanceEvaluationController : ControllerBase
             }
             else
             {
-                var isIncluded = review.Ratings.Any(rt => rt.EmployeeId == currentUserId.Value) ||
-                                 review.EmployeeId == currentUserId.Value;
+                var isIncluded = review.HasRatingForCurrentUser ||
+                                 review.EmployeeId == currentUserId!.Value;
 
                 if (!isIncluded)
                 {
@@ -1226,9 +1268,8 @@ public class PerformanceEvaluationController : ControllerBase
 
         var result = await _scoringService.CalculateReviewScoreAsync(id, cancellationToken);
 
-        if (!IsManagerOrAdmin())
+        if (!isCoordinatorOrAbove)
         {
-            var currentUserId = GetCurrentUserId();
             result.Employees = result.Employees
                 .Where(e => e.EmployeeId == currentUserId!.Value)
                 .ToList();
@@ -1267,7 +1308,7 @@ public class PerformanceEvaluationController : ControllerBase
         return Guid.TryParse(idStr, out var id) ? id : null;
     }
 
-    private bool IsManagerOrAdmin()
+    private bool IsCoordinatorOrAbove()
     {
         if (ControllerContext?.HttpContext == null)
             return true;
@@ -1278,6 +1319,7 @@ public class PerformanceEvaluationController : ControllerBase
         var roleClaim = User.FindFirst(ClaimTypes.Role)?.Value ?? User.FindFirst("role")?.Value;
         if (!string.IsNullOrEmpty(roleClaim) &&
             (roleClaim.Equals("Manager", StringComparison.OrdinalIgnoreCase) ||
+             roleClaim.Equals("Coordinator", StringComparison.OrdinalIgnoreCase) ||
              roleClaim.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
              roleClaim.Equals("SystemAdmin", StringComparison.OrdinalIgnoreCase)))
         {
@@ -1285,6 +1327,7 @@ public class PerformanceEvaluationController : ControllerBase
         }
 
         return User.IsInRole(UserRole.Manager.ToString()) ||
+               User.IsInRole(UserRole.Coordinator.ToString()) ||
                User.IsInRole("Admin") ||
                User.IsInRole("SystemAdmin");
     }
@@ -1294,7 +1337,7 @@ public class PerformanceEvaluationController : ControllerBase
         if (ControllerContext?.HttpContext == null)
             return true;
 
-        if (IsManagerOrAdmin())
+        if (IsCoordinatorOrAbove())
             return true;
 
         var currentUserId = GetCurrentUserId();

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     Plus,
     Search,
@@ -163,12 +163,38 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
         };
     }, [initialTeams]);
 
+    const teamsListRef = useRef<TeamOption[]>(teamsList);
+    teamsListRef.current = teamsList;
+
     // Synchronize employees prop or fetch users if empty
     useEffect(() => {
         if (initialEmployees && initialEmployees.length > 0) {
             setEmployeesList(initialEmployees);
             return;
         }
+
+        const extractFromTeams = (teams: TeamOption[]): EmployeeOption[] => {
+            const extracted: EmployeeOption[] = [];
+            const seen = new Set<string>();
+            for (const tm of teams) {
+                for (const mem of tm.members || []) {
+                    const uid = mem.userId || mem.id;
+                    if (uid && !seen.has(uid)) {
+                        seen.add(uid);
+                        extracted.push({
+                            id: uid,
+                            fullName: mem.fullName || mem.employeeName || 'Staff Member',
+                            role: (mem as any).role || 'Team Member',
+                            departmentId: tm.departmentId || null,
+                            departmentName: tm.departmentName || null,
+                            teamId: tm.id,
+                            isActive: true
+                        });
+                    }
+                }
+            }
+            return extracted;
+        };
 
         let isMounted = true;
         api.get('/api/User?pageNumber=1&pageSize=200')
@@ -192,26 +218,8 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
                             };
                         });
                     setEmployeesList(mapped);
-                } else if (teamsList.length > 0) {
-                    const extracted: EmployeeOption[] = [];
-                    const seen = new Set<string>();
-                    for (const tm of teamsList) {
-                        for (const mem of tm.members || []) {
-                            const uid = mem.userId || mem.id;
-                            if (uid && !seen.has(uid)) {
-                                seen.add(uid);
-                                extracted.push({
-                                    id: uid,
-                                    fullName: mem.fullName || mem.employeeName || 'Staff Member',
-                                    role: (mem as any).role || 'Team Member',
-                                    departmentId: tm.departmentId || null,
-                                    departmentName: tm.departmentName || null,
-                                    teamId: tm.id,
-                                    isActive: true
-                                });
-                            }
-                        }
-                    }
+                } else if (teamsListRef.current.length > 0) {
+                    const extracted = extractFromTeams(teamsListRef.current);
                     if (extracted.length > 0) {
                         setEmployeesList(extracted);
                     }
@@ -219,26 +227,8 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
             })
             .catch(() => {
                 if (!isMounted) return;
-                if (teamsList.length > 0) {
-                    const extracted: EmployeeOption[] = [];
-                    const seen = new Set<string>();
-                    for (const tm of teamsList) {
-                        for (const mem of tm.members || []) {
-                            const uid = mem.userId || mem.id;
-                            if (uid && !seen.has(uid)) {
-                                seen.add(uid);
-                                extracted.push({
-                                    id: uid,
-                                    fullName: mem.fullName || mem.employeeName || 'Staff Member',
-                                    role: (mem as any).role || 'Team Member',
-                                    departmentId: tm.departmentId || null,
-                                    departmentName: tm.departmentName || null,
-                                    teamId: tm.id,
-                                    isActive: true
-                                });
-                            }
-                        }
-                    }
+                if (teamsListRef.current.length > 0) {
+                    const extracted = extractFromTeams(teamsListRef.current);
                     if (extracted.length > 0) {
                         setEmployeesList(extracted);
                     }
@@ -248,10 +238,45 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
         return () => {
             isMounted = false;
         };
-    }, [initialEmployees, teamsList]);
+    }, [initialEmployees]);
 
-    // Load reviews and templates
-    const loadData = useCallback(async () => {
+    // Load active templates (once on mount and on manual refresh)
+    const loadTemplates = useCallback(async () => {
+        const isLocalMockEnabled =
+            import.meta.env.DEV &&
+            import.meta.env.VITE_LOCAL_MOCK_PERFORMANCE_REVIEWS === 'true';
+
+        try {
+            const loadedTemplates = await fetchTemplates({ activeOnly: true });
+            if (isLocalMockEnabled && loadedTemplates.length === 0) {
+                try {
+                    const mockModulePath = './performanceReviewLocalMockData.ts';
+                    const mod = await import(/* @vite-ignore */ mockModulePath);
+                    setTemplates(mod.MOCK_EVALUATION_TEMPLATES || []);
+                    return;
+                } catch {
+                    // Fall through to set empty templates
+                }
+            }
+            setTemplates(loadedTemplates);
+        } catch (err: any) {
+            if (isLocalMockEnabled) {
+                try {
+                    const mockModulePath = './performanceReviewLocalMockData.ts';
+                    const mod = await import(/* @vite-ignore */ mockModulePath);
+                    setTemplates(mod.MOCK_EVALUATION_TEMPLATES || []);
+                    return;
+                } catch {
+                    // Fall through to standard error handling
+                }
+            }
+            const msg = err?.response?.data?.message || err?.message || 'Failed to load evaluation templates.';
+            error(msg);
+        }
+    }, [error]);
+
+    // Load reviews (on mount, filter changes, and manual refresh)
+    const loadReviews = useCallback(async () => {
         setLoading(true);
         setApiError('');
         const isLocalMockEnabled =
@@ -259,35 +284,14 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
             import.meta.env.VITE_LOCAL_MOCK_PERFORMANCE_REVIEWS === 'true';
 
         try {
-            const [reviewsRes, templatesRes] = await Promise.allSettled([
-                fetchReviews({
-                    status: filterStatus !== 'ALL' ? filterStatus : undefined,
-                    scope: filterScope !== 'ALL' ? filterScope : undefined,
-                    startDate: startDate || undefined,
-                    endDate: endDate || undefined
-                }),
-                fetchTemplates({ activeOnly: true })
-            ]);
+            const loadedReviews = await fetchReviews({
+                status: filterStatus !== 'ALL' ? filterStatus : undefined,
+                scope: filterScope !== 'ALL' ? filterScope : undefined,
+                startDate: startDate || undefined,
+                endDate: endDate || undefined
+            });
 
-            let loadedReviews: PerformanceReviewSummaryDTO[] = [];
-            let reviewsFailed = false;
-
-            if (reviewsRes.status === 'fulfilled') {
-                loadedReviews = reviewsRes.value;
-            } else {
-                reviewsFailed = true;
-            }
-
-            let loadedTemplates: EvaluationTemplate[] = [];
-            let templatesFailed = false;
-
-            if (templatesRes.status === 'fulfilled') {
-                loadedTemplates = templatesRes.value;
-            } else {
-                templatesFailed = true;
-            }
-
-            if (isLocalMockEnabled && (reviewsFailed || loadedReviews.length === 0)) {
+            if (isLocalMockEnabled && loadedReviews.length === 0) {
                 try {
                     const mockModulePath = './performanceReviewLocalMockData.ts';
                     const mod = await import(/* @vite-ignore */ mockModulePath);
@@ -300,44 +304,55 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
                         return true;
                     });
                     setReviews(filteredMock);
-                    if (templatesFailed || loadedTemplates.length === 0) {
-                        setTemplates(mod.MOCK_EVALUATION_TEMPLATES || []);
-                    } else {
-                        setTemplates(loadedTemplates);
-                    }
                     setIsUsingLocalMock(true);
                     return;
                 } catch {
-                    // Fall through to standard error handling if local mock file is absent
+                    // Fall through to standard handling
                 }
             }
 
             setIsUsingLocalMock(false);
-
-            if (!reviewsFailed) {
-                setReviews(loadedReviews);
-            } else {
-                const err = (reviewsRes as PromiseRejectedResult).reason;
-                const msg = err?.response?.data?.message || err?.message || 'Failed to load performance reviews.';
-                setApiError(msg);
-                error(msg);
+            setReviews(loadedReviews);
+        } catch (err: any) {
+            if (isLocalMockEnabled) {
+                try {
+                    const mockModulePath = './performanceReviewLocalMockData.ts';
+                    const mod = await import(/* @vite-ignore */ mockModulePath);
+                    const allMockReviews: PerformanceReviewSummaryDTO[] = mod.MOCK_PERFORMANCE_REVIEWS || [];
+                    const filteredMock = allMockReviews.filter(r => {
+                        if (filterStatus !== 'ALL' && r.status !== filterStatus) return false;
+                        if (filterScope !== 'ALL' && r.scope !== filterScope) return false;
+                        if (startDate && r.periodEnd < startDate) return false;
+                        if (endDate && r.periodStart > endDate) return false;
+                        return true;
+                    });
+                    setReviews(filteredMock);
+                    setIsUsingLocalMock(true);
+                    return;
+                } catch {
+                    // Fall through to standard error handling
+                }
             }
-
-            if (!templatesFailed) {
-                setTemplates(loadedTemplates);
-            } else {
-                const err = (templatesRes as PromiseRejectedResult).reason;
-                const msg = err?.response?.data?.message || err?.message || 'Failed to load evaluation templates.';
-                error(msg);
-            }
+            setIsUsingLocalMock(false);
+            const msg = err?.response?.data?.message || err?.message || 'Failed to load performance reviews.';
+            setApiError(msg);
+            error(msg);
         } finally {
             setLoading(false);
         }
     }, [filterStatus, filterScope, startDate, endDate, error]);
 
+    const loadData = useCallback(async () => {
+        await Promise.all([loadReviews(), loadTemplates()]);
+    }, [loadReviews, loadTemplates]);
+
     useEffect(() => {
-        loadData();
-    }, [loadData]);
+        loadTemplates();
+    }, [loadTemplates]);
+
+    useEffect(() => {
+        loadReviews();
+    }, [loadReviews]);
 
     // Summary counts for global status cards & quick-filter pills
     const summaryStats = useMemo(() => {

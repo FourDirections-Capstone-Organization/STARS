@@ -1,5 +1,7 @@
+using System.Reflection;
 using System.Security.Claims;
 using FluentAssertions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -994,6 +996,376 @@ public class PerformanceEvaluationControllerTests
 
         var objectResult = actionResult.Should().BeOfType<ObjectResult>().Subject;
         objectResult.StatusCode.Should().Be(StatusCodes.Status422UnprocessableEntity);
+    }
+
+    #endregion
+
+    #region Coordinator RBAC & Performance Optimization Tests
+
+    [Theory]
+    [InlineData(nameof(PerformanceEvaluationController.GetAllTemplates))]
+    [InlineData(nameof(PerformanceEvaluationController.GetTemplateById))]
+    [InlineData(nameof(PerformanceEvaluationController.CreateTemplate))]
+    [InlineData(nameof(PerformanceEvaluationController.UpdateTemplate))]
+    [InlineData(nameof(PerformanceEvaluationController.DeleteTemplate))]
+    [InlineData(nameof(PerformanceEvaluationController.CreateReview))]
+    [InlineData(nameof(PerformanceEvaluationController.GenerateAiRecommendation))]
+    [InlineData(nameof(PerformanceEvaluationController.UpdateAiRecommendation))]
+    [InlineData(nameof(PerformanceEvaluationController.CreateDevelopmentPlan))]
+    public void AdministrativeEndpoints_HaveCoordinatorAndAboveAuthorizePolicy(string methodName)
+    {
+        var method = typeof(PerformanceEvaluationController).GetMethod(methodName);
+        method.Should().NotBeNull();
+
+        var authorizeAttr = method!.GetCustomAttributes<AuthorizeAttribute>(inherit: true).FirstOrDefault();
+        authorizeAttr.Should().NotBeNull();
+        authorizeAttr!.Policy.Should().Be("CoordinatorAndAbove");
+    }
+
+    [Fact]
+    public async Task Coordinator_GetAllTemplates_Returns200Ok()
+    {
+        var (controller, context) = CreateController(UserRole.Coordinator);
+        context.EvaluationTemplates.Add(CreateValidTemplate());
+        await context.SaveChangesAsync();
+
+        var result = await controller.GetAllTemplates(activeOnly: true, departmentId: null, targetRole: null);
+
+        var ok = result.Should().BeOfType<OkObjectResult>().Subject;
+        ok.StatusCode.Should().Be(StatusCodes.Status200OK);
+    }
+
+    [Fact]
+    public async Task Coordinator_CreateReview_Returns201Created()
+    {
+        var (controller, context) = CreateController(UserRole.Coordinator);
+        var template = CreateValidTemplate();
+        context.EvaluationTemplates.Add(template);
+        await context.SaveChangesAsync();
+
+        var dto = new CreatePerformanceReviewDTO
+        {
+            TemplateId = template.Id,
+            Title = "Q4 Coordinator Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = Guid.NewGuid(),
+            PeriodStart = DateTime.UtcNow.AddMonths(-3),
+            PeriodEnd = DateTime.UtcNow
+        };
+
+        var result = await controller.CreateReview(dto);
+
+        var created = result.Should().BeOfType<CreatedAtActionResult>().Subject;
+        created.StatusCode.Should().Be(StatusCodes.Status201Created);
+    }
+
+    [Fact]
+    public async Task Coordinator_GetReviews_SeesOtherEmployeesReviews_Returns200Ok()
+    {
+        var coordinatorId = Guid.NewGuid();
+        var otherEmployeeId = Guid.NewGuid();
+        var (controller, context) = CreateController(UserRole.Coordinator, coordinatorId);
+
+        var template = CreateValidTemplate();
+        context.EvaluationTemplates.Add(template);
+        context.PerformanceReviews.Add(new PerformanceReview
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = template.Id,
+            Title = "Other Employee Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = otherEmployeeId,
+            Status = ReviewWorkflowStatus.SelfAssessment,
+            PeriodStart = DateTime.UtcNow.AddMonths(-1),
+            PeriodEnd = DateTime.UtcNow
+        });
+        await context.SaveChangesAsync();
+
+        var result = await controller.GetReviews(new PerformanceReviewFilterDTO());
+
+        var ok = result.Should().BeOfType<OkObjectResult>().Subject;
+        var response = ok.Value.Should().BeOfType<ApiResponseDTO<List<PerformanceReviewSummaryDTO>>>().Subject;
+        response.Data.Should().ContainSingle(r => r.EmployeeId == otherEmployeeId);
+    }
+
+    [Fact]
+    public async Task Coordinator_GetReviewById_And_GetReviewScore_Return200Ok()
+    {
+        var coordinatorId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var (controller, context) = CreateController(UserRole.Coordinator, coordinatorId);
+
+        var template = CreateValidTemplate();
+        var review = new PerformanceReview
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = template.Id,
+            Title = "Employee Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = employeeId,
+            Status = ReviewWorkflowStatus.ManagerReview,
+            PeriodStart = DateTime.UtcNow.AddMonths(-1),
+            PeriodEnd = DateTime.UtcNow
+        };
+        context.EvaluationTemplates.Add(template);
+        context.PerformanceReviews.Add(review);
+        await context.SaveChangesAsync();
+
+        var byIdResult = await controller.GetReviewById(review.Id);
+        byIdResult.Should().BeOfType<OkObjectResult>();
+
+        var scoreResult = await controller.GetReviewScore(review.Id, employeeId: null);
+        scoreResult.Should().BeOfType<OkObjectResult>();
+    }
+
+    [Fact]
+    public async Task Coordinator_UpdateRatings_ManagerReview_And_Transition_Return200Ok()
+    {
+        var coordinatorId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var (controller, context) = CreateController(UserRole.Coordinator, coordinatorId);
+
+        var template = CreateValidTemplate();
+        var critId = template.Sections.First().Criteria.First().Id;
+        var review = new PerformanceReview
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = template.Id,
+            Title = "Manager Stage Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = employeeId,
+            Status = ReviewWorkflowStatus.ManagerReview,
+            PeriodStart = DateTime.UtcNow.AddMonths(-1),
+            PeriodEnd = DateTime.UtcNow
+        };
+        context.EvaluationTemplates.Add(template);
+        context.PerformanceReviews.Add(review);
+        await context.SaveChangesAsync();
+
+        var ratingResult = await controller.UpdateRatings(review.Id, new SubmitReviewRatingsDTO
+        {
+            EmployeeId = employeeId,
+            Ratings = new List<CriterionRatingSubmissionDTO>
+            {
+                new() { CriterionId = critId, ManagerScore = 4.5, ManagerComment = "Strong delivery" }
+            }
+        });
+        ratingResult.Should().BeOfType<OkObjectResult>();
+
+        var transitionResult = await controller.TransitionReviewStatus(review.Id, new ReviewStatusTransitionDTO
+        {
+            TargetStatus = ReviewWorkflowStatus.HrReview
+        });
+        transitionResult.Should().BeOfType<OkObjectResult>();
+    }
+
+    [Fact]
+    public async Task Coordinator_CreateAndUpdateDevelopmentPlan_And_ExportCsv_Succeed()
+    {
+        var coordinatorId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var (controller, context) = CreateController(UserRole.Coordinator, coordinatorId);
+
+        var template = CreateValidTemplate();
+        var review = new PerformanceReview
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = template.Id,
+            Title = "Dev Plan & Export Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = employeeId,
+            Status = ReviewWorkflowStatus.HrReview,
+            PeriodStart = DateTime.UtcNow.AddMonths(-1),
+            PeriodEnd = DateTime.UtcNow
+        };
+        context.Users.Add(new User
+        {
+            Id = employeeId,
+            Username = "emp.devplan",
+            Email = "emp.devplan@stars.local",
+            FirstName = "Employee",
+            LastName = "DevPlan",
+            PasswordHash = "hash",
+            Role = UserRole.Courier
+        });
+        context.EvaluationTemplates.Add(template);
+        context.PerformanceReviews.Add(review);
+        await context.SaveChangesAsync();
+
+        var createPlanResult = await controller.CreateDevelopmentPlan(review.Id, employeeId, new CreateDevelopmentPlanRequestDTO
+        {
+            Items = new List<CreateDevelopmentPlanItemDTO>
+            {
+                new() { Description = "Complete advanced routing workshop" }
+            }
+        });
+        var createdPlanObj = createPlanResult.Should().BeOfType<ObjectResult>().Subject;
+        createdPlanObj.StatusCode.Should().Be(StatusCodes.Status201Created);
+        var planResponse = createdPlanObj.Value.Should().BeOfType<ApiResponseDTO<List<DevelopmentPlanItemDTO>>>().Subject;
+        var items = planResponse.Data!;
+        items.Should().ContainSingle();
+
+        var updateItemResult = await controller.UpdateDevelopmentPlanItem(items[0].Id, new UpdateDevelopmentPlanItemDTO
+        {
+            IsCompleted = true
+        });
+        updateItemResult.Should().BeOfType<OkObjectResult>();
+
+        var exportResult = await controller.ExportReviewCsv(review.Id);
+        exportResult.Should().BeOfType<FileContentResult>();
+    }
+
+    [Theory]
+    [InlineData(UserRole.Courier)]
+    [InlineData(UserRole.Encoder)]
+    public async Task NonCoordinatorEmployee_BlockedFromOtherEmployeeDataAndManagerRatings(UserRole role)
+    {
+        var callerId = Guid.NewGuid();
+        var otherEmployeeId = Guid.NewGuid();
+        var (controller, context) = CreateController(role, callerId);
+
+        var template = CreateValidTemplate();
+        var critId = template.Sections.First().Criteria.First().Id;
+        var review = new PerformanceReview
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = template.Id,
+            Title = "Other Employee Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = otherEmployeeId,
+            Status = ReviewWorkflowStatus.ManagerReview,
+            PeriodStart = DateTime.UtcNow.AddMonths(-1),
+            PeriodEnd = DateTime.UtcNow
+        };
+        context.EvaluationTemplates.Add(template);
+        context.PerformanceReviews.Add(review);
+        await context.SaveChangesAsync();
+
+        var getReviewsResult = await controller.GetReviews(new PerformanceReviewFilterDTO());
+        var okReviews = getReviewsResult.Should().BeOfType<OkObjectResult>().Subject;
+        var listResponse = okReviews.Value.Should().BeOfType<ApiResponseDTO<List<PerformanceReviewSummaryDTO>>>().Subject;
+        listResponse.Data.Should().BeEmpty();
+
+        var getByIdResult = await controller.GetReviewById(review.Id);
+        var forbidById = getByIdResult.Should().BeOfType<ObjectResult>().Subject;
+        forbidById.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+
+        var updateRatingsResult = await controller.UpdateRatings(review.Id, new SubmitReviewRatingsDTO
+        {
+            EmployeeId = callerId,
+            Ratings = new List<CriterionRatingSubmissionDTO>
+            {
+                new() { CriterionId = critId, ManagerScore = 5.0 }
+            }
+        });
+        var forbidRatings = updateRatingsResult.Should().BeOfType<ObjectResult>().Subject;
+        forbidRatings.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+
+        var exportResult = await controller.ExportReviewCsv(review.Id);
+        var forbidExport = exportResult.Should().BeOfType<ObjectResult>().Subject;
+        forbidExport.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+    }
+
+    [Fact]
+    public async Task UpdateRatings_BatchUpsert20Criteria_InsertsAndUpdatesCleanly()
+    {
+        var (controller, context) = CreateController(UserRole.Coordinator);
+        var template = CreateValidTemplate();
+        var section = template.Sections.First();
+        for (int i = 0; i < 18; i++)
+        {
+            section.Criteria.Add(new EvaluationCriterion
+            {
+                Id = Guid.NewGuid(),
+                SectionId = section.Id,
+                Title = $"Criterion {i + 3}",
+                Weight = 1.0,
+                Order = i + 3
+            });
+        }
+
+        var empId = Guid.NewGuid();
+        var review = new PerformanceReview
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = template.Id,
+            Title = "Batch Upsert Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = empId,
+            Status = ReviewWorkflowStatus.ManagerReview,
+            PeriodStart = DateTime.UtcNow.AddMonths(-1),
+            PeriodEnd = DateTime.UtcNow
+        };
+        context.EvaluationTemplates.Add(template);
+        context.PerformanceReviews.Add(review);
+        await context.SaveChangesAsync();
+
+        var criteriaIds = section.Criteria.Select(c => c.Id).ToList();
+        criteriaIds.Should().HaveCount(20);
+
+        // 1. Batch insert 20 ratings
+        var insertResult = await controller.UpdateRatings(review.Id, new SubmitReviewRatingsDTO
+        {
+            EmployeeId = empId,
+            Ratings = criteriaIds.Select(id => new CriterionRatingSubmissionDTO
+            {
+                CriterionId = id,
+                ManagerScore = 3.5
+            }).ToList()
+        });
+        insertResult.Should().BeOfType<OkObjectResult>();
+
+        // 2. Batch update all 20 ratings
+        var updateResult = await controller.UpdateRatings(review.Id, new SubmitReviewRatingsDTO
+        {
+            EmployeeId = empId,
+            Ratings = criteriaIds.Select(id => new CriterionRatingSubmissionDTO
+            {
+                CriterionId = id,
+                ManagerScore = 4.5
+            }).ToList()
+        });
+        updateResult.Should().BeOfType<OkObjectResult>();
+
+        var persisted = await context.CriterionRatings
+            .Where(r => r.ReviewId == review.Id && r.EmployeeId == empId)
+            .ToListAsync();
+        persisted.Should().HaveCount(20);
+        persisted.Should().OnlyContain(r => r.ManagerScore == 4.5);
+    }
+
+    [Fact]
+    public async Task GetReviews_Projection_ReturnsAccurateSummaryDTO_WithoutTrackingOverhead()
+    {
+        var (controller, context) = CreateController(UserRole.Coordinator);
+        var template = CreateValidTemplate("Projected Template");
+        var empId = Guid.NewGuid();
+        var review = new PerformanceReview
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = template.Id,
+            Title = "Projected Review",
+            Scope = ReviewScope.Individual,
+            EmployeeId = empId,
+            Status = ReviewWorkflowStatus.Finalized,
+            FrozenScoresJson = "{\"overallScore\":92.5}",
+            PeriodStart = DateTime.UtcNow.AddMonths(-1),
+            PeriodEnd = DateTime.UtcNow
+        };
+        context.EvaluationTemplates.Add(template);
+        context.PerformanceReviews.Add(review);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var result = await controller.GetReviews(new PerformanceReviewFilterDTO());
+
+        var ok = result.Should().BeOfType<OkObjectResult>().Subject;
+        var response = ok.Value.Should().BeOfType<ApiResponseDTO<List<PerformanceReviewSummaryDTO>>>().Subject;
+        var summaries = response.Data!;
+        summaries.Should().ContainSingle();
+        summaries[0].Title.Should().Be("Projected Review");
+        summaries[0].TemplateTitle.Should().Be("Projected Template");
+        context.ChangeTracker.Entries<PerformanceReview>().Should().BeEmpty();
     }
 
     #endregion
