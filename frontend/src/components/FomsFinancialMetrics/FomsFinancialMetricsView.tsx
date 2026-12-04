@@ -121,17 +121,25 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'with_balance' | 'paid' | 'pending' | 'disputed' | 'due_soon'>('all');
 
+    // Current logged in role for Scoped Metrics Presentation (FR-011 / FR-012)
+    const currentUserRole = getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
+    const currentUserId = getTabAuthItem('userId') || getTabAuthItem('employeeId') || undefined;
+    const isCoordinator = currentUserRole.toLowerCase() === 'coordinator';
+
     useEffect(() => {
-        if (tableTab !== 'payments') return;
+        if (isCoordinator) {
+            if (tableTab === 'payments') setTableTab('clients');
+            return;
+        }
         let cancelled = false;
         const fetchPayments = async () => {
-            setPaymentsLoading(true);
+            if (tableTab === 'payments') setPaymentsLoading(true);
             try {
                 const params: Record<string, string | number> = {
                     page: paymentsPage,
                     pageSize: 20,
                 };
-                if (statusFilter !== 'all') {
+                if (statusFilter !== 'all' && ['paid', 'pending', 'overdue', 'unpaid'].includes(statusFilter)) {
                     params.status = statusFilter;
                 }
                 if (searchQuery.trim()) {
@@ -158,17 +166,18 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
         };
         fetchPayments();
         return () => { cancelled = true; };
-    }, [tableTab, paymentsPage, statusFilter, searchQuery]);
+    }, [isCoordinator, tableTab, paymentsPage, statusFilter, searchQuery]);
     const [liveData, setLiveData] = useState<FomsDashboardFinancialSummary | null>(null);
     const [loading, setLoading] = useState<boolean>(true);
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
     const [lastSyncedTime, setLastSyncedTime] = useState<Date | null>(null);
 
-    // Current logged in role for Scoped Metrics Presentation (FR-011 / FR-012)
-    const currentUserRole = getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
-    const currentUserId = getTabAuthItem('userId') || getTabAuthItem('employeeId') || undefined;
-    const isCoordinator = currentUserRole.toLowerCase() === 'coordinator';
+    useEffect(() => {
+        if (isCoordinator && activeHubTab === 'clients') {
+            setActiveHubTab('balances');
+        }
+    }, [isCoordinator, activeHubTab]);
 
     // Sort state
     const [sortBy, setSortBy] = useState<'balance_desc' | 'balance_asc' | 'overdue_desc' | 'name_asc' | 'date_asc'>('balance_desc');
@@ -840,7 +849,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                         { key: 'balances', label: 'Client Financial Balances', icon: <Building size={13} /> },
                         { key: 'routing', label: 'Collection Alerts', icon: <Zap size={13} className="foms-pulse-icon" />, badge: 'Automated' },
                         { key: 'endorsement', label: 'Invoice Endorsement', icon: <FileCheck size={13} /> },
-                        { key: 'clients', label: 'Client Accounts', icon: <Users size={13} />, testId: 'hub-tab-clients' },
+                        ...(!isCoordinator ? [{ key: 'clients' as const, label: 'Client Accounts', icon: <Users size={13} />, testId: 'hub-tab-clients' }] : []),
                         { key: 'liquidation', label: 'Liquidation Corrections', icon: <Receipt size={13} />, testId: 'hub-tab-liquidation' },
                     ];
                 const primaryTabs = hubTabs.slice(0, visibleHubTabCount);
@@ -913,13 +922,20 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     onOpenTask={onOpenTask}
                     onTaskCreated={onTaskCreated}
                 />
-            ) : activeHubTab === 'clients' ? (
+            ) : activeHubTab === 'clients' && !isCoordinator ? (
                 <ClientManagementView
                     showHeader={false}
                     initialClientAccountId={initialClientAccountId}
                     userRole={currentUserRole}
                     currentUserId={currentUserId}
                     onOpenTask={onOpenTask}
+                    fallbackClients={(activeSummary.topOutstandingClients || []).map((c: any) => ({
+                        id: c.clientAccountId,
+                        clientAccountId: c.clientAccountId,
+                        clientName: c.clientName,
+                        status: 'Active',
+                        lastSyncedAt: activeSummary.lastSyncedAt || new Date().toISOString(),
+                    }))}
                 />
             ) : activeHubTab === 'endorsement' ? (
 
@@ -1193,18 +1209,23 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                             <span>Recent Invoices ({activeSummary.recentInvoices.length})</span>
                                         </button>
                                     )}
-                                    <button
-                                        type="button"
-                                        className={`foms-table-tab-btn ${tableTab === 'payments' ? 'active' : ''}`}
-                                        onClick={() => {
-                                            setTableTab('payments');
-                                            setPaymentsPage(1);
-                                        }}
-                                        data-testid="foms-tab-payments"
-                                    >
-                                        <DollarSign size={13} />
-                                        <span>Payments{paymentsTotalCount > 0 ? ` (${paymentsTotalCount})` : ''}</span>
-                                    </button>
+                                    {!isCoordinator && (
+                                        <button
+                                            type="button"
+                                            className={`foms-table-tab-btn ${tableTab === 'payments' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setTableTab('payments');
+                                                setPaymentsPage(1);
+                                                if (!['all', 'paid', 'pending', 'overdue'].includes(statusFilter)) {
+                                                    setStatusFilter('all');
+                                                }
+                                            }}
+                                            data-testid="foms-tab-payments"
+                                        >
+                                            <DollarSign size={13} />
+                                            <span>Payments{paymentsTotalCount > 0 ? ` (${paymentsTotalCount})` : ''}</span>
+                                        </button>
+                                    )}
                                 </div>
                                 <span className="table-card-results-info">
                                     {tableTab === 'recent_invoices'
@@ -1322,7 +1343,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
 
                         {/* Table */}
                         <div className="table-card-wrap">
-                            {tableTab === 'payments' ? (
+                            {tableTab === 'payments' && !isCoordinator ? (
                                 <div className="foms-table-scroll">
                                     <table className="foms-clients-table" data-testid="foms-payments-table">
                                         <thead>
@@ -1382,8 +1403,8 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                                             </td>
                                                             <td style={{ textAlign: 'right' }}>
                                                                 <span style={{ fontSize: '0.8125rem', color: 'var(--tt, #6B7280)' }}>
-                                                                    {p.updatedAt || p.paymentDate
-                                                                        ? new Date(p.updatedAt || p.paymentDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' })
+                                                                    {p.lastPaymentDate || p.lastUpdatedAt || p.updatedAt || p.paymentDate
+                                                                        ? new Date(p.lastPaymentDate || p.lastUpdatedAt || p.updatedAt || p.paymentDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' })
                                                                         : '—'}
                                                                 </span>
                                                             </td>

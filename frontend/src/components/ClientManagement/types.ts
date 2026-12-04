@@ -87,4 +87,5 @@ export interface ClientManagementViewProps {
     currentUserId?: string;
     onOpenTask?: (taskId: string) => void;
     showHeader?: boolean;
+    fallbackClients?: FomsClientAccount[];
 }
