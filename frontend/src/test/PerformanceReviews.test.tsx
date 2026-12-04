@@ -925,4 +925,48 @@ describe('Performance Reviews & Rating Grid UI', () => {
             expect(screen.getByTestId('evaluation-templates-view')).toBeInTheDocument();
         });
     });
+
+    it('fetches active templates once on mount and does not re-fetch when changing review filters', async () => {
+        renderWithToast(<PerformanceReviewTab departments={mockDepartments} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('pe-manage-templates-btn')).toBeInTheDocument();
+        });
+
+        const getMock = vi.mocked(api.get);
+        const initialTemplateCalls = getMock.mock.calls.filter(
+            ([url]) => typeof url === 'string' && url.includes('/performance/templates')
+        ).length;
+        expect(initialTemplateCalls).toBe(1);
+
+        // Change scope filter
+        const scopeSelect = screen.getByLabelText(/scope/i);
+        fireEvent.change(scopeSelect, { target: { value: 'Individual' } });
+
+        await waitFor(() => {
+            const reviewCalls = getMock.mock.calls.filter(
+                ([url]) => typeof url === 'string' && url.includes('/performance/reviews')
+            ).length;
+            expect(reviewCalls).toBeGreaterThanOrEqual(2);
+        });
+
+        const afterFilterTemplateCalls = getMock.mock.calls.filter(
+            ([url]) => typeof url === 'string' && url.includes('/performance/templates')
+        ).length;
+        expect(afterFilterTemplateCalls).toBe(1);
+    });
+
+    it('calls GET /api/User at most once on mount without duplicate fetch when /api/Team resolves', async () => {
+        renderWithToast(<PerformanceReviewTab departments={mockDepartments} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('pe-manage-templates-btn')).toBeInTheDocument();
+        });
+
+        const getMock = vi.mocked(api.get);
+        const userCalls = getMock.mock.calls.filter(
+            ([url]) => typeof url === 'string' && url.includes('/User')
+        ).length;
+        expect(userCalls).toBeLessThanOrEqual(1);
+    });
 });

@@ -213,6 +213,8 @@ public class EvaluationTemplateService : IEvaluationTemplateService
         CancellationToken cancellationToken = default)
     {
         return await _context.EvaluationTemplates
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(t => t.Department)
             .Include(t => t.CreatedBy)
             .Include(t => t.Sections.OrderBy(s => s.Order))
@@ -229,6 +231,8 @@ public class EvaluationTemplateService : IEvaluationTemplateService
         CancellationToken cancellationToken = default)
     {
         var query = _context.EvaluationTemplates
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(t => t.Department)
             .Include(t => t.Sections.OrderBy(s => s.Order))
                 .ThenInclude(s => s.Criteria.OrderBy(c => c.Order))
