@@ -6,6 +6,7 @@ name: Continuous Deployment
 on:
   push:
     branches:
+      - main
       - refactoring/bug-fix
   workflow_dispatch:
 
