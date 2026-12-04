@@ -1884,13 +1884,45 @@ const TaskView: React.FC<TaskViewProps> = ({
         fetchAttachments();
     }, [fetchAttachments]);
 
+    const [previewAttachment, setPreviewAttachment] = useState<{
+        id: string;
+        url: string;
+        fileName: string;
+        isImage: boolean;
+    } | null>(null);
+
+    const inferAttachmentMimeType = (fileName: string): string => {
+        const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+        const map: Record<string, string> = {
+            png: 'image/png',
+            jpg: 'image/jpeg',
+            jpeg: 'image/jpeg',
+            gif: 'image/gif',
+            webp: 'image/webp',
+            svg: 'image/svg+xml',
+            pdf: 'application/pdf',
+            txt: 'text/plain',
+            csv: 'text/csv',
+            json: 'application/json',
+        };
+        return map[ext] || 'application/octet-stream';
+    };
+
+    const fetchAttachmentBlob = async (attachmentId: string, fileName: string): Promise<{ blob: Blob; mimeType: string }> => {
+        const res = await api.get(`/api/attachments/${attachmentId}/download`, undefined, {
+            responseType: 'blob',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        const rawBlob: Blob = res.data instanceof Blob ? res.data : new Blob([res.data]);
+        const inferred = inferAttachmentMimeType(fileName);
+        const mimeType = rawBlob.type && rawBlob.type !== 'application/octet-stream' ? rawBlob.type : inferred;
+        const typedBlob = rawBlob.type === mimeType ? rawBlob : new Blob([rawBlob], { type: mimeType });
+        return { blob: typedBlob, mimeType };
+    };
+
     const handleDownload = async (attachmentId: string, fileName: string) => {
         try {
-            const res = await axios.get(`/api/attachments/${attachmentId}/download`, {
-                responseType: 'blob',
-                headers: { Authorization: `Bearer ${token}` },
-            });
-            const blob = res.data;
+            const { blob } = await fetchAttachmentBlob(attachmentId, fileName);
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -1898,9 +1930,28 @@ const TaskView: React.FC<TaskViewProps> = ({
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
         } catch {
             setDownloadError('Unable to download attachment. The file may no longer be available.');
+        }
+    };
+
+    const handleViewAttachment = async (attachmentId: string, fileName: string) => {
+        setDownloadError('');
+        try {
+            const { blob, mimeType } = await fetchAttachmentBlob(attachmentId, fileName);
+            const url = URL.createObjectURL(blob);
+            const isImage = mimeType.startsWith('image/');
+            const isInlineSupported = isImage || mimeType === 'application/pdf' || mimeType.startsWith('text/') || mimeType === 'application/json';
+            if (isInlineSupported) {
+                if (previewAttachment?.url) URL.revokeObjectURL(previewAttachment.url);
+                setPreviewAttachment({ id: attachmentId, url, fileName, isImage });
+            } else {
+                window.open(url, '_blank', 'noopener,noreferrer');
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }
+        } catch {
+            setDownloadError('Unable to open attachment preview. The file may no longer be available.');
         }
     };
 
@@ -2540,7 +2591,11 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                             </span>
                                                         </div>
                                                         <div className="tv-attach-actions">
-                                                            <button className="tv-icon-btn tv-attach-btn" title="Download"
+                                                            <button type="button" className="tv-icon-btn tv-attach-btn" title="View"
+                                                                onClick={() => handleViewAttachment(a.id, a.fileName)}>
+                                                                <Eye size={13} />
+                                                            </button>
+                                                            <button type="button" className="tv-icon-btn tv-attach-btn" title="Download"
                                                                 onClick={() => handleDownload(a.id, a.fileName)}>
                                                                 <Download size={13} />
                                                             </button>
@@ -4219,7 +4274,11 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     </span>
                                                 </div>
                                                 <div className="tv-attach-actions">
-                                                    <button className="tv-icon-btn tv-attach-btn" title="Download"
+                                                    <button type="button" className="tv-icon-btn tv-attach-btn" title="View"
+                                                        onClick={() => handleViewAttachment(a.id, a.fileName)}>
+                                                        <Eye size={13} />
+                                                    </button>
+                                                    <button type="button" className="tv-icon-btn tv-attach-btn" title="Download"
                                                         onClick={() => handleDownload(a.id, a.fileName)}>
                                                         <Download size={13} />
                                                     </button>
@@ -5014,6 +5073,40 @@ const TaskView: React.FC<TaskViewProps> = ({
                         }
                     }}
                 />
+            )}
+            {previewAttachment && (
+                <div
+                    className="tv-modal-backdrop"
+                    style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+                    onClick={() => {
+                        URL.revokeObjectURL(previewAttachment.url);
+                        setPreviewAttachment(null);
+                    }}
+                >
+                    <div
+                        style={{ background: '#fff', borderRadius: 12, width: 'min(860px, 95vw)', maxHeight: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid var(--border, #e2e8f0)' }}>
+                            <span style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{previewAttachment.fileName}</span>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                                <button type="button" className="tv-btn tv-btn-primary" style={{ fontSize: 12, padding: '5px 10px' }} onClick={() => handleDownload(previewAttachment.id, previewAttachment.fileName)}>
+                                    <Download size={13} /> Download
+                                </button>
+                                <button type="button" className="tv-icon-btn" onClick={() => { URL.revokeObjectURL(previewAttachment.url); setPreviewAttachment(null); }}>
+                                    <X size={16} />
+                                </button>
+                            </div>
+                        </div>
+                        <div style={{ padding: 14, display: 'flex', justifyContent: 'center', alignItems: 'center', overflow: 'auto', background: '#f8fafc', minHeight: 320 }}>
+                            {previewAttachment.isImage ? (
+                                <img src={previewAttachment.url} alt={previewAttachment.fileName} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: 6 }} />
+                            ) : (
+                                <iframe src={previewAttachment.url} title={previewAttachment.fileName} style={{ width: '100%', height: '72vh', border: 'none', borderRadius: 6, background: '#fff' }} />
+                            )}
+                        </div>
+                    </div>
+                </div>
             )}
         </>
     );

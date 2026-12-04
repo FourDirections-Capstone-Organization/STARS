@@ -2626,7 +2626,19 @@ const getLocalMockOrgData = () => {
     return mods['./orgStructureLocalMockData.ts'] ?? null;
 };
 
-export default function OrgStructureTab({ initialEmployeeId }: { initialEmployeeId?: string | null } = {}) {
+export interface OrgCoordinatorScope {
+    allowedEmployeeIds?: string[];
+    allowedEmployeeNumbers?: string[];
+    allowedDepartmentIds?: string[];
+}
+
+export default function OrgStructureTab({
+    initialEmployeeId,
+    coordinatorScope,
+}: {
+    initialEmployeeId?: string | null;
+    coordinatorScope?: OrgCoordinatorScope;
+} = {}) {
     const [subTab, setSubTab] = useState<SubTab>('org-chart');
     const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(() => {
         if (initialEmployeeId) return initialEmployeeId;
@@ -2673,10 +2685,54 @@ export default function OrgStructureTab({ initialEmployeeId }: { initialEmployee
             const pos = fromResponse(posRes) as PosDTO[] | null;
             const emps = fromResponse(empRes) as EmployeeDTO[] | null;
             const tms = fromResponse(teamRes) as TeamDTO[] | null;
-            setDepartments(Array.isArray(depts) && depts.length > 0 ? depts : (mock?.MOCK_ORG_DEPARTMENTS ?? depts ?? []));
-            setPositions(Array.isArray(pos) && pos.length > 0 ? pos : (mock?.MOCK_ORG_POSITIONS ?? pos ?? []));
-            setEmployees(Array.isArray(emps) && emps.length > 0 ? emps : (mock?.MOCK_ORG_EMPLOYEES ?? emps ?? []));
-            setTeams(Array.isArray(tms) && tms.length > 0 ? tms : (mock?.MOCK_ORG_TEAMS ?? tms ?? []));
+            let nextDepts = Array.isArray(depts) && depts.length > 0 ? depts : (mock?.MOCK_ORG_DEPARTMENTS ?? depts ?? []);
+            let nextPos = Array.isArray(pos) && pos.length > 0 ? pos : (mock?.MOCK_ORG_POSITIONS ?? pos ?? []);
+            let nextEmps = Array.isArray(emps) && emps.length > 0 ? emps : (mock?.MOCK_ORG_EMPLOYEES ?? emps ?? []);
+            let nextTeams = Array.isArray(tms) && tms.length > 0 ? tms : (mock?.MOCK_ORG_TEAMS ?? tms ?? []);
+
+            if (coordinatorScope) {
+                const allowedEmpIds = new Set((coordinatorScope.allowedEmployeeIds ?? []).map(id => id.toLowerCase()));
+                const allowedEmpNums = new Set((coordinatorScope.allowedEmployeeNumbers ?? []).map(n => n.toLowerCase()));
+                const allowedDeptIds = new Set((coordinatorScope.allowedDepartmentIds ?? []).map(d => d.toLowerCase()));
+
+                nextTeams = nextTeams.filter(t => {
+                    const deptMatch = t.departmentId && allowedDeptIds.has(t.departmentId.toLowerCase());
+                    const leadMatch = t.teamLeadId && allowedEmpIds.has(t.teamLeadId.toLowerCase());
+                    const memberMatch = Array.isArray(t.members) && t.members.some(m => m.userId && allowedEmpIds.has(m.userId.toLowerCase()));
+                    return Boolean(deptMatch || leadMatch || memberMatch);
+                });
+
+                const teamMemberIds = new Set<string>();
+                nextTeams.forEach(t => {
+                    if (t.teamLeadId) teamMemberIds.add(t.teamLeadId.toLowerCase());
+                    t.members?.forEach(m => { if (m.userId) teamMemberIds.add(m.userId.toLowerCase()); });
+                });
+
+                nextEmps = nextEmps.filter(e => {
+                    const idMatch = e.id && (allowedEmpIds.has(e.id.toLowerCase()) || teamMemberIds.has(e.id.toLowerCase()));
+                    const numMatch = e.employeeNumber && allowedEmpNums.has(e.employeeNumber.toLowerCase());
+                    const deptMatch = e.departmentId && allowedDeptIds.has(e.departmentId.toLowerCase());
+                    return Boolean(idMatch || numMatch || deptMatch);
+                });
+
+                const scopedDeptIds = new Set<string>(allowedDeptIds);
+                nextEmps.forEach(e => { if (e.departmentId) scopedDeptIds.add(e.departmentId.toLowerCase()); });
+                nextTeams.forEach(t => { if (t.departmentId) scopedDeptIds.add(t.departmentId.toLowerCase()); });
+
+                if (scopedDeptIds.size > 0) {
+                    nextDepts = nextDepts.filter(d => scopedDeptIds.has(d.departmentId.toLowerCase()));
+                    const scopedPosIds = new Set(nextEmps.map(e => e.jobPositionId?.toLowerCase()).filter(Boolean) as string[]);
+                    nextPos = nextPos.filter(p =>
+                        (p.departmentId && scopedDeptIds.has(p.departmentId.toLowerCase())) ||
+                        scopedPosIds.has(p.jobPositionId.toLowerCase())
+                    );
+                }
+            }
+
+            setDepartments(nextDepts);
+            setPositions(nextPos);
+            setEmployees(nextEmps);
+            setTeams(nextTeams);
         } catch {
             if (mock) {
                 setDepartments(mock.MOCK_ORG_DEPARTMENTS ?? []);

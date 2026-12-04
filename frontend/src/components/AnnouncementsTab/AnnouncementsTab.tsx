@@ -208,8 +208,8 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
     const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
     const [archivingToAll, setArchivingToAll] = useState<Record<string, boolean>>({});
 
-    const fetchAnnouncements = async () => {
-        setLoading(true);
+    const fetchAnnouncements = async (silent: boolean = false) => {
+        if (!silent) setLoading(true);
         setError('');
         try {
             const localMock = getLocalMockAnnouncementsData();
@@ -242,7 +242,18 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
                 }
             }
 
-            setAnnouncements(activeList);
+            setAnnouncements(prev => {
+                if (activeList.length === 0 && prev.length === 0) return [];
+                const activeIds = new Set(activeList.map(a => a.id));
+                const archivedFromActiveDrop = prev
+                    .filter(item => !activeIds.has(item.id) && !isAnnouncementExpired(item.expiryDate))
+                    .map(item => ({
+                        ...item,
+                        isArchived: true,
+                        archivedAt: item.archivedAt ?? new Date().toISOString(),
+                    }));
+                return [...activeList, ...archivedFromActiveDrop];
+            });
         } catch {
             setAnnouncements([]);
         } finally {
@@ -252,6 +263,23 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
 
     useEffect(() => {
         fetchAnnouncements();
+
+        if (isLocalMockAnnouncementsEnabled()) return;
+
+        const silentRefresh = () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            fetchAnnouncements(true);
+        };
+
+        const interval = setInterval(silentRefresh, 15000);
+        window.addEventListener('focus', silentRefresh);
+        document.addEventListener('visibilitychange', silentRefresh);
+
+        return () => {
+            clearInterval(interval);
+            window.removeEventListener('focus', silentRefresh);
+            document.removeEventListener('visibilitychange', silentRefresh);
+        };
     }, []);
 
     const handleAcknowledge = async (id: string) => {
@@ -277,7 +305,15 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
                 return;
             }
             await api.post(`/api/Announcement/${id}/acknowledge`);
-            await fetchAnnouncements();
+            setAnnouncements(prev => prev.map(item => {
+                if (item.id !== id || item.isAcknowledged) return item;
+                return {
+                    ...item,
+                    isAcknowledged: true,
+                    acknowledgmentCount: (item.acknowledgmentCount || 0) + 1,
+                };
+            }));
+            await fetchAnnouncements(true);
         } catch {
             /* ignore */
         } finally {
@@ -379,6 +415,17 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
     const handleArchiveAnnouncement = (id: string) => {
         const updated = archiveAnnouncementId(id, currentUserId);
         setArchivedIds(updated);
+        if (canCreate && !isLocalMockAnnouncementsEnabled()) {
+            Promise.resolve(api.post(`/api/Announcement/${id}/archive-all`))
+                .then((res: any) => {
+                    if (res?.data?.isSuccess) {
+                        setAnnouncements(prev => prev.map(item => (
+                            item.id === id ? { ...item, isArchived: true, archivedAt: item.archivedAt ?? new Date().toISOString() } : item
+                        )));
+                    }
+                })
+                .catch(() => { });
+        }
     };
 
     const handleUnarchiveAnnouncement = (id: string) => {
