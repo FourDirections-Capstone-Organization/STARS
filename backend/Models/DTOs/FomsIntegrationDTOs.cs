@@ -28,7 +28,7 @@ public class FomsEndorsementRequestDTO
     public string? ClientContactNumber { get; set; }
 
     [MaxLength(150)]
-    [EmailAddress]
+    [OptionalEmailAddress]
     public string? ClientEmail { get; set; }
 
     [Required]
@@ -178,7 +178,7 @@ public class FomsOverdueAlertDTO
     public string? ClientContactNumber { get; set; }
 
     [MaxLength(150)]
-    [EmailAddress]
+    [OptionalEmailAddress]
     public string? ClientEmail { get; set; }
 
     [MaxLength(500)]
@@ -260,6 +260,40 @@ public class FomsRecentInvoiceItemDTO
     public decimal TotalAmount { get; set; }
     public DateTime? DueDate { get; set; }
     public DateTime Timestamp { get; set; }
+}
+
+/// <summary>Email validation that treats blank strings as "not provided" instead of invalid.</summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class OptionalEmailAddressAttribute : ValidationAttribute
+{
+    private static readonly EmailAddressAttribute Inner = new();
+
+    public override bool IsValid(object? value) =>
+        value is not string s || string.IsNullOrWhiteSpace(s) || Inner.IsValid(s.Trim());
+}
+
+public class FomsPaymentListItemDTO
+{
+    public string InvoiceNumber { get; set; } = string.Empty;
+    public string ClientAccountId { get; set; } = string.Empty;
+    public string ClientName { get; set; } = string.Empty;
+    public decimal TotalAmount { get; set; }
+    public decimal AmountPaid { get; set; }
+    public decimal OutstandingBalance { get; set; }
+    public string PaymentStatus { get; set; } = string.Empty;
+    public string DueStatus { get; set; } = string.Empty;
+    public string CurrentStatus { get; set; } = string.Empty;
+    public DateTime? DueDate { get; set; }
+    public DateTime? LastPaymentDate { get; set; }
+    public DateTime LastUpdatedAt { get; set; }
+}
+
+public class FomsPaymentListResultDTO
+{
+    public List<FomsPaymentListItemDTO> Items { get; set; } = new();
+    public int Total { get; set; }
+    public int Page { get; set; }
+    public int PageSize { get; set; }
 }
 
 public class FomsClientFinancialSummaryItemDTO
@@ -548,9 +582,9 @@ public class StarsLiquidationCorrectionCallbackDTO
 /// </summary>
 public class SubmitLiquidationCorrectionDTO
 {
-    [Required]
+    // Optional on the callback endpoint (resolved from task attachments); submit-correction validates it in the service.
     [MaxLength(1000)]
-    public string CorrectedReceiptsUrl { get; set; } = string.Empty;
+    public string? CorrectedReceiptsUrl { get; set; }
 
     [MaxLength(1000)]
     public string? Remarks { get; set; }

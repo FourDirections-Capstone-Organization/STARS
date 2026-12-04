@@ -1004,7 +1004,7 @@ public class FomsIntegrationTests : IDisposable
             Username = "cor",
             FirstName = "Coord",
             LastName = "One",
-            Role = UserRole.Manager,
+            Role = UserRole.Coordinator,
             PasswordHash = "hash"
         };
         _db.Users.AddRange(manager, coord);
@@ -1133,7 +1133,7 @@ public class FomsIntegrationTests : IDisposable
             Username = "coordassign",
             FirstName = "Maria",
             LastName = "Santos",
-            Role = UserRole.Manager,
+            Role = UserRole.Coordinator,
             PasswordHash = "hash"
         };
         _db.Users.AddRange(manager, coordinator);
@@ -2116,7 +2116,7 @@ public class FomsIntegrationTests : IDisposable
             new
             {
                 invoiceNumber = "INV-2026-LIVE-9999",
-                clientName = "Horizon Retail Holdings Inc.",
+                clientName = "[INTEGRATION-TEST] Horizon Retail Holdings Inc.",
                 clientCode = "ACC-999",
                 invoiceAmount = 99999m,
                 paidAmount = 0m,
@@ -2147,7 +2147,55 @@ public class FomsIntegrationTests : IDisposable
         Assert.NotNull(result.Data);
         Assert.Equal(1, result.Data.TotalInvoicesTracked);
         Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-2026-LIVE-7577" && i.ClientName == "Shopee Xpress Official");
-        Assert.DoesNotContain(result.Data.RecentInvoices, i => i.ClientName == "Horizon Retail Holdings Inc.");
+        Assert.DoesNotContain(result.Data.RecentInvoices, i => i.ClientName.Contains("Horizon Retail Holdings"));
+    }
+
+    [Fact]
+    public async Task ProcessClientSyncWebhookAsync_CaseVariantClientId_DoesNotCreateDuplicate()
+    {
+        var service = CreateService();
+        await service.ProcessClientSyncWebhookAsync(new FomsClientSyncDTO { ClientAccountId = "TKT-001", ClientName = "Acme", ContactPerson = "Jo", Status = "Active" });
+        var second = await service.ProcessClientSyncWebhookAsync(new FomsClientSyncDTO { ClientAccountId = " tkt-001 ", ClientName = "Acme", Status = "Active" });
+
+        Assert.True(second.IsSuccess);
+        var rows = await _db.FomsClientAccounts.ToListAsync();
+        Assert.Single(rows);
+        Assert.Equal("Jo", rows[0].ContactPerson); // blank optional field does not erase stored value
+    }
+
+    [Fact]
+    public async Task AssignClientCoordinatorAsync_NonCoordinatorOrUnknownId_IsRejectedWithoutFallback()
+    {
+        var service = CreateService();
+        var manager = new User { Id = Guid.NewGuid(), EmployeeNumber = "MGR-REJ-01", Email = "mgr.rej@speedex.com", Username = "mgrrej", FirstName = "M", LastName = "L", Role = UserRole.Manager, PasswordHash = "hash" };
+        var realCoordinator = new User { Id = Guid.NewGuid(), EmployeeNumber = "COR-REJ-01", Email = "cor.rej@speedex.com", Username = "correj", FirstName = "C", LastName = "R", Role = UserRole.Coordinator, PasswordHash = "hash" };
+        _db.Users.AddRange(manager, realCoordinator);
+        _db.FomsClientAccounts.Add(new FomsClientAccount { Id = Guid.NewGuid(), ClientAccountId = "CLI-REJ-001", ClientName = "Rej Co", Status = "Active" });
+        await _db.SaveChangesAsync();
+
+        var nonCoord = await service.AssignClientCoordinatorAsync("cli-rej-001", manager.Id, manager.Id);
+        var unknown = await service.AssignClientCoordinatorAsync("CLI-REJ-001", Guid.NewGuid(), manager.Id);
+
+        Assert.False(nonCoord.IsSuccess);
+        Assert.False(unknown.IsSuccess);
+        Assert.Null((await _db.FomsClientAccounts.SingleAsync()).AssignedCoordinatorId);
+    }
+
+    [Fact]
+    public async Task GetPaymentsAsync_ReturnsPagedPayments_AndHidesOnlyMarkedTestRecords()
+    {
+        var service = CreateService();
+        for (var i = 0; i < 3; i++)
+            _db.FomsClientFinancialStatuses.Add(new FomsClientFinancialStatus { ClientAccountId = "CLI-PAY-001", ClientName = "Payer", InvoiceNumber = $"INV-PAY-{i}", CurrentStatus = "Paid", PaymentStatus = "Paid", TotalAmount = 100, AmountPaid = 100, LastUpdatedFromFoms = DateTime.UtcNow.AddMinutes(i) });
+        _db.FomsClientFinancialStatuses.Add(new FomsClientFinancialStatus { ClientAccountId = "X", ClientName = "[INTEGRATION-TEST] Hidden", InvoiceNumber = "INV-HID", CurrentStatus = "Unpaid", LastUpdatedFromFoms = DateTime.UtcNow });
+        await _db.SaveChangesAsync();
+
+        var page = await service.GetPaymentsAsync(null, UserRole.Manager, 1, 2, "paid", null);
+
+        Assert.True(page.IsSuccess);
+        Assert.Equal(3, page.Data!.Total);
+        Assert.Equal(2, page.Data.Items.Count);
+        Assert.Equal("INV-PAY-2", page.Data.Items[0].InvoiceNumber);
     }
 
     [Fact]

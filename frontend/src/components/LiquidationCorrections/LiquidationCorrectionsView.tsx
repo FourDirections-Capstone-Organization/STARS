@@ -224,8 +224,8 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
         const totalLiquidatedAmount = item.amount != null ? item.amount : parseMoney(/(?:Total Liquidated Amount|Amount):\s*₱?([^\n]+)/i);
         const leftoverCashReturned = item.leftoverCashReturned != null ? item.leftoverCashReturned : parseMoney(/Leftover Cash Returned:\s*₱?([^\n]+)/i);
         const reimbursementDue = item.reimbursementDue != null ? item.reimbursementDue : parseMoney(/Reimbursement Due:\s*₱?([^\n]+)/i);
-        const expenseSummary = item.expenseSummary || (purposeMatch ? purposeMatch[1].trim() : null) || item.correctionReason || '—';
-        const supportingNotes = item.supportingNotes || (notesMatch ? notesMatch[1].trim() : null) || item.resolutionRemarks || '—';
+        const expenseSummary = item.expenseSummary || (purposeMatch ? purposeMatch[1].trim() : null) || '';
+        const supportingNotes = item.supportingNotes || (notesMatch ? notesMatch[1].trim() : null) || item.resolutionRemarks || '';
 
         return {
             voucherReference,
@@ -256,9 +256,9 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             `Total Liquidated Amount: ${meta.totalLiquidatedFormatted}\n` +
             `Leftover Cash Returned: ${meta.leftoverCashFormatted}\n` +
             `Reimbursement Due: ${meta.reimbursementDueFormatted}\n` +
-            `Purpose / Expense Summary: ${meta.expenseSummary}\n` +
+            (meta.expenseSummary ? `Purpose / Expense Summary: ${meta.expenseSummary}\n` : '') +
             `Due Date: ${item.dueDate ? item.dueDate.substring(0, 10) : 'N/A'}\n` +
-            `Supporting Notes / Receipt Remarks: ${meta.supportingNotes}`
+            (meta.supportingNotes ? `Supporting Notes / Receipt Remarks: ${meta.supportingNotes}` : '')
         );
         const isUrgent = (item.liquidationStatus || '').toLowerCase().includes('reject') || item.priorityLevel === 'Urgent';
         const normalizedPriority = isUrgent
