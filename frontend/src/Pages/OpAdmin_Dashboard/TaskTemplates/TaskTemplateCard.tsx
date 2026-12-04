@@ -11,7 +11,8 @@ import {
     Flame, 
     Calendar,
     Sparkles,
-    Building2
+    Building2,
+    Trash2
 } from 'lucide-react';
 import { ActionsDropdown } from '../../../components/ui/DataTable';
 import { TaskTemplateItem } from './types';
@@ -21,6 +22,7 @@ interface TaskTemplateCardProps {
     onEdit: (template: TaskTemplateItem) => void;
     onToggleActive: (id: string, currentActive: boolean) => void;
     onDeploy: (id: string) => void;
+    onDelete?: (template: TaskTemplateItem) => void;
     isDeploying?: boolean;
 }
 
@@ -29,6 +31,7 @@ export const TaskTemplateCard: React.FC<TaskTemplateCardProps> = ({
     onEdit,
     onToggleActive,
     onDeploy,
+    onDelete,
     isDeploying = false,
 }) => {
     const getPriorityIcon = (priority: string) => {
@@ -179,7 +182,13 @@ export const TaskTemplateCard: React.FC<TaskTemplateCardProps> = ({
                                 label: 'Edit Template',
                                 icon: <Pencil size={13} />,
                                 onClick: () => onEdit(template)
-                            }
+                            },
+                            ...(onDelete ? [{
+                                label: 'Delete Template',
+                                icon: <Trash2 size={13} />,
+                                onClick: () => onDelete(template),
+                                variant: 'danger' as const
+                            }] : [])
                         ]}
                     />
                 </div>

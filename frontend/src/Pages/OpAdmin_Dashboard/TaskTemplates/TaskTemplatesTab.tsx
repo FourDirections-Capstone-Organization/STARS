@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     Plus,
     Search,
@@ -19,9 +19,11 @@ import {
     CheckSquare,
     User,
     Users,
-    Building2
+    Building2,
+    Trash2
 } from 'lucide-react';
 import StatusCard from '../../../components/StatusCard/StatusCard';
+import ConfirmationModal from '../../../components/ConfirmationModal/ConfirmationModal';
 import { useToast } from '../../../components/Toast/Toast';
 import api from '../../../api';
 import { TaskTemplateCard } from './TaskTemplateCard';
@@ -48,6 +50,10 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
     const [loading, setLoading] = useState<boolean>(true);
     const [apiError, setApiError] = useState<string>('');
     const [isSaving, setIsSaving] = useState<boolean>(false);
+    const [isDeleting, setIsDeleting] = useState<boolean>(false);
+    const [deleteTarget, setDeleteTarget] = useState<TaskTemplateItem | null>(null);
+    const teamMembersRef = useRef(teamMembers);
+    teamMembersRef.current = teamMembers;
 
     // Filtering & View state
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -92,10 +98,61 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
     // Calculate due days from priority
     const getDueDaysFromPriority = (priority: string): number => {
         if (priority === 'Urgent') return 1;
-        if (priority === 'High') return 3;
+        if (priority === 'High') return 2;
         if (priority === 'Low') return 14;
         return 7; // Medium
     };
+
+    const mapTemplateDtoToItem = useCallback((t: any): TaskTemplateItem => {
+        const rawPriority = t.defaultPriorityLevel ?? t.priorityLevel;
+        const priorityStr = typeof rawPriority === 'number'
+            ? (['Low', 'Medium', 'High', 'Urgent'][rawPriority] ?? 'Medium')
+            : (rawPriority || 'Medium');
+
+        const rawRecurrence = t.recurrenceRule ?? t.recurrenceType;
+        const recurrenceStr = typeof rawRecurrence === 'number'
+            ? (['Daily', 'Weekly', 'Monthly'][rawRecurrence] ?? 'Daily')
+            : (rawRecurrence || 'Daily');
+
+        const rawDesc = t.defaultDescription ?? '';
+        const { clean, checklist } = parseChecklistAndCleanDesc(rawDesc);
+
+        let mode: 'round-robin' | 'fixed' | 'manual' = 'round-robin';
+        if (t.defaultAssigneeId) {
+            mode = 'fixed';
+        } else if (t.defaultAssignmentScope === 1 || t.defaultAssignmentScope === 'Department') {
+            mode = 'manual';
+        }
+
+        return {
+            id: t.id ?? t.templateId,
+            templateName: t.templateName ?? '',
+            defaultTitle: t.defaultTitle ?? t.templateName ?? '',
+            defaultDescription: rawDesc,
+            cleanDescription: clean,
+            priorityLevel: priorityStr as any,
+            recurrenceRule: recurrenceStr as any,
+            recurrenceStartDate: t.recurrenceStartDate ? String(t.recurrenceStartDate).substring(0, 10) : '',
+            assignmentMode: mode,
+            defaultAssigneeId: t.defaultAssigneeId ?? null,
+            defaultAssigneeName: t.defaultAssigneeName ?? null,
+            defaultDepartmentId: t.defaultDepartmentId ?? null,
+            defaultDepartmentName: t.defaultDepartmentName ?? null,
+            dueAfterDays: getDueDaysFromPriority(priorityStr),
+            checklist: checklist.length > 0 ? checklist : [
+                { id: '1', text: 'Review initial parcel details', required: true },
+                { id: '2', text: 'Confirm workflow logging', required: false }
+            ],
+            skipOffline: true,
+            alertCoordinator: true,
+            timesUsed: t.lastGeneratedDate ? 5 : 1,
+            isActive: t.isActive ?? true,
+            nextGenerationDate: t.nextGenerationDate ?? null,
+            lastGeneratedDate: t.lastGeneratedDate ?? null,
+            createdAt: t.createdAt ?? '',
+            createdByName: t.createdByName ?? null,
+        };
+    }, []);
 
     // Fetch Task Templates
     const fetchTemplates = useCallback(async () => {
@@ -108,64 +165,13 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                 ? body.data.items
                 : (Array.isArray(body.data) ? body.data : (Array.isArray(body.data?.data) ? body.data.data : []));
 
-            const mapped: TaskTemplateItem[] = list.map((t: any) => {
-                const rawPriority = t.defaultPriorityLevel ?? t.priorityLevel;
-                const priorityStr = typeof rawPriority === 'number'
-                    ? (['Low', 'Medium', 'High', 'Urgent'][rawPriority] ?? 'Medium')
-                    : (rawPriority || 'Medium');
-
-                const rawRecurrence = t.recurrenceRule ?? t.recurrenceType;
-                const recurrenceStr = typeof rawRecurrence === 'number'
-                    ? (['Daily', 'Weekly', 'Monthly'][rawRecurrence] ?? 'Daily')
-                    : (rawRecurrence || 'Daily');
-
-                const rawDesc = t.defaultDescription ?? '';
-                const { clean, checklist } = parseChecklistAndCleanDesc(rawDesc);
-
-                let mode: 'round-robin' | 'fixed' | 'manual' = 'round-robin';
-                if (t.defaultAssigneeId) {
-                    mode = 'fixed';
-                } else if (t.defaultAssignmentScope === 1 || t.defaultAssignmentScope === 'Department') {
-                    mode = 'manual';
-                }
-
-                return {
-                    id: t.id ?? t.templateId,
-                    templateName: t.templateName ?? '',
-                    defaultTitle: t.defaultTitle ?? t.templateName ?? '',
-                    defaultDescription: rawDesc,
-                    cleanDescription: clean,
-                    priorityLevel: priorityStr as any,
-                    recurrenceRule: recurrenceStr as any,
-                    recurrenceStartDate: t.recurrenceStartDate ? String(t.recurrenceStartDate).substring(0, 10) : '',
-                    assignmentMode: mode,
-                    defaultAssigneeId: t.defaultAssigneeId ?? null,
-                    defaultAssigneeName: t.defaultAssigneeName ?? null,
-                    defaultDepartmentId: t.defaultDepartmentId ?? null,
-                    defaultDepartmentName: t.defaultDepartmentName ?? null,
-                    dueAfterDays: getDueDaysFromPriority(priorityStr),
-                    checklist: checklist.length > 0 ? checklist : [
-                        { id: '1', text: 'Review initial parcel details', required: true },
-                        { id: '2', text: 'Confirm workflow logging', required: false }
-                    ],
-                    skipOffline: true,
-                    alertCoordinator: true,
-                    timesUsed: t.lastGeneratedDate ? 5 : 1, // calculated usage metric
-                    isActive: t.isActive ?? true,
-                    nextGenerationDate: t.nextGenerationDate ?? null,
-                    lastGeneratedDate: t.lastGeneratedDate ?? null,
-                    createdAt: t.createdAt ?? '',
-                    createdByName: t.createdByName ?? null,
-                };
-            });
-
-            setTemplates(mapped);
+            setTemplates(list.map(mapTemplateDtoToItem));
         } catch (err: any) {
             setApiError(err?.message || 'Failed to load task templates.');
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [mapTemplateDtoToItem]);
 
     // Fetch Departments
     const fetchDepartments = useCallback(async () => {
@@ -223,8 +229,9 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
             }
         } catch {
             // Silently use teamMembers prop as fallback
-            if (teamMembers && teamMembers.length > 0) {
-                setEmployees(teamMembers.map((m: any, idx: number) => ({
+            const fallbackMembers = teamMembersRef.current;
+            if (fallbackMembers && fallbackMembers.length > 0) {
+                setEmployees(fallbackMembers.map((m: any, idx: number) => ({
                     userId: m.accountId ?? m.id ?? `emp-${idx}`,
                     fullName: m.employeeName ?? m.fullName ?? 'Staff Member',
                     employeeNumber: m.employeeNumber ?? `EMP-${idx + 100}`,
@@ -238,7 +245,7 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                 })));
             }
         }
-    }, [teamMembers]);
+    }, []);
 
     useEffect(() => {
         fetchTemplates();
@@ -306,14 +313,23 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
             };
 
             if (isNewTemplate) {
-                await api.post('/api/TaskTemplate', payload);
+                const res = await api.post('/api/TaskTemplate', payload);
+                const savedDto = res.data?.data ?? res.data;
+                if (savedDto && (savedDto.id || savedDto.templateId)) {
+                    const mappedItem = mapTemplateDtoToItem(savedDto);
+                    setTemplates(prev => [mappedItem, ...prev]);
+                }
                 success('New task template created successfully.');
             } else if (data.id) {
-                await api.put(`/api/TaskTemplate/${data.id}`, payload);
+                const res = await api.put(`/api/TaskTemplate/${data.id}`, payload);
+                const savedDto = res.data?.data ?? res.data;
+                if (savedDto && (savedDto.id || savedDto.templateId)) {
+                    const mappedItem = mapTemplateDtoToItem(savedDto);
+                    setTemplates(prev => prev.map(t => (t.id === data.id ? mappedItem : t)));
+                }
                 success('Task template updated successfully.');
             }
 
-            await fetchTemplates();
             setEditorMode(false);
             setSelectedTemplate(null);
         } catch (err: any) {
@@ -321,6 +337,26 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
             throw err;
         } finally {
             setIsSaving(false);
+        }
+    };
+
+    // Delete Template
+    const handleDeleteTemplate = async (id: string) => {
+        setIsDeleting(true);
+        try {
+            await api.delete(`/api/TaskTemplate/${id}`);
+            setTemplates(prev => prev.filter(t => t.id !== id));
+            if (selectedTemplate?.id === id) {
+                setEditorMode(false);
+                setSelectedTemplate(null);
+            }
+            setDeleteTarget(null);
+            success('Task template deleted successfully.');
+        } catch (err: any) {
+            error(err?.message || 'Failed to delete task template.');
+            throw err;
+        } finally {
+            setIsDeleting(false);
         }
     };
 
@@ -437,8 +473,10 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                 departments={departments}
                 onSave={handleSaveTemplate}
                 onDiscard={handleCloseEditor}
+                onDelete={handleDeleteTemplate}
                 onDeployNow={handleDeployNow}
                 isSaving={isSaving}
+                isDeleting={isDeleting}
             />
         );
     }
@@ -601,6 +639,7 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                             onEdit={handleOpenEditor}
                             onToggleActive={handleToggleActive}
                             onDeploy={id => handleDeployNow({ id })}
+                            onDelete={setDeleteTarget}
                         />
                     ))}
 
@@ -712,6 +751,12 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                                                     label: 'Edit Template',
                                                     icon: <Pencil size={13} />,
                                                     onClick: () => handleOpenEditor(t)
+                                                },
+                                                {
+                                                    label: 'Delete Template',
+                                                    icon: <Trash2 size={13} />,
+                                                    onClick: () => setDeleteTarget(t),
+                                                    variant: 'danger'
                                                 }
                                             ]}
                                         />
@@ -722,6 +767,26 @@ export const TaskTemplatesTab: React.FC<TaskTemplatesTabProps> = ({ teamMembers 
                     </table>
                 </div>
             )}
+
+            <ConfirmationModal
+                isOpen={!!deleteTarget}
+                variant="danger"
+                title="Delete Task Template?"
+                description={
+                    deleteTarget
+                        ? `Are you sure you want to permanently delete "${deleteTarget.templateName}"? This action cannot be undone.`
+                        : ''
+                }
+                confirmLabel="Delete Template"
+                cancelLabel="Cancel"
+                isLoading={isDeleting}
+                onConfirm={async () => {
+                    if (deleteTarget) {
+                        await handleDeleteTemplate(deleteTarget.id);
+                    }
+                }}
+                onCancel={() => setDeleteTarget(null)}
+            />
         </div>
     );
 };

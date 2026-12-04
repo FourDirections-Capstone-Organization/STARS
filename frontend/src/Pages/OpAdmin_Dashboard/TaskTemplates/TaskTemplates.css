@@ -1088,6 +1088,34 @@ input:checked + .tt-slider:before {
     background: var(--bg-main, #f8fafc);
 }
 
+.tt-danger-btn {
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 10px;
+    background: rgba(220, 38, 38, 0.08);
+    border: 1px solid rgba(220, 38, 38, 0.25);
+    color: #dc2626;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    margin-left: auto;
+}
+
+.tt-danger-btn:hover:not(:disabled) {
+    background: rgba(220, 38, 38, 0.14);
+    border-color: rgba(220, 38, 38, 0.45);
+}
+
+.tt-danger-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
 /* ── Right Column: Assignment Queue ── */
 .tt-deploy-banner {
     padding: 12px 16px;
