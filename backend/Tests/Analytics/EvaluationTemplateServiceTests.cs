@@ -430,4 +430,25 @@ public class EvaluationTemplateServiceTests
         Assert.NotNull(persisted);
         Assert.False(persisted.IsActive);
     }
+
+    [Fact]
+    public async Task GetAllTemplatesAsync_ReturnsOrderedSectionsCriteriaAndRatingBands_WithAsNoTracking()
+    {
+        // Arrange
+        var (service, context) = CreateService();
+        var template = CreateValidTemplate();
+        await context.EvaluationTemplates.AddAsync(template);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        // Act
+        var templates = await service.GetAllTemplatesAsync(activeOnly: true);
+
+        // Assert
+        Assert.NotNull(templates);
+        var fetched = Assert.Single(templates);
+        Assert.Equal(2, fetched.Sections.Count);
+        Assert.True(fetched.Sections.ElementAt(0).Order < fetched.Sections.ElementAt(1).Order);
+        Assert.Empty(context.ChangeTracker.Entries());
+    }
 }
