@@ -465,6 +465,8 @@ interface ParsedFomsEndorsementInfo {
     email: string;
     documentUrl: string;
     remarks: string;
+    billingDate?: string;
+    dueDate?: string;
 }
 
 const parseFomsEndorsement = (title?: string, desc?: string): ParsedFomsEndorsementInfo | null => {
@@ -480,6 +482,8 @@ const parseFomsEndorsement = (title?: string, desc?: string): ParsedFomsEndorsem
     const emailMatch = rawDesc.match(/(?:Email|Finance Email):\s*([^\n]+)/i);
     const docMatch = rawDesc.match(/Document:\s*([^\n]+)/i);
     const remarksMatch = rawDesc.match(/Remarks:\s*([^\n]+)/i);
+    const billingDateMatch = rawDesc.match(/Billing Date:\s*([^\n]+)/i);
+    const dueDateMatch = rawDesc.match(/Due Date:\s*([^\n]+)/i);
 
     const invoice = invoiceMatch ? invoiceMatch[1].trim() : (rawTitle.match(/Invoice\s+([A-Za-z0-9-]+)/i)?.[1] || 'INV-FOMS');
 
@@ -517,6 +521,8 @@ const parseFomsEndorsement = (title?: string, desc?: string): ParsedFomsEndorsem
         email: emailMatch && emailMatch[1].trim() !== 'N/A' ? emailMatch[1].trim() : '',
         documentUrl: docMatch && docMatch[1].trim() !== 'N/A' ? docMatch[1].trim() : '',
         remarks: remarksMatch && remarksMatch[1].trim() !== 'N/A' ? remarksMatch[1].trim() : '',
+        billingDate: billingDateMatch && billingDateMatch[1].trim() !== 'N/A' ? billingDateMatch[1].trim() : undefined,
+        dueDate: dueDateMatch && dueDateMatch[1].trim() !== 'N/A' && !/30 days upon receipt/i.test(dueDateMatch[1]) ? dueDateMatch[1].trim() : undefined,
     };
 };
 
@@ -538,6 +544,7 @@ interface ParsedFomsLiquidationInfo {
     voucherReference?: string | null;
     leftoverCashReturned?: number | null;
     reimbursementDue?: number | null;
+    purpose?: string | null;
     expenseSummary?: string | null;
     supportingNotes?: string | null;
 }
@@ -560,6 +567,7 @@ const parseFomsLiquidation = (title?: string, desc?: string): ParsedFomsLiquidat
     const amountMatch = rawDesc.match(/(?:Total Liquidated Amount|Amount):\s*₱?([^\n]+)/i);
     const leftoverMatch = rawDesc.match(/Leftover Cash Returned:\s*₱?([^\n]+)/i);
     const reimbMatch = rawDesc.match(/Reimbursement Due:\s*₱?([^\n]+)/i);
+    const purposeOnlyMatch = rawDesc.match(/(?:^|\n)Purpose:\s*([^\n]+)/i);
     const purposeMatch = rawDesc.match(/Expense Summary:\s*([^\n]+)/i); // matches both "Expense Summary:" and legacy "Purpose / Expense Summary:"
     const dueMatch = rawDesc.match(/Due Date:\s*([^\n]+)/i);
     const remarksMatch = rawDesc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
@@ -608,6 +616,7 @@ const parseFomsLiquidation = (title?: string, desc?: string): ParsedFomsLiquidat
         amountFormatted,
         leftoverCashReturned,
         reimbursementDue,
+        purpose: purposeOnlyMatch ? purposeOnlyMatch[1].trim() : null,
         expenseSummary: purposeMatch ? purposeMatch[1].trim() : null,
         supportingNotes: remarksMatch ? remarksMatch[1].trim() : null,
         remarks: remarksMatch ? remarksMatch[1].trim() : null,
@@ -1138,12 +1147,24 @@ const TaskView: React.FC<TaskViewProps> = ({
         );
     };
 
-    const isFollowUpApproved = useMemo(
-        () =>
-            timelineEvents.some(e => e.type === 'decision' && e.badge?.toLowerCase() === 'approved') ||
-            (decisionSuccess != null && decisionSuccess.includes("'Approved'")),
-        [timelineEvents, decisionSuccess]
-    );
+    const isFollowUpApproved = useMemo(() => {
+        if (decisionSuccess != null && decisionSuccess.includes("'Approved'")) {
+            return true;
+        }
+        let lastTriggerIdx = -1;
+        let lastDecisionIdx = -1;
+        timelineEvents.forEach((e, idx) => {
+            if (e.type === 'failure' || e.type === 'failure-update' || e.type === 'recipient-request') {
+                lastTriggerIdx = idx;
+            } else if (e.type === 'decision') {
+                lastDecisionIdx = idx;
+            }
+        });
+        return (
+            lastDecisionIdx > lastTriggerIdx &&
+            timelineEvents[lastDecisionIdx]?.badge?.toLowerCase() === 'approved'
+        );
+    }, [timelineEvents, decisionSuccess]);
 
     // ─── FOMS Collection Follow-up (Integration 3) ──────────────────────────────
     const fomsCollection = parseFomsCollection(task.taskTitle, task.taskDescription);
@@ -1389,6 +1410,11 @@ const TaskView: React.FC<TaskViewProps> = ({
             const errData = err?.response?.data;
             const firstValidationError = errData?.errors ? Object.values(errData.errors).flat()[0] : undefined;
             const msg = errData?.detail || errData?.message || firstValidationError || errData?.title || err?.message || 'Failed to authorize completion and dispatch callback to FOMS.';
+            setLiquidationDetail((prev: any) => ({
+                ...(prev || {}),
+                fomsSyncStatus: 'Failed',
+                lastSyncError: String(msg),
+            }));
             toastError(String(msg));
         } finally {
             setAuthorizingLiquidation(false);
@@ -1407,7 +1433,15 @@ const TaskView: React.FC<TaskViewProps> = ({
             toastSuccess(`FOMS sync retry succeeded for ${fomsLiquidation.requestId}.`);
             await fetchLiquidationDetail();
         } catch (err: any) {
-            toastError(err?.response?.data?.message || err?.message || 'Sync retry failed.');
+            const errData = err?.response?.data;
+            const firstValidationError = errData?.errors ? Object.values(errData.errors).flat()[0] : undefined;
+            const msg = errData?.detail || errData?.message || firstValidationError || errData?.title || err?.message || 'Sync retry failed.';
+            setLiquidationDetail((prev: any) => ({
+                ...(prev || {}),
+                fomsSyncStatus: 'Failed',
+                lastSyncError: String(msg),
+            }));
+            toastError(String(msg));
         } finally {
             setRetryingLiquidationSync(false);
         }
@@ -3270,6 +3304,22 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         : 'Not yet endorsed'}
                                                 </span>
                                             </div>
+                                            <div className="tv-foms-stat-group">
+                                                <span className="tv-foms-stat-label">BILLING DATE</span>
+                                                <span className="tv-foms-stat-val" data-testid="tv-endorsement-billing-date">
+                                                    {endorsementDetail?.billingDate
+                                                        ? new Date(endorsementDetail.billingDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' })
+                                                        : (fomsEndorsement.billingDate || '—')}
+                                                </span>
+                                            </div>
+                                            <div className="tv-foms-stat-group">
+                                                <span className="tv-foms-stat-label">FOMS DUE DATE</span>
+                                                <span className="tv-foms-stat-val" data-testid="tv-endorsement-due-date">
+                                                    {endorsementDetail?.dueDate
+                                                        ? new Date(endorsementDetail.dueDate).toLocaleDateString('en-PH', { month: 'short', day: '2-digit', year: 'numeric' })
+                                                        : (fomsEndorsement.dueDate || '—')}
+                                                </span>
+                                            </div>
                                         </div>
 
                                         {/* Workflow Explanation Banner */}
@@ -3553,10 +3603,10 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         : '₱0.00'}
                                                 </span>
                                             </div>
-                                            {liquidationDetail?.purpose && (
+                                            {(liquidationDetail?.purpose || fomsLiquidation.purpose) && (
                                                 <div className="liq-meta-row">
                                                     <span className="liq-meta-label">Purpose:</span>
-                                                    <span className="liq-meta-value">{liquidationDetail.purpose}</span>
+                                                    <span className="liq-meta-value">{liquidationDetail?.purpose || fomsLiquidation.purpose}</span>
                                                 </div>
                                             )}
                                             {(liquidationDetail?.expenseSummary || fomsLiquidation.expenseSummary) && (

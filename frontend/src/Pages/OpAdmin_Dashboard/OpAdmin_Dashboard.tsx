@@ -10402,7 +10402,7 @@ export default function OpsAdminDashboard() {
                     label: 'Financial Management System',
                     icon: 'ti ti-currency-dollar',
                     subItems: [
-                        { label: 'Finance', onClick: () => handleNavChange('finance'), active: activeTab === 'finance' },
+                        { label: 'Client Financial Status', onClick: () => handleNavChange('finance'), active: activeTab === 'finance' },
                     ],
                 },
                 {
@@ -10608,7 +10608,7 @@ export default function OpsAdminDashboard() {
         try {
             const taskPayload: any = {
                 title: `[FOMS Endorsement] Invoice ${item.invoiceNumber} - ${item.clientName}`,
-                description: `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.\nAmount: ${amountStr}\nDue Date: 30 days upon receipt\nAddress: ${item.clientAddress || 'Client Office Address'}\nContact: ${item.clientContactPerson || 'Client Finance Representative'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}\nEmail: ${item.clientEmail || 'N/A'}\nDocument: ${item.invoiceDocumentUrl || 'Attached in FOMS'}`,
+                description: `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.\nAmount: ${amountStr}\n${item.billingDate ? `Billing Date: ${new Date(item.billingDate).toISOString().substring(0, 10)}\n` : ''}Due Date: ${item.dueDate ? new Date(item.dueDate).toISOString().substring(0, 10) : '30 days upon receipt'}\nAddress: ${item.clientAddress || 'Client Office Address'}\nContact: ${item.clientContactPerson || 'Client Finance Representative'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}\nEmail: ${item.clientEmail || 'N/A'}\nDocument: ${item.invoiceDocumentUrl || 'Attached in FOMS'}`,
                 category: 'Financial Operations',
                 classification: 0,
                 assignmentScope: 0,
@@ -11903,7 +11903,7 @@ export default function OpsAdminDashboard() {
         org_structure: 'Organizational Structure',
         delivery: 'Delivery Tracking',
         pre_delivery: 'Pre-Delivery Validation',
-        finance: 'FOMS Financial & Client Status',
+        finance: 'Client Financial Status',
         reports: 'Performance Reports',
         profile: 'My Profile',
         reopen: 'Reopen Requests',

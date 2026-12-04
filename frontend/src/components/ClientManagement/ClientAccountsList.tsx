@@ -8,11 +8,15 @@ import {
     PlusCircle,
     Building2,
     Lock,
-    AlertTriangle,
     Shield,
     X,
     ChevronLeft,
     ChevronRight,
+    LayoutGrid,
+    List,
+    Mail,
+    Phone,
+    MapPin,
 } from 'lucide-react';
 import { FomsClientAccount, ClientAccountsListProps } from './types';
 import { ActionsDropdown, DropdownAction } from '../ui/DataTable';
@@ -33,6 +37,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
 }) => {
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'unassigned'>('all');
+    const [viewMode, setViewMode] = useState<'table' | 'card'>('table');
     const [currentPage, setCurrentPage] = useState(1);
     const pageSize = 8;
 
@@ -70,8 +75,6 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                 c.contactPerson?.toLowerCase().includes(q) ||
                 c.email?.toLowerCase().includes(q) ||
                 c.address?.toLowerCase().includes(q) ||
-                c.accountHandlerEmployeeNumber?.toLowerCase().includes(q) ||
-                c.accountHandlerName?.toLowerCase().includes(q) ||
                 c.assignedCoordinatorName?.toLowerCase().includes(q)
             );
         }
@@ -112,6 +115,28 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                     <span className="table-card-results-info">
                         {filteredClients.length} of {clients.length} accounts
                     </span>
+                    <div className="client-view-toggle" role="group" aria-label="Client accounts view mode">
+                        <button
+                            type="button"
+                            className={`client-view-toggle-btn ${viewMode === 'table' ? 'active' : ''}`}
+                            onClick={() => setViewMode('table')}
+                            data-testid="client-view-table-btn"
+                            title="Table view"
+                        >
+                            <List size={13} />
+                            <span>Table</span>
+                        </button>
+                        <button
+                            type="button"
+                            className={`client-view-toggle-btn ${viewMode === 'card' ? 'active' : ''}`}
+                            onClick={() => setViewMode('card')}
+                            data-testid="client-view-card-btn"
+                            title="Card view"
+                        >
+                            <LayoutGrid size={13} />
+                            <span>Card</span>
+                        </button>
+                    </div>
                     {onRefresh && (
                         <button
                             type="button"
@@ -218,7 +243,141 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                 </span>
             </div>
 
-            {/* Client Accounts Table */}
+            {/* Client Accounts Table or Card View */}
+            {viewMode === 'card' ? (
+                <div className="client-cards-container" data-testid="client-accounts-cards">
+                    {loading && clients.length === 0 ? (
+                        <div className="client-cards-empty">
+                            <RefreshCw size={20} className="spin" style={{ margin: '0 auto 8px' }} />
+                            <div>Loading synchronized client reference records...</div>
+                        </div>
+                    ) : filteredClients.length === 0 ? (
+                        <div className="client-cards-empty">
+                            <Building2 size={24} style={{ margin: '0 auto 8px', opacity: 0.5 }} />
+                            <div>No client accounts found matching your query.</div>
+                        </div>
+                    ) : (
+                        <div className="client-cards-grid">
+                            {paginatedClients.map(client => {
+                                const isActive = String(client.status).toLowerCase() === 'active';
+                                const isUnassigned = !client.assignedCoordinatorId ||
+                                    !client.assignedCoordinatorName ||
+                                    client.assignedCoordinatorName === 'Unassigned';
+
+                                return (
+                                    <div key={client.clientAccountId} className="client-account-card" data-testid={`client-card-${client.clientAccountId}`}>
+                                        <div className="client-account-card-top">
+                                            <span className="client-id-badge" title="Master Unique Key">
+                                                {client.clientAccountId}
+                                            </span>
+                                            <span
+                                                className={`status-pill ${isActive ? 'active' : 'inactive'}`}
+                                                data-testid={`card-status-pill-${client.clientAccountId}`}
+                                            >
+                                                <span className="status-pill-dot" />
+                                                {client.status || 'Active'}
+                                            </span>
+                                        </div>
+
+                                        <div className="client-account-card-body">
+                                            <h4
+                                                className="client-account-card-name"
+                                                onClick={() => onViewClientDetails && onViewClientDetails(client)}
+                                                title="Click to view read-only master profile"
+                                            >
+                                                {client.clientName}
+                                            </h4>
+                                            {client.address && (
+                                                <div className="client-account-card-meta" title={client.address}>
+                                                    <MapPin size={12} style={{ flexShrink: 0, marginTop: 2 }} />
+                                                    <span>{client.address}</span>
+                                                </div>
+                                            )}
+                                            <div className="client-account-card-contact">
+                                                <div className="client-account-card-meta">
+                                                    <UserCheck size={12} style={{ flexShrink: 0 }} />
+                                                    <span>{client.contactPerson || 'No contact person'}</span>
+                                                </div>
+                                                {client.contactNumber && (
+                                                    <div className="client-account-card-meta">
+                                                        <Phone size={12} style={{ flexShrink: 0 }} />
+                                                        <span>{client.contactNumber}</span>
+                                                    </div>
+                                                )}
+                                                {client.email && (
+                                                    <div className="client-account-card-meta">
+                                                        <Mail size={12} style={{ flexShrink: 0 }} />
+                                                        <span>{client.email}</span>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="client-account-card-coordinator">
+                                            <span className="client-account-card-coord-label">Managing Coordinator</span>
+                                            {isUnassigned ? (
+                                                isManager && onAssignCoordinator ? (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-assign-coordinator"
+                                                        onClick={() => onAssignCoordinator(client)}
+                                                        data-testid={`card-assign-coordinator-btn-${client.clientAccountId}`}
+                                                    >
+                                                        <UserPlus size={12} />
+                                                        Assign Coordinator
+                                                    </button>
+                                                ) : (
+                                                    <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>Unassigned</span>
+                                                )
+                                            ) : (
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                                    <span className="assignment-badge assigned">
+                                                        <UserCheck size={12} />
+                                                        {client.assignedCoordinatorName}
+                                                    </span>
+                                                    {isManager && onAssignCoordinator && (
+                                                        <button
+                                                            type="button"
+                                                            className="btn-reassign"
+                                                            onClick={() => onAssignCoordinator(client)}
+                                                            style={{ marginLeft: 0 }}
+                                                        >
+                                                            Reassign
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div className="client-account-card-actions">
+                                            {onViewClientDetails && (
+                                                <button
+                                                    type="button"
+                                                    className="btn-client-action"
+                                                    onClick={() => onViewClientDetails(client)}
+                                                >
+                                                    <Eye size={13} />
+                                                    View Details
+                                                </button>
+                                            )}
+                                            {onCreateTask && isActive && (
+                                                <button
+                                                    type="button"
+                                                    className="btn-client-action primary"
+                                                    onClick={() => onCreateTask(client)}
+                                                >
+                                                    <PlusCircle size={13} />
+                                                    New Task
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+            ) : (
             <div className="table-card-scroll">
                 <table className="table-card-data-table" style={{ minWidth: 880 }} data-testid="client-accounts-table">
                     <thead>
@@ -226,7 +385,6 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                             <th>Client ID</th>
                             <th>Client Name</th>
                             <th>Contact Person</th>
-                            <th>FOMS Handler</th>
                             <th>Status</th>
                             <th>Managing Coordinator</th>
                             <th style={{ width: 76, textAlign: 'center' }}>Actions</th>
@@ -235,14 +393,14 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                     <tbody>
                         {loading && clients.length === 0 ? (
                             <tr>
-                                <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
+                                <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
                                     <RefreshCw size={20} className="spin" style={{ margin: '0 auto 8px' }} />
                                     <div>Loading synchronized client reference records...</div>
                                 </td>
                             </tr>
                         ) : filteredClients.length === 0 ? (
                             <tr>
-                                <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
+                                <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
                                     <Building2 size={24} style={{ margin: '0 auto 8px', opacity: 0.5 }} />
                                     <div>No client accounts found matching your query.</div>
                                 </td>
@@ -253,9 +411,6 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                 const isUnassigned = !client.assignedCoordinatorId ||
                                     !client.assignedCoordinatorName ||
                                     client.assignedCoordinatorName === 'Unassigned';
-                                const hasUnrecognizedHandler = Boolean(
-                                    client.accountHandlerEmployeeNumber && !client.accountHandlerUserId
-                                );
 
                                 return (
                                     <tr key={client.clientAccountId} data-testid={`client-row-${client.clientAccountId}`}>
@@ -290,30 +445,15 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                                 <span style={{ fontSize: '0.82rem', color: '#1e293b' }}>
                                                     {client.contactPerson || '—'}
                                                 </span>
-                                                {(client.contactNumber || client.email) && (
+                                                {client.contactNumber && (
                                                     <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                                                        {client.contactNumber || client.email}
+                                                        {client.contactNumber}
                                                     </span>
                                                 )}
-                                            </div>
-                                        </td>
-
-                                        {/* FOMS Account Handler */}
-                                        <td>
-                                            <div className="account-handler-info">
-                                                {client.accountHandlerName ? (
-                                                    <span className="handler-name">{client.accountHandlerName}</span>
-                                                ) : client.accountHandlerEmployeeNumber ? (
-                                                    hasUnrecognizedHandler ? (
-                                                        <span className="handler-unrecognized" title="Employee not found in STARS registry">
-                                                            <AlertTriangle size={11} />
-                                                            Unrecognized ({client.accountHandlerEmployeeNumber})
-                                                        </span>
-                                                    ) : (
-                                                        <span className="handler-emp">EMP: {client.accountHandlerEmployeeNumber}</span>
-                                                    )
-                                                ) : (
-                                                    <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>—</span>
+                                                {client.email && (
+                                                    <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                                                        {client.email}
+                                                    </span>
                                                 )}
                                             </div>
                                         </td>
@@ -407,6 +547,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                     </tbody>
                 </table>
             </div>
+            )}
 
             {/* Pagination Bar */}
             {filteredClients.length > 0 && (

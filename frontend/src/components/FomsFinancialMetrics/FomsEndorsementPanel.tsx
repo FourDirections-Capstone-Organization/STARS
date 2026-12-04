@@ -203,6 +203,11 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                     const actualReceived = isDone ? (t.updatedAt ? t.updatedAt.substring(0, 10) : (t.createdAt ? t.createdAt.substring(0, 10) : new Date().toISOString().substring(0, 10))) : null;
                     const calculatedDue = actualReceived ? new Date(new Date(actualReceived).getTime() + 30 * 86400000).toISOString() : null;
 
+                    const billingMatch = desc.match(/Billing Date:\s*([^\n]+)/i);
+                    const dueMatch = desc.match(/Due Date:\s*([^\n]+)/i);
+                    const parsedBilling = billingMatch && !/N\/A/i.test(billingMatch[1]) ? billingMatch[1].trim() : null;
+                    const parsedDue = dueMatch && !/N\/A|30 days upon receipt/i.test(dueMatch[1]) ? dueMatch[1].trim() : null;
+
                     return {
                         id: `live-endorse-${t.id}`,
                         taskId: t.id,
@@ -214,9 +219,9 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         clientContactNumber: contactPhone,
                         clientEmail: emailMatch && emailMatch[1].trim() !== 'N/A' ? emailMatch[1].trim() : undefined,
                         invoiceAmount: cleanAmount,
-                        // Never fabricate dates (Defect #81): the 30-day term starts on actual client receipt
-                        billingDate: t.createdAt || null,
-                        dueDate: t.deadline || null,
+                        // Never fabricate dates (Defect #81): prefer FOMS Billing/Due dates from description before task timestamps
+                        billingDate: parsedBilling || t.createdAt || null,
+                        dueDate: parsedDue || t.deadline || null,
                         invoiceDocumentUrl: docMatch && docMatch[1] !== 'Attached in FOMS' ? docMatch[1] : undefined,
                         signedReceivingCopyUrl: isDone && docMatch ? docMatch[1] : null,
                         actualReceivedDate: actualReceived,
