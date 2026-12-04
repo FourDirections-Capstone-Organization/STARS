@@ -1,6 +1,7 @@
 ﻿
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getTabAuthItem } from './authRedirect';
 
 export function usePreventBackNav() {
     const navigate = useNavigate();
@@ -8,7 +9,7 @@ export function usePreventBackNav() {
     useEffect(() => {
         window.history.pushState(null, '', window.location.href);
         const handlePop = () => {
-            const token = localStorage.getItem('authToken');
+            const token = getTabAuthItem('authToken');
             if (!token) {
                 navigate('/', { replace: true });
             } else {

@@ -35,6 +35,7 @@ import {
     fetchTemplateById
 } from '../../../services/performanceEvaluationService';
 import { useToast } from '../../../components/Toast/Toast';
+import { getTabAuthItem } from '../../../components/Auth/authRedirect';
 
 export interface AiRecommendationPanelProps {
     reviewId: string;
@@ -73,7 +74,7 @@ export const AiRecommendationPanel: React.FC<AiRecommendationPanelProps> = ({
     const { success, error, info } = toastMethods;
 
     // Detect manager role
-    const currentUserRole = localStorage.getItem('userRole') || localStorage.getItem('role') || 'Manager';
+    const currentUserRole = getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
     const isManager = isManagerProp !== undefined
         ? isManagerProp
         : (currentUserRole === 'Manager' || currentUserRole === 'SystemAdmin' || currentUserRole === 'Admin');

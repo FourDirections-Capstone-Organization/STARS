@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { clearAuthStorage, performLogout, getCentralLoginUrl } from './authRedirect';
+import { clearAuthStorage, performLogout, getCentralLoginUrl, getTabAuthItem, setTabAuthItem } from './authRedirect';
 import { isDeviceLoggedIn, notifySessionSuperseded } from './sessionSuperseded';
 
 function handleHeartbeat401(err: unknown): void {
@@ -63,7 +63,7 @@ export function useSessionTimeout() {
         if (Date.now() - lastActivityTimestamp.current >= INACTIVITY_TIMEOUT) {
             return;
         }
-        const token = localStorage.getItem('refreshToken');
+        const token = getTabAuthItem('refreshToken');
         if (!token) return;
 
         try {
@@ -73,8 +73,8 @@ export function useSessionTimeout() {
                 { headers: { 'X-Heartbeat': 'true' } as any }
             );
             const d = raw?.data ?? raw;
-            if (d?.accessToken) localStorage.setItem('authToken', d.accessToken);
-            if (d?.refreshToken) localStorage.setItem('refreshToken', d.refreshToken);
+            if (d?.accessToken) setTabAuthItem('authToken', d.accessToken);
+            if (d?.refreshToken) setTabAuthItem('refreshToken', d.refreshToken);
         } catch (err) {
             console.warn('[SessionTimeout] Heartbeat token refresh failed:', (err as any)?.message ?? err);
             handleHeartbeat401(err);

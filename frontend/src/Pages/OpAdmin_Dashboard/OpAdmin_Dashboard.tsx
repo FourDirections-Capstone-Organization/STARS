@@ -85,7 +85,7 @@ import DateRangePicker from '../../components/ui/DateRangePicker';
 import TaskManager, { TMTask } from '../../components/TaskManager/TaskManager';
 import TaskSummaryTab from '../SystemAdmin_Dashboard/TaskSummaryTab';
 import api from '../../api';
-import { performLogout } from '../../components/Auth/authRedirect';
+import { performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 import axios from 'axios';
 import AIAssignmentView from '../EmergingTechAI/AIAssignmentView';
 import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab';
@@ -9297,15 +9297,15 @@ export const ReportsTab: React.FC<{
 
 function ProfileTab() {
     const { success, error } = useToast();
-    const employeeId = localStorage.getItem('employeeId') ?? '';
-    const firstName = localStorage.getItem('firstName') ?? '';
-    const middleName = localStorage.getItem('middleName') ?? '';
-    const lastName = localStorage.getItem('lastName') ?? '';
+    const employeeId = getTabAuthItem('employeeId') ?? '';
+    const firstName = getTabAuthItem('firstName') ?? '';
+    const middleName = getTabAuthItem('middleName') ?? '';
+    const lastName = getTabAuthItem('lastName') ?? '';
     const employeeNameStored = [firstName, middleName, lastName].filter(Boolean).join(' ');
-    const profileRole = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
+    const profileRole = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
     const displayProfileRole = profileRole === 'Manager' ? 'Manager' : 'Coordinator';
-    const employeeContact = localStorage.getItem('contactNumber') ?? '';
-    const storedEmail = localStorage.getItem('email') ?? '';
+    const employeeContact = getTabAuthItem('contactNumber') ?? '';
+    const storedEmail = getTabAuthItem('email') ?? '';
 
     // -- Profile edit state ---------------------------------------------------
     const [editingProfile, setEditingProfile] = useState(false);
@@ -9336,12 +9336,12 @@ function ProfileTab() {
     const [showConfirm, setShowConfirm] = useState(false);
 
     useEffect(() => {
-        const t = localStorage.getItem('authToken');
+        const t = getTabAuthItem('authToken');
         if (!t) return;
         const hasCachedProfile = Boolean(
-            localStorage.getItem('firstName') &&
-            localStorage.getItem('lastName') &&
-            localStorage.getItem('email')
+            getTabAuthItem('firstName') &&
+            getTabAuthItem('lastName') &&
+            getTabAuthItem('email')
         );
         if (hasCachedProfile) return;
         api.get('/api/Auth/me')
@@ -9357,12 +9357,12 @@ function ProfileTab() {
                 const lastNameVal = data.lastName ?? '';
                 const suffixVal = data.suffix ?? '';
 
-                if (firstNameVal) localStorage.setItem('firstName', firstNameVal);
-                if (middleNameVal) localStorage.setItem('middleName', middleNameVal);
-                if (lastNameVal) localStorage.setItem('lastName', lastNameVal);
-                if (suffixVal) localStorage.setItem('suffix', suffixVal);
-                if (contact) localStorage.setItem('contactNumber', contact);
-                if (email) localStorage.setItem('email', email);
+                if (firstNameVal) setTabAuthItem('firstName', firstNameVal);
+                if (middleNameVal) setTabAuthItem('middleName', middleNameVal);
+                if (lastNameVal) setTabAuthItem('lastName', lastNameVal);
+                if (suffixVal) setTabAuthItem('suffix', suffixVal);
+                if (contact) setTabAuthItem('contactNumber', contact);
+                if (email) setTabAuthItem('email', email);
 
                 setProfileForm(prev => ({
                     ...prev,
@@ -9438,11 +9438,11 @@ function ProfileTab() {
             fd.append('contactNumber', profileForm.contactNumber.trim());
             fd.append('email', profileForm.email.trim());
             await api.uploadPut('/api/Profile/update-profile', fd);
-            localStorage.setItem('firstName', profileForm.firstName.trim());
-            localStorage.setItem('middleName', profileForm.middleName.trim());
-            localStorage.setItem('lastName', profileForm.lastName.trim());
-            localStorage.setItem('contactNumber', profileForm.contactNumber.trim());
-            localStorage.setItem('email', profileForm.email.trim());
+            setTabAuthItem('firstName', profileForm.firstName.trim());
+            setTabAuthItem('middleName', profileForm.middleName.trim());
+            setTabAuthItem('lastName', profileForm.lastName.trim());
+            setTabAuthItem('contactNumber', profileForm.contactNumber.trim());
+            setTabAuthItem('email', profileForm.email.trim());
             setEditingProfile(false);
             success('Profile updated successfully.');
         } catch (err: any) {
@@ -9672,9 +9672,9 @@ function ProfileTab() {
                                     onClick={() => {
                                         setEditingProfile(false);
                                         setProfileForm({
-                                            firstName: localStorage.getItem('firstName') ?? '',
-                                            middleName: localStorage.getItem('middleName') ?? '',
-                                            lastName: localStorage.getItem('lastName') ?? '',
+                                            firstName: getTabAuthItem('firstName') ?? '',
+                                            middleName: getTabAuthItem('middleName') ?? '',
+                                            lastName: getTabAuthItem('lastName') ?? '',
                                             contactNumber: employeeContact,
                                             email: storedEmail,
                                         });
@@ -10338,11 +10338,11 @@ export default function OpsAdminDashboard() {
     const [searchParams] = useSearchParams();
     usePreventBackNav();
 
-    const employeeId = localStorage.getItem('employeeId') ?? '';
-    const firstName = localStorage.getItem('firstName') ?? '';
-    const lastName = localStorage.getItem('lastName') ?? '';
-    const middleName = localStorage.getItem('middleName') ?? '';
-    const rawRole = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
+    const employeeId = getTabAuthItem('employeeId') ?? '';
+    const firstName = getTabAuthItem('firstName') ?? '';
+    const lastName = getTabAuthItem('lastName') ?? '';
+    const middleName = getTabAuthItem('middleName') ?? '';
+    const rawRole = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
     const displayRole = rawRole === 'Manager' ? 'Manager' : 'Coordinator';
     const employeeName = [firstName, middleName, lastName].filter(Boolean).join(' ') || displayRole;
     const { success, error } = useToast();
@@ -10673,9 +10673,9 @@ export default function OpsAdminDashboard() {
             const PRIORITY_LABELS: Record<number, string> = { 0: 'Low', 1: 'Medium', 2: 'High', 3: 'Urgent' };
             const STATUS_LABELS: Record<number, string> = { 0: 'Assigned', 1: 'In Progress', 2: 'Pending Admin Review', 3: 'Completed', 4: 'On Hold', 5: 'Cancelled' };
             const now = new Date();
-            const isCoordinator = ((localStorage.getItem('userRole') || localStorage.getItem('role')) ?? '').toLowerCase() === 'coordinator';
-            const currentAccountId = localStorage.getItem('accountId') ?? localStorage.getItem('userId') ?? localStorage.getItem('employeeId') ?? '';
-            const currentEmployeeName = (localStorage.getItem('employeeName') ?? `${localStorage.getItem('firstName') ?? ''} ${localStorage.getItem('lastName') ?? ''}`).trim().toLowerCase();
+            const isCoordinator = ((getTabAuthItem('userRole') || getTabAuthItem('role')) ?? '').toLowerCase() === 'coordinator';
+            const currentAccountId = getTabAuthItem('accountId') ?? getTabAuthItem('userId') ?? getTabAuthItem('employeeId') ?? '';
+            const currentEmployeeName = (getTabAuthItem('employeeName') ?? `${getTabAuthItem('firstName') ?? ''} ${getTabAuthItem('lastName') ?? ''}`).trim().toLowerCase();
 
             rawList.forEach((t: any) => {
                 const tCreatedById = t.createdById ?? t.CreatedById ?? '';
@@ -11165,10 +11165,10 @@ export default function OpsAdminDashboard() {
                 };
             });
 
-            const isCoordinator = ((localStorage.getItem('userRole') || localStorage.getItem('role')) ?? '').toLowerCase() === 'coordinator';
-            const currentAccountId = (localStorage.getItem('accountId') ?? localStorage.getItem('userId') ?? '').toLowerCase();
-            const currentEmployeeNum = (localStorage.getItem('employeeId') ?? '').toLowerCase();
-            const currentEmployeeName = (localStorage.getItem('employeeName') ?? `${localStorage.getItem('firstName') ?? ''} ${localStorage.getItem('lastName') ?? ''}`).trim().toLowerCase();
+            const isCoordinator = ((getTabAuthItem('userRole') || getTabAuthItem('role')) ?? '').toLowerCase() === 'coordinator';
+            const currentAccountId = (getTabAuthItem('accountId') ?? getTabAuthItem('userId') ?? '').toLowerCase();
+            const currentEmployeeNum = (getTabAuthItem('employeeId') ?? '').toLowerCase();
+            const currentEmployeeName = (getTabAuthItem('employeeName') ?? `${getTabAuthItem('firstName') ?? ''} ${getTabAuthItem('lastName') ?? ''}`).trim().toLowerCase();
 
             const scopedTasks = isCoordinator
                 ? normalized.filter(t => {
@@ -11339,7 +11339,7 @@ export default function OpsAdminDashboard() {
         fetchTeamMembers();
         fetchReopenRequests();
         fetchDashboardFilterOptions();
-        const t = localStorage.getItem('authToken');
+        const t = getTabAuthItem('authToken');
         if (!t) return;
         api.get('/api/Auth/me')
             .then(res => res.data)
@@ -11348,8 +11348,8 @@ export default function OpsAdminDashboard() {
                 if (!resJson || !resJson.isSuccess || !resJson.data) return;
                 const data = resJson.data;
                 if (data.id) {
-                    localStorage.setItem('userId', String(data.id));
-                    localStorage.setItem('accountId', String(data.id));
+                    setTabAuthItem('userId', String(data.id));
+                    setTabAuthItem('accountId', String(data.id));
                 }
                 const contact = data.contactNumber ?? data.contact ?? data.phoneNumber ?? '';
                 const email = data.email ?? '';
@@ -11358,15 +11358,15 @@ export default function OpsAdminDashboard() {
                 const lastNameVal = data.lastName ?? '';
                 const suffixVal = data.suffix ?? '';
 
-                if (firstNameVal) localStorage.setItem('firstName', firstNameVal);
-                if (middleNameVal) localStorage.setItem('middleName', middleNameVal);
-                if (lastNameVal) localStorage.setItem('lastName', lastNameVal);
-                if (suffixVal) localStorage.setItem('suffix', suffixVal);
-                if (contact) localStorage.setItem('contactNumber', contact);
-                if (email) localStorage.setItem('email', email);
+                if (firstNameVal) setTabAuthItem('firstName', firstNameVal);
+                if (middleNameVal) setTabAuthItem('middleName', middleNameVal);
+                if (lastNameVal) setTabAuthItem('lastName', lastNameVal);
+                if (suffixVal) setTabAuthItem('suffix', suffixVal);
+                if (contact) setTabAuthItem('contactNumber', contact);
+                if (email) setTabAuthItem('email', email);
 
                 const fullName = [firstNameVal, middleNameVal, lastNameVal, suffixVal].map(s => (s ?? '').trim()).filter(Boolean).join(' ');
-                if (fullName) localStorage.setItem('employeeName', fullName);
+                if (fullName) setTabAuthItem('employeeName', fullName);
             })
             .catch(() => { });
     }, []);

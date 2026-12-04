@@ -19,6 +19,7 @@ import ManagerCoordinatorAssignmentDrawer from './ManagerCoordinatorAssignmentDr
 import TaskCreateModal from './TaskCreateModal';
 import { FomsClientAccount, ClientManagementViewProps } from './types';
 import StatusCard from '../StatusCard/StatusCard';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import './ClientManagement.css';
 
 export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
@@ -42,8 +43,8 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     const { success: toastSuccess, error: toastError } = useToast();
 
     // Determine Role
-    const effectiveRole = userRole || localStorage.getItem('userRole') || localStorage.getItem('role') || 'Manager';
-    const effectiveUserId = currentUserId || localStorage.getItem('userId') || '';
+    const effectiveRole = userRole || getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
+    const effectiveUserId = currentUserId || getTabAuthItem('userId') || '';
     const isManager = effectiveRole.toLowerCase() === 'manager' ||
         effectiveRole.toLowerCase() === 'systemadmin' ||
         effectiveRole.toLowerCase() === 'opadmin' ||

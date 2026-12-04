@@ -4,7 +4,7 @@ import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, Sh
 import { useToast } from '../../components/Toast/Toast';
 import api from '../../api';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
-import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl } from '../../components/Auth/authRedirect';
+import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl, getTabAuthItem, setTabAuthItem, removeTabAuthItem } from '../../components/Auth/authRedirect';
 import { clearVoluntaryLogout } from '../../components/Auth/sessionSuperseded';
 import { cleanEmail } from '../../utils/emailHelper';
 import './login.css';
@@ -127,8 +127,8 @@ export default function Login() {
 
         // 3. Fallback & Protected Routes:
         // If no redirect_uri and valid token already exists in localStorage, automatically direct to dashboard
-        const storedToken = localStorage.getItem('authToken');
-        const storedRole = localStorage.getItem('userRole') || localStorage.getItem('role');
+        const storedToken = getTabAuthItem('authToken');
+        const storedRole = getTabAuthItem('userRole') || getTabAuthItem('role');
         if (storedToken && storedRole) {
             const target = getDashboardRoute(storedRole);
             if (target && target !== '/') {
@@ -154,19 +154,20 @@ export default function Login() {
         }
 
         clearVoluntaryLogout();
-        localStorage.setItem('authToken', d.accessToken);
+        removeTabAuthItem('allowedSystems'); // no stale per-tab systems from a previous account
+        setTabAuthItem('authToken', d.accessToken);
         if (d.refreshToken) {
-            localStorage.setItem('refreshToken', d.refreshToken);
+            setTabAuthItem('refreshToken', d.refreshToken);
         }
-        localStorage.setItem('userRole', normalizedRole);
-        localStorage.setItem('role', normalizedRole);
-        localStorage.setItem('employeeId', d.employeeNumber ?? employeeId.trim());
-        localStorage.setItem('isPasswordChanged', (d.isPasswordChanged ?? false).toString());
-        localStorage.setItem('hasAcceptedTerms', (d.hasAcceptedTerms ?? false).toString());
-        localStorage.setItem('termsVersionAccepted', d.termsVersionAccepted ?? '');
-        localStorage.setItem('email', d.email ?? '');
+        setTabAuthItem('userRole', normalizedRole);
+        setTabAuthItem('role', normalizedRole);
+        setTabAuthItem('employeeId', d.employeeNumber ?? employeeId.trim());
+        setTabAuthItem('isPasswordChanged', (d.isPasswordChanged ?? false).toString());
+        setTabAuthItem('hasAcceptedTerms', (d.hasAcceptedTerms ?? false).toString());
+        setTabAuthItem('termsVersionAccepted', d.termsVersionAccepted ?? '');
+        setTabAuthItem('email', d.email ?? '');
         if (d.allowedSystems) {
-            localStorage.setItem('allowedSystems', d.allowedSystems);
+            setTabAuthItem('allowedSystems', d.allowedSystems);
         }
 
         // Fetch full profile to populate localStorage
@@ -185,32 +186,32 @@ export default function Login() {
             if (me) {
                 const uId = me.id ?? me.userId ?? me.Id ?? d.id ?? d.userId;
                 if (uId) {
-                    localStorage.setItem('userId', String(uId));
-                    localStorage.setItem('accountId', String(uId));
+                    setTabAuthItem('userId', String(uId));
+                    setTabAuthItem('accountId', String(uId));
                 }
                 const contact = me.contactNumber ?? me.ContactNumber ?? me.phoneNumber ?? me.PhoneNumber ?? me.phone ?? '';
                 if (contact) {
-                    localStorage.setItem('contactNumber', contact);
+                    setTabAuthItem('contactNumber', contact);
                 }
                 const fn = me.firstName ?? me.FirstName ?? '';
                 const mn = me.middleName ?? me.MiddleName ?? '';
                 const ln = me.lastName ?? me.LastName ?? '';
                 const sx = me.suffix ?? me.Suffix ?? '';
-                if (fn) localStorage.setItem('firstName', fn);
-                if (mn) localStorage.setItem('middleName', mn);
-                if (ln) localStorage.setItem('lastName', ln);
-                if (sx) localStorage.setItem('suffix', sx);
+                if (fn) setTabAuthItem('firstName', fn);
+                if (mn) setTabAuthItem('middleName', mn);
+                if (ln) setTabAuthItem('lastName', ln);
+                if (sx) setTabAuthItem('suffix', sx);
                 const fullName = [fn, mn, ln, sx]
                     .filter(Boolean).join(' ');
-                localStorage.setItem('employeeName', fullName || d.fullName || me.fullName || d.employeeName || '');
+                setTabAuthItem('employeeName', fullName || d.fullName || me.fullName || d.employeeName || '');
             }
         } catch {
             const fallbackId = d.id ?? d.userId;
             if (fallbackId) {
-                localStorage.setItem('userId', String(fallbackId));
-                localStorage.setItem('accountId', String(fallbackId));
+                setTabAuthItem('userId', String(fallbackId));
+                setTabAuthItem('accountId', String(fallbackId));
             }
-            localStorage.setItem('employeeName', d.fullName || d.employeeName || '');
+            setTabAuthItem('employeeName', d.fullName || d.employeeName || '');
         }
 
         updateStatus('Login successful. Redirecting...', 'success');
@@ -233,7 +234,7 @@ export default function Login() {
 
         const storedRedirect = getStoredRedirectUri();
         if (storedRedirect) {
-            const fullName = localStorage.getItem('employeeName') || d.fullName || d.employeeName || '';
+            const fullName = getTabAuthItem('employeeName') || d.fullName || d.employeeName || '';
             redirectToExternalPortal(storedRedirect, {
                 token: d.accessToken,
                 refreshToken: d.refreshToken,

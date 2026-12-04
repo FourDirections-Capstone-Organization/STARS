@@ -44,6 +44,7 @@ import {
 import FomsGraphRoutingPanel from './FomsGraphRoutingPanel';
 import FomsEndorsementPanel from './FomsEndorsementPanel';
 import FormModal from '../FormModal/FormModal';
+import { getTabAuthItem } from '../Auth/authRedirect';
 import '../ui/DataTable.css';
 import './FomsFinancialMetricsView.css';
 
@@ -117,8 +118,8 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     const [lastSyncedTime, setLastSyncedTime] = useState<Date | null>(null);
 
     // Current logged in role for Scoped Metrics Presentation (FR-011 / FR-012)
-    const currentUserRole = localStorage.getItem('userRole') || localStorage.getItem('role') || 'Manager';
-    const currentUserId = localStorage.getItem('userId') || localStorage.getItem('employeeId') || undefined;
+    const currentUserRole = getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
+    const currentUserId = getTabAuthItem('userId') || getTabAuthItem('employeeId') || undefined;
     const isCoordinator = currentUserRole.toLowerCase() === 'coordinator';
 
     // Filter and Sort states

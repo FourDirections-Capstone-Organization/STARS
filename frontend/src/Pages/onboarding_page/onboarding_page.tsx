@@ -4,7 +4,7 @@ import axios from 'axios';
 import api from '../../api';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import { CheckCircle2, AlertCircle, Loader2, ArrowRight, User, Lock, Phone, Sparkles, ShieldCheck, Eye, EyeOff, Check, X } from 'lucide-react';
-import { getStoredRedirectUri, redirectToExternalPortal } from '../../components/Auth/authRedirect';
+import { getStoredRedirectUri, redirectToExternalPortal, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 
 type Step = 'profile' | 'password' | 'done';
 
@@ -152,11 +152,11 @@ export default function OnboardingPage() {
     const [saving, setSaving] = useState(false);
 
     const [profile, setProfile] = useState(() => {
-        const storedContact = localStorage.getItem('contactNumber') || localStorage.getItem('phoneNumber') || localStorage.getItem('phone') || '';
-        const storedFirst = localStorage.getItem('firstName') || '';
-        const storedMiddle = localStorage.getItem('middleName') || '';
-        const storedLast = localStorage.getItem('lastName') || '';
-        const storedSuffix = localStorage.getItem('suffix') || '';
+        const storedContact = getTabAuthItem('contactNumber') || localStorage.getItem('phoneNumber') || localStorage.getItem('phone') || '';
+        const storedFirst = getTabAuthItem('firstName') || '';
+        const storedMiddle = getTabAuthItem('middleName') || '';
+        const storedLast = getTabAuthItem('lastName') || '';
+        const storedSuffix = getTabAuthItem('suffix') || '';
         return {
             firstName: storedFirst,
             middleName: storedMiddle,
@@ -182,7 +182,7 @@ export default function OnboardingPage() {
                 }
 
                 // 2. Second attempt: lookup by employee number if contactNumber is still missing
-                const empNo = localStorage.getItem('employeeId') || data?.employeeNumber || data?.EmployeeNumber;
+                const empNo = getTabAuthItem('employeeId') || data?.employeeNumber || data?.EmployeeNumber;
                 const contactFromMe = data?.contactNumber ?? data?.ContactNumber ?? data?.phoneNumber ?? data?.PhoneNumber ?? data?.phone ?? data?.Phone;
                 if (!contactFromMe && empNo) {
                     try {
@@ -198,11 +198,11 @@ export default function OnboardingPage() {
 
                 if (!isMounted) return;
 
-                const contact = data?.contactNumber ?? data?.ContactNumber ?? data?.phoneNumber ?? data?.PhoneNumber ?? data?.phone ?? data?.Phone ?? localStorage.getItem('contactNumber') ?? localStorage.getItem('phoneNumber') ?? '';
-                const first = data?.firstName ?? data?.FirstName ?? localStorage.getItem('firstName') ?? '';
-                const middle = data?.middleName ?? data?.MiddleName ?? localStorage.getItem('middleName') ?? '';
-                const last = data?.lastName ?? data?.LastName ?? localStorage.getItem('lastName') ?? '';
-                const suffix = data?.suffix ?? data?.Suffix ?? localStorage.getItem('suffix') ?? '';
+                const contact = data?.contactNumber ?? data?.ContactNumber ?? data?.phoneNumber ?? data?.PhoneNumber ?? data?.phone ?? data?.Phone ?? getTabAuthItem('contactNumber') ?? localStorage.getItem('phoneNumber') ?? '';
+                const first = data?.firstName ?? data?.FirstName ?? getTabAuthItem('firstName') ?? '';
+                const middle = data?.middleName ?? data?.MiddleName ?? getTabAuthItem('middleName') ?? '';
+                const last = data?.lastName ?? data?.LastName ?? getTabAuthItem('lastName') ?? '';
+                const suffix = data?.suffix ?? data?.Suffix ?? getTabAuthItem('suffix') ?? '';
 
                 setProfile(prev => ({
                     firstName: first || prev.firstName,
@@ -212,14 +212,14 @@ export default function OnboardingPage() {
                     contactNumber: contact || prev.contactNumber,
                 }));
 
-                if (first) localStorage.setItem('firstName', first);
-                if (middle) localStorage.setItem('middleName', middle);
-                if (last) localStorage.setItem('lastName', last);
-                if (suffix) localStorage.setItem('suffix', suffix);
-                if (contact) localStorage.setItem('contactNumber', contact);
+                if (first) setTabAuthItem('firstName', first);
+                if (middle) setTabAuthItem('middleName', middle);
+                if (last) setTabAuthItem('lastName', last);
+                if (suffix) setTabAuthItem('suffix', suffix);
+                if (contact) setTabAuthItem('contactNumber', contact);
 
                 const fullName = [first, middle, last, suffix].filter(Boolean).join(' ').trim();
-                if (fullName) localStorage.setItem('employeeName', fullName);
+                if (fullName) setTabAuthItem('employeeName', fullName);
             } catch { /* silently ignore */ }
         };
         fetchExistingProfile();
@@ -275,7 +275,7 @@ export default function OnboardingPage() {
         setSaving(true);
         setApiError('');
         try {
-            const empNo = localStorage.getItem('employeeId');
+            const empNo = getTabAuthItem('employeeId');
             if (!empNo) throw new Error('Session expired.');
             const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(empNo)}`);
             const userId = lookupRes.data?.data?.id ?? lookupRes.data?.id;
@@ -284,13 +284,13 @@ export default function OnboardingPage() {
                 firstName: profile.firstName.trim(), middleName: profile.middleName.trim(),
                 lastName: profile.lastName.trim(), suffix: profile.suffix.trim(), contactNumber: profile.contactNumber,
             });
-            localStorage.setItem('firstName', profile.firstName.trim());
-            localStorage.setItem('middleName', profile.middleName.trim());
-            localStorage.setItem('lastName', profile.lastName.trim());
-            localStorage.setItem('suffix', profile.suffix.trim());
-            localStorage.setItem('contactNumber', profile.contactNumber);
+            setTabAuthItem('firstName', profile.firstName.trim());
+            setTabAuthItem('middleName', profile.middleName.trim());
+            setTabAuthItem('lastName', profile.lastName.trim());
+            setTabAuthItem('suffix', profile.suffix.trim());
+            setTabAuthItem('contactNumber', profile.contactNumber);
             const fullName = [profile.firstName, profile.middleName, profile.lastName, profile.suffix].filter(Boolean).join(' ').trim();
-            localStorage.setItem('employeeName', fullName);
+            setTabAuthItem('employeeName', fullName);
             setStep('password');
         } catch (err: any) {
             setApiError(err?.response?.data?.message || err?.message || 'Something went wrong.');
@@ -298,10 +298,10 @@ export default function OnboardingPage() {
     };
 
     const getDashboardRoute = (): string => {
-        let role = localStorage.getItem('userRole') ?? '';
+        let role = getTabAuthItem('userRole') ?? '';
         if (!role) {
             try {
-                const token = localStorage.getItem('authToken');
+                const token = getTabAuthItem('authToken');
                 if (token) {
                     const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '');
                     const payload = JSON.parse(atob(b64));
@@ -332,19 +332,19 @@ export default function OnboardingPage() {
                 currentPassword: pw.current, newPassword: pw.next, confirmPassword: pw.confirm,
             });
             if (!res.data?.isSuccess) throw new Error(res.data?.message || 'Failed to set password.');
-            localStorage.setItem('isPasswordChanged', 'true');
-            const hasTerms = localStorage.getItem('hasAcceptedTerms') === 'true';
-            const termsVer = localStorage.getItem('termsVersionAccepted');
+            setTabAuthItem('isPasswordChanged', 'true');
+            const hasTerms = getTabAuthItem('hasAcceptedTerms') === 'true';
+            const termsVer = getTabAuthItem('termsVersionAccepted');
             if (!hasTerms || termsVer !== 'v1.0') {
                 navigate('/terms-and-conditions', { replace: true });
             } else {
                 const storedRedirect = getStoredRedirectUri();
                 if (storedRedirect) {
-                    const token = localStorage.getItem('authToken') || '';
-                    const refreshToken = localStorage.getItem('refreshToken') || '';
-                    const role = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
-                    const employeeId = localStorage.getItem('employeeId') || '';
-                    const employeeName = localStorage.getItem('employeeName') || '';
+                    const token = getTabAuthItem('authToken') || '';
+                    const refreshToken = getTabAuthItem('refreshToken') || '';
+                    const role = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
+                    const employeeId = getTabAuthItem('employeeId') || '';
+                    const employeeName = getTabAuthItem('employeeName') || '';
 
                     redirectToExternalPortal(storedRedirect, {
                         token,

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api';
-import { getStoredRedirectUri, redirectToExternalPortal, performLogout } from '../../components/Auth/authRedirect';
+import { getStoredRedirectUri, redirectToExternalPortal, performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 
 export const CURRENT_TERMS_VERSION = 'v1.0';
 
@@ -21,13 +21,13 @@ const TermsAndConditions: React.FC = () => {
     const [errorMsg, setErrorMsg] = useState('');
 
     useEffect(() => {
-        if (!localStorage.getItem('authToken')) {
+        if (!getTabAuthItem('authToken')) {
             navigate('/', { replace: true });
         }
     }, [navigate]);
 
     const getDashboardRoute = (): string => {
-        const role = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
+        const role = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
         return dashboardRoutes[role] || '/';
     };
 
@@ -42,16 +42,16 @@ const TermsAndConditions: React.FC = () => {
             });
 
             if (res.data?.isSuccess) {
-                localStorage.setItem('hasAcceptedTerms', 'true');
-                localStorage.setItem('termsVersionAccepted', CURRENT_TERMS_VERSION);
+                setTabAuthItem('hasAcceptedTerms', 'true');
+                setTabAuthItem('termsVersionAccepted', CURRENT_TERMS_VERSION);
 
                 const storedRedirect = getStoredRedirectUri();
                 if (storedRedirect) {
-                    const token = localStorage.getItem('authToken') || '';
-                    const refreshToken = localStorage.getItem('refreshToken') || '';
-                    const role = localStorage.getItem('userRole') || localStorage.getItem('role') || '';
-                    const employeeId = localStorage.getItem('employeeId') || '';
-                    const employeeName = localStorage.getItem('employeeName') || '';
+                    const token = getTabAuthItem('authToken') || '';
+                    const refreshToken = getTabAuthItem('refreshToken') || '';
+                    const role = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
+                    const employeeId = getTabAuthItem('employeeId') || '';
+                    const employeeName = getTabAuthItem('employeeName') || '';
 
                     redirectToExternalPortal(storedRedirect, {
                         token,
