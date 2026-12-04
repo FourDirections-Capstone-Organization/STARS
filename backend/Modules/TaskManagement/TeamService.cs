@@ -94,6 +94,20 @@ public class TeamService : ITeamService
         return ApiResponseDTO<PaginatedResponseDTO<TeamResponseDTO>>.Success(result);
     }
 
+    public async Task<ApiResponseDTO<List<TeamResponseDTO>>> GetMyTeamsAsync(Guid userId)
+    {
+        var teams = await _db.Teams
+            .AsNoTracking()
+            .Include(t => t.Department)
+            .Include(t => t.TeamLeader)
+            .Include(t => t.Members).ThenInclude(m => m.User).ThenInclude(u => u!.Department)
+            .Where(t => t.IsActive && (t.TeamLeaderId == userId || t.Members.Any(m => m.UserId == userId)))
+            .OrderBy(t => t.Name)
+            .ToListAsync();
+
+        return ApiResponseDTO<List<TeamResponseDTO>>.Success(teams.Select(MapTeamResponse).ToList());
+    }
+
     public async Task<ApiResponseDTO<TeamResponseDTO>> GetByIdAsync(Guid id)
     {
         var team = await _db.Teams

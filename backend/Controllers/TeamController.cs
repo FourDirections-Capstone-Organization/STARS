@@ -26,6 +26,17 @@ public class TeamController : ControllerBase
         return Guid.TryParse(value, out var id) ? id : Guid.Empty;
     }
 
+    [HttpGet("my-teams")]
+    public async Task<IActionResult> GetMyTeams()
+    {
+        var userId = GetUserId();
+        if (userId == Guid.Empty)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var result = await _teamService.GetMyTeamsAsync(userId);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> GetAll([FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 50,

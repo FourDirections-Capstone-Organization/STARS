@@ -45,6 +45,8 @@ import {
     Truck,
     MapPin,
     Calendar,
+    Users,
+    Building2,
 } from 'lucide-react';
 import { formatDeadlineWithRemaining, getDeadlineDiffDays } from '../../utils/dateUtils';
 import './OpEmployee_Dashboard.css';
@@ -95,7 +97,7 @@ const getAccountIdFromToken = (): string => {
 
 export type Priority = 'urgent' | 'high' | 'medium' | 'low';
 type TaskStatus = 'pending' | 'assigned' | 'in-progress' | 'pending-review' | 'done' | 'completed' | 'on-hold' | 'overdue' | 'cancelled';
-type NavTab = 'dashboard' | 'my-tasks' | 'task-progress-review' | 'scorecard' | 'profile' | 'activity_logs' | 'announcements' | 'notifications' | 'sessions';
+type NavTab = 'dashboard' | 'my-tasks' | 'task-progress-review' | 'scorecard' | 'my-teams' | 'profile' | 'activity_logs' | 'announcements' | 'notifications' | 'sessions';
 
 export interface Task {
     id: string;
@@ -3070,6 +3072,7 @@ export default function EmployeeDashboard() {
                         { label: 'My Tasks', onClick: () => setActiveTab('my-tasks'), active: activeTab === 'my-tasks' },
                         { label: 'Task Progress Review', onClick: () => setActiveTab('task-progress-review'), active: activeTab === 'task-progress-review' },
                         { label: 'My Scorecard', onClick: () => setActiveTab('scorecard'), active: activeTab === 'scorecard' },
+                        { label: 'My Teams', onClick: () => setActiveTab('my-teams'), active: activeTab === 'my-teams' },
                         { label: 'Activity Logs', onClick: () => setActiveTab('activity_logs'), active: activeTab === 'activity_logs' },
                         { label: 'Announcements', onClick: () => setActiveTab('announcements'), active: activeTab === 'announcements' },
                         { label: 'Notifications', onClick: () => setActiveTab('notifications'), active: activeTab === 'notifications' },
@@ -3086,6 +3089,69 @@ export default function EmployeeDashboard() {
             ],
         },
     ], [activeTab, setActiveTab]);
+    const [myTeams, setMyTeams] = useState<Array<{
+        id: string;
+        name: string;
+        departmentName?: string;
+        description?: string;
+        teamLeaderId?: string;
+        teamLeaderName?: string;
+        isActive: boolean;
+        memberCount: number;
+        members: Array<{
+            userId: string;
+            fullName: string;
+            employeeNumber?: string;
+            role?: string;
+            department?: string;
+            availabilityStatus?: string;
+            isAvailable?: boolean;
+            isLeader?: boolean;
+        }>;
+    }>>([]);
+    const [myTeamsLoading, setMyTeamsLoading] = useState(false);
+    const [myTeamsError, setMyTeamsError] = useState('');
+
+    const fetchMyTeams = useCallback(async () => {
+        setMyTeamsLoading(true);
+        setMyTeamsError('');
+        try {
+            const res = await api.get('/api/Team/my-teams');
+            const rd = res.data;
+            const raw = Array.isArray(rd?.data) ? rd.data : (Array.isArray(rd) ? rd : rd?.data?.items ?? []);
+            setMyTeams(raw.map((t: any) => ({
+                id: String(t.id ?? t.Id ?? ''),
+                name: t.name ?? t.Name ?? 'Unnamed Team',
+                departmentName: t.departmentName ?? t.DepartmentName ?? '',
+                description: t.description ?? t.Description ?? '',
+                teamLeaderId: t.teamLeaderId ?? t.TeamLeaderId,
+                teamLeaderName: t.teamLeaderName ?? t.TeamLeaderName,
+                isActive: t.isActive ?? t.IsActive ?? true,
+                memberCount: t.memberCount ?? t.MemberCount ?? (t.members?.length ?? 0),
+                members: (t.members ?? t.Members ?? []).map((m: any) => ({
+                    userId: String(m.userId ?? m.UserId ?? m.id ?? ''),
+                    fullName: m.fullName ?? m.FullName ?? 'Unknown',
+                    employeeNumber: m.employeeNumber ?? m.EmployeeNumber ?? '',
+                    role: m.role ?? m.Role ?? '',
+                    department: m.department ?? m.Department ?? '',
+                    availabilityStatus: m.availabilityStatus ?? m.AvailabilityStatus ?? 'Active',
+                    isAvailable: m.isAvailable ?? m.IsAvailable ?? true,
+                    isLeader: m.isLeader ?? m.IsLeader ?? false,
+                })),
+            })));
+        } catch (err: any) {
+            setMyTeamsError(err?.response?.data?.message || err?.message || 'Unable to load your teams.');
+        } finally {
+            setMyTeamsLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (activeTab === 'my-teams') {
+            fetchMyTeams();
+        }
+    }, [activeTab, fetchMyTeams]);
+
     const [tasks, setTasks] = useState<Task[]>([]);
     const [tasksLoading, setTasksLoading] = useState(true);
     const [tasksError, setTasksError] = useState('');
@@ -3538,6 +3604,7 @@ export default function EmployeeDashboard() {
         'my-tasks': 'My Tasks',
         'task-progress-review': 'Task Progress Review',
         scorecard: 'My KPI Scorecard',
+        'my-teams': 'My Teams',
         profile: 'My Profile',
         activity_logs: 'Activity Logs',
         announcements: 'Announcements',
@@ -3845,6 +3912,119 @@ export default function EmployeeDashboard() {
                 {activeTab === 'sessions' && (
                     <div className="dashboard-content" style={{ padding: '20px 28px 28px' }}>
                         <SessionsTab hideStatusCards={true} />
+                    </div>
+                )}
+                {activeTab === 'my-teams' && (
+                    <div className="dashboard-content emp-my-teams-wrap">
+                        <div className="emp-my-teams-header">
+                            <div>
+                                <h2 className="emp-my-teams-title">My Teams</h2>
+                                <p className="emp-my-teams-sub">View the team you belong to, your team leader, and fellow members.</p>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={fetchMyTeams}
+                                disabled={myTeamsLoading}
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <RefreshCw size={14} className={myTeamsLoading ? 'spin' : ''} />
+                                Refresh
+                            </button>
+                        </div>
+
+                        {myTeamsError && (
+                            <div className="emp-my-teams-error">
+                                <AlertCircle size={16} />
+                                <span>{myTeamsError}</span>
+                            </div>
+                        )}
+
+                        {myTeamsLoading ? (
+                            <div className="card" style={{ padding: 48, display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10 }}>
+                                <Loader2 size={20} className="spin" />
+                                <span>Loading your team information...</span>
+                            </div>
+                        ) : myTeams.length === 0 ? (
+                            <div className="card" style={{ padding: 48 }}>
+                                <EmptyState
+                                    icon={<Users size={36} />}
+                                    message="You are not assigned to any team yet. Contact your Manager or Team Leader if you need to be added to a team."
+                                />
+                            </div>
+                        ) : (
+                            <div className="emp-my-teams-grid">
+                                {myTeams.map(team => {
+                                    const currentUserId = localStorage.getItem('userId') || localStorage.getItem('accountId') || '';
+                                    return (
+                                        <div key={team.id} className="card emp-team-card">
+                                            <div className="emp-team-card-header">
+                                                <div className="emp-team-card-title-row">
+                                                    <div className="emp-team-icon">
+                                                        <Users size={18} />
+                                                    </div>
+                                                    <div>
+                                                        <h3 className="emp-team-name">{team.name}</h3>
+                                                        <div className="emp-team-meta">
+                                                            {team.departmentName && (
+                                                                <span className="emp-team-dept">
+                                                                    <Building2 size={12} /> {team.departmentName}
+                                                                </span>
+                                                            )}
+                                                            <span className="emp-team-count">
+                                                                <Users size={12} /> {team.memberCount} {team.memberCount === 1 ? 'Member' : 'Members'}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <span className={`emp-team-status ${team.isActive ? 'active' : 'inactive'}`}>
+                                                    {team.isActive ? 'Active' : 'Inactive'}
+                                                </span>
+                                            </div>
+
+                                            {team.description && (
+                                                <p className="emp-team-desc">{team.description}</p>
+                                            )}
+
+                                            {team.teamLeaderName && (
+                                                <div className="emp-team-leader-bar">
+                                                    <Award size={14} />
+                                                    <span>Team Leader: <strong>{team.teamLeaderName}</strong></span>
+                                                </div>
+                                            )}
+
+                                            <div className="emp-team-members-section">
+                                                <div className="emp-team-members-label">Team Members ({team.members.length})</div>
+                                                <div className="emp-team-members-grid">
+                                                    {team.members.map(member => {
+                                                        const isLeader = member.isLeader || (team.teamLeaderId && member.userId === team.teamLeaderId);
+                                                        const isSelf = (currentUserId && member.userId === currentUserId) || (user.employeeId && member.employeeNumber === user.employeeId);
+                                                        const memberInitials = member.fullName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
+                                                        return (
+                                                            <div key={member.userId} className={`emp-team-member-item${isSelf ? ' is-self' : ''}`}>
+                                                                <div className="emp-team-member-avatar">{memberInitials}</div>
+                                                                <div className="emp-team-member-info">
+                                                                    <div className="emp-team-member-name">
+                                                                        <span>{member.fullName}</span>
+                                                                        {isSelf && <span className="emp-team-badge self">You</span>}
+                                                                        {isLeader && <span className="emp-team-badge leader">Leader</span>}
+                                                                    </div>
+                                                                    <div className="emp-team-member-sub">
+                                                                        {member.employeeNumber ? `#${member.employeeNumber}` : ''}
+                                                                        {member.employeeNumber && member.role ? ' · ' : ''}
+                                                                        {member.role || 'Member'}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 )}
             </main>
