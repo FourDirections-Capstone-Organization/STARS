@@ -477,7 +477,7 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
             });
         });
 
-        it('dispatches endorsement completion transmission to FOMS upon approving an endorsement task', async () => {
+        it('approves an endorsement task via review endpoint and refreshes FOMS endorsement status without redundant resend calls', async () => {
             localStorage.setItem('userRole', 'Coordinator');
             render(
                 <TaskView
@@ -493,14 +493,25 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
                 expect(screen.getByRole('button', { name: /approve/i })).toBeInTheDocument();
             });
 
+            (api.get as any).mockClear();
             fireEvent.click(screen.getByRole('button', { name: /approve/i }));
 
             await waitFor(() => {
-                expect(api.post).toHaveBeenCalledWith(
-                    expect.stringContaining('/api/foms-integration/tasks/c201a9e3-4f2b-42e1-884b-703c90e22001/resend'),
-                    {}
+                expect(api.patch).toHaveBeenCalledWith(
+                    '/api/Task/c201a9e3-4f2b-42e1-884b-703c90e22001/review',
+                    { isApproved: true }
                 );
             });
+
+            await waitFor(() => {
+                expect(api.get).toHaveBeenCalledWith(
+                    '/api/foms-integration/tasks/c201a9e3-4f2b-42e1-884b-703c90e22001/endorsement-details'
+                );
+            });
+            expect(api.post).not.toHaveBeenCalledWith(
+                expect.stringContaining('/api/foms-integration/tasks/c201a9e3-4f2b-42e1-884b-703c90e22001/resend'),
+                expect.anything()
+            );
         });
     });
 
