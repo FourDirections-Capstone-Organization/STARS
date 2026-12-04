@@ -708,6 +708,7 @@ export default function TaskManager({
     const [internalFilterClassification, setInternalFilterClassification] = useState('');
     const [internalFilterAssignee, setInternalFilterAssignee] = useState('');
     const [page, setPage] = useState(1);
+    const [clientPageSize, setClientPageSize] = useState(8);
 
     const search = externalSearch !== undefined ? externalSearch : internalSearch;
     const filterPrio = externalFilterPrio !== undefined ? externalFilterPrio : internalFilterPrio;
@@ -844,8 +845,10 @@ export default function TaskManager({
     const filtered = useMemo(() => applyTaskFilters(tabTasks), [tabTasks, applyTaskFilters]);
     const boardFiltered = useMemo(() => applyTaskFilters(boardTabTasks), [boardTabTasks, applyTaskFilters]);
 
-    const totalPages = serverPagination?.totalPages ?? Math.ceil(filtered.length / 8);
-    const paginated = serverPagination ? filtered : filtered.slice((page - 1) * 8, page * 8);
+    const effectivePageSize = serverPagination?.pageSize ?? clientPageSize;
+    const totalPages = serverPagination?.totalPages ?? Math.max(1, Math.ceil(filtered.length / effectivePageSize));
+    const safePage = Math.min(page, totalPages);
+    const paginated = serverPagination ? filtered : filtered.slice((safePage - 1) * effectivePageSize, safePage * effectivePageSize);
     const totalInProgress = summary?.inProgress ?? tasks.filter(t => (t.status === 'In progress' || (t.status as string) === 'InProgress') && !t.isArchived && !t.isDeleted).length;
     const totalDone = summary?.completed ?? tasks.filter(t => (t.status === 'Done' || (t.status as string) === 'Completed') && !t.isArchived && !t.isDeleted).length;
     const totalOverdue = summary?.overdue ?? tasks.filter(t => t.status !== 'Done' && (t.status as string) !== 'Completed' && t.status !== 'Cancelled' && t.status !== 'On hold' && !t.isArchived && !t.isDeleted && t.dueDate).filter(t => { try { return new Date(t.dueDate!) < new Date(); } catch { return false; } }).length;
@@ -1161,12 +1164,12 @@ export default function TaskManager({
                     emptyMessage="No tasks found."
                     emptyIcon={<Package size={20} />}
                     totalRecords={serverPagination?.totalRecords ?? filtered.length}
-                    currentPage={serverPagination?.currentPage ?? page}
+                    currentPage={serverPagination?.currentPage ?? safePage}
                     totalPages={totalPages}
                     onPageChange={serverPagination?.onPageChange ?? handlePageChange}
-                    pageSize={serverPagination?.pageSize}
-                    pageSizeOptions={serverPagination?.onPageSizeChange ? [8, 15, 30, 50] : undefined}
-                    onPageSizeChange={serverPagination?.onPageSizeChange}
+                    pageSize={effectivePageSize}
+                    pageSizeOptions={serverPagination ? (serverPagination.onPageSizeChange ? [8, 15, 30, 50] : undefined) : [8, 15, 30, 50]}
+                    onPageSizeChange={serverPagination ? serverPagination.onPageSizeChange : (size) => { setClientPageSize(size); setPage(1); }}
                 >
                     {paginated.map(t => {
                         const refDisplay = t.taskNumber || t.referenceNumber || t.id.slice(0, 8).toUpperCase();

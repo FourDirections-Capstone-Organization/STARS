@@ -11092,7 +11092,7 @@ export default function OpsAdminDashboard() {
                 ? `&classification=${CLASSIFICATION_PARAM_MAP[taskFilterClassificationRef.current] ?? taskFilterClassificationRef.current}`
                 : ``;
             const assigneeParam = taskFilterAssigneeRef.current ? `&assignedToUserId=${encodeURIComponent(taskFilterAssigneeRef.current)}` : ``;
-            const res = await api.get(`/api/Task?pageNumber=${taskPageRef.current}&pageSize=${taskPageSizeRef.current}${statusParam}${excludeStatusParam}${prioParam}${filterStatusParam}${classificationParam}${assigneeParam}`);
+            const res = await api.get(`/api/Task?pageNumber=1&pageSize=500${statusParam}${excludeStatusParam}${prioParam}${filterStatusParam}${classificationParam}${assigneeParam}`);
             const jsonRes = res.data;
             const rawList: any[] = Array.isArray(jsonRes) ? jsonRes : (Array.isArray(jsonRes?.data?.items) ? jsonRes.data.items : (Array.isArray(jsonRes?.data) ? jsonRes.data : []));
 
@@ -12140,14 +12140,6 @@ export default function OpsAdminDashboard() {
                                         onMarkDone={ids => { ids.forEach(id => handleStatusTransition(id, 'Completed')); }}
                                         onPushBack={(taskId, reason) => handleReviewTask(taskId, 'Return for Rework', reason)}
                                         onStatusChange={(taskId, status) => handleStatusTransition(taskId, status as any)}
-                                        serverPagination={{
-                                            currentPage: taskPage,
-                                            totalPages: taskTotalPages,
-                                            totalRecords: taskTotalRecords,
-                                            pageSize: taskPageSize,
-                                            onPageChange: (page) => { setTaskPage(page); },
-                                            onPageSizeChange: (size) => { setTaskPageSize(size); setTaskPage(1); },
-                                        }}
                                     />
                                 )}
                                 {taskSubTab === 'summary' && (

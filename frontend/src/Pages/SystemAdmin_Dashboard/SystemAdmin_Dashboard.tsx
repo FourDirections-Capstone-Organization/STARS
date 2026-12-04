@@ -4010,6 +4010,8 @@ export default function Dashboard() {
     const [recentEmployees, setRecentEmployees] = useState<RecentEmployee[]>([]);
     const [empLoading, setEmpLoading] = useState(true);
     const [empPage, setEmpPage] = useState(1);
+    const empPageRef = useRef(1);
+    const empFiltersRef = useRef<{ search: string; role: string; status: string }>({ search: '', role: '', status: '' });
     const [empTotalPages, setEmpTotalPages] = useState(1);
     const [empSubTab, setEmpSubTab] = useState<'employees' | 'performance_reviews' | 'teams' | 'roles'>(() => {
         if (typeof window !== 'undefined' && window.location && window.location.search) {
@@ -5294,7 +5296,7 @@ export default function Dashboard() {
             // Keep presence (Online/Offline) fresh on the dashboard and the
             // Manage Employees list.
             if (activeTab === 'dashboard' || activeTab === 'employees') {
-                fetchEmployees(1, undefined, true);
+                fetchEmployees(empPageRef.current, empFiltersRef.current, true);
             }
         }, 30000);
         return () => clearInterval(interval);
@@ -5460,6 +5462,8 @@ export default function Dashboard() {
     };
 
     const fetchEmployees = (page: number = 1, filters: { search: string; role: string; status: string } = { search: '', role: '', status: '' }, silent: boolean = false) => {
+        empPageRef.current = page;
+        empFiltersRef.current = filters;
         if (!silent) setEmpLoading(true);
         const params: Record<string, any> = { PageNumber: String(page), PageSize: String(PAGE_SIZE) };
         if (filters.search) params.search = filters.search;
