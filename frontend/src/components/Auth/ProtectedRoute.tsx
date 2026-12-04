@@ -1,15 +1,15 @@
 import { Navigate, Outlet } from 'react-router-dom';
-import { normalizeRole } from './authRedirect';
+import { normalizeRole, getTabAuthItem } from './authRedirect';
 
 interface ProtectedRouteProps {
     allowedRoles?: string[];
 }
 
 function getStoredRole(): string {
-    const stored = localStorage.getItem('userRole') || localStorage.getItem('role');
+    const stored = getTabAuthItem('userRole') || getTabAuthItem('role');
     if (stored) return normalizeRole(stored) || stored;
     try {
-        const token = localStorage.getItem('authToken');
+        const token = getTabAuthItem('authToken');
         if (!token) return '';
         const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
         const padded = b64.padEnd(b64.length + (4 - (b64.length % 4)) % 4, '=');
@@ -22,7 +22,7 @@ function getStoredRole(): string {
 }
 
 function isTokenValid(): boolean {
-    const token = localStorage.getItem('authToken');
+    const token = getTabAuthItem('authToken');
     if (!token) return false;
     try {
         if (token.includes('.')) {

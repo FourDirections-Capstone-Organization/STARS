@@ -1,4 +1,4 @@
-import { clearAuthStorage, getCentralLoginUrl } from './authRedirect';
+import { clearAuthStorage, getCentralLoginUrl, getTabAuthItem } from './authRedirect';
 
 export const SESSION_SUPERSEDED_COUNTDOWN_SECONDS = 10;
 
@@ -29,7 +29,7 @@ export function clearVoluntaryLogout(): void {
 export function isDeviceLoggedIn(): boolean {
     if (isVoluntaryLogout) return false;
     if (typeof window === 'undefined') return false;
-    if (!localStorage.getItem('authToken')) return false;
+    if (!getTabAuthItem('authToken')) return false;
 
     const pathname = (window.location?.pathname || '').toLowerCase();
     if (pathname && PUBLIC_AUTH_ROUTES.has(pathname)) {

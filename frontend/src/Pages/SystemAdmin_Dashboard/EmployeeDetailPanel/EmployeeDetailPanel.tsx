@@ -43,6 +43,7 @@ import DataTable from '../../../components/ui/DataTable';
 import Pagination from '../../../components/ui/Pagination';
 import api from '../../../api';
 import { autoCorrectEmail, cleanEmail } from '../../../utils/emailHelper';
+import { getTabAuthItem } from '../../../components/Auth/authRedirect';
 
 interface ConfirmModalState {
     isOpen: boolean;
@@ -1216,7 +1217,7 @@ export default function EmployeeDetailPanel({
                 setConfirmModal(prev => ({ ...prev, isLoading: true }));
                 setGateError('');
                 try {
-                    const adminId = localStorage.getItem('employeeId') ?? '';
+                    const adminId = getTabAuthItem('employeeId') ?? '';
                     const verifyRes = await api.post('/api/Auth/verify-password', { employeeID: adminId, password: pw });
                     const verifyData = verifyRes.data;
                     if (!verifyData.isSuccess) { throw new Error(verifyData.message || verifyData.Message || 'Incorrect password.'); }

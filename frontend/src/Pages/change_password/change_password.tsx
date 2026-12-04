@@ -2,6 +2,7 @@
 import { useNavigate } from 'react-router-dom';
 import './change_password.css';
 import api from '../../api';
+import { getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 
 export default function ChangePassword() {
     const navigate = useNavigate();
@@ -59,9 +60,9 @@ export default function ChangePassword() {
             if (!res.data.isSuccess) {
                 throw new Error(res.data.message || 'Password change failed.');
             }
-            localStorage.setItem('isPasswordChanged', 'true'); 
+            setTabAuthItem('isPasswordChanged', 'true'); 
 
-            const role = localStorage.getItem('userRole') ?? '';
+            const role = getTabAuthItem('userRole') ?? '';
             const routes: Record<string, string> = {
                 Manager: '/SystemAdmin_Dashboard',
                 Coordinator: '/OpAdmin_Dashboard',

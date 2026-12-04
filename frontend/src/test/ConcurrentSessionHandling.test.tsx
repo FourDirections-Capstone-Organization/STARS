@@ -19,6 +19,9 @@ vi.mock('../components/Auth/authRedirect', () => ({
         localStorage.removeItem('authToken');
         localStorage.removeItem('refreshToken');
     },
+    getTabAuthItem: (k: string) => localStorage.getItem(k),
+    setTabAuthItem: (k: string, v: string) => localStorage.setItem(k, v),
+    removeTabAuthItem: (k: string) => localStorage.removeItem(k),
     bootstrapIncomingAuth: vi.fn(() => ({ authenticated: false })),
     getCentralLoginUrl: () => 'https://login.example.com',
     captureRedirectUriFromQuery: vi.fn(() => null),

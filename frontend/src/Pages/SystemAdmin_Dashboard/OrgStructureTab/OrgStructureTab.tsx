@@ -18,6 +18,7 @@ import SearchableSelect from '../../../components/ui/SearchableSelect';
 import './OrgStructureTab.css';
 import api from '../../../api';
 import EmployeeDashboard from './EmployeeDashboard/EmployeeDashboard';
+import { getTabAuthItem } from '../../../components/Auth/authRedirect';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -241,7 +242,7 @@ async function verifyUserPassword(password: string): Promise<void> {
     if (!password) {
         throw new Error('Please enter your password to authorize this action.');
     }
-    const adminId = localStorage.getItem('employeeId') ?? '';
+    const adminId = getTabAuthItem('employeeId') ?? '';
     const verifyRes = await api.post('/api/Auth/verify-password', { employeeID: adminId, password });
     const verifyData = verifyRes.data;
     if (!verifyData?.isSuccess) {
