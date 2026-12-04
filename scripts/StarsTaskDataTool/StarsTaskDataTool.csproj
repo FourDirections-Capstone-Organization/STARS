@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    One-time operational tool: removes "Test" tasks (with every dependent row and upload file)
+    and seeds 300 realistic logistics tasks. Not referenced by backend/Program.cs or any controller.
+    Usage: see Program.cs (run with the help flag).
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>StarsTaskDataTool</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Backend is a Web SDK project; its types (IFormFile etc.) need the ASP.NET Core shared framework. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Pin EF Core to the version Backend.dll is compiled against (same pins as backend/Tests). -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.3" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="9.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Reuses AppDbContext, models, TaskNumberGenerator and ClosedXML from the backend. -->
+    <ProjectReference Include="..\..\backend\Backend.csproj" />
+  </ItemGroup>
+
+</Project>
