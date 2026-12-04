@@ -1878,7 +1878,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             var st = status.Trim().ToLower();
             query = st switch
             {
-                "paid" => query.Where(r => r.PaymentStatus != null && r.PaymentStatus.ToLower() == "paid" || r.CurrentStatus.ToLower() == "paid"),
+                "paid" => query.Where(r => (r.PaymentStatus != null && r.PaymentStatus.ToLower() == "paid") || r.CurrentStatus.ToLower() == "paid"),
                 "overdue" => query.Where(r => r.CurrentStatus.ToLower() == "overdue" || (r.DueStatus != null && r.DueStatus.ToLower() == "overdue")),
                 _ => query.Where(r => (r.PaymentStatus != null && r.PaymentStatus.ToLower() == st) || r.CurrentStatus.ToLower() == st)
             };
@@ -2750,7 +2750,9 @@ public class FomsIntegrationService : IFomsIntegrationService
         var effectiveDueDate = ToUtc(dto.DueDate) ?? now.AddDays(2);
         var effectiveAmount = dto.Amount ?? dto.TotalLiquidatedAmount;
         var effectiveVoucher = !string.IsNullOrWhiteSpace(dto.VoucherReference) ? dto.VoucherReference.Trim() : (!string.IsNullOrWhiteSpace(dto.DeliveryReference) ? dto.DeliveryReference.Trim() : dto.RequestId.Trim());
-        var effectivePurpose = !string.IsNullOrWhiteSpace(dto.ExpenseSummary) ? dto.ExpenseSummary.Trim() : dto.Purpose?.Trim();
+        // Purpose (category) and ExpenseSummary (line items) are kept distinct (Defect #84).
+        var effectivePurpose = string.IsNullOrWhiteSpace(dto.Purpose) ? null : dto.Purpose.Trim();
+        var effectiveExpenseSummary = string.IsNullOrWhiteSpace(dto.ExpenseSummary) ? null : dto.ExpenseSummary.Trim();
         var effectiveNotes = !string.IsNullOrWhiteSpace(dto.SupportingNotes) ? dto.SupportingNotes.Trim() : dto.Remarks?.Trim();
 
         var task = new Models.Task
@@ -2769,7 +2771,8 @@ public class FomsIntegrationService : IFomsIntegrationService
                           (effectiveAmount.HasValue ? $"Total Liquidated Amount: ₱{effectiveAmount.Value:N2}\n" : "") +
                           (dto.LeftoverCashReturned.HasValue ? $"Leftover Cash Returned: ₱{dto.LeftoverCashReturned.Value:N2}\n" : "") +
                           (dto.ReimbursementDue.HasValue ? $"Reimbursement Due: ₱{dto.ReimbursementDue.Value:N2}\n" : "") +
-                          (!string.IsNullOrWhiteSpace(effectivePurpose) ? $"Purpose / Expense Summary: {effectivePurpose}\n" : "") +
+                          (effectivePurpose != null ? $"Purpose: {effectivePurpose}\n" : "") +
+                          (effectiveExpenseSummary != null ? $"Expense Summary: {effectiveExpenseSummary}\n" : "") +
                           $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "N/A")}\n" +
                           $"Supporting Notes / Receipt Remarks: {effectiveNotes ?? "Please collect corrected receipts and resolve discrepancy with requester."}",
             PriorityLevel = priority,
@@ -2799,7 +2802,8 @@ public class FomsIntegrationService : IFomsIntegrationService
             VoucherReference = effectiveVoucher,
             LeftoverCashReturned = dto.LeftoverCashReturned,
             ReimbursementDue = dto.ReimbursementDue,
-            ExpenseSummary = effectivePurpose,
+            Purpose = effectivePurpose,
+            ExpenseSummary = effectiveExpenseSummary,
             SupportingNotes = effectiveNotes,
             Priority = priority.ToString(),
             CorrectionStatus = "AwaitingTask",
@@ -3034,8 +3038,9 @@ public class FomsIntegrationService : IFomsIntegrationService
                 return ApiResponseDTO<bool>.Success(true, "Liquidation correction callback acknowledged by FOMS");
             }
 
+            var fomsReason = ExtractFomsErrorMessage(responseBody);
             detail.FomsSyncStatus = "Failed";
-            detail.LastSyncError = $"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}";
+            detail.LastSyncError = $"FOMS returned HTTP {(int)res.StatusCode}: {fomsReason}";
             detail.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
 
@@ -3057,7 +3062,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
 
             _logger.LogWarning("FOMS returned HTTP {Status} for liquidation callback on request {RequestId}: {Body}", (int)res.StatusCode, detail.RequestId, responseBody);
-            return ApiResponseDTO<bool>.Failure($"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}");
+            return ApiResponseDTO<bool>.Failure($"FOMS rejected the liquidation callback (HTTP {(int)res.StatusCode}): {fomsReason}");
         }
         catch (Exception ex)
         {
@@ -3086,6 +3091,32 @@ public class FomsIntegrationService : IFomsIntegrationService
             _logger.LogError(ex, "Exception sending liquidation callback for request {RequestId}", detail.RequestId);
             return ApiResponseDTO<bool>.Failure($"Failed to contact FOMS: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Extracts a user-readable reason from a FOMS error body (<c>{"isSuccess":false,"message":"..."}</c>,
+    /// ProblemDetails, or plain text). Falls back to the raw (truncated) body.
+    /// </summary>
+    public static string ExtractFomsErrorMessage(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "No details returned by FOMS.";
+        var trimmed = body.Trim();
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                foreach (var name in new[] { "message", "Message", "detail", "title", "error" })
+                {
+                    if (doc.RootElement.TryGetProperty(name, out var el) &&
+                        el.ValueKind == System.Text.Json.JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(el.GetString()))
+                        return el.GetString()!.Trim();
+                }
+            }
+        }
+        catch (System.Text.Json.JsonException) { /* not JSON – fall through */ }
+        return trimmed.Length > 300 ? trimmed[..300] + "…" : trimmed;
     }
 
     /// <summary>
@@ -3142,6 +3173,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 voucherReference = d.VoucherReference,
                 leftoverCashReturned = d.LeftoverCashReturned,
                 reimbursementDue = d.ReimbursementDue,
+                purpose = d.Purpose,
                 expenseSummary = d.ExpenseSummary,
                 supportingNotes = d.SupportingNotes,
                 description = d.Task != null ? d.Task.Description : null,

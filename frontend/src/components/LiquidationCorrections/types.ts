@@ -30,6 +30,7 @@ export interface LiquidationTaskItem {
     voucherReference?: string | null;
     leftoverCashReturned?: number | null;
     reimbursementDue?: number | null;
+    purpose?: string | null;
     expenseSummary?: string | null;
     supportingNotes?: string | null;
 }

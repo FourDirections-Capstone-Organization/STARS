@@ -1843,6 +1843,10 @@ namespace Backend.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<string>("Purpose")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<decimal?>("ReimbursementDue")
                         .HasColumnType("decimal(18,2)");
 
