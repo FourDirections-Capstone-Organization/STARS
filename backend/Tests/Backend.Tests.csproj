@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Backend.csproj" />
+    <!-- One-time task cleanup/seed tool (scripts/StarsTaskDataTool); referenced only so its runner can be tested. -->
+    <ProjectReference Include="..\..\scripts\StarsTaskDataTool\StarsTaskDataTool.csproj" />
   </ItemGroup>
 
 </Project>
