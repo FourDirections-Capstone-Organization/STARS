@@ -117,6 +117,10 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     const [paymentsTotalCount, setPaymentsTotalCount] = useState(0);
     const [paymentsTotalPages, setPaymentsTotalPages] = useState(1);
 
+    // Filter and Sort states
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'with_balance' | 'paid' | 'pending' | 'disputed' | 'due_soon'>('all');
+
     useEffect(() => {
         if (tableTab !== 'payments') return;
         let cancelled = false;
@@ -164,9 +168,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     const currentUserId = getTabAuthItem('userId') || getTabAuthItem('employeeId') || undefined;
     const isCoordinator = currentUserRole.toLowerCase() === 'coordinator';
 
-    // Filter and Sort states
-    const [searchQuery, setSearchQuery] = useState<string>('');
-    const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'with_balance' | 'paid' | 'pending' | 'disputed' | 'due_soon'>('all');
+    // Sort state
     const [sortBy, setSortBy] = useState<'balance_desc' | 'balance_asc' | 'overdue_desc' | 'name_asc' | 'date_asc'>('balance_desc');
 
     // Pagination state
