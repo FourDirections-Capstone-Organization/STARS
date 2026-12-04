@@ -683,13 +683,14 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
-    margin-top: 6px;
-    padding: 6px 8px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
     border-radius: 6px;
     background: rgba(0, 169, 157, 0.05);
     border-left: 2px solid var(--primary, #00A99D);
     font-size: 11px;
-    line-height: 1.4;
+    line-height: 1.45;
 }
 
 .ai-emp-rationale-badge {
@@ -1102,13 +1103,21 @@
 
 .ai-emp-row {
     display: flex;
-    align-items: flex-start;
-    gap: 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
     padding: 12px;
     border-radius: 10px;
     cursor: pointer;
     transition: background 0.15s ease, border-color 0.15s ease;
     border: 1.5px solid transparent;
+}
+
+.ai-emp-row-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    width: 100%;
 }
 
     .ai-emp-row:hover {
@@ -1982,7 +1991,7 @@
         font-size: 12px;
     }
 
-    .ai-emp-row {
+    .ai-emp-row-main {
         flex-wrap: wrap;
     }
 

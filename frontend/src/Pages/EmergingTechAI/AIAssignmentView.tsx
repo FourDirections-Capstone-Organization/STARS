@@ -2266,58 +2266,60 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                                             setErrors(prev => ({ ...prev, destination: '' }));
                                                         }}
                                                     >
-                                                        <input type="radio" name="ai-emp"
-                                                            checked={selectedEmployeeId === emp.employeeId}
-                                                            onChange={() => { }} />
-                                                        <div className="ai-emp-avatar-col">
-                                                            <div className="ai-emp-avatar">{getInitials(emp.employeeName)}</div>
-                                                            <span className={`ai-emp-status-badge ${emp.isAvailable ? 'active' : 'inactive'}`}>
-                                                                <span className={`ai-emp-dot ${emp.isAvailable ? 'active' : 'inactive'}`} />
-                                                                <span>{emp.availabilityStatus}</span>
-                                                            </span>
-                                                        </div>
-                                                        <div className="ai-emp-info">
-                                                            <span className="ai-emp-name">{emp.employeeName}</span>
-                                                            <div className="ai-emp-meta">
-                                                                <span className="ai-emp-dept">{emp.department}</span>
-                                                                {emp.role && <span className="ai-emp-role">• {emp.role}</span>}
+                                                        <div className="ai-emp-row-main">
+                                                            <input type="radio" name="ai-emp"
+                                                                checked={selectedEmployeeId === emp.employeeId}
+                                                                onChange={() => { }} />
+                                                            <div className="ai-emp-avatar-col">
+                                                                <div className="ai-emp-avatar">{getInitials(emp.employeeName)}</div>
+                                                                <span className={`ai-emp-status-badge ${emp.isAvailable ? 'active' : 'inactive'}`}>
+                                                                    <span className={`ai-emp-dot ${emp.isAvailable ? 'active' : 'inactive'}`} />
+                                                                    <span>{emp.availabilityStatus}</span>
+                                                                </span>
                                                             </div>
-                                                            {aiEnabled && ai?.rationale && (
-                                                                <div className="ai-emp-rationale">
-                                                                    <span className="ai-emp-rationale-badge">AI Rationale</span>
-                                                                    <span className="ai-emp-rationale-text">{ai.rationale}</span>
+                                                            <div className="ai-emp-info">
+                                                                <span className="ai-emp-name">{emp.employeeName}</span>
+                                                                <div className="ai-emp-meta">
+                                                                    <span className="ai-emp-dept">{emp.department}</span>
+                                                                    {emp.role && <span className="ai-emp-role">• {emp.role}</span>}
                                                                 </div>
-                                                            )}
-                                                        </div>
-                                                        <div className="ai-emp-score-col">
-                                                            <div className="ai-emp-workload">
-                                                                {ai && aiEnabled ? (
-                                                                    <>
-                                                                        <span className="ai-emp-count" style={{
-                                                                            color: ai.score >= 0.5 ? '#059669' : ai.score >= 0 ? '#0284C7' : ai.score >= -1 ? '#D97706' : '#DC2626'
-                                                                        }}>
-                                                                            {ai.score.toFixed(4)}
-                                                                        </span>
-                                                                        <span className="ai-emp-count-label">score</span>
-                                                                    </>
-                                                                ) : (
-                                                                    <>
-                                                                        <span className="ai-emp-count">{emp.activeTaskCount}</span>
-                                                                        <span className="ai-emp-count-label">active</span>
-                                                                    </>
+                                                            </div>
+                                                            <div className="ai-emp-score-col">
+                                                                <div className="ai-emp-workload">
+                                                                    {ai && aiEnabled ? (
+                                                                        <>
+                                                                            <span className="ai-emp-count" style={{
+                                                                                color: ai.score >= 0.5 ? '#059669' : ai.score >= 0 ? '#0284C7' : ai.score >= -1 ? '#D97706' : '#DC2626'
+                                                                            }}>
+                                                                                {ai.score.toFixed(4)}
+                                                                            </span>
+                                                                            <span className="ai-emp-count-label">score</span>
+                                                                        </>
+                                                                    ) : (
+                                                                        <>
+                                                                            <span className="ai-emp-count">{emp.activeTaskCount}</span>
+                                                                            <span className="ai-emp-count-label">active</span>
+                                                                        </>
+                                                                    )}
+                                                                </div>
+                                                                {aiEnabled && (ai?.rank || isBestPick) && (
+                                                                    <div className="ai-emp-badges">
+                                                                        {ai?.rank && (
+                                                                            <span className="ai-rank-badge">#{ai.rank}</span>
+                                                                        )}
+                                                                        {isBestPick && (
+                                                                            <span className="ai-best-badge"><Zap size={10} /> Best</span>
+                                                                        )}
+                                                                    </div>
                                                                 )}
                                                             </div>
-                                                            {aiEnabled && (ai?.rank || isBestPick) && (
-                                                                <div className="ai-emp-badges">
-                                                                    {ai?.rank && (
-                                                                        <span className="ai-rank-badge">#{ai.rank}</span>
-                                                                    )}
-                                                                    {isBestPick && (
-                                                                        <span className="ai-best-badge"><Zap size={10} /> Best</span>
-                                                                    )}
-                                                                </div>
-                                                            )}
                                                         </div>
+                                                        {aiEnabled && ai?.rationale && (
+                                                            <div className="ai-emp-rationale">
+                                                                <span className="ai-emp-rationale-badge">AI Rationale</span>
+                                                                <span className="ai-emp-rationale-text">{ai.rationale}</span>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
                                             );
