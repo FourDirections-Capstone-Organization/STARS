@@ -29,18 +29,17 @@ export const ManagerCoordinatorAssignmentDrawer: React.FC<ManagerCoordinatorAssi
 
         setLoadingCoordinators(true);
         try {
-            const res = await api.get('/api/Task/assignable-users?pageNumber=1&pageSize=100');
+            const res = await api.get('/api/User?role=Coordinator&pageNumber=1&pageSize=100');
             const data = res.data?.data?.items || res.data?.data || res.data?.items || res.data || [];
             if (Array.isArray(data)) {
-                // Filter users to Coordinator role where possible, or include all operational coordinators
                 const coordList: CoordinatorOption[] = data
                     .filter((u: any) => {
                         const r = String(u.role || u.Role || '').toLowerCase();
-                        return r.includes('coordinator') || r === 'coordinator' || !u.role;
+                        return !r || r.includes('coordinator');
                     })
                     .map((u: any) => ({
-                        id: u.id || u.accountId || u.userId || u.Id || '',
-                        fullName: u.fullName || u.employeeName || u.name || 'Coordinator',
+                        id: u.userId || u.id || u.accountId || u.Id || '',
+                        fullName: u.fullName || u.employeeName || u.name || u.userName || 'Coordinator',
                         employeeNumber: u.employeeNumber || u.EmployeeNumber || '',
                         workload: typeof u.workload === 'number' ? u.workload : (u.activeTaskCount ?? 0),
                         departmentName: u.departmentName || u.department || '',
@@ -48,15 +47,12 @@ export const ManagerCoordinatorAssignmentDrawer: React.FC<ManagerCoordinatorAssi
                     }))
                     .filter((c: CoordinatorOption) => Boolean(c.id));
 
-                setCoordinators(coordList.length > 0 ? coordList : data.map((u: any) => ({
-                    id: u.id || u.accountId || '',
-                    fullName: u.fullName || u.employeeName || 'Coordinator',
-                    employeeNumber: u.employeeNumber || '',
-                    workload: 0,
-                })));
+                setCoordinators(coordList);
             }
         } catch (err: any) {
             console.warn('[FOMS] Failed to fetch coordinators for assignment:', err);
+            const msg = err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to load coordinators.';
+            setError(msg);
         } finally {
             setLoadingCoordinators(false);
         }
@@ -102,9 +98,11 @@ export const ManagerCoordinatorAssignmentDrawer: React.FC<ManagerCoordinatorAssi
                 toastError(msg);
             }
         } catch (err: any) {
-            const msg = err.response?.data?.message || err.message || 'Error occurred while assigning coordinator.';
-            setError(msg);
-            toastError(msg);
+            const data = err.response?.data;
+            const firstValidationError = data?.errors ? Object.values(data.errors).flat()[0] : undefined;
+            const msg = data?.detail || data?.message || firstValidationError || data?.title || err.message || 'Error occurred while assigning coordinator.';
+            setError(String(msg));
+            toastError(String(msg));
         } finally {
             setSubmitting(false);
         }

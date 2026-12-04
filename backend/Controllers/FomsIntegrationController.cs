@@ -160,8 +160,8 @@ public class FomsIntegrationController : ControllerBase
                 clientContactNumber = d.ClientContactNumber,
                 clientEmail = d.ClientEmail,
                 invoiceAmount = d.InvoiceAmount,
-                billingDate = d.BillingDate ?? d.CreatedAt,
-                dueDate = d.DueDate ?? (d.BillingDate.HasValue ? d.BillingDate.Value.AddDays(30) : d.CreatedAt.AddDays(30)),
+                billingDate = d.BillingDate,
+                dueDate = d.DueDate,
                 invoiceDocumentUrl = d.InvoiceDocumentUrl,
                 signedReceivingCopyUrl = d.SignedReceivingCopyUrl,
                 actualReceivedDate = d.ActualReceivedDate,
@@ -247,8 +247,8 @@ public class FomsIntegrationController : ControllerBase
                 clientContactNumber = (string?)null,
                 clientEmail = (string?)null,
                 invoiceAmount = parsedAmount,
-                billingDate = t.CreatedAt,
-                dueDate = t.Deadline,
+                billingDate = (DateTime?)null,
+                dueDate = (DateTime?)null,
                 invoiceDocumentUrl = (string?)null,
                 signedReceivingCopyUrl = (string?)null,
                 actualReceivedDate = isCompleted ? (DateTime?)t.UpdatedAt : null,
@@ -883,6 +883,32 @@ public class FomsIntegrationController : ControllerBase
         }
 
         var result = await _fomsService.GetDashboardFinancialSummaryAsync(userId, userRole, includeTestData: hasApiKey);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Paged list of individual FOMS payment records. API key (company-wide) or user session (Coordinators scoped to assigned clients).
+    /// </summary>
+    [HttpGet("api/foms-integration/payments")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetPayments([FromQuery] int page = 1, [FromQuery] int pageSize = 20,
+        [FromQuery] string? status = null, [FromQuery] string? search = null)
+    {
+        var apiKey = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
+        var hasApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
+
+        Guid? userId = null;
+        Backend.Models.Enums.UserRole? userRole = null;
+        if (!hasApiKey)
+        {
+            if (User.Identity?.IsAuthenticated != true)
+                return Unauthorized(ApiResponseDTO<object>.Failure("Authentication required (valid API key or authenticated user session)."));
+            userId = GetUserId();
+            if (Enum.TryParse<Backend.Models.Enums.UserRole>(User.FindFirst(ClaimTypes.Role)?.Value, true, out var parsedRole))
+                userRole = parsedRole;
+        }
+
+        var result = await _fomsService.GetPaymentsAsync(userId, userRole, page, pageSize, status, search, includeTestData: hasApiKey);
         return Ok(result);
     }
 
