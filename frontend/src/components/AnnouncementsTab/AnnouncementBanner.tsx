@@ -87,8 +87,19 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNaviga
             }
         };
 
+        const silentRefresh = () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            fetchActive();
+        };
+
+        const interval = setInterval(silentRefresh, 15000);
+        window.addEventListener('focus', silentRefresh);
+        document.addEventListener('visibilitychange', silentRefresh);
         window.addEventListener('stars:announcement-archived', handleArchived);
         return () => {
+            clearInterval(interval);
+            window.removeEventListener('focus', silentRefresh);
+            document.removeEventListener('visibilitychange', silentRefresh);
             window.removeEventListener('stars:announcement-archived', handleArchived);
         };
     }, []);
