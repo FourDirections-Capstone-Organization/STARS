@@ -292,8 +292,11 @@ public class FomsPaymentListResultDTO
 {
     public List<FomsPaymentListItemDTO> Items { get; set; } = new();
     public int Total { get; set; }
+    /// <summary>Alias of Total for clients that read totalCount.</summary>
+    public int TotalCount => Total;
     public int Page { get; set; }
     public int PageSize { get; set; }
+    public int TotalPages => PageSize > 0 ? (int)Math.Ceiling(Total / (double)PageSize) : 0;
 }
 
 public class FomsClientFinancialSummaryItemDTO

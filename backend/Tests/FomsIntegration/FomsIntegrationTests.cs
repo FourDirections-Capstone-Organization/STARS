@@ -2199,6 +2199,64 @@ public class FomsIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task GetPaymentsAsync_PaidFilter_ExcludesUnpaid_AndExposesConsistentPaginationMetadata()
+    {
+        var service = CreateService();
+        for (var i = 0; i < 5; i++)
+            _db.FomsClientFinancialStatuses.Add(new FomsClientFinancialStatus { ClientAccountId = "CLI-PG-001", ClientName = "Pager", InvoiceNumber = $"INV-PG-PAID-{i}", CurrentStatus = "Paid", PaymentStatus = "Paid", LastUpdatedFromFoms = DateTime.UtcNow.AddMinutes(i) });
+        // PaymentStatus null but CurrentStatus paid => still paid; PaymentStatus Partial + CurrentStatus Open => not paid
+        _db.FomsClientFinancialStatuses.Add(new FomsClientFinancialStatus { ClientAccountId = "CLI-PG-001", ClientName = "Pager", InvoiceNumber = "INV-PG-CUR", CurrentStatus = "Paid", PaymentStatus = null, LastUpdatedFromFoms = DateTime.UtcNow });
+        _db.FomsClientFinancialStatuses.Add(new FomsClientFinancialStatus { ClientAccountId = "CLI-PG-001", ClientName = "Pager", InvoiceNumber = "INV-PG-PART", CurrentStatus = "Open", PaymentStatus = "Partial", LastUpdatedFromFoms = DateTime.UtcNow });
+        await _db.SaveChangesAsync();
+
+        var page2 = await service.GetPaymentsAsync(null, UserRole.Manager, 2, 4, "paid", null);
+
+        Assert.True(page2.IsSuccess);
+        Assert.Equal(6, page2.Data!.Total);
+        Assert.Equal(6, page2.Data.TotalCount);
+        Assert.Equal(2, page2.Data.TotalPages);
+        Assert.Equal(2, page2.Data.Page);
+        Assert.Equal(2, page2.Data.Items.Count);
+        Assert.DoesNotContain(page2.Data.Items, i => i.InvoiceNumber == "INV-PG-PART");
+    }
+
+    [Fact]
+    public void ExtractFomsErrorMessage_ParsesJsonMessage_AndFallsBackToPlainText()
+    {
+        Assert.Equal("Liquidation 'LIQ-1' not found.",
+            FomsIntegrationService.ExtractFomsErrorMessage("{\"isSuccess\":false,\"message\":\"Liquidation 'LIQ-1' not found.\"}"));
+        Assert.Equal("Bad gateway", FomsIntegrationService.ExtractFomsErrorMessage("Bad gateway"));
+        Assert.Equal("No details returned by FOMS.", FomsIntegrationService.ExtractFomsErrorMessage("  "));
+    }
+
+    [Fact]
+    public async Task CreateLiquidationCorrectionTaskAsync_PurposeAndExpenseSummary_AreStoredAndRenderedDistinctly()
+    {
+        var service = CreateService();
+        _db.Users.Add(new User { Id = Guid.NewGuid(), Email = "mgr.purpose@stars.test", FirstName = "M", LastName = "P", Role = UserRole.Manager, IsActive = true, PasswordHash = "hash" });
+        await _db.SaveChangesAsync();
+
+        var result = await service.CreateLiquidationCorrectionTaskAsync(new FomsLiquidationCorrectionRequestDTO
+        {
+            LiquidationId = 8401,
+            RequestId = "LIQ-84-001",
+            Requester = "Pedro Cruz",
+            LiquidationStatus = "For Correction",
+            CorrectionReason = "Missing OR",
+            Purpose = "Provincial delivery run",
+            ExpenseSummary = "Fuel: 2500, Toll: 1700"
+        });
+        Assert.True(result.IsSuccess);
+
+        var detail = await _db.TaskFomsLiquidationDetails.Include(d => d.Task).FirstAsync(d => d.LiquidationId == 8401);
+        Assert.Equal("Provincial delivery run", detail.Purpose);
+        Assert.Equal("Fuel: 2500, Toll: 1700", detail.ExpenseSummary);
+        Assert.Contains("Purpose: Provincial delivery run", detail.Task!.Description);
+        Assert.Contains("Expense Summary: Fuel: 2500, Toll: 1700", detail.Task.Description);
+        Assert.DoesNotContain("Purpose / Expense Summary", detail.Task.Description);
+    }
+
+    [Fact]
     public async Task GetDashboardFinancialSummaryAsync_PopulatesRecentInvoices_AndAccurateStatusCounts()
     {
         var handlerMock = new Mock<HttpMessageHandler>();

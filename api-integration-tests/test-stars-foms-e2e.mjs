@@ -541,25 +541,78 @@ async function main() {
   // 4. Manager Assigning Coordinator & Role-Based Scoping (FR-011, FR-012)
   let resolvedCoordinatorId = null;
 
-  await testOrSkip("STARS Manager assigns Coordinator to client account (FR-011)", async () => {
-    const assignPayload = {
-      coordinatorId: "00000000-0000-0000-0000-000000000000"
-    };
+  const GUID_EMPTY = "00000000-0000-0000-0000-000000000000";
+  const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+  // QA V4 5.1: the hardened backend has no silent fallback, so the id must belong to a real active Coordinator.
+  // Resolution order: STARS_COORDINATOR_ID env override -> any coordinator already assigned to a synced client
+  // (visible in the Manager client list). If neither exists the positive checks are skipped with a notice.
+  async function resolveCoordinatorId() {
+    const fromEnv = (env.STARS_COORDINATOR_ID || "").trim();
+    const candidates = [];
+    if (GUID_RE.test(fromEnv) && fromEnv !== GUID_EMPTY) candidates.push({ id: fromEnv, source: "STARS_COORDINATOR_ID env" });
+
+    const res = await call("GET", `${STARS_URL}/api/foms-integration/clients?role=Manager`, {
+      headers: { "X-Api-Key": FOMS_TO_STARS_KEY }
+    });
+    if (res.status === 200) {
+      const list = Array.isArray(res.json?.data) ? res.json.data : (Array.isArray(res.json) ? res.json : []);
+      for (const c of list) {
+        const id = c.assignedCoordinatorId;
+        if (id && id !== GUID_EMPTY && !candidates.some(x => x.id === id)) candidates.push({ id, source: `client ${c.clientAccountId}` });
+      }
+    }
+    return candidates.length ? candidates : null;
+  }
+
+  await testOrSkip("STARS rejects assign-coordinator with Guid.Empty (no silent fallback, 400)", async () => {
     const res = await call("PUT", `${STARS_URL}/api/foms-integration/clients/${testClientAccountId}/assign-coordinator`, {
       headers: { "X-Api-Key": FOMS_TO_STARS_KEY },
-      body: assignPayload
+      body: { coordinatorId: GUID_EMPTY }
     });
-
-    expect(res.status === 200, `expected 200 OK from assign-coordinator but got ${res.status}: ${res.text}`);
-    const data = res.json?.data || res.json;
-    expect(data?.isSuccess === true || res.json?.isSuccess === true, `expected isSuccess=true: ${res.text}`);
-    resolvedCoordinatorId = data?.assignedCoordinatorId || data?.data?.assignedCoordinatorId;
-    expect(resolvedCoordinatorId, `expected assignedCoordinatorId in response: ${res.text}`);
-    return `Coordinator ${data?.assignedCoordinatorName ?? resolvedCoordinatorId} assigned to client ${testClientAccountId}`;
+    expect(res.status === 400, `expected 400 Bad Request for Guid.Empty but got ${res.status}: ${res.text}`);
+    expect(res.json?.isSuccess === false, `expected isSuccess=false: ${res.text}`);
+    expect(/coordinator/i.test(res.json?.message || ""), `expected coordinator-related error message: ${res.json?.message}`);
+    return `Rejected cleanly: ${res.json?.message}`;
   });
 
-  await testOrSkip("Coordinator role-based scoping: Coordinator queries assigned clients only (FR-011)", async () => {
+  // Previously assigned coordinators may since have been deactivated, so try each candidate until one is accepted.
+  const coordinatorLookup = isSection6Deployed ? await resolveCoordinatorId() : null;
+  if (isSection6Deployed && !coordinatorLookup) {
+    console.log("  [NOTICE] No active Coordinator id resolvable on target env (set STARS_COORDINATOR_ID or pre-assign a coordinator to any client). Positive assignment checks are skipped.");
+  }
+
+  const testOrSkipCoord = async (name, fn) => {
+    if (!coordinatorLookup) {
+      skip(name, "No active Coordinator id available in target environment");
+      return;
+    }
+    await testOrSkip(name, fn);
+  };
+
+  await testOrSkipCoord("STARS Manager assigns Coordinator to client account (FR-011)", async () => {
+    const rejected = [];
+    for (const cand of coordinatorLookup) {
+      const res = await call("PUT", `${STARS_URL}/api/foms-integration/clients/${testClientAccountId}/assign-coordinator`, {
+        headers: { "X-Api-Key": FOMS_TO_STARS_KEY },
+        body: { coordinatorId: cand.id }
+      });
+      if (res.status === 400 && /not active|not a coordinator|not found/i.test(res.json?.message || "")) {
+        rejected.push(`${cand.id}: ${res.json.message}`);
+        continue; // stale/deactivated candidate: legitimately rejected by the hardened backend
+      }
+      expect(res.status === 200, `expected 200 OK from assign-coordinator but got ${res.status}: ${res.text}`);
+      const data = res.json?.data || res.json;
+      expect(data?.isSuccess === true || res.json?.isSuccess === true, `expected isSuccess=true: ${res.text}`);
+      resolvedCoordinatorId = data?.assignedCoordinatorId || data?.data?.assignedCoordinatorId;
+      expect(resolvedCoordinatorId, `expected assignedCoordinatorId in response: ${res.text}`);
+      return `Coordinator ${data?.assignedCoordinatorName ?? resolvedCoordinatorId} (from ${cand.source}) assigned to client ${testClientAccountId}`;
+    }
+    return `SKIPPED: all ${rejected.length} discovered coordinator id(s) are inactive/invalid (${rejected.join("; ")}); set STARS_COORDINATOR_ID to an active Coordinator`;
+  });
+
+  await testOrSkipCoord("Coordinator role-based scoping: Coordinator queries assigned clients only (FR-011)", async () => {
+    if (!resolvedCoordinatorId) return "SKIPPED: no active Coordinator could be assigned in the previous step";
     const res = await call("GET", `${STARS_URL}/api/foms-integration/clients?role=Coordinator&coordinatorId=${resolvedCoordinatorId}`, {
       headers: { "X-Api-Key": FOMS_TO_STARS_KEY }
     });
@@ -567,7 +620,8 @@ async function main() {
     expect(res.status === 200, `expected 200 OK but got ${res.status}: ${res.text}`);
     const list = Array.isArray(res.json?.data) ? res.json.data : (Array.isArray(res.json) ? res.json : []);
     expect(list.length >= 1, `expected at least 1 assigned client for coordinator ${resolvedCoordinatorId}`);
-    const found = list.some(c => c.clientAccountId === testClientAccountId);
+    // Case-insensitive: assign-coordinator matches ids case-insensitively (Defect 85); legacy case-variant rows may exist.
+    const found = list.some(c => (c.clientAccountId || "").toUpperCase() === testClientAccountId.toUpperCase());
     expect(found, `expected assigned client ${testClientAccountId} in coordinator client list`);
     return `Scoped: Coordinator sees ${list.length} assigned client(s)`;
   });
@@ -746,7 +800,9 @@ async function main() {
   });
 
   // 4. Proof attachment & resolution notes submission in STARS
-  await testOrSkip5("STARS records corrected receipts and dispatches callback to FOMS (FR-018, FR-024)", async () => {
+  // QA V4 5.2(a): the synthetic liquidation above exists only in STARS. FOMS no longer falls back to an arbitrary row,
+  // so the dispatch must be rejected with a clean 400 that carries FOMS's reason (not a raw axios status line).
+  await testOrSkip5("STARS dispatch callback for a liquidation unknown to FOMS returns clean 400 (FR-018, FR-024)", async () => {
     const dispatchPayload = {
       taskId: createdLiqTaskId,
       correctedReceiptsUrl: "https://stars.blob.core.windows.net/receipts/corrected-official-receipt-shell-slex.pdf",
@@ -758,22 +814,55 @@ async function main() {
       body: dispatchPayload
     });
 
-    expect(res.status === 200, `expected 200 OK from STARS dispatch callback but got ${res.status}: ${res.text}`);
-    const data = res.json?.data || res.json;
-    expect(data?.isSuccess === true || res.json?.isSuccess === true, `expected isSuccess=true: ${res.text}`);
-    return `Callback dispatched: ${res.json?.message || "Success"}`;
+    expect(res.status === 400, `expected 400 Bad Request for liquidation unknown to FOMS but got ${res.status}: ${res.text}`);
+    expect(res.json?.isSuccess === false, `expected isSuccess=false: ${res.text}`);
+    const msg = res.json?.message || "";
+    expect(/not found/i.test(msg), `expected FOMS reason ('not found') in message: ${msg}`);
+    expect(!/Request failed with status code/i.test(msg), `message must not be a raw HTTP status line: ${msg}`);
+    return `Clean rejection: ${msg}`;
   });
 
-  // 5. STARS completion callback to FOMS; FOMS attaches document and resets status to Under Review
-  await testOrSkip5("FOMS receives completion callback; records LiquidationDocument and resets status to Under Review (FR-050, FR-052)", async () => {
+  // 5a. FOMS rejects a callback for a non-existent liquidation directly (no row mutation)
+  await testOrSkip5("FOMS rejects liquidation callback for non-existent liquidation with clean 400", async () => {
+    const res = await call("POST", `${FOMS_URL}/api/integration/stars/liquidation-correction-callback`, {
+      headers: { "X-Api-Key": STARS_TO_FOMS_KEY },
+      body: {
+        requestId: testLiqRequestId,
+        liquidationId: 9901,
+        starsTaskId: crypto.randomUUID(),
+        starsTaskNumber: createdLiqTaskNumber || "TK82C101",
+        remarks: "Negative test: liquidation does not exist in FOMS.",
+        completionDate: new Date().toISOString(),
+        status: "Completed"
+      }
+    });
+    expect(res.status === 400, `expected 400 for non-existent liquidation but got ${res.status}: ${res.text}`);
+    expect(res.json?.isSuccess === false, `expected isSuccess=false: ${res.text}`);
+    expect(/not found/i.test(res.json?.message || ""), `expected 'not found' message: ${res.json?.message}`);
+    return `Rejected: ${res.json?.message}`;
+  });
+
+  // 5b. Positive path against a liquidation that really exists in FOMS (discovered from tracked tasks)
+  await testOrSkip5("FOMS receives completion callback for an existing liquidation; resets status to Under Review + idempotent replay (FR-050, FR-052)", async () => {
+    const listRes = await call("GET", `${FOMS_URL}/api/integration/stars/liquidation-tasks`, {
+      headers: { "X-Api-Key": STARS_TO_FOMS_KEY }
+    });
+    expect(listRes.status === 200, `expected 200 from FOMS liquidation-tasks but got ${listRes.status}: ${listRes.text}`);
+    const tasks = Array.isArray(listRes.json?.data) ? listRes.json.data : (Array.isArray(listRes.json) ? listRes.json : []);
+    // Skip the synthetic ids created by this script (9901/9902): they do not exist as FOMS liquidations.
+    const existing = tasks.find(t => (t.liquidationId ?? 0) > 0 && ![9901, 9902].includes(t.liquidationId) && t.requestId);
+    if (!existing) {
+      return "SKIPPED: no tracked FOMS liquidation task with a real liquidationId in target environment";
+    }
+
     const round2TaskId = crypto.randomUUID();
     const callbackPayload = {
-      requestId: testLiqRequestId,
-      liquidationId: 9901,
+      requestId: existing.requestId,
+      liquidationId: existing.liquidationId,
       starsTaskId: round2TaskId,
-      starsTaskNumber: createdLiqTaskNumber || "TK82C101",
+      starsTaskNumber: existing.starsTaskNumber || "TK82C101",
       correctedReceiptsReference: "https://stars.blob.core.windows.net/receipts/corrected-official-receipt-shell-slex.pdf",
-      remarks: "Coordinator obtained physical BIR receipt from Shell SLEX. TIN: 000-123-456-000 verified.",
+      remarks: "[INTEGRATION-TEST] Coordinator obtained physical BIR receipt. TIN verified.",
       completionDate: new Date().toISOString(),
       status: "Completed"
     };
