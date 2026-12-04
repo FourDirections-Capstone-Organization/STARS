@@ -93,6 +93,44 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
     const [backendRolesByDept, setBackendRolesByDept] = useState<Record<string, string[]>>({});
     const isCreateMode = !initialData?.id;
     const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
+    const [attemptedNext, setAttemptedNext] = useState(false);
+    const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+
+    const getNumericInputValue = (draftKey: string, numericVal: number): string | number => {
+        return Object.prototype.hasOwnProperty.call(numericDrafts, draftKey)
+            ? numericDrafts[draftKey]
+            : numericVal;
+    };
+
+    const handleNumericDraftChange = (
+        draftKey: string,
+        rawValue: string,
+        commitNumber: (num: number) => void
+    ) => {
+        setNumericDrafts(prev => ({ ...prev, [draftKey]: rawValue }));
+        if (rawValue.trim() !== '') {
+            const parsed = parseFloat(rawValue);
+            if (!Number.isNaN(parsed)) {
+                commitNumber(parsed);
+            }
+        }
+    };
+
+    const handleNumericDraftBlur = (
+        draftKey: string,
+        commitNumber: (num: number) => void
+    ) => {
+        const draft = numericDrafts[draftKey];
+        if (draft !== undefined) {
+            const parsed = parseFloat(draft);
+            commitNumber(Number.isNaN(parsed) ? 0 : parsed);
+            setNumericDrafts(prev => {
+                const next = { ...prev };
+                delete next[draftKey];
+                return next;
+            });
+        }
+    };
 
     useEffect(() => {
         const deptId = formData.departmentId;
@@ -222,18 +260,45 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
 
     const displayedErrors = useMemo(() => {
         if (!isCreateMode) return validationErrors;
-        if (currentStep === 1) return step1Errors;
-        if (currentStep === 2) return step2Errors;
+        if (currentStep === 1) {
+            if (attemptedNext) return step1Errors;
+            // Only show date-order error live if user explicitly entered an invalid end date
+            const hasDateOrderError = Boolean(
+                touched.effectiveEndDate &&
+                formData.effectiveEndDate &&
+                formData.effectiveStartDate &&
+                new Date(formData.effectiveEndDate) <= new Date(formData.effectiveStartDate)
+            );
+            if (hasDateOrderError) {
+                return step1Errors.filter(e => e.includes('Effective end date'));
+            }
+            return [];
+        }
+        if (currentStep === 2) {
+            // Avoid flashing threshold errors while a field is temporarily cleared during typing
+            const isEditingOverall = ['overallGreenThreshold', 'overallAmberThreshold', 'overallRedThreshold']
+                .some(k => numericDrafts[k] === '');
+            if (isEditingOverall && !attemptedNext) return [];
+            return step2Errors;
+        }
         return step3Errors;
-    }, [isCreateMode, currentStep, validationErrors, step1Errors, step2Errors, step3Errors]);
+    }, [isCreateMode, currentStep, validationErrors, step1Errors, step2Errors, step3Errors, attemptedNext, touched.effectiveEndDate, formData.effectiveEndDate, formData.effectiveStartDate, numericDrafts]);
 
     const goToStep = (targetStep: 1 | 2 | 3) => {
         if (targetStep <= currentStep) {
+            setAttemptedNext(false);
             setCurrentStep(targetStep);
             return;
         }
-        if (targetStep >= 2 && step1Errors.length > 0) return;
-        if (targetStep === 3 && step2Errors.length > 0) return;
+        if (targetStep >= 2 && step1Errors.length > 0) {
+            setAttemptedNext(true);
+            return;
+        }
+        if (targetStep === 3 && step2Errors.length > 0) {
+            setAttemptedNext(true);
+            return;
+        }
+        setAttemptedNext(false);
         setCurrentStep(targetStep);
     };
 
@@ -577,8 +642,9 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                             type="number"
                             step="0.5"
                             className="kpi-editor-input"
-                            value={formData.overallGreenThreshold}
-                            onChange={e => handleFieldChange('overallGreenThreshold', parseFloat(e.target.value) || 0)}
+                            value={getNumericInputValue('overallGreenThreshold', formData.overallGreenThreshold)}
+                            onChange={e => handleNumericDraftChange('overallGreenThreshold', e.target.value, val => handleFieldChange('overallGreenThreshold', val))}
+                            onBlur={() => handleNumericDraftBlur('overallGreenThreshold', val => handleFieldChange('overallGreenThreshold', val))}
                             data-testid="overall-green-input"
                         />
                     </div>
@@ -590,8 +656,9 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                             type="number"
                             step="0.5"
                             className="kpi-editor-input"
-                            value={formData.overallAmberThreshold}
-                            onChange={e => handleFieldChange('overallAmberThreshold', parseFloat(e.target.value) || 0)}
+                            value={getNumericInputValue('overallAmberThreshold', formData.overallAmberThreshold)}
+                            onChange={e => handleNumericDraftChange('overallAmberThreshold', e.target.value, val => handleFieldChange('overallAmberThreshold', val))}
+                            onBlur={() => handleNumericDraftBlur('overallAmberThreshold', val => handleFieldChange('overallAmberThreshold', val))}
                             data-testid="overall-amber-input"
                         />
                     </div>
@@ -603,8 +670,9 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                             type="number"
                             step="0.5"
                             className="kpi-editor-input"
-                            value={formData.overallRedThreshold}
-                            onChange={e => handleFieldChange('overallRedThreshold', parseFloat(e.target.value) || 0)}
+                            value={getNumericInputValue('overallRedThreshold', formData.overallRedThreshold)}
+                            onChange={e => handleNumericDraftChange('overallRedThreshold', e.target.value, val => handleFieldChange('overallRedThreshold', val))}
+                            onBlur={() => handleNumericDraftBlur('overallRedThreshold', val => handleFieldChange('overallRedThreshold', val))}
                             data-testid="overall-red-input"
                         />
                     </div>
@@ -868,8 +936,9 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                                                 step="0.5"
                                                 className="kpi-editor-input"
                                                 style={{ width: 75, height: 32 }}
-                                                value={item.targetValue}
-                                                onChange={e => handleItemChange(idx, 'targetValue', parseFloat(e.target.value) || 0)}
+                                                value={getNumericInputValue(`item-${idx}-targetValue`, item.targetValue)}
+                                                onChange={e => handleNumericDraftChange(`item-${idx}-targetValue`, e.target.value, val => handleItemChange(idx, 'targetValue', val))}
+                                                onBlur={() => handleNumericDraftBlur(`item-${idx}-targetValue`, val => handleItemChange(idx, 'targetValue', val))}
                                                 data-testid={`item-target-input-${idx}`}
                                             />
                                         </td>
@@ -879,8 +948,9 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                                                 step="0.5"
                                                 className="kpi-editor-input"
                                                 style={{ width: 75, height: 32, borderColor: 'var(--ok-r)' }}
-                                                value={item.greenThreshold}
-                                                onChange={e => handleItemChange(idx, 'greenThreshold', parseFloat(e.target.value) || 0)}
+                                                value={getNumericInputValue(`item-${idx}-greenThreshold`, item.greenThreshold)}
+                                                onChange={e => handleNumericDraftChange(`item-${idx}-greenThreshold`, e.target.value, val => handleItemChange(idx, 'greenThreshold', val))}
+                                                onBlur={() => handleNumericDraftBlur(`item-${idx}-greenThreshold`, val => handleItemChange(idx, 'greenThreshold', val))}
                                                 data-testid={`item-green-input-${idx}`}
                                             />
                                         </td>
@@ -890,8 +960,9 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                                                 step="0.5"
                                                 className="kpi-editor-input"
                                                 style={{ width: 75, height: 32, borderColor: 'var(--warn-r)' }}
-                                                value={item.amberThreshold}
-                                                onChange={e => handleItemChange(idx, 'amberThreshold', parseFloat(e.target.value) || 0)}
+                                                value={getNumericInputValue(`item-${idx}-amberThreshold`, item.amberThreshold)}
+                                                onChange={e => handleNumericDraftChange(`item-${idx}-amberThreshold`, e.target.value, val => handleItemChange(idx, 'amberThreshold', val))}
+                                                onBlur={() => handleNumericDraftBlur(`item-${idx}-amberThreshold`, val => handleItemChange(idx, 'amberThreshold', val))}
                                                 data-testid={`item-amber-input-${idx}`}
                                             />
                                         </td>
@@ -901,8 +972,9 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                                                 step="0.5"
                                                 className="kpi-editor-input"
                                                 style={{ width: 75, height: 32, borderColor: 'var(--err-r)' }}
-                                                value={item.redThreshold}
-                                                onChange={e => handleItemChange(idx, 'redThreshold', parseFloat(e.target.value) || 0)}
+                                                value={getNumericInputValue(`item-${idx}-redThreshold`, item.redThreshold)}
+                                                onChange={e => handleNumericDraftChange(`item-${idx}-redThreshold`, e.target.value, val => handleItemChange(idx, 'redThreshold', val))}
+                                                onBlur={() => handleNumericDraftBlur(`item-${idx}-redThreshold`, val => handleItemChange(idx, 'redThreshold', val))}
                                                 data-testid={`item-red-input-${idx}`}
                                             />
                                         </td>
@@ -951,7 +1023,10 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                     <button
                         type="button"
                         className="btn btn-teal btn-sm"
-                        disabled={(currentStep === 1 && step1Errors.length > 0) || (currentStep === 2 && step2Errors.length > 0)}
+                        disabled={
+                            (currentStep === 1 && Boolean(touched.effectiveEndDate && formData.effectiveEndDate && formData.effectiveStartDate && new Date(formData.effectiveEndDate) <= new Date(formData.effectiveStartDate))) ||
+                            (currentStep === 2 && step2Errors.length > 0)
+                        }
                         onClick={() => goToStep((currentStep + 1) as 1 | 2 | 3)}
                         data-testid="kpi-wizard-next-btn"
                     >

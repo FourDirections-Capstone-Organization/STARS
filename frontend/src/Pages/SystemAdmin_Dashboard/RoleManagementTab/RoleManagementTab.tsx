@@ -476,6 +476,9 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
 
     const [deptSearch, setDeptSearch] = useState(''); const [deptPage, setDeptPage] = useState(1);
     const [deptFilter, setDeptFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [deptStaffFilter, setDeptStaffFilter] = useState<'all' | 'with-employees' | 'unassigned'>('all');
+    const [deptHeadFilter, setDeptHeadFilter] = useState<'all' | 'has-head' | 'no-head'>('all');
+    const [deptSort, setDeptSort] = useState<'name-asc' | 'name-desc' | 'employees-desc' | 'employees-asc'>('name-asc');
     const [selectedDeptId, setSelectedDeptId] = useState<string>('');
     const [deptDetailTab, setDeptDetailTab] = useState<'overview' | 'positions' | 'teams'>('overview');
 
@@ -923,14 +926,29 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
     const pagedRoles = filteredRoles.slice((rolePage - 1) * PER_PAGE, rolePage * PER_PAGE);
     const selectedRole = filteredRoles.find(r => r.roleId === selectedRoleId) ?? filteredRoles[0] ?? null;
 
-    const filteredDepts = departments.filter(d => {
-        const matchesSearch = d.name.toLowerCase().includes(deptSearch.toLowerCase()) ||
-            (d.code || '').toLowerCase().includes(deptSearch.toLowerCase()) ||
-            (d.description || '').toLowerCase().includes(deptSearch.toLowerCase());
-        const isActive = d.status === 'Active' || d.isActive !== false;
-        const matchesStatus = deptFilter === 'all' || (deptFilter === 'active' ? isActive : !isActive);
-        return matchesSearch && matchesStatus;
-    });
+    const filteredDepts = departments
+        .filter(d => {
+            const q = deptSearch.toLowerCase();
+            const matchesSearch = d.name.toLowerCase().includes(q) ||
+                (d.code || '').toLowerCase().includes(q) ||
+                (d.description || '').toLowerCase().includes(q) ||
+                (d.headEmployeeName || '').toLowerCase().includes(q);
+            const isActive = d.status === 'Active' || d.isActive !== false;
+            const matchesStatus = deptFilter === 'all' || (deptFilter === 'active' ? isActive : !isActive);
+            const empCount = d.employeeCount ?? 0;
+            const matchesStaff = deptStaffFilter === 'all' ||
+                (deptStaffFilter === 'with-employees' ? empCount > 0 : empCount === 0);
+            const hasHead = Boolean(d.headEmployeeId || d.headEmployeeName);
+            const matchesHead = deptHeadFilter === 'all' ||
+                (deptHeadFilter === 'has-head' ? hasHead : !hasHead);
+            return matchesSearch && matchesStatus && matchesStaff && matchesHead;
+        })
+        .sort((a, b) => {
+            if (deptSort === 'name-desc') return b.name.localeCompare(a.name);
+            if (deptSort === 'employees-desc') return (b.employeeCount ?? 0) - (a.employeeCount ?? 0) || a.name.localeCompare(b.name);
+            if (deptSort === 'employees-asc') return (a.employeeCount ?? 0) - (b.employeeCount ?? 0) || a.name.localeCompare(b.name);
+            return a.name.localeCompare(b.name);
+        });
     const deptTotalPages = Math.max(1, Math.ceil(filteredDepts.length / PER_PAGE));
     const pagedDepts = filteredDepts.slice((deptPage - 1) * PER_PAGE, deptPage * PER_PAGE);
     const selectedDept = filteredDepts.find(d => d.departmentId === selectedDeptId) ?? filteredDepts[0] ?? null;
@@ -2502,12 +2520,45 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                         <p className="rm2-master-subtitle">Search and select a department to view details.</p>
                                     </div>
                                 </div>
-                                <div className="rm2-master-controls">
-                                    <select className="rm2-filter-select" value={deptFilter} onChange={e => { setDeptFilter(e.target.value as any); setDeptPage(1); }}>
-                                        <option value="all">Filter: All</option>
+                                <div className="rm2-master-controls" style={{ flexWrap: 'wrap', gap: 6 }}>
+                                    <select aria-label="Filter departments by status" className="rm2-filter-select" value={deptFilter} onChange={e => { setDeptFilter(e.target.value as any); setDeptPage(1); }}>
+                                        <option value="all">Status: All</option>
                                         <option value="active">Active</option>
                                         <option value="inactive">Inactive</option>
                                     </select>
+                                    <select aria-label="Filter departments by staffing" className="rm2-filter-select" value={deptStaffFilter} onChange={e => { setDeptStaffFilter(e.target.value as any); setDeptPage(1); }}>
+                                        <option value="all">Staffing: All</option>
+                                        <option value="with-employees">Has Employees</option>
+                                        <option value="unassigned">No Employees</option>
+                                    </select>
+                                    <select aria-label="Filter departments by head" className="rm2-filter-select" value={deptHeadFilter} onChange={e => { setDeptHeadFilter(e.target.value as any); setDeptPage(1); }}>
+                                        <option value="all">Head: All</option>
+                                        <option value="has-head">With Dept Head</option>
+                                        <option value="no-head">No Dept Head</option>
+                                    </select>
+                                    <select aria-label="Sort departments" className="rm2-filter-select" value={deptSort} onChange={e => { setDeptSort(e.target.value as any); setDeptPage(1); }}>
+                                        <option value="name-asc">Sort: Name (A–Z)</option>
+                                        <option value="name-desc">Sort: Name (Z–A)</option>
+                                        <option value="employees-desc">Sort: Most Employees</option>
+                                        <option value="employees-asc">Sort: Fewest Employees</option>
+                                    </select>
+                                    {(deptFilter !== 'all' || deptStaffFilter !== 'all' || deptHeadFilter !== 'all' || deptSort !== 'name-asc' || deptSearch) && (
+                                        <button
+                                            type="button"
+                                            className="rm2-filter-select"
+                                            style={{ cursor: 'pointer', fontWeight: 600 }}
+                                            onClick={() => {
+                                                setDeptFilter('all');
+                                                setDeptStaffFilter('all');
+                                                setDeptHeadFilter('all');
+                                                setDeptSort('name-asc');
+                                                setDeptSearch('');
+                                                setDeptPage(1);
+                                            }}
+                                        >
+                                            Reset
+                                        </button>
+                                    )}
                                     <button type="button" className="rm2-btn-primary-sm" onClick={openCreateDept}><Plus size={13} /> Add</button>
                                 </div>
                             </div>

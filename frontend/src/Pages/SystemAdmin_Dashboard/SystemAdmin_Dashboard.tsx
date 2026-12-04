@@ -160,7 +160,9 @@ interface EmployeeRegisterDTO {
 
 interface FieldError {
     firstName?: string;
+    middleName?: string;
     lastName?: string;
+    suffix?: string;
     email?: string;
     departmentId?: string;
     jobPositionId?: string;
@@ -516,16 +518,23 @@ function validate(form: FormState): FieldError {
     // First Name
     if (!form.firstName.trim()) {
         errs.firstName = 'First name is required.';
-    } else if (!/^[A-Za-z\s\-']+$/.test(form.firstName.trim())) {
+    } else if (!/^[\p{L}\s\-']+$/u.test(form.firstName.trim())) {
         errs.firstName = 'Letters and spaces only.';
     } else if (form.firstName.trim().length > 50) {
         errs.firstName = 'Max 50 characters.';
     }
 
+    // Middle Name (optional)
+    if (form.middleName.trim() && !/^[\p{L}\s\-']+$/u.test(form.middleName.trim())) {
+        errs.middleName = 'Letters and spaces only.';
+    } else if (form.middleName.trim().length > 50) {
+        errs.middleName = 'Max 50 characters.';
+    }
+
     // Last Name
     if (!form.lastName.trim()) {
         errs.lastName = 'Last name is required.';
-    } else if (!/^[A-Za-z\s\-']+$/.test(form.lastName.trim())) {
+    } else if (!/^[\p{L}\s\-']+$/u.test(form.lastName.trim())) {
         errs.lastName = 'Letters and spaces only.';
     } else if (form.lastName.trim().length > 50) {
         errs.lastName = 'Max 50 characters.';
@@ -572,7 +581,7 @@ function validate(form: FormState): FieldError {
     if (!contact) {
         errs.contactNumber = 'Contact number is required.';
     } else if (!/^09\d{9}$/.test(contact)) {
-        errs.contactNumber = 'Enter a valid PH mobile number (09xxxxxxxxx).';
+        errs.contactNumber = 'Enter a valid PH mobile number (09123456789).';
     }
 
     // Employment Status
@@ -761,6 +770,26 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
 
     const validateField = (key: keyof FormState, value: string): string => {
         switch (key) {
+            case 'firstName': {
+                const v = value.trim();
+                if (!v) return 'First name is required.';
+                if (!/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return '';
+            }
+            case 'middleName': {
+                const v = value.trim();
+                if (v && !/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return '';
+            }
+            case 'lastName': {
+                const v = value.trim();
+                if (!v) return 'Last name is required.';
+                if (!/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return '';
+            }
             case 'email': {
                 const v = value.trim();
                 if (!v) return 'Email address is required.';
@@ -779,7 +808,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
             case 'contactNumber': {
                 const v = value.trim();
                 if (!v) return 'Contact number is required.';
-                if (!/^09\d{9}$/.test(v)) return 'Enter a valid PH mobile number (09xxxxxxxxx).';
+                if (!/^09\d{9}$/.test(v)) return 'Enter a valid PH mobile number (09123456789).';
                 return '';
             }
             default:
@@ -1676,10 +1705,38 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
         }
     };
 
+    const validateEditField = (key: keyof typeof form, value: string): string | undefined => {
+        const v = value.trim();
+        switch (key) {
+            case 'firstName':
+                if (!v) return 'First name is required.';
+                if (!/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return undefined;
+            case 'middleName':
+                if (v && !/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return undefined;
+            case 'lastName':
+                if (!v) return 'Last name is required.';
+                if (!/^[\p{L}\s\-']+$/u.test(v)) return 'Letters and spaces only.';
+                if (v.length > 50) return 'Max 50 characters.';
+                return undefined;
+            case 'contactNumber':
+                if (!v) return 'Contact number is required.';
+                if (!/^09\d{9}$/.test(v)) return 'Enter a valid PH mobile number (09123456789).';
+                return undefined;
+            default:
+                return undefined;
+        }
+    };
+
     const handleChange = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-        setForm(prev => ({ ...prev, [key]: e.target.value }));
+        const value = e.target.value;
+        setForm(prev => ({ ...prev, [key]: value }));
         setApiError('');
-        if (errors[key]) setErrors(prev => ({ ...prev, [key]: undefined }));
+        const fieldErr = validateEditField(key, value);
+        setErrors(prev => ({ ...prev, [key]: fieldErr }));
     };
 
     const doSave = async () => {
@@ -1771,8 +1828,14 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
     const handleStartSave = (e?: React.FormEvent) => {
         if (e) e.preventDefault();
         const errs: Record<string, string | undefined> = {};
-        if (!form.firstName.trim()) errs.firstName = 'First name is required.';
-        if (!form.lastName.trim()) errs.lastName = 'Last name is required.';
+        const firstErr = validateEditField('firstName', form.firstName);
+        if (firstErr) errs.firstName = firstErr;
+        const middleErr = validateEditField('middleName', form.middleName);
+        if (middleErr) errs.middleName = middleErr;
+        const lastErr = validateEditField('lastName', form.lastName);
+        if (lastErr) errs.lastName = lastErr;
+        const contactErr = validateEditField('contactNumber', form.contactNumber);
+        if (contactErr) errs.contactNumber = contactErr;
         if (!form.targetSystems || form.targetSystems.length === 0) {
             errs.targetSystems = 'Please select at least one operational system.';
         }
@@ -1995,6 +2058,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                                         <div className="fm-field">
                                             <label className="fm-label">Middle Name <span className="optional">optional</span></label>
                                             <input type="text" value={form.middleName} onChange={handleChange('middleName')} className="fm-input" maxLength={50} placeholder="None" />
+                                            {errors.middleName && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.middleName}</span>}
                                         </div>
                                         <div className="fm-field">
                                             <label className="fm-label">Suffix <span className="optional">optional</span></label>
@@ -2007,8 +2071,9 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                                     <h5 className="fm-section-title">Contact</h5>
                                     <div className="fm-field-grid">
                                         <div className="fm-field">
-                                            <label className="fm-label">Contact Number</label>
-                                            <input type="tel" value={form.contactNumber} onChange={handleChange('contactNumber')} className="fm-input" />
+                                            <label className="fm-label">Contact Number <span style={{ color: 'var(--status-failed)' }}>*</span></label>
+                                            <input type="tel" value={form.contactNumber} onChange={handleChange('contactNumber')} className="fm-input" maxLength={11} placeholder="e.g. 09123456789" />
+                                            {errors.contactNumber && <span style={{ fontSize: 11, color: 'var(--status-failed)', marginTop: 4 }}>{errors.contactNumber}</span>}
                                         </div>
                                         <div className="fm-field">
                                             <label className="fm-label">Email</label>
@@ -3945,6 +4010,8 @@ export default function Dashboard() {
     const [recentEmployees, setRecentEmployees] = useState<RecentEmployee[]>([]);
     const [empLoading, setEmpLoading] = useState(true);
     const [empPage, setEmpPage] = useState(1);
+    const empPageRef = useRef(1);
+    const empFiltersRef = useRef<{ search: string; role: string; status: string }>({ search: '', role: '', status: '' });
     const [empTotalPages, setEmpTotalPages] = useState(1);
     const [empSubTab, setEmpSubTab] = useState<'employees' | 'performance_reviews' | 'teams' | 'roles'>(() => {
         if (typeof window !== 'undefined' && window.location && window.location.search) {
@@ -5229,7 +5296,7 @@ export default function Dashboard() {
             // Keep presence (Online/Offline) fresh on the dashboard and the
             // Manage Employees list.
             if (activeTab === 'dashboard' || activeTab === 'employees') {
-                fetchEmployees(1, undefined, true);
+                fetchEmployees(empPageRef.current, empFiltersRef.current, true);
             }
         }, 30000);
         return () => clearInterval(interval);
@@ -5395,6 +5462,8 @@ export default function Dashboard() {
     };
 
     const fetchEmployees = (page: number = 1, filters: { search: string; role: string; status: string } = { search: '', role: '', status: '' }, silent: boolean = false) => {
+        empPageRef.current = page;
+        empFiltersRef.current = filters;
         if (!silent) setEmpLoading(true);
         const params: Record<string, any> = { PageNumber: String(page), PageSize: String(PAGE_SIZE) };
         if (filters.search) params.search = filters.search;
