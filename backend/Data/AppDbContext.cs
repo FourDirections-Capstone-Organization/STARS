@@ -435,6 +435,24 @@ public class AppDbContext : DbContext
             entity.Property(e => e.OverallAmberThreshold).HasDefaultValue(70.0);
             entity.Property(e => e.OverallRedThreshold).HasDefaultValue(60.0);
 
+            // Versioning (FR-062)
+            entity.Property(e => e.VersionNumber).HasDefaultValue(1);
+            entity.HasOne(c => c.ParentConfiguration)
+                .WithMany()
+                .HasForeignKey(c => c.ParentConfigurationId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            // Shared calculation parameters (FR-061)
+            entity.Property(e => e.OnTimeGraceWindowMinutes).HasDefaultValue(0);
+            entity.Property(e => e.ExcludeOnHoldTime).HasDefaultValue(true).HasSentinel(true);
+            entity.Property(e => e.ExcludeCancelledTasks).HasDefaultValue(true).HasSentinel(true);
+            entity.Property(e => e.ExcludeCustomerCausedFailures).HasDefaultValue(true).HasSentinel(true);
+            entity.Property(e => e.ReportingPeriodType).IsRequired().HasMaxLength(20).HasDefaultValue("Monthly");
+            entity.Property(e => e.CalendarType).IsRequired().HasMaxLength(20).HasDefaultValue("Calendar");
+            entity.Property(e => e.FiscalYearStartMonth).HasDefaultValue(1);
+            entity.Property(e => e.MinimumTaskCount).HasDefaultValue(0);
+            entity.Property(e => e.NewHireGraceDays).HasDefaultValue(0);
+
             entity.HasOne(c => c.Department)
                 .WithMany()
                 .HasForeignKey(c => c.DepartmentId)
@@ -453,6 +471,8 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => new { e.IsActive, e.EffectiveStartDate, e.EffectiveEndDate });
             entity.HasIndex(e => e.DepartmentId);
             entity.HasIndex(e => e.TargetRole);
+            entity.HasIndex(e => new { e.TargetRole, e.IsActive, e.EffectiveStartDate });
+            entity.HasIndex(e => e.ParentConfigurationId);
         });
 
         // KpiItem Configuration

@@ -14,7 +14,8 @@ import {
     UserCheck,
     Layers,
     Loader2,
-    RotateCcw
+    RotateCcw,
+    History
 } from 'lucide-react';
 import api from '../../../api';
 import { useToast } from '../../../components/Toast/Toast';
@@ -23,13 +24,13 @@ import {
     KpiConfiguration,
     KpiConfigurationFormData,
     DepartmentOption,
-    DepartmentRosterOption,
-    JobPositionOption,
-    ALL_OPERATIONAL_ROLES,
-    getRolesForDepartment,
+    DEFAULT_CALCULATION_PARAMETERS,
+    KPI_ROLES,
     getRoleDisplayLabel
 } from './types';
 import { KpiConfigurationEditor } from './KpiConfigurationEditor';
+import { KpiVersionHistoryModal } from './KpiVersionHistoryModal';
+import { clearKpiScopeCache } from '../KpiDrillDown/KpiDrillDownView';
 import './KpiConfiguration.css';
 
 interface KpiConfigurationTabProps {
@@ -54,8 +55,6 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
     const [configurations, setConfigurations] = useState<KpiConfiguration[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
     const [apiError, setApiError] = useState<string>('');
-    const [departmentRosters, setDepartmentRosters] = useState<DepartmentRosterOption[]>([]);
-    const [jobPositions, setJobPositions] = useState<JobPositionOption[]>([]);
 
     // Editor mode
     const [editorMode, setEditorMode] = useState<boolean>(false);
@@ -65,77 +64,18 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
     // Delete modal
     const [deletingId, setDeletingId] = useState<string | null>(null);
 
+    // Version history modal
+    const [historyTarget, setHistoryTarget] = useState<KpiConfiguration | null>(null);
+
     // Filters
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [filterDepartment, setFilterDepartment] = useState<string>('');
     const [filterRole, setFilterRole] = useState<string>('');
     const [filterActive, setFilterActive] = useState<string>('all');
 
-    // Fetch department rosters and job positions to tie roles to departments
-    useEffect(() => {
-        let isMounted = true;
-        Promise.allSettled([
-            api.get('/api/Department/rosters'),
-            api.get('/api/job-positions', { pageNumber: 1, pageSize: 100 })
-        ]).then(([rosterRes, posRes]) => {
-            if (!isMounted) return;
-
-            if (rosterRes.status === 'fulfilled' && rosterRes.value?.data) {
-                const rawRosters = rosterRes.value.data?.data ?? rosterRes.value.data;
-                if (Array.isArray(rawRosters)) {
-                    setDepartmentRosters(rawRosters.map((r: any) => ({
-                        departmentId: String(r.departmentId ?? r.id ?? ''),
-                        departmentName: String(r.departmentName ?? r.name ?? ''),
-                        members: Array.isArray(r.members) ? r.members.map((m: any) => ({
-                            role: m.role,
-                            jobPositionName: m.jobPositionName
-                        })) : []
-                    })).filter(r => r.departmentId));
-                }
-            }
-
-            if (posRes.status === 'fulfilled' && posRes.value?.data) {
-                const rawJson = posRes.value.data;
-                const rawPositions = Array.isArray(rawJson)
-                    ? rawJson
-                    : (rawJson?.data?.items ?? (Array.isArray(rawJson?.data) ? rawJson.data : []));
-                if (Array.isArray(rawPositions)) {
-                    setJobPositions(rawPositions.map((p: any) => ({
-                        id: String(p.id ?? p.jobPositionId ?? ''),
-                        name: String(p.name ?? ''),
-                        departmentId: String(p.departmentId ?? '')
-                    })).filter(p => p.id && p.departmentId));
-                }
-            }
-        });
-
-        return () => {
-            isMounted = false;
-        };
-    }, []);
-
-    const resolvedDepartments = useMemo<DepartmentOption[]>(() => {
-        if (departments.length > 0) return departments;
-        return departmentRosters.map(r => ({
-            id: r.departmentId,
-            name: r.departmentName
-        }));
-    }, [departments, departmentRosters]);
-
-    const filterRoleOptions = useMemo(() => {
-        if (!filterDepartment) {
-            return [...ALL_OPERATIONAL_ROLES];
-        }
-        const selectedDept = resolvedDepartments.find(
-            d => d.id.toLowerCase() === filterDepartment.toLowerCase()
-        );
-        return getRolesForDepartment(
-            filterDepartment,
-            selectedDept?.name,
-            departmentRosters,
-            jobPositions
-        );
-    }, [filterDepartment, resolvedDepartments, departmentRosters, jobPositions]);
+    // Role-first: roles are the five KPI roles, so no roster / job-position lookups are needed.
+    // The only request on mount is GET /api/kpi/configurations.
+    const resolvedDepartments = departments;
 
     // Fetch configurations
     const fetchConfigurations = useCallback(async () => {
@@ -169,9 +109,13 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
         fetchConfigurations();
     }, [fetchConfigurations]);
 
-    // Filtered configurations
+    // Older versions are immutable history (see the History modal); the list shows the current version of each role set.
     const filteredConfigurations = useMemo(() => {
+        const supersededIds = new Set(
+            configurations.map(c => c.parentConfigurationId).filter((id): id is string => Boolean(id))
+        );
         return configurations.filter(cfg => {
+            if (supersededIds.has(cfg.id)) return false;
             if (searchQuery.trim()) {
                 const query = searchQuery.toLowerCase();
                 const matchTitle = cfg.title.toLowerCase().includes(query);
@@ -189,20 +133,36 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
         setEditorMode(true);
     };
 
-    // Handle Edit
+    const toCalculationParameters = (cfg: KpiConfiguration) => ({
+        onTimeGraceWindowMinutes: cfg.onTimeGraceWindowMinutes ?? DEFAULT_CALCULATION_PARAMETERS.onTimeGraceWindowMinutes,
+        excludeOnHoldTime: cfg.excludeOnHoldTime ?? DEFAULT_CALCULATION_PARAMETERS.excludeOnHoldTime,
+        excludeCancelledTasks: cfg.excludeCancelledTasks ?? DEFAULT_CALCULATION_PARAMETERS.excludeCancelledTasks,
+        excludeCustomerCausedFailures: cfg.excludeCustomerCausedFailures ?? DEFAULT_CALCULATION_PARAMETERS.excludeCustomerCausedFailures,
+        reportingPeriodType: cfg.reportingPeriodType || DEFAULT_CALCULATION_PARAMETERS.reportingPeriodType,
+        calendarType: cfg.calendarType || DEFAULT_CALCULATION_PARAMETERS.calendarType,
+        fiscalYearStartMonth: cfg.fiscalYearStartMonth ?? DEFAULT_CALCULATION_PARAMETERS.fiscalYearStartMonth,
+        minimumTaskCount: cfg.minimumTaskCount ?? DEFAULT_CALCULATION_PARAMETERS.minimumTaskCount,
+        newHireGraceDays: cfg.newHireGraceDays ?? DEFAULT_CALCULATION_PARAMETERS.newHireGraceDays
+    });
+
+    // Handle Edit — saved as a NEW version effective from today onward (FR-062); the existing version is never mutated.
     const handleStartEdit = (cfg: KpiConfiguration) => {
+        const today = new Date().toISOString().split('T')[0];
+        const existingEnd = cfg.effectiveEndDate ? cfg.effectiveEndDate.split('T')[0] : '';
         const formData: KpiConfigurationFormData = {
             id: cfg.id,
+            versionNumber: cfg.versionNumber ?? 1,
             title: cfg.title,
             description: cfg.description || '',
             targetRole: cfg.targetRole || '',
             departmentId: cfg.departmentId || '',
-            effectiveStartDate: cfg.effectiveStartDate ? cfg.effectiveStartDate.split('T')[0] : '',
-            effectiveEndDate: cfg.effectiveEndDate ? cfg.effectiveEndDate.split('T')[0] : '',
+            effectiveStartDate: today,
+            effectiveEndDate: existingEnd > today ? existingEnd : '',
             isActive: cfg.isActive,
             overallGreenThreshold: cfg.overallGreenThreshold,
             overallAmberThreshold: cfg.overallAmberThreshold,
             overallRedThreshold: cfg.overallRedThreshold,
+            ...toCalculationParameters(cfg),
             items: cfg.items.map((i, idx) => ({
                 id: i.id,
                 kpiConfigurationId: i.kpiConfigurationId,
@@ -238,6 +198,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
             overallGreenThreshold: cfg.overallGreenThreshold,
             overallAmberThreshold: cfg.overallAmberThreshold,
             overallRedThreshold: cfg.overallRedThreshold,
+            ...toCalculationParameters(cfg),
             items: cfg.items.map((i, idx) => ({
                 name: i.name,
                 metricCode: i.metricCode,
@@ -274,6 +235,15 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                 overallGreenThreshold: Number(formData.overallGreenThreshold),
                 overallAmberThreshold: Number(formData.overallAmberThreshold),
                 overallRedThreshold: Number(formData.overallRedThreshold),
+                onTimeGraceWindowMinutes: Number(formData.onTimeGraceWindowMinutes),
+                excludeOnHoldTime: Boolean(formData.excludeOnHoldTime),
+                excludeCancelledTasks: Boolean(formData.excludeCancelledTasks),
+                excludeCustomerCausedFailures: Boolean(formData.excludeCustomerCausedFailures),
+                reportingPeriodType: formData.reportingPeriodType,
+                calendarType: formData.calendarType,
+                fiscalYearStartMonth: Number(formData.fiscalYearStartMonth),
+                minimumTaskCount: Number(formData.minimumTaskCount),
+                newHireGraceDays: Number(formData.newHireGraceDays),
                 items: formData.items.map((item, idx) => ({
                     id: item.id || undefined,
                     name: item.name.trim(),
@@ -296,7 +266,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                 // Update
                 const res = await api.put(`/api/kpi/configurations/${formData.id}`, payload);
                 if (res.data?.isSuccess) {
-                    success('KPI configuration updated successfully.');
+                    success(res.data?.message || 'KPI configuration saved as a new version.');
                 } else {
                     success('KPI configuration saved.');
                 }
@@ -310,6 +280,8 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                 }
             }
 
+            // Drill-down scorecards must immediately pick up the new role KPI set.
+            clearKpiScopeCache();
             setEditorMode(false);
             setEditingConfig(undefined);
             await fetchConfigurations();
@@ -332,6 +304,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                 success('Configuration removed.');
             }
             setDeletingId(null);
+            clearKpiScopeCache();
             await fetchConfigurations();
         } catch (err: any) {
             const msg = err.response?.data?.message || 'Failed to delete KPI configuration.';
@@ -350,8 +323,6 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                 <KpiConfigurationEditor
                     initialData={editingConfig}
                     departments={resolvedDepartments}
-                    departmentRosters={departmentRosters}
-                    jobPositions={jobPositions}
                     onSave={handleSave}
                     onCancel={() => {
                         setEditorMode(false);
@@ -373,7 +344,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                         KPI Weighting &amp; Threshold Configurations
                     </h3>
                     <p className="kpi-config-header-subtitle">
-                        Manage prospective KPI evaluation models, customize metric weights (100% total), and set traffic-light thresholds.
+                        Configure role-based KPI sets — weights (100% total), targets, traffic-light thresholds and calculation rules. Every change is saved as a new version effective from its start date.
                     </p>
                 </div>
                 <div>
@@ -405,24 +376,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                     <select
                         className="kpi-config-select"
                         value={filterDepartment}
-                        onChange={e => {
-                            const nextDeptId = e.target.value;
-                            setFilterDepartment(nextDeptId);
-                            if (nextDeptId) {
-                                const selectedDept = resolvedDepartments.find(
-                                    d => d.id.toLowerCase() === nextDeptId.toLowerCase()
-                                );
-                                const allowed = getRolesForDepartment(
-                                    nextDeptId,
-                                    selectedDept?.name,
-                                    departmentRosters,
-                                    jobPositions
-                                );
-                                if (filterRole && !allowed.includes(filterRole)) {
-                                    setFilterRole('');
-                                }
-                            }
-                        }}
+                        onChange={e => setFilterDepartment(e.target.value)}
                         data-testid="kpi-filter-department"
                     >
                         <option value="">All Departments</option>
@@ -436,8 +390,8 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                         onChange={e => setFilterRole(e.target.value)}
                         data-testid="kpi-filter-role"
                     >
-                        <option value="">{filterDepartment ? 'All Roles in Department' : 'All Roles'}</option>
-                        {filterRoleOptions.map(role => (
+                        <option value="">All Roles</option>
+                        {KPI_ROLES.map(role => (
                             <option key={role} value={role}>{getRoleDisplayLabel(role)}</option>
                         ))}
                     </select>
@@ -522,7 +476,12 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                                             )}
                                             {cfg.targetRole && (
                                                 <span className="kpi-badge kpi-badge-teal">
-                                                    {cfg.targetRole}
+                                                    {getRoleDisplayLabel(cfg.targetRole)}
+                                                </span>
+                                            )}
+                                            {cfg.targetRole && (
+                                                <span className="kpi-badge kpi-badge-default" data-testid={`version-badge-${cfg.id}`}>
+                                                    v{cfg.versionNumber ?? 1}
                                                 </span>
                                             )}
                                             {hasCustomFormula && (
@@ -539,10 +498,18 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                                             <span>Effective: <strong>{startDateStr}</strong> → <strong>{endDateStr}</strong></span>
                                         </div>
 
-                                        {cfg.departmentName && (
+                                        {cfg.targetRole && (
                                             <div className="kpi-card-dates">
                                                 <Building size={12} />
-                                                <span>Department: <strong>{cfg.departmentName}</strong></span>
+                                                <span>Scope: <strong>{cfg.departmentName || 'Company-wide'}</strong></span>
+                                            </div>
+                                        )}
+                                        {cfg.targetRole && (
+                                            <div className="kpi-card-dates" data-testid={`calc-params-${cfg.id}`}>
+                                                <Sliders size={12} />
+                                                <span>
+                                                    Grace {cfg.onTimeGraceWindowMinutes ?? 0} min • Min tasks {cfg.minimumTaskCount ?? 0} • New-hire {cfg.newHireGraceDays ?? 0} d • {cfg.reportingPeriodType || 'Monthly'}
+                                                </span>
                                             </div>
                                         )}
                                     </div>
@@ -578,6 +545,17 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
 
                                 {/* Actions */}
                                 <div className="kpi-card-actions">
+                                    {cfg.targetRole && (
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => setHistoryTarget(cfg)}
+                                            title="View immutable version history"
+                                            data-testid={`history-config-btn-${cfg.id}`}
+                                        >
+                                            <History size={13} /> History
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         className="btn btn-secondary btn-sm"
@@ -587,15 +565,17 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                                     >
                                         <Copy size={13} /> Duplicate
                                     </button>
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary btn-sm"
-                                        onClick={() => handleStartEdit(cfg)}
-                                        title="Edit weights and thresholds"
-                                        data-testid={`edit-config-btn-${cfg.id}`}
-                                    >
-                                        <Pencil size={13} /> Edit
-                                    </button>
+                                    {!isDefault && (
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => handleStartEdit(cfg)}
+                                            title="Edit — saves as a new version"
+                                            data-testid={`edit-config-btn-${cfg.id}`}
+                                        >
+                                            <Pencil size={13} /> Edit
+                                        </button>
+                                    )}
                                     {!isDefault && (
                                         <button
                                             type="button"
@@ -613,6 +593,15 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                         );
                     })}
                 </div>
+            )}
+
+            {historyTarget && historyTarget.targetRole && (
+                <KpiVersionHistoryModal
+                    targetRole={historyTarget.targetRole}
+                    departmentId={historyTarget.departmentId}
+                    departmentName={historyTarget.departmentName}
+                    onClose={() => setHistoryTarget(null)}
+                />
             )}
 
             {/* Confirmation Modal for Delete */}

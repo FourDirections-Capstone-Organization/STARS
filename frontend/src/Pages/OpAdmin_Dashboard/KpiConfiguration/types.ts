@@ -16,7 +16,35 @@ export interface KpiItem {
     order: number;
 }
 
-export interface KpiConfiguration {
+/** Shared calculation parameters (FR-061). Mirrors the backend KpiConfiguration columns 1:1. */
+export interface KpiCalculationParameters {
+    onTimeGraceWindowMinutes: number;
+    excludeOnHoldTime: boolean;
+    excludeCancelledTasks: boolean;
+    excludeCustomerCausedFailures: boolean;
+    reportingPeriodType: string;
+    calendarType: string;
+    fiscalYearStartMonth: number;
+    minimumTaskCount: number;
+    newHireGraceDays: number;
+}
+
+export const REPORTING_PERIOD_TYPES = ['Daily', 'Weekly', 'Monthly', 'Quarterly', 'Annual', 'YTD', 'Custom'] as const;
+export const CALENDAR_TYPES = ['Calendar', 'Fiscal'] as const;
+
+export const DEFAULT_CALCULATION_PARAMETERS: KpiCalculationParameters = {
+    onTimeGraceWindowMinutes: 0,
+    excludeOnHoldTime: true,
+    excludeCancelledTasks: true,
+    excludeCustomerCausedFailures: true,
+    reportingPeriodType: 'Monthly',
+    calendarType: 'Calendar',
+    fiscalYearStartMonth: 1,
+    minimumTaskCount: 0,
+    newHireGraceDays: 0
+};
+
+export interface KpiConfiguration extends KpiCalculationParameters {
     id: string;
     title: string;
     description?: string;
@@ -29,6 +57,8 @@ export interface KpiConfiguration {
     overallGreenThreshold: number;
     overallAmberThreshold: number;
     overallRedThreshold: number;
+    versionNumber: number;
+    parentConfigurationId?: string;
     createdById?: string;
     createdByName?: string;
     createdAt: string;
@@ -36,7 +66,7 @@ export interface KpiConfiguration {
     items: KpiItem[];
 }
 
-export interface KpiConfigurationFormData {
+export interface KpiConfigurationFormData extends KpiCalculationParameters {
     id?: string;
     title: string;
     description: string;
@@ -48,6 +78,8 @@ export interface KpiConfigurationFormData {
     overallGreenThreshold: number;
     overallAmberThreshold: number;
     overallRedThreshold: number;
+    /** Version being replaced when editing (edit saves as versionNumber + 1). */
+    versionNumber?: number;
     items: KpiItem[];
 }
 
@@ -56,29 +88,11 @@ export interface DepartmentOption {
     name: string;
 }
 
-export interface DepartmentRosterOption {
-    departmentId: string;
-    departmentName: string;
-    members: Array<{
-        role?: string;
-        jobPositionName?: string;
-    }>;
-}
+/** Canonical roles a KPI set can be assigned to (FR-058). */
+export const KPI_ROLES = ['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier'] as const;
 
-export interface JobPositionOption {
-    id: string;
-    name: string;
-    departmentId: string;
-}
-
-export const ALL_OPERATIONAL_ROLES = [
-    'Courier',
-    'Encoder',
-    'Dispatcher',
-    'Coordinator',
-    'Manager',
-    'Accountant'
-] as const;
+/** KPI roles plus legacy roles that may still exist on older configurations (display / normalization only). */
+export const ALL_OPERATIONAL_ROLES = [...KPI_ROLES, 'Accountant'] as const;
 
 export const ROLE_DISPLAY_LABELS: Record<string, string> = {
     Courier: 'Courier / Driver',
@@ -102,91 +116,6 @@ export const normalizeRoleName = (role?: string): string => {
     }
     const matched = ALL_OPERATIONAL_ROLES.find(r => r.toLowerCase() === lower);
     return matched || trimmed;
-};
-
-const getRolesFromPositionName = (positionName?: string): string[] => {
-    if (!positionName || !positionName.trim()) return [];
-    const pos = positionName.toLowerCase().trim();
-    const roles: string[] = [];
-
-    if (pos.includes('courier') || pos.includes('driver') || pos.includes('rider')) {
-        roles.push('Courier');
-    }
-    if (pos.includes('encoder') || pos.includes('clerk')) {
-        roles.push('Encoder');
-    }
-    if (pos.includes('dispatcher')) {
-        roles.push('Dispatcher');
-    }
-    if (pos.includes('coordinator') || pos.includes('customer service')) {
-        roles.push('Coordinator');
-    }
-    if (pos.includes('manager')) {
-        roles.push('Manager');
-    }
-    if (pos.includes('account') || pos.includes('finance') || pos.includes('billing')) {
-        roles.push('Accountant');
-    }
-
-    return roles;
-};
-
-const getRolesFromDepartmentName = (departmentName?: string): string[] => {
-    if (!departmentName || !departmentName.trim()) return [];
-    const name = departmentName.toLowerCase().trim();
-
-    if (name.includes('dispatch')) {
-        return ['Dispatcher', 'Coordinator'];
-    }
-    if (name.includes('forwarding')) {
-        return ['Courier', 'Encoder'];
-    }
-    if (name.includes('delivery') || name.includes('logistics') || name.includes('fleet') || name.includes('transport')) {
-        return ['Courier', 'Dispatcher', 'Encoder'];
-    }
-    if (name.includes('sorting') || name.includes('hub') || name.includes('warehouse')) {
-        return ['Encoder', 'Dispatcher', 'Courier'];
-    }
-    if (name.includes('coordinator') || name.includes('customer service') || name.includes('support')) {
-        return ['Coordinator', 'Manager'];
-    }
-    if (name.includes('finance') || name.includes('accounting') || name.includes('billing')) {
-        return ['Accountant', 'Manager'];
-    }
-    if (name.includes('management') || name.includes('executive') || name.includes('admin')) {
-        return ['Manager', 'Coordinator'];
-    }
-
-    return [];
-};
-
-export const getRolesForDepartment = (
-    departmentId?: string,
-    departmentName?: string,
-    rosters: DepartmentRosterOption[] = [],
-    jobPositions: JobPositionOption[] = []
-): string[] => {
-    if (!departmentId) return [];
-
-    const normDeptId = departmentId.toLowerCase();
-    const matchedRoster = rosters.find(r => r.departmentId?.toLowerCase() === normDeptId);
-
-    const memberRoles = (matchedRoster?.members || [])
-        .map(m => normalizeRoleName(m.role))
-        .filter(Boolean);
-
-    const positionRoles = jobPositions
-        .filter(p => p.departmentId?.toLowerCase() === normDeptId)
-        .flatMap(p => getRolesFromPositionName(p.name));
-
-    const deptNameRoles = getRolesFromDepartmentName(departmentName || matchedRoster?.departmentName);
-
-    const combined = Array.from(new Set([...deptNameRoles, ...positionRoles, ...memberRoles]));
-    if (combined.length > 0) {
-        return combined;
-    }
-
-    return ['Coordinator', 'Dispatcher', 'Encoder', 'Courier'];
 };
 
 export const normalizeStandardMetricCode = (metricCode?: string): string => {

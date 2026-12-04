@@ -18,6 +18,23 @@ import {
 import api from '../../../api';
 import './KpiConfiguration.css';
 
+// Allow-listed variables rarely change; cache them for the lifetime of the page so reopening the builder
+// (or opening it for several KPIs) does not repeat the request.
+let cachedVariables: KpiVariableDefinition[] | null = null;
+
+/** Test helper: clears the module-level variable cache. */
+export const resetKpiVariablesCache = () => {
+    cachedVariables = null;
+};
+
+const buildSampleValues = (vars: KpiVariableDefinition[]): Record<string, number> => {
+    const samples: Record<string, number> = {};
+    vars.forEach(v => {
+        samples[v.name] = v.defaultSampleValue ?? v.defaultValue ?? 1.0;
+    });
+    return samples;
+};
+
 export interface FormulaBuilderModalProps {
     isOpen: boolean;
     initialFormula?: string;
@@ -42,6 +59,10 @@ export const FormulaBuilderModal: React.FC<FormulaBuilderModalProps> = ({
     const [isTesting, setIsTesting] = useState<boolean>(false);
     const [validationError, setValidationError] = useState<string | null>(null);
 
+    const [guidedMode, setGuidedMode] = useState<'ratio' | 'average'>('ratio');
+    const [guidedNumerator, setGuidedNumerator] = useState<string>('completed_tasks');
+    const [guidedDenominator, setGuidedDenominator] = useState<string>('total_assigned_tasks');
+
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 
     // Initialize formula and sample values when opening or when initialFormula changes
@@ -51,27 +72,24 @@ export const FormulaBuilderModal: React.FC<FormulaBuilderModalProps> = ({
             setTestResult(null);
             setValidationError(null);
 
-            // Fetch variables from backend if available
+            if (cachedVariables) {
+                setVariables(cachedVariables);
+                setSampleValues(buildSampleValues(cachedVariables));
+                return;
+            }
+
+            // Fetch variables from backend once; fall back to the built-in allow-list.
             api.get('/api/kpi/formula/variables')
                 .then(res => {
                     const fetched = res.data?.data;
                     if (Array.isArray(fetched) && fetched.length > 0) {
+                        cachedVariables = fetched;
                         setVariables(fetched);
-                        // Initialize sample values
-                        const samples: Record<string, number> = {};
-                        fetched.forEach(v => {
-                            samples[v.name] = v.defaultSampleValue ?? v.defaultValue ?? 1.0;
-                        });
-                        setSampleValues(samples);
+                        setSampleValues(buildSampleValues(fetched));
                     }
                 })
                 .catch(() => {
-                    // Fall back to DEFAULT_KPI_VARIABLES
-                    const samples: Record<string, number> = {};
-                    DEFAULT_KPI_VARIABLES.forEach(v => {
-                        samples[v.name] = v.defaultSampleValue ?? 1.0;
-                    });
-                    setSampleValues(samples);
+                    setSampleValues(buildSampleValues(DEFAULT_KPI_VARIABLES));
                 });
         }
     }, [isOpen, initialFormula]);
@@ -118,6 +136,43 @@ export const FormulaBuilderModal: React.FC<FormulaBuilderModalProps> = ({
             textarea.setSelectionRange(nextCursor, nextCursor);
         }, 0);
     };
+
+    // Approved task fields for the guided builders: raw counts and durations only (no pre-computed rates).
+    const taskFieldVariables = variables.filter(v => {
+        const cat = (v.category || '').toLowerCase();
+        return cat === 'counts' || cat === 'duration';
+    });
+
+    const handleGuidedMode = (mode: 'ratio' | 'average') => {
+        setGuidedMode(mode);
+        if (mode === 'average') {
+            setGuidedNumerator('total_handling_hours');
+            setGuidedDenominator('completed_tasks');
+        } else {
+            setGuidedNumerator('completed_tasks');
+            setGuidedDenominator('total_assigned_tasks');
+        }
+    };
+
+    const handleApplyGuided = () => {
+        if (!guidedNumerator || !guidedDenominator) return;
+        if (guidedNumerator === guidedDenominator) {
+            setValidationError('Choose two different task fields for the guided formula.');
+            return;
+        }
+        setFormula(
+            guidedMode === 'ratio'
+                ? `(${guidedNumerator} / ${guidedDenominator}) * 100`
+                : `${guidedNumerator} / ${guidedDenominator}`
+        );
+        setTestResult(null);
+        setValidationError(null);
+    };
+
+    // Variables referenced by the current expression, for the editable sample-data preview.
+    const usedVariables = variables.filter(v =>
+        new RegExp(`\\b${v.name}\\b`).test(formula)
+    );
 
     const handleOperatorClick = (op: string) => {
         insertText(` ${op} `);
@@ -330,6 +385,61 @@ export const FormulaBuilderModal: React.FC<FormulaBuilderModalProps> = ({
                         </div>
                     </div>
 
+                    {/* Guided Ratio / Average builder (FR-057) */}
+                    <div className="kpi-formula-section" data-testid="guided-builder">
+                        <label className="kpi-editor-label" style={{ marginBottom: 6 }}>
+                            Guided Builder
+                        </label>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <select
+                                className="kpi-editor-input"
+                                style={{ width: 150 }}
+                                value={guidedMode}
+                                onChange={e => handleGuidedMode(e.target.value as 'ratio' | 'average')}
+                                data-testid="guided-mode-select"
+                            >
+                                <option value="ratio">Ratio (A ÷ B × 100)</option>
+                                <option value="average">Average (A ÷ B)</option>
+                            </select>
+                            <select
+                                className="kpi-editor-input"
+                                style={{ width: 190 }}
+                                value={guidedNumerator}
+                                onChange={e => setGuidedNumerator(e.target.value)}
+                                aria-label="Numerator field"
+                                data-testid="guided-numerator-select"
+                            >
+                                {taskFieldVariables.map(v => (
+                                    <option key={v.name} value={v.name}>{v.name}</option>
+                                ))}
+                            </select>
+                            <span style={{ fontWeight: 700 }}>÷</span>
+                            <select
+                                className="kpi-editor-input"
+                                style={{ width: 190 }}
+                                value={guidedDenominator}
+                                onChange={e => setGuidedDenominator(e.target.value)}
+                                aria-label="Denominator field"
+                                data-testid="guided-denominator-select"
+                            >
+                                {taskFieldVariables.map(v => (
+                                    <option key={v.name} value={v.name}>{v.name}</option>
+                                ))}
+                            </select>
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={handleApplyGuided}
+                                data-testid="guided-build-btn"
+                            >
+                                Build Formula
+                            </button>
+                        </div>
+                        <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--tt)' }}>
+                            Uses approved task fields only. A zero denominator is rejected by the dry-run test and at evaluation time.
+                        </p>
+                    </div>
+
                     {/* Quick Formula Presets */}
                     <div className="kpi-formula-presets">
                         <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -402,6 +512,28 @@ export const FormulaBuilderModal: React.FC<FormulaBuilderModalProps> = ({
                                 <Play size={13} /> {isTesting ? 'Testing...' : 'Test Formula'}
                             </button>
                         </div>
+
+                        {/* Sample data preview inputs */}
+                        {usedVariables.length > 0 && (
+                            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 8 }} data-testid="sample-values-panel">
+                                {usedVariables.map(v => (
+                                    <label key={v.name} style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                        <span style={{ color: 'var(--ts)', fontWeight: 600 }}>{v.name}</span>
+                                        <input
+                                            type="number"
+                                            className="kpi-editor-input"
+                                            style={{ width: 90, height: 28 }}
+                                            value={sampleValues[v.name] ?? 0}
+                                            onChange={e => {
+                                                handleSampleValueChange(v.name, parseFloat(e.target.value) || 0);
+                                                setTestResult(null);
+                                            }}
+                                            data-testid={`sample-value-${v.name}`}
+                                        />
+                                    </label>
+                                ))}
+                            </div>
+                        )}
 
                         {/* Validation Error Banner */}
                         {validationError && (

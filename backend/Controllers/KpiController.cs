@@ -1,14 +1,18 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Data;
 using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Modules.Analytics;
 using Backend.Models.Enums;
 using Backend.Modules.RoleBasedAccessControl;
+using Backend.Modules.TaskManagement;
 
 namespace Backend.Controllers;
 
@@ -23,6 +27,11 @@ public class KpiController : ControllerBase
     private readonly ISafeFormulaParser _safeFormulaParser;
     private readonly IKpiVariableRegistry _variableRegistry;
     private readonly IKpiExportService _kpiExportService;
+    private readonly IAuditLogService _auditLogService;
+    private readonly IMemoryCache? _memoryCache;
+
+    private const string AuditTargetEntity = "KpiConfiguration";
+    private const string AuditModule = "KpiConfiguration";
 
     public KpiController(
         IKpiCalculationEngine kpiCalculationEngine,
@@ -30,7 +39,9 @@ public class KpiController : ControllerBase
         ILogger<KpiController> logger,
         ISafeFormulaParser? safeFormulaParser = null,
         IKpiVariableRegistry? variableRegistry = null,
-        IKpiExportService? kpiExportService = null)
+        IKpiExportService? kpiExportService = null,
+        IAuditLogService? auditLogService = null,
+        IMemoryCache? memoryCache = null)
     {
         _kpiCalculationEngine = kpiCalculationEngine;
         _db = db;
@@ -38,6 +49,8 @@ public class KpiController : ControllerBase
         _safeFormulaParser = safeFormulaParser ?? new SafeFormulaParser();
         _variableRegistry = variableRegistry ?? new KpiVariableRegistry();
         _kpiExportService = kpiExportService ?? new KpiExportService();
+        _auditLogService = auditLogService ?? new AuditLogService(db, NullLogger<AuditLogService>.Instance);
+        _memoryCache = memoryCache;
     }
 
     #region Evaluation Endpoints
@@ -239,20 +252,27 @@ public class KpiController : ControllerBase
             var sanitizedName = SanitizeFileName(scorecard.EmployeeName);
             var dateSuffix = DateTime.UtcNow.ToString("yyyyMMdd");
 
-            if (exportFormat == "pdf")
-            {
-                var pdfBytes = _kpiExportService.ExportEmployeeScorecardPdf(scorecard);
-                return File(pdfBytes, "application/pdf", $"Scorecard_{sanitizedName}_{dateSuffix}.pdf");
-            }
-            else if (exportFormat is "excel" or "xlsx")
-            {
-                var excelBytes = _kpiExportService.ExportEmployeeScorecardExcel(scorecard);
-                return File(excelBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Scorecard_{sanitizedName}_{dateSuffix}.xlsx");
-            }
-            else
+            if (exportFormat is not ("pdf" or "excel" or "xlsx"))
             {
                 return BadRequest(ApiResponseDTO<object>.Failure("Invalid export format. Supported formats are 'pdf' and 'excel'."));
             }
+
+            var fileBytes = exportFormat == "pdf"
+                ? _kpiExportService.ExportEmployeeScorecardPdf(scorecard)
+                : _kpiExportService.ExportEmployeeScorecardExcel(scorecard);
+
+            await _auditLogService.LogAsync(
+                GetCurrentUserId(),
+                AuditActionType.Export,
+                "KpiScorecard",
+                scorecard.EmployeeId,
+                GetIpAddress(),
+                $"Exported KPI scorecard ({exportFormat}) for {scorecard.EmployeeName} ({startDateResolved:yyyy-MM-dd} to {endDateResolved:yyyy-MM-dd}, config v{scorecard.ConfigurationVersion?.ToString() ?? "n/a"})",
+                AuditModule);
+
+            return exportFormat == "pdf"
+                ? File(fileBytes, "application/pdf", $"Scorecard_{sanitizedName}_{dateSuffix}.pdf")
+                : File(fileBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Scorecard_{sanitizedName}_{dateSuffix}.xlsx");
         }
         catch (KeyNotFoundException ex)
         {
@@ -352,20 +372,27 @@ public class KpiController : ControllerBase
             var dateSuffix = DateTime.UtcNow.ToString("yyyyMMdd");
             var safeScope = SanitizeFileName($"{scopeResult.ScopeLevel}_{scopeResult.ScopeName}");
 
-            if (exportFormat == "pdf")
-            {
-                var pdfBytes = _kpiExportService.ExportHierarchyScopePdf(scopeResult);
-                return File(pdfBytes, "application/pdf", $"KpiScope_{safeScope}_{dateSuffix}.pdf");
-            }
-            else if (exportFormat is "excel" or "xlsx")
-            {
-                var excelBytes = _kpiExportService.ExportHierarchyScopeExcel(scopeResult);
-                return File(excelBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"KpiScope_{safeScope}_{dateSuffix}.xlsx");
-            }
-            else
+            if (exportFormat is not ("pdf" or "excel" or "xlsx"))
             {
                 return BadRequest(ApiResponseDTO<object>.Failure("Invalid export format. Supported formats are 'pdf' and 'excel'."));
             }
+
+            var fileBytes = exportFormat == "pdf"
+                ? _kpiExportService.ExportHierarchyScopePdf(scopeResult)
+                : _kpiExportService.ExportHierarchyScopeExcel(scopeResult);
+
+            await _auditLogService.LogAsync(
+                GetCurrentUserId(),
+                AuditActionType.Export,
+                "KpiScope",
+                scopeResult.ScopeId,
+                GetIpAddress(),
+                $"Exported KPI {scopeResult.ScopeLevel} scope '{scopeResult.ScopeName}' ({exportFormat}) for {startDate:yyyy-MM-dd} to {endDate:yyyy-MM-dd}",
+                AuditModule);
+
+            return exportFormat == "pdf"
+                ? File(fileBytes, "application/pdf", $"KpiScope_{safeScope}_{dateSuffix}.pdf")
+                : File(fileBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"KpiScope_{safeScope}_{dateSuffix}.xlsx");
         }
         catch (KeyNotFoundException ex)
         {
@@ -640,11 +667,7 @@ public class KpiController : ControllerBase
     {
         try
         {
-            var query = _db.KpiConfigurations
-                .Include(c => c.Department)
-                .Include(c => c.CreatedBy)
-                .Include(c => c.Items)
-                .AsNoTracking();
+            var query = _db.KpiConfigurations.AsNoTracking();
 
             if (departmentId.HasValue)
             {
@@ -653,8 +676,8 @@ public class KpiController : ControllerBase
 
             if (!string.IsNullOrWhiteSpace(targetRole))
             {
-                var roleTrim = targetRole.Trim();
-                query = query.Where(c => c.TargetRole != null && c.TargetRole.ToLower() == roleTrim.ToLower());
+                var roleLower = targetRole.Trim().ToLower();
+                query = query.Where(c => c.TargetRole != null && c.TargetRole.ToLower() == roleLower);
             }
 
             if (isActive.HasValue)
@@ -662,12 +685,12 @@ public class KpiController : ControllerBase
                 query = query.Where(c => c.IsActive == isActive.Value);
             }
 
-            var configs = await query
+            var result = await query
                 .OrderByDescending(c => c.EffectiveStartDate)
                 .ThenBy(c => c.Title)
+                .AsSplitQuery()
+                .Select(ResponseProjection)
                 .ToListAsync(cancellationToken);
-
-            var result = configs.Select(MapToResponseDTO).ToList();
 
             return Ok(ApiResponseDTO<List<KpiConfigurationResponseDTO>>.Success(
                 result,
@@ -678,6 +701,55 @@ public class KpiController : ControllerBase
             _logger.LogError(ex, "Unexpected error retrieving KPI configurations.");
             return StatusCode(500, ApiResponseDTO<List<KpiConfigurationResponseDTO>>.Failure(
                 "An unexpected error occurred while retrieving KPI configurations."));
+        }
+    }
+
+    /// <summary>
+    /// Retrieves the immutable version history of a role's KPI configuration (newest first).
+    /// </summary>
+    [HttpGet("configurations/history")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    public async Task<IActionResult> GetRoleVersionHistory(
+        [FromQuery] string? targetRole = null,
+        [FromQuery] Guid? departmentId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(targetRole) ||
+            !Enum.TryParse<UserRole>(targetRole.Trim(), ignoreCase: true, out var parsedRole))
+        {
+            return BadRequest(ApiResponseDTO<List<KpiConfigurationResponseDTO>>.Failure(
+                $"A valid target role is required. Valid roles: {string.Join(", ", Enum.GetNames<UserRole>())}"));
+        }
+
+        try
+        {
+            var roleLower = parsedRole.ToString().ToLower();
+            var query = _db.KpiConfigurations
+                .AsNoTracking()
+                .Where(c => c.TargetRole != null && c.TargetRole.ToLower() == roleLower);
+
+            if (departmentId.HasValue)
+            {
+                query = query.Where(c => c.DepartmentId == departmentId.Value);
+            }
+
+            var history = await query
+                .OrderByDescending(c => c.VersionNumber)
+                .ThenByDescending(c => c.EffectiveStartDate)
+                .ThenByDescending(c => c.CreatedAt)
+                .AsSplitQuery()
+                .Select(ResponseProjection)
+                .ToListAsync(cancellationToken);
+
+            return Ok(ApiResponseDTO<List<KpiConfigurationResponseDTO>>.Success(
+                history,
+                "KPI configuration version history retrieved successfully."));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unexpected error retrieving KPI configuration history for role {Role}.", targetRole);
+            return StatusCode(500, ApiResponseDTO<List<KpiConfigurationResponseDTO>>.Failure(
+                "An unexpected error occurred while retrieving KPI configuration history."));
         }
     }
 
@@ -693,11 +765,11 @@ public class KpiController : ControllerBase
         try
         {
             var config = await _db.KpiConfigurations
-                .Include(c => c.Department)
-                .Include(c => c.CreatedBy)
-                .Include(c => c.Items)
                 .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
+                .Where(c => c.Id == id)
+                .AsSplitQuery()
+                .Select(ResponseProjection)
+                .FirstOrDefaultAsync(cancellationToken);
 
             if (config == null)
             {
@@ -706,7 +778,7 @@ public class KpiController : ControllerBase
             }
 
             return Ok(ApiResponseDTO<KpiConfigurationResponseDTO>.Success(
-                MapToResponseDTO(config),
+                config,
                 "KPI configuration retrieved successfully."));
         }
         catch (Exception ex)
@@ -766,7 +838,9 @@ public class KpiController : ControllerBase
     }
 
     /// <summary>
-    /// Creates a new prospective KPI configuration with weighted items and thresholds.
+    /// Creates a prospective role-based KPI configuration. If the role (and optional department scope)
+    /// already has an active configuration, the new one is saved as the next immutable version and the
+    /// previous version is closed the moment before the new effective start date (FR-058, FR-062).
     /// </summary>
     [HttpPost("configurations")]
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
@@ -779,7 +853,7 @@ public class KpiController : ControllerBase
             return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure("Configuration request body is required."));
         }
 
-        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
+        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request, requireProspectiveFutureStart: true);
         if (!isValid)
         {
             return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
@@ -788,97 +862,25 @@ public class KpiController : ControllerBase
 
         try
         {
-            var department = await _db.Departments
-                .Include(d => d.Users)
-                .Include(d => d.JobPositions)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == request.DepartmentId!.Value && d.IsActive, cancellationToken);
-
-            if (department == null)
+            var (role, departmentId) = NormalizeScope(request);
+            var (departmentOk, departmentName) = await ResolveDepartmentAsync(departmentId, cancellationToken);
+            if (!departmentOk)
             {
                 return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
-                    $"Department with ID '{request.DepartmentId!.Value}' does not exist."));
+                    $"Department with ID '{departmentId}' does not exist."));
             }
 
-            var applicableRoles = KpiDepartmentRoleHelper.GetApplicableRoles(department);
-            var matchedRole = applicableRoles.FirstOrDefault(
-                r => string.Equals(r, request.TargetRole!.Trim(), StringComparison.OrdinalIgnoreCase));
-
-            if (matchedRole == null)
-            {
-                return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
-                    $"Target role '{request.TargetRole}' is not applicable to department '{department.Name}'. Applicable roles: {string.Join(", ", applicableRoles)}."));
-            }
-
-            var creatorId = GetCurrentUserId();
-            var now = DateTime.UtcNow;
-
-            var configId = Guid.NewGuid();
-            var newConfig = new KpiConfiguration
-            {
-                Id = configId,
-                Title = request.Title.Trim(),
-                Description = request.Description?.Trim(),
-                TargetRole = matchedRole,
-                DepartmentId = request.DepartmentId,
-                EffectiveStartDate = DateTime.SpecifyKind(request.EffectiveStartDate, DateTimeKind.Utc),
-                EffectiveEndDate = request.EffectiveEndDate.HasValue
-                    ? DateTime.SpecifyKind(request.EffectiveEndDate.Value, DateTimeKind.Utc)
-                    : null,
-                IsActive = request.IsActive,
-                OverallGreenThreshold = request.OverallGreenThreshold,
-                OverallAmberThreshold = request.OverallAmberThreshold,
-                OverallRedThreshold = request.OverallRedThreshold,
-                CreatedById = creatorId,
-                CreatedAt = now,
-                UpdatedAt = now,
-                Items = request.Items.Select((item, idx) => new KpiItem
-                {
-                    Id = (item.Id.HasValue && item.Id.Value != Guid.Empty) ? item.Id.Value : Guid.NewGuid(),
-                    KpiConfigurationId = configId,
-                    Name = item.Name.Trim(),
-                    MetricCode = item.MetricCode.Trim().ToUpperInvariant(),
-                    Description = item.Description?.Trim(),
-                    Weight = item.Weight,
-                    Unit = string.IsNullOrWhiteSpace(item.Unit) ? "%" : item.Unit.Trim(),
-                    TargetValue = item.TargetValue,
-                    GreenThreshold = item.GreenThreshold,
-                    AmberThreshold = item.AmberThreshold,
-                    RedThreshold = item.RedThreshold,
-                    IsLowerBetter = item.IsLowerBetter,
-                    IsCustomFormula = item.IsCustomFormula,
-                    CustomFormula = item.CustomFormula,
-                    Order = item.Order > 0 ? item.Order : idx + 1,
-                    CreatedAt = now,
-                    UpdatedAt = now
-                }).ToList()
-            };
-
-            _db.KpiConfigurations.Add(newConfig);
-            var entries = string.Join("; ", _db.ChangeTracker.Entries().Select(e => $"{e.Entity.GetType().Name}[{e.Property("Id").CurrentValue}]={e.State}"));
-            _logger.LogWarning("TRACKED ENTRIES: {Entries}", entries);
-            try {
-                await _db.SaveChangesAsync(cancellationToken);
-            } catch (Exception ex) {
-                throw new Exception($"TRACKED: {entries} | EX: {ex.Message}");
-            }
-
-            // Reload entity with navigation properties for response
-            var createdConfig = await _db.KpiConfigurations
-                .Include(c => c.Department)
-                .Include(c => c.CreatedBy)
-                .Include(c => c.Items)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == newConfig.Id, cancellationToken);
-
-            var responseDto = MapToResponseDTO(createdConfig ?? newConfig);
+            var saved = await SaveNewVersionAsync(request, role, departmentId, explicitParent: null, cancellationToken);
+            var responseDto = await BuildSavedResponseAsync(saved.Config, departmentName, cancellationToken);
 
             return CreatedAtAction(
                 nameof(GetConfigurationById),
-                new { id = newConfig.Id },
+                new { id = saved.Config.Id },
                 ApiResponseDTO<KpiConfigurationResponseDTO>.Success(
                     responseDto,
-                    "KPI configuration created successfully."));
+                    saved.Config.VersionNumber > 1
+                        ? $"KPI configuration saved as version {saved.Config.VersionNumber} for role {role}."
+                        : "KPI configuration created successfully."));
         }
         catch (Exception ex)
         {
@@ -889,7 +891,8 @@ public class KpiController : ControllerBase
     }
 
     /// <summary>
-    /// Updates an existing KPI configuration and its items.
+    /// Saves changes to a KPI configuration as a new immutable version (FR-062). The existing version and
+    /// its items are never modified except for closing its effective window, so past evaluations remain unchanged.
     /// </summary>
     [HttpPut("configurations/{id:guid}")]
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
@@ -903,7 +906,7 @@ public class KpiController : ControllerBase
             return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure("Configuration request body is required."));
         }
 
-        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request);
+        var (isValid, errors) = KpiConfigurationValidator.ValidateConfiguration(request, requireProspectiveFutureStart: true);
         if (!isValid)
         {
             return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
@@ -912,100 +915,50 @@ public class KpiController : ControllerBase
 
         try
         {
-            var existingConfig = await _db.KpiConfigurations
+            var existing = await _db.KpiConfigurations
                 .Include(c => c.Items)
                 .FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
 
-            if (existingConfig == null)
+            if (existing == null)
             {
                 return NotFound(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
                     $"KPI configuration with ID '{id}' was not found."));
             }
 
-            var department = await _db.Departments
-                .Include(d => d.Users)
-                .Include(d => d.JobPositions)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == request.DepartmentId!.Value && d.IsActive, cancellationToken);
-
-            if (department == null)
+            if (string.IsNullOrWhiteSpace(existing.TargetRole))
             {
                 return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
-                    $"Department with ID '{request.DepartmentId!.Value}' does not exist."));
+                    "The default company-wide KPI configuration is a fixed fallback and cannot be versioned. Create a role-specific configuration instead."));
             }
 
-            var applicableRoles = KpiDepartmentRoleHelper.GetApplicableRoles(department);
-            var matchedRole = applicableRoles.FirstOrDefault(
-                r => string.Equals(r, request.TargetRole!.Trim(), StringComparison.OrdinalIgnoreCase));
-
-            if (matchedRole == null)
+            var (role, departmentId) = NormalizeScope(request);
+            if (!string.Equals(existing.TargetRole, role, StringComparison.OrdinalIgnoreCase) ||
+                existing.DepartmentId != departmentId)
             {
                 return BadRequest(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
-                    $"Target role '{request.TargetRole}' is not applicable to department '{department.Name}'. Applicable roles: {string.Join(", ", applicableRoles)}."));
+                    "A new version must keep the same target role and department scope as the version it replaces. Create a new configuration for a different role or department."));
             }
 
-            var now = DateTime.UtcNow;
-
-            existingConfig.Title = request.Title.Trim();
-            existingConfig.Description = request.Description?.Trim();
-            existingConfig.TargetRole = matchedRole;
-            existingConfig.DepartmentId = request.DepartmentId;
-            existingConfig.EffectiveStartDate = DateTime.SpecifyKind(request.EffectiveStartDate, DateTimeKind.Utc);
-            existingConfig.EffectiveEndDate = request.EffectiveEndDate.HasValue
-                ? DateTime.SpecifyKind(request.EffectiveEndDate.Value, DateTimeKind.Utc)
-                : null;
-            existingConfig.IsActive = request.IsActive;
-            existingConfig.OverallGreenThreshold = request.OverallGreenThreshold;
-            existingConfig.OverallAmberThreshold = request.OverallAmberThreshold;
-            existingConfig.OverallRedThreshold = request.OverallRedThreshold;
-            existingConfig.UpdatedAt = now;
-
-            // Replace items in database following TaskService pattern
-            _db.KpiItems.RemoveRange(existingConfig.Items);
-
-            foreach (var (item, idx) in request.Items.Select((it, i) => (it, i)))
+            var hasNewerVersion = await _db.KpiConfigurations
+                .AnyAsync(c => c.ParentConfigurationId == id, cancellationToken);
+            if (hasNewerVersion)
             {
-                _db.KpiItems.Add(new KpiItem
-                {
-                    Id = Guid.NewGuid(),
-                    KpiConfigurationId = existingConfig.Id,
-                    Name = item.Name.Trim(),
-                    MetricCode = item.MetricCode.Trim().ToUpperInvariant(),
-                    Description = item.Description?.Trim(),
-                    Weight = item.Weight,
-                    Unit = string.IsNullOrWhiteSpace(item.Unit) ? "%" : item.Unit.Trim(),
-                    TargetValue = item.TargetValue,
-                    GreenThreshold = item.GreenThreshold,
-                    AmberThreshold = item.AmberThreshold,
-                    RedThreshold = item.RedThreshold,
-                    IsLowerBetter = item.IsLowerBetter,
-                    IsCustomFormula = item.IsCustomFormula,
-                    CustomFormula = item.CustomFormula,
-                    Order = item.Order > 0 ? item.Order : idx + 1,
-                    CreatedAt = now,
-                    UpdatedAt = now
-                });
+                return Conflict(ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
+                    "A newer version of this KPI configuration already exists. Edit the latest version instead."));
             }
 
-            await _db.SaveChangesAsync(cancellationToken);
+            var (_, departmentName) = await ResolveDepartmentAsync(departmentId, cancellationToken);
 
-            // Reload for navigation properties
-            var updatedConfig = await _db.KpiConfigurations
-                .Include(c => c.Department)
-                .Include(c => c.CreatedBy)
-                .Include(c => c.Items)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
-
-            var responseDto = MapToResponseDTO(updatedConfig ?? existingConfig);
+            var saved = await SaveNewVersionAsync(request, existing.TargetRole, departmentId, existing, cancellationToken);
+            var responseDto = await BuildSavedResponseAsync(saved.Config, departmentName, cancellationToken);
 
             return Ok(ApiResponseDTO<KpiConfigurationResponseDTO>.Success(
                 responseDto,
-                "KPI configuration updated successfully."));
+                $"KPI configuration saved as version {saved.Config.VersionNumber}, effective {saved.Config.EffectiveStartDate:yyyy-MM-dd}."));
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Unexpected error updating KPI configuration {ConfigurationId}.", id);
+            _logger.LogError(ex, "Unexpected error versioning KPI configuration {ConfigurationId}.", id);
             return StatusCode(500, ApiResponseDTO<KpiConfigurationResponseDTO>.Failure(
                 "An unexpected error occurred while updating the KPI configuration."));
         }
@@ -1039,8 +992,24 @@ public class KpiController : ControllerBase
                     $"KPI configuration with ID '{id}' was not found."));
             }
 
+            var oldSnapshot = SerializeSnapshot(MapToResponseDTO(config));
+
+            // Deleting the latest version re-opens the version it superseded so the role keeps a KPI set.
+            await RestoreSupersededParentAsync(config, cancellationToken);
+
             _db.KpiConfigurations.Remove(config);
+            _auditLogService.StageLog(
+                GetCurrentUserId(),
+                AuditActionType.Delete,
+                AuditTargetEntity,
+                config.Id,
+                GetIpAddress(),
+                $"Deleted KPI configuration '{config.Title}' (role {config.TargetRole ?? "All"}, v{config.VersionNumber})",
+                AuditModule,
+                oldValue: oldSnapshot);
+
             await _db.SaveChangesAsync(cancellationToken);
+            KpiConfigurationCache.Invalidate(_memoryCache);
 
             return Ok(ApiResponseDTO<object>.Success(
                 null,
@@ -1053,6 +1022,213 @@ public class KpiController : ControllerBase
                 "An unexpected error occurred while deleting the KPI configuration."));
         }
     }
+
+    /// <summary>
+    /// Writes a new configuration version for a role/department scope in a single SaveChanges together with
+    /// its audit entry: computes the next version number, closes (or retires) the currently active version,
+    /// and leaves every earlier version's items and parameters untouched.
+    /// </summary>
+    private async Task<(KpiConfiguration Config, KpiConfiguration? Superseded)> SaveNewVersionAsync(
+        KpiConfigurationRequestDTO request,
+        string role,
+        Guid? departmentId,
+        KpiConfiguration? explicitParent,
+        CancellationToken cancellationToken)
+    {
+        var roleLower = role.ToLower();
+        var lineage = await _db.KpiConfigurations
+            .Include(c => c.Items)
+            .Where(c => c.TargetRole != null && c.TargetRole.ToLower() == roleLower && c.DepartmentId == departmentId)
+            .OrderByDescending(c => c.VersionNumber)
+            .ThenByDescending(c => c.EffectiveStartDate)
+            .ToListAsync(cancellationToken);
+
+        var now = DateTime.UtcNow;
+        var newStart = DateTime.SpecifyKind(request.EffectiveStartDate, DateTimeKind.Utc);
+        var activeHead = lineage.FirstOrDefault(c => c.IsActive);
+        var parent = explicitParent ?? activeHead ?? lineage.FirstOrDefault();
+        var versionNumber = lineage.Count == 0 ? 1 : lineage.Max(c => c.VersionNumber) + 1;
+
+        var configId = Guid.NewGuid();
+        var newConfig = new KpiConfiguration
+        {
+            Id = configId,
+            Title = request.Title.Trim(),
+            Description = request.Description?.Trim(),
+            TargetRole = role,
+            DepartmentId = departmentId,
+            EffectiveStartDate = newStart,
+            EffectiveEndDate = request.EffectiveEndDate.HasValue
+                ? DateTime.SpecifyKind(request.EffectiveEndDate.Value, DateTimeKind.Utc)
+                : null,
+            IsActive = request.IsActive,
+            OverallGreenThreshold = request.OverallGreenThreshold,
+            OverallAmberThreshold = request.OverallAmberThreshold,
+            OverallRedThreshold = request.OverallRedThreshold,
+            VersionNumber = versionNumber,
+            ParentConfigurationId = parent?.Id,
+            OnTimeGraceWindowMinutes = request.OnTimeGraceWindowMinutes,
+            ExcludeOnHoldTime = request.ExcludeOnHoldTime,
+            ExcludeCancelledTasks = request.ExcludeCancelledTasks,
+            ExcludeCustomerCausedFailures = request.ExcludeCustomerCausedFailures,
+            ReportingPeriodType = KpiConfigurationValidator.Canonicalize(request.ReportingPeriodType, KpiConfigurationValidator.ReportingPeriodTypes) ?? "Monthly",
+            CalendarType = KpiConfigurationValidator.Canonicalize(request.CalendarType, KpiConfigurationValidator.CalendarTypes) ?? "Calendar",
+            FiscalYearStartMonth = request.FiscalYearStartMonth,
+            MinimumTaskCount = request.MinimumTaskCount,
+            NewHireGraceDays = request.NewHireGraceDays,
+            CreatedById = GetCurrentUserId(),
+            CreatedAt = now,
+            UpdatedAt = now,
+            Items = request.Items.Select((item, idx) => new KpiItem
+            {
+                // Always fresh item IDs: items belong to exactly one immutable version.
+                Id = Guid.NewGuid(),
+                KpiConfigurationId = configId,
+                Name = item.Name.Trim(),
+                MetricCode = item.MetricCode.Trim().ToUpperInvariant(),
+                Description = item.Description?.Trim(),
+                Weight = item.Weight,
+                Unit = string.IsNullOrWhiteSpace(item.Unit) ? "%" : item.Unit.Trim(),
+                TargetValue = item.TargetValue,
+                GreenThreshold = item.GreenThreshold,
+                AmberThreshold = item.AmberThreshold,
+                RedThreshold = item.RedThreshold,
+                IsLowerBetter = item.IsLowerBetter,
+                IsCustomFormula = item.IsCustomFormula,
+                CustomFormula = item.IsCustomFormula ? item.CustomFormula?.Trim() : null,
+                Order = item.Order > 0 ? item.Order : idx + 1,
+                CreatedAt = now,
+                UpdatedAt = now
+            }).ToList()
+        };
+
+        KpiConfiguration? superseded = null;
+        string? oldSnapshot = null;
+        if (newConfig.IsActive && activeHead != null)
+        {
+            superseded = activeHead;
+            oldSnapshot = SerializeSnapshot(MapToResponseDTO(activeHead));
+
+            if (activeHead.EffectiveStartDate < newStart)
+            {
+                // Close the previous window the moment before the new version takes effect.
+                var closeAt = newStart.AddSeconds(-1);
+                if (!activeHead.EffectiveEndDate.HasValue || activeHead.EffectiveEndDate.Value > closeAt)
+                {
+                    activeHead.EffectiveEndDate = closeAt;
+                }
+            }
+            else
+            {
+                // The previous version was scheduled but never takes effect before the new one: retire it.
+                activeHead.IsActive = false;
+            }
+
+            activeHead.UpdatedAt = now;
+        }
+        else if (explicitParent != null)
+        {
+            oldSnapshot = SerializeSnapshot(MapToResponseDTO(explicitParent));
+        }
+
+        _db.KpiConfigurations.Add(newConfig);
+
+        var isNewVersion = parent != null;
+        _auditLogService.StageLog(
+            newConfig.CreatedById,
+            isNewVersion ? AuditActionType.Update : AuditActionType.Create,
+            AuditTargetEntity,
+            newConfig.Id,
+            GetIpAddress(),
+            isNewVersion
+                ? $"Saved KPI configuration v{newConfig.VersionNumber} for role {role} (supersedes v{parent!.VersionNumber}), effective {newStart:yyyy-MM-dd}"
+                : $"Created KPI configuration v1 for role {role}, effective {newStart:yyyy-MM-dd}",
+            AuditModule,
+            oldValue: oldSnapshot,
+            newValue: SerializeSnapshot(MapToResponseDTO(newConfig)));
+
+        await _db.SaveChangesAsync(cancellationToken);
+        KpiConfigurationCache.Invalidate(_memoryCache);
+
+        return (newConfig, superseded);
+    }
+
+    /// <summary>
+    /// When the latest version of a lineage is deleted, undo the change that version made to its parent:
+    /// re-open the parent's closed window, or re-activate a parent that was retired before it took effect.
+    /// </summary>
+    private async System.Threading.Tasks.Task RestoreSupersededParentAsync(KpiConfiguration deleted, CancellationToken cancellationToken)
+    {
+        if (!deleted.ParentConfigurationId.HasValue || !deleted.IsActive)
+            return;
+
+        var hasChild = await _db.KpiConfigurations.AnyAsync(c => c.ParentConfigurationId == deleted.Id, cancellationToken);
+        if (hasChild)
+            return;
+
+        var parent = await _db.KpiConfigurations.FirstOrDefaultAsync(c => c.Id == deleted.ParentConfigurationId.Value, cancellationToken);
+        if (parent == null)
+            return;
+
+        if (parent.IsActive && parent.EffectiveEndDate == deleted.EffectiveStartDate.AddSeconds(-1))
+        {
+            parent.EffectiveEndDate = null;
+            parent.UpdatedAt = DateTime.UtcNow;
+        }
+        else if (!parent.IsActive && parent.EffectiveStartDate >= deleted.EffectiveStartDate)
+        {
+            parent.IsActive = true;
+            parent.UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
+    private static (string Role, Guid? DepartmentId) NormalizeScope(KpiConfigurationRequestDTO request)
+    {
+        var role = Enum.Parse<UserRole>(request.TargetRole!.Trim(), ignoreCase: true).ToString();
+        var departmentId = request.DepartmentId.HasValue && request.DepartmentId.Value != Guid.Empty
+            ? request.DepartmentId
+            : null;
+        return (role, departmentId);
+    }
+
+    /// <summary>
+    /// Lightweight department check: a single scalar projection instead of loading the department graph.
+    /// </summary>
+    private async Task<(bool Exists, string? Name)> ResolveDepartmentAsync(Guid? departmentId, CancellationToken cancellationToken)
+    {
+        if (!departmentId.HasValue)
+            return (true, null);
+
+        var name = await _db.Departments
+            .AsNoTracking()
+            .Where(d => d.Id == departmentId.Value && d.IsActive)
+            .Select(d => d.Name)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return (name != null, name);
+    }
+
+    private async Task<KpiConfigurationResponseDTO> BuildSavedResponseAsync(
+        KpiConfiguration config,
+        string? departmentName,
+        CancellationToken cancellationToken)
+    {
+        var dto = MapToResponseDTO(config);
+        dto.DepartmentName = departmentName;
+
+        if (config.CreatedById.HasValue)
+        {
+            dto.CreatedByName = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == config.CreatedById.Value)
+                .Select(u => (u.FirstName + " " + u.LastName).Trim())
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        return dto;
+    }
+
+    private static string SerializeSnapshot(KpiConfigurationResponseDTO dto) => JsonSerializer.Serialize(dto);
 
     #endregion
 
@@ -1214,6 +1390,19 @@ public class KpiController : ControllerBase
         return currentUserId.HasValue && currentUserId.Value == employeeId;
     }
 
+    private string? GetIpAddress()
+    {
+        var httpContext = ControllerContext?.HttpContext;
+        if (httpContext == null)
+            return null;
+
+        var forwardedFor = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrEmpty(forwardedFor))
+            return forwardedFor.Split(',').First().Trim();
+
+        return httpContext.Connection.RemoteIpAddress?.ToString();
+    }
+
     private static string SanitizeFileName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -1223,6 +1412,65 @@ public class KpiController : ControllerBase
         var clean = new string(name.Select(ch => invalidChars.Contains(ch) ? '_' : ch).ToArray());
         return clean.Replace(' ', '_');
     }
+
+    /// <summary>
+    /// SQL-side projection: only the columns the response needs are read, so full User
+    /// (password hash / tokens) and Department entities are never materialized.
+    /// </summary>
+    private static readonly System.Linq.Expressions.Expression<Func<KpiConfiguration, KpiConfigurationResponseDTO>> ResponseProjection =
+        c => new KpiConfigurationResponseDTO
+        {
+            Id = c.Id,
+            Title = c.Title,
+            Description = c.Description,
+            TargetRole = c.TargetRole,
+            DepartmentId = c.DepartmentId,
+            DepartmentName = c.Department != null ? c.Department.Name : null,
+            EffectiveStartDate = c.EffectiveStartDate,
+            EffectiveEndDate = c.EffectiveEndDate,
+            IsActive = c.IsActive,
+            OverallGreenThreshold = c.OverallGreenThreshold,
+            OverallAmberThreshold = c.OverallAmberThreshold,
+            OverallRedThreshold = c.OverallRedThreshold,
+            VersionNumber = c.VersionNumber,
+            ParentConfigurationId = c.ParentConfigurationId,
+            OnTimeGraceWindowMinutes = c.OnTimeGraceWindowMinutes,
+            ExcludeOnHoldTime = c.ExcludeOnHoldTime,
+            ExcludeCancelledTasks = c.ExcludeCancelledTasks,
+            ExcludeCustomerCausedFailures = c.ExcludeCustomerCausedFailures,
+            ReportingPeriodType = c.ReportingPeriodType,
+            CalendarType = c.CalendarType,
+            FiscalYearStartMonth = c.FiscalYearStartMonth,
+            MinimumTaskCount = c.MinimumTaskCount,
+            NewHireGraceDays = c.NewHireGraceDays,
+            CreatedById = c.CreatedById,
+            CreatedByName = c.CreatedBy != null ? (c.CreatedBy.FirstName + " " + c.CreatedBy.LastName).Trim() : null,
+            CreatedAt = c.CreatedAt,
+            UpdatedAt = c.UpdatedAt,
+            Items = c.Items
+                .OrderBy(i => i.Order)
+                .Select(i => new KpiItemResponseDTO
+                {
+                    Id = i.Id,
+                    KpiConfigurationId = i.KpiConfigurationId,
+                    Name = i.Name,
+                    MetricCode = i.MetricCode,
+                    Description = i.Description,
+                    Weight = i.Weight,
+                    Unit = i.Unit,
+                    TargetValue = i.TargetValue,
+                    GreenThreshold = i.GreenThreshold,
+                    AmberThreshold = i.AmberThreshold,
+                    RedThreshold = i.RedThreshold,
+                    IsLowerBetter = i.IsLowerBetter,
+                    IsCustomFormula = i.IsCustomFormula,
+                    CustomFormula = i.CustomFormula,
+                    Order = i.Order,
+                    CreatedAt = i.CreatedAt,
+                    UpdatedAt = i.UpdatedAt
+                })
+                .ToList()
+        };
 
     private static KpiConfigurationResponseDTO MapToResponseDTO(KpiConfiguration config)
     {
@@ -1240,6 +1488,17 @@ public class KpiController : ControllerBase
             OverallGreenThreshold = config.OverallGreenThreshold,
             OverallAmberThreshold = config.OverallAmberThreshold,
             OverallRedThreshold = config.OverallRedThreshold,
+            VersionNumber = config.VersionNumber,
+            ParentConfigurationId = config.ParentConfigurationId,
+            OnTimeGraceWindowMinutes = config.OnTimeGraceWindowMinutes,
+            ExcludeOnHoldTime = config.ExcludeOnHoldTime,
+            ExcludeCancelledTasks = config.ExcludeCancelledTasks,
+            ExcludeCustomerCausedFailures = config.ExcludeCustomerCausedFailures,
+            ReportingPeriodType = config.ReportingPeriodType,
+            CalendarType = config.CalendarType,
+            FiscalYearStartMonth = config.FiscalYearStartMonth,
+            MinimumTaskCount = config.MinimumTaskCount,
+            NewHireGraceDays = config.NewHireGraceDays,
             CreatedById = config.CreatedById,
             CreatedByName = config.CreatedBy != null
                 ? $"{config.CreatedBy.FirstName} {config.CreatedBy.LastName}".Trim()
