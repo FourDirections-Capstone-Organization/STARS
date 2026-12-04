@@ -145,7 +145,7 @@ public class UserUpdateMultiSystemTests
         Assert.Equal("STARS,FOMS", result.Data!.AllowedSystems);
         Assert.Equal("Head Accountant", result.Data.FomsRole);
 
-        // Verify DMS was updated to Inactive status (safe floating record, NOT deleted!)
+        // Verify DMS was updated to Locked status (safe floating record, NOT deleted!)
         mockDms.Verify(d => d.ProvisionEmployeeAsync(
             targetUser.EmployeeNumber,
             It.IsAny<string>(),
@@ -153,7 +153,7 @@ public class UserUpdateMultiSystemTests
             null,
             null,
             It.IsAny<List<string>>(),
-            "Inactive"), Times.Once);
+            "Locked"), Times.Once);
 
         // Verify FOMS was provisioned as Active
         mockFoms.Verify(f => f.ProvisionUserAsync(

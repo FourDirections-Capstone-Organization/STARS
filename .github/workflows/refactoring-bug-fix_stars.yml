@@ -23,14 +23,25 @@ jobs:
         with:
           dotnet-version: '9.0.x'
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('backend/**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore dependencies
+        run: dotnet restore backend/Tests/Backend.Tests.csproj
+
       - name: Build with dotnet
-        run: dotnet build backend/Backend.csproj --configuration Release
+        run: dotnet build backend/Tests/Backend.Tests.csproj --no-restore --configuration Release
 
       - name: Run automated unit tests
-        run: dotnet test backend/Tests/Backend.Tests.csproj --configuration Release
+        run: dotnet test backend/Tests/Backend.Tests.csproj --no-build --configuration Release
 
       - name: dotnet publish
-        run: dotnet publish backend/Backend.csproj -c Release -o ${{env.DOTNET_ROOT}}/myapp
+        run: dotnet publish backend/Backend.csproj --no-build -c Release -o ${{env.DOTNET_ROOT}}/myapp
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4

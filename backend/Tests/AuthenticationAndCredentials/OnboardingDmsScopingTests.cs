@@ -133,7 +133,7 @@ public class OnboardingDmsScopingTests
         mockDms.Verify(d => d.ProvisionEmployeeAsync(
             "0012",
             "Courier User",
-            null,
+            "Encoder",
             null,
             "NewPermanentPassword123#!",
             null,
