@@ -648,10 +648,10 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         setDeptsLoading(true);
         const mock = getLocalMockRoleData();
         try {
-            const res = await api.get('/api/Department');
+            const res = await api.get('/api/Department', { pageNumber: 1, pageSize: 100 });
             const data = res.data;
             const normalize = (d: any): DepartmentResponseDTO => ({
-                departmentId: d.departmentId ?? d.DepartmentId,
+                departmentId: d.departmentId ?? d.DepartmentId ?? d.id ?? d.Id,
                 name: d.name ?? d.Name,
                 description: d.description ?? d.Description,
                 code: d.code ?? d.Code ?? '',
@@ -685,7 +685,7 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
             const res = await api.get('/api/job-positions');
             const data = res.data;
             const normalize = (p: any): JobPositionResponseDTO => ({
-                jobPositionId: p.jobPositionId ?? p.JobPositionId,
+                jobPositionId: p.jobPositionId ?? p.JobPositionId ?? p.id ?? p.Id,
                 name: p.name ?? p.Name,
                 description: p.description ?? p.Description,
                 departmentId: p.departmentId ?? p.DepartmentId,
@@ -820,9 +820,30 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         setDeptEmployeesLoading(true);
         const mock = getLocalMockRoleData();
         try {
+            // Priority 1: dedicated department roster endpoint
+            try {
+                const rosterRes = await api.get(`/api/Department/roster/${deptId}`);
+                const rData = rosterRes?.data?.data;
+                if (rosterRes?.data?.isSuccess && Array.isArray(rData?.members) && rData.members.length > 0) {
+                    setDeptEmployees(rData.members.map((u: any): DepartmentUserSummaryDTO => ({
+                        id: String(u.id ?? u.userId),
+                        fullName: (u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim(),
+                        employeeNumber: u.employeeNumber ?? u.EmployeeNumber ?? '',
+                        role: u.role ?? u.roleName ?? (typeof u.role === 'string' ? u.role : ''),
+                        jobPositionName: u.jobPositionName ?? u.position,
+                        departmentId: deptId,
+                        departmentName: rData.departmentName,
+                    })));
+                    return;
+                }
+            } catch {
+                // Fall back to /api/user query
+            }
+
+            // Priority 2: query users filtered by departmentId
             const res = await api.get('/api/user', {
                 departmentId: deptId,
-                pageSize: 200,
+                pageSize: 100,
                 status: 'Active',
             });
             const rd = res.data;
@@ -831,8 +852,8 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                 setDeptEmployees(mock.MOCK_DEPT_EMPLOYEES.filter((u: DepartmentUserSummaryDTO) => u.departmentId === deptId));
             } else {
                 setDeptEmployees(raw.map((u: any): DepartmentUserSummaryDTO => ({
-                    id: u.id ?? u.userId ?? u.employeeId,
-                    fullName: u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim(),
+                    id: String(u.id ?? u.userId ?? u.employeeId),
+                    fullName: (u.fullName ?? `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim(),
                     employeeNumber: u.employeeNumber ?? u.EmployeeNumber ?? '',
                     role: u.roleName ?? (typeof u.role === 'string' ? u.role : ''),
                     jobPositionName: u.jobPositionName ?? u.position,
@@ -1571,115 +1592,164 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         };
 
         return (
-            <div className="rm2-form-body">
-                {/* Team Name */}
-                <div className="rm2-field">
-                    <label className="rm2-form-label">
-                        Team Name <span className="rm2-req">*</span>
-                    </label>
-                    <input
-                        type="text"
-                        className={`form-input${teamFormErrors.name ? ' rm2-input--error' : ''}`}
-                        placeholder="e.g. Frontend Squad, Dispatch Alpha"
-                        value={teamForm.name}
-                        maxLength={100}
-                        onChange={e => {
-                            setTeamDirty(true);
-                            setTeamForm(f => ({ ...f, name: e.target.value }));
-                            setTeamFormErrors(err => ({ ...err, name: '' }));
-                        }}
-                    />
-                    <div className="rm2-field-footer">
-                        {teamFormErrors.name ? (
-                            <span className="rm2-field-error"><AlertCircle size={11} /> {teamFormErrors.name}</span>
-                        ) : (
-                            <span className="rm2-field-hint">Must be unique within the organization.</span>
+            <div className="rm2-team-form-grid">
+                {/* ── Column 1: Team Details & Leadership ── */}
+                <div className="fm-section rm2-team-section-card">
+                    <h5 className="fm-section-title">Team Details &amp; Leadership</h5>
+                    <div className="rm2-form-body">
+                        {/* Team Name */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Team Name <span className="rm2-req">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                className={`fm-input${teamFormErrors.name ? ' rm2-input--error' : ''}`}
+                                placeholder="e.g. Frontend Squad, Dispatch Alpha"
+                                value={teamForm.name}
+                                maxLength={100}
+                                onChange={e => {
+                                    setTeamDirty(true);
+                                    setTeamForm(f => ({ ...f, name: e.target.value }));
+                                    setTeamFormErrors(err => ({ ...err, name: '' }));
+                                }}
+                            />
+                            <div className="rm2-field-footer">
+                                {teamFormErrors.name ? (
+                                    <span className="rm2-field-error"><AlertCircle size={11} /> {teamFormErrors.name}</span>
+                                ) : (
+                                    <span className="rm2-field-hint">Must be unique within the organization.</span>
+                                )}
+                                <span className="rm2-char-count">{teamForm.name.length}/100</span>
+                            </div>
+                        </div>
+
+                        {/* Department Selection */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Department <span className="rm2-req">*</span>
+                            </label>
+                            <select
+                                className={`fm-input${teamFormErrors.departmentId ? ' rm2-input--error' : ''}`}
+                                value={teamForm.departmentId}
+                                onChange={e => handleTeamDeptChange(e.target.value)}
+                            >
+                                <option value="">— Select Department —</option>
+                                {departments.map(d => (
+                                    <option key={d.departmentId} value={d.departmentId}>
+                                        {d.name} {d.code ? `(${d.code})` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                            {teamFormErrors.departmentId ? (
+                                <span className="rm2-field-error"><AlertCircle size={11} /> {teamFormErrors.departmentId}</span>
+                            ) : (
+                                <span className="rm2-field-hint">
+                                    <Info size={11} /> Teams belong strictly to one department. Changing the department updates available employees.
+                                </span>
+                            )}
+                        </div>
+
+                        {/* Team Leader Selection */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Team Leader <span className="rm2-field-optional">(optional)</span>
+                            </label>
+                            <select
+                                className="fm-input"
+                                value={teamForm.teamLeaderId}
+                                disabled={!teamForm.departmentId}
+                                onChange={e => {
+                                    const leaderId = e.target.value;
+                                    setTeamDirty(true);
+                                    setTeamForm(prev => {
+                                        const nextMembers = leaderId && !prev.memberUserIds.includes(leaderId)
+                                            ? [...prev.memberUserIds, leaderId]
+                                            : prev.memberUserIds;
+                                        return { ...prev, teamLeaderId: leaderId, memberUserIds: nextMembers };
+                                    });
+                                }}
+                            >
+                                <option value="">— Select Team Leader (Optional) —</option>
+                                {deptEmployees.map(emp => (
+                                    <option key={emp.id} value={emp.id}>
+                                        {emp.fullName} {emp.jobPositionName || emp.role ? `(${emp.jobPositionName || emp.role})` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                            {!teamForm.departmentId ? (
+                                <span className="rm2-field-hint">
+                                    <Info size={11} /> Please select a department first to assign a team leader.
+                                </span>
+                            ) : (
+                                <span className="rm2-field-hint">
+                                    <Info size={11} /> Team Leader is automatically added to team members.
+                                </span>
+                            )}
+                        </div>
+
+                        {/* Description */}
+                        <div className="fm-field">
+                            <label className="fm-label">
+                                Description <span className="rm2-field-optional">(optional)</span>
+                            </label>
+                            <textarea
+                                className="fm-input"
+                                rows={3}
+                                style={{ height: 'auto', padding: '8px 12px', resize: 'vertical' }}
+                                placeholder="Describe the team's operational scope or focus…"
+                                value={teamForm.description}
+                                maxLength={500}
+                                onChange={e => {
+                                    setTeamDirty(true);
+                                    setTeamForm(f => ({ ...f, description: e.target.value }));
+                                }}
+                            />
+                            <div className="rm2-field-footer">
+                                <span />
+                                <span className="rm2-char-count">{teamForm.description.length}/500</span>
+                            </div>
+                        </div>
+
+                        {/* Status (if editing) */}
+                        {isEditing && (
+                            <div className="fm-field">
+                                <label className="fm-label">Status</label>
+                                <select
+                                    className="fm-input"
+                                    value={teamForm.isActive ? 'Active' : 'Inactive'}
+                                    onChange={e => {
+                                        setTeamDirty(true);
+                                        setTeamForm(f => ({ ...f, isActive: e.target.value === 'Active' }));
+                                    }}
+                                >
+                                    <option value="Active">Active</option>
+                                    <option value="Inactive">Inactive</option>
+                                </select>
+                            </div>
                         )}
-                        <span className="rm2-char-count">{teamForm.name.length}/100</span>
                     </div>
                 </div>
 
-                {/* Department Selection */}
-                <div className="rm2-field">
-                    <label className="rm2-form-label">
-                        Department <span className="rm2-req">*</span>
-                    </label>
-                    <select
-                        className={`form-input${teamFormErrors.departmentId ? ' rm2-input--error' : ''}`}
-                        value={teamForm.departmentId}
-                        onChange={e => handleTeamDeptChange(e.target.value)}
-                    >
-                        <option value="">— Select Department —</option>
-                        {departments.map(d => (
-                            <option key={d.departmentId} value={d.departmentId}>
-                                {d.name} {d.code ? `(${d.code})` : ''}
-                            </option>
-                        ))}
-                    </select>
-                    {teamFormErrors.departmentId ? (
-                        <span className="rm2-field-error"><AlertCircle size={11} /> {teamFormErrors.departmentId}</span>
-                    ) : (
-                        <span className="rm2-field-hint">
-                            <Info size={11} /> Teams belong strictly to one department. Changing the department updates available employees.
+                {/* ── Column 2: Department Members Selection ── */}
+                <div className="fm-section rm2-team-section-card">
+                    <h5 className="fm-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <Users size={14} /> Department Members
                         </span>
-                    )}
-                </div>
-
-                {/* Team Leader Selection */}
-                <div className="rm2-field">
-                    <label className="rm2-form-label">
-                        Team Leader <span className="rm2-field-optional"> (optional)</span>
-                    </label>
-                    <select
-                        className="form-input"
-                        value={teamForm.teamLeaderId}
-                        disabled={!teamForm.departmentId}
-                        onChange={e => {
-                            const leaderId = e.target.value;
-                            setTeamDirty(true);
-                            setTeamForm(prev => {
-                                const nextMembers = leaderId && !prev.memberUserIds.includes(leaderId)
-                                    ? [...prev.memberUserIds, leaderId]
-                                    : prev.memberUserIds;
-                                return { ...prev, teamLeaderId: leaderId, memberUserIds: nextMembers };
-                            });
-                        }}
-                    >
-                        <option value="">— Select Team Leader (Optional) —</option>
-                        {deptEmployees.map(emp => (
-                            <option key={emp.id} value={emp.id}>
-                                {emp.fullName} {emp.jobPositionName || emp.role ? `(${emp.jobPositionName || emp.role})` : ''}
-                            </option>
-                        ))}
-                    </select>
-                    {!teamForm.departmentId ? (
-                        <span className="rm2-field-hint">
-                            <Info size={11} /> Please select a department first to assign a team leader.
-                        </span>
-                    ) : (
-                        <span className="rm2-field-hint">
-                            <Info size={11} /> Team Leader is automatically added to team members.
-                        </span>
-                    )}
-                </div>
-
-                {/* Department Members Selection */}
-                <div className="rm2-field">
-                    <label className="rm2-form-label">
-                        <Users size={13} className="rm2-label-icon" />
-                        Department Members ({selectedCount} selected)
-                    </label>
+                        <span className="rm2-selected-pill">{selectedCount} selected</span>
+                    </h5>
 
                     {!teamForm.departmentId ? (
                         <div className="rm2-team-no-dept-notice">
                             <AlertCircle size={15} />
-                            <span>Please select a department above to view and assign department employees.</span>
+                            <span>Please select a department on the left to view and assign department employees.</span>
                         </div>
                     ) : (
                         <div className="rm2-team-members-box">
                             <div className="rm2-team-members-header">
                                 <div className="rm2-team-search-wrap">
-                                    <Search size={13} className="rm2-team-search-icon" />
+                                    <Search size={14} className="rm2-team-search-icon" />
                                     <input
                                         type="text"
                                         className="rm2-team-search-input"
@@ -1783,51 +1853,10 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                             )}
                         </div>
                     )}
-                    <span className="rm2-field-hint" style={{ marginTop: 6 }}>
+                    <span className="rm2-field-hint" style={{ marginTop: 8 }}>
                         <Info size={11} /> Only employees belonging to this department can be selected. Employees can belong to at most one team.
                     </span>
                 </div>
-
-                {/* Description */}
-                <div className="rm2-field">
-                    <label className="rm2-form-label">
-                        Description
-                        <span className="rm2-field-optional"> (optional)</span>
-                    </label>
-                    <textarea
-                        className="form-input"
-                        rows={3}
-                        placeholder="Describe the team's operational scope or focus…"
-                        value={teamForm.description}
-                        maxLength={500}
-                        onChange={e => {
-                            setTeamDirty(true);
-                            setTeamForm(f => ({ ...f, description: e.target.value }));
-                        }}
-                    />
-                    <div className="rm2-field-footer">
-                        <span />
-                        <span className="rm2-char-count">{teamForm.description.length}/500</span>
-                    </div>
-                </div>
-
-                {/* Status (if editing) */}
-                {isEditing && (
-                    <div className="rm2-field rm2-field--sm">
-                        <label className="rm2-form-label">Status</label>
-                        <select
-                            className="form-input"
-                            value={teamForm.isActive ? 'Active' : 'Inactive'}
-                            onChange={e => {
-                                setTeamDirty(true);
-                                setTeamForm(f => ({ ...f, isActive: e.target.value === 'Active' }));
-                            }}
-                        >
-                            <option value="Active">Active</option>
-                            <option value="Inactive">Inactive</option>
-                        </select>
-                    </div>
-                )}
             </div>
         );
     };
@@ -3138,7 +3167,7 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                 submitLabel={editingTeam ? "Save Changes" : "Create Team"}
                 isSubmitting={actionLoading}
                 apiError={teamFormErrors.api}
-                size="lg"
+                size="xl"
                 confirmOnCancel={true}
                 dirty={teamDirty}
             >
