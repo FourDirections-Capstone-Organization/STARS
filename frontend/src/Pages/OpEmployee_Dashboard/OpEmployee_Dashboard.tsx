@@ -2327,9 +2327,11 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                     <p className="ph-role">{toDisplayRole(user.role)}</p>
                     <div className="ph-badges">
                         <span className="badge badge-blue">{user.employeeId}</span>
-                        <span className={`badge ${user.accountStatus === 'Active' ? 'badge-green' : 'badge-red'}`}>
-                            {user.accountStatus}
-                        </span>
+                        {user.accountStatus?.trim() && (
+                            <span className={`badge ${user.accountStatus === 'Active' ? 'badge-green' : 'badge-red'}`}>
+                                {user.accountStatus}
+                            </span>
+                        )}
                         <span
                             className={`badge ${user.presenceStatus === 'Online' ? 'badge-green' : 'badge-gray'}`}
                             style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
