@@ -163,7 +163,11 @@ export const AnnouncementDetailModal: React.FC<AnnouncementDetailModalProps> = (
         setTimeout(() => setCopiedId(false), 2000);
     };
 
-    const handleAcknowledge = async () => {
+    const handleAcknowledge = async (e?: React.MouseEvent) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
         if (item.isAcknowledged || acknowledging) return;
         setAcknowledging(true);
         setAckError('');
@@ -431,6 +435,7 @@ export const AnnouncementDetailModal: React.FC<AnnouncementDetailModalProps> = (
                         </div>
 
                         <button
+                            type="button"
                             className="btn btn-sm"
                             onClick={handleDownloadAttachment}
                             style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
@@ -456,6 +461,7 @@ export const AnnouncementDetailModal: React.FC<AnnouncementDetailModalProps> = (
                 >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <button
+                            type="button"
                             className={`btn ${item.isAcknowledged ? 'btn-success' : 'btn-primary'}`}
                             onClick={handleAcknowledge}
                             disabled={item.isAcknowledged || acknowledging}

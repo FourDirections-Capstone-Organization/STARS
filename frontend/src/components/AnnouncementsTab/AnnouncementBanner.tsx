@@ -108,6 +108,7 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNaviga
     };
 
     const handleAcknowledge = async (id: string, e: React.MouseEvent) => {
+        e.preventDefault();
         e.stopPropagation();
         setAcknowledging(prev => ({ ...prev, [id]: true }));
         markAnnouncementViewed(id);
@@ -460,6 +461,7 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNaviga
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} onClick={e => e.stopPropagation()}>
                             <button
+                                type="button"
                                 className={`btn btn-sm ${a.isAcknowledged ? 'btn-success' : ''}`}
                                 onClick={(e) => !a.isAcknowledged && handleAcknowledge(a.id, e)}
                                 disabled={a.isAcknowledged || acknowledging[a.id]}
@@ -477,6 +479,7 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({ onNaviga
                             </button>
 
                             <button
+                                type="button"
                                 className="btn btn-sm btn-primary"
                                 onClick={() => handleViewAnnouncement(a)}
                                 style={{ fontSize: 12, padding: '5px 10px', height: 32, display: 'flex', alignItems: 'center', gap: 4 }}

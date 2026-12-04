@@ -207,8 +207,8 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
     const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
     const [archivingToAll, setArchivingToAll] = useState<Record<string, boolean>>({});
 
-    const fetchAnnouncements = async () => {
-        setLoading(true);
+    const fetchAnnouncements = async (silent: boolean = false) => {
+        if (!silent) setLoading(true);
         setError('');
         try {
             const localMock = getLocalMockAnnouncementsData();
@@ -276,7 +276,15 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
                 return;
             }
             await api.post(`/api/Announcement/${id}/acknowledge`);
-            await fetchAnnouncements();
+            setAnnouncements(prev => prev.map(item => {
+                if (item.id !== id || item.isAcknowledged) return item;
+                return {
+                    ...item,
+                    isAcknowledged: true,
+                    acknowledgmentCount: (item.acknowledgmentCount || 0) + 1,
+                };
+            }));
+            await fetchAnnouncements(true);
         } catch {
             /* ignore */
         } finally {
