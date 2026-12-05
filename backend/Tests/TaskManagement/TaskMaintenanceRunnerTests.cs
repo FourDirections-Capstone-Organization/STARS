@@ -31,7 +31,8 @@ public sealed class TaskMaintenanceRunnerTests : IDisposable
     private static readonly string[] AllowedExtensions = { ".pdf", ".docx", ".xlsx", ".jpg", ".png" };
 
     private readonly string _uploadRoot;
-    private readonly InMemoryDatabaseRoot _dbRoot = new();
+    // Shared across test instances (database names are unique per test) so EF reuses one internal service provider.
+    private static readonly InMemoryDatabaseRoot _dbRoot = new();
     private readonly string _dbName = Guid.NewGuid().ToString();
 
     public TaskMaintenanceRunnerTests()
@@ -1066,5 +1067,354 @@ public sealed class TaskMaintenanceRunnerTests : IDisposable
         Assert.Equal(300, result.Seed!.Tasks);
         Assert.True(result.ElapsedMilliseconds < 3000, $"Cleanup + seed took {result.ElapsedMilliseconds} ms (budget 3000 ms in memory).");
         Assert.True(endToEnd.ElapsedMilliseconds < 5000, $"End to end took {endToEnd.ElapsedMilliseconds} ms (budget 5000 ms).");
+    }
+
+    // =========================================================================================
+    // Batch 2: incremental 300 + 400 = 700 (seed-only, on top of existing production tasks)
+    // =========================================================================================
+
+    private const int Batch2Seed = 20261205;
+
+    /// <summary>Everything about a task that a later seed run must leave untouched.</summary>
+    private static Dictionary<Guid, string> Fingerprint(Seeded s) => s.Tasks.ToDictionary(t => t.Id, t => string.Join("|",
+        t.Title, t.TaskNumber, t.Description, t.Status, t.PriorityLevel, t.AssignmentScope, t.Deadline.Ticks, t.CreatedAt.Ticks,
+        t.UpdatedAt?.Ticks, t.CreatedById, t.TeamId, t.AssignedDepartmentId, t.IsApproved, t.ReviewRemarks, t.PushBackComment,
+        t.ProgressNotes, t.HoldReason, t.CancellationReason, t.PreviousStatus, t.HeldAt?.Ticks,
+        string.Join(",", s.Assignments[t.Id].OrderBy(a => a.AssignedUserId).Select(a => $"{a.AssignedUserId}:{a.CompletionPercentage}")),
+        string.Join(",", s.Attachments[t.Id].OrderBy(a => a.Id).Select(a => $"{a.Id}:{a.FilePath}:{a.FileSize}")),
+        string.Join(",", s.Comments[t.Id].OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.Content}")),
+        string.Join(",", s.Recommendations[t.Id].OrderBy(r => r.Id).Select(r => $"{r.Id}:{r.Category}")),
+        s.Audits[t.Id].Count()));
+
+    /// <summary>Seeds Batch 1 (300) and returns its snapshot, user/department/team counts, then runs Batch 2 (400) in a fresh context.</summary>
+    private async Task<(Org Org, Seeded Before, Dictionary<Guid, string> BeforePrint, (int Users, int Depts, int Teams) Counts, SeedResult Batch2, long ElapsedMs)>
+        SeedTwoBatchesAsync()
+    {
+        Org org;
+        await using (var db = NewContext())
+        {
+            org = await SeedOrgAsync(db);
+            var batch1 = await NewRunner(db).SeedProductionTasksAsync(Options(4242, 300));
+            Assert.Equal(300, batch1.Tasks);
+        }
+
+        var before = await LoadSeededAsync();
+        var beforePrint = Fingerprint(before);
+        (int, int, int) counts;
+        await using (var db = NewContext())
+            counts = (await db.Users.CountAsync(), await db.Departments.CountAsync(), await db.Teams.CountAsync());
+
+        SeedResult batch2;
+        var sw = Stopwatch.StartNew();
+        await using (var db = NewContext())
+            batch2 = await NewRunner(db).SeedProductionTasksAsync(Options(Batch2Seed, 400));
+        sw.Stop();
+        return (org, before, beforePrint, counts, batch2, sw.ElapsedMilliseconds);
+    }
+
+    [Fact]
+    public async Task SeedBatch2_Adds400OnTopOf300_PreservingBatch1_WithNoCollisionsAndNoNewUsers()
+    {
+        var (_, before, beforePrint, counts, batch2, _) = await SeedTwoBatchesAsync();
+        Assert.Equal(400, batch2.Tasks);
+
+        var s = await LoadSeededAsync();
+        Assert.Equal(700, s.Tasks.Count);
+
+        // The original 300 are byte-for-byte unchanged (fields, assignments, attachments, comments, recommendations, audit count).
+        var afterPrint = Fingerprint(s);
+        foreach (var (id, print) in beforePrint) Assert.Equal(print, afterPrint[id]);
+        Assert.Equal(300, beforePrint.Count);
+        Assert.All(before.Attachments.SelectMany(g => g), a => Assert.True(File.Exists(a.FilePath), $"Batch 1 file removed: {a.FilePath}"));
+        Assert.All(before.CommentAttachments.SelectMany(g => g), a => Assert.True(File.Exists(a.FilePath), $"Batch 1 file removed: {a.FilePath}"));
+
+        // Zero collisions across all 700 tasks.
+        Assert.Equal(700, s.Tasks.Select(t => t.TaskNumber).Distinct().Count());
+        Assert.Equal(700, s.Tasks.Select(t => t.Title.ToLowerInvariant()).Distinct().Count());
+        Assert.Equal(700, s.Tasks.Select(t => t.Id).Distinct().Count());
+        Assert.Equal(400, s.Tasks.Count(t => !beforePrint.ContainsKey(t.Id)));
+
+        // No users, departments or teams were created.
+        await using var db = NewContext();
+        Assert.Equal(counts.Users, await db.Users.CountAsync());
+        Assert.Equal(counts.Depts, await db.Departments.CountAsync());
+        Assert.Equal(counts.Teams, await db.Teams.CountAsync());
+
+        await AssertNoOrphansAsync(db);
+
+        // The upload folder holds exactly the files referenced by the database (both batches, nothing stray).
+        var referenced = (await db.TaskAttachments.Select(a => a.FilePath).ToListAsync())
+            .Concat(await db.TaskCommentAttachments.Select(a => a.FilePath).ToListAsync())
+            .Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var onDisk = Directory.GetFiles(_uploadRoot, "*", SearchOption.AllDirectories).Select(Path.GetFullPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.True(referenced.SetEquals(onDisk), "Upload folder must hold exactly the files referenced by the database.");
+    }
+
+    [Fact]
+    public async Task SeedBatch2_NewTasks_SatisfyEveryStarsRule()
+    {
+        var (org, _, beforePrint, _, batch2, _) = await SeedTwoBatchesAsync();
+        var s = await LoadSeededAsync();
+        var tasks = s.Tasks.Where(t => !beforePrint.ContainsKey(t.Id)).ToList();
+        Assert.Equal(400, tasks.Count);
+
+        // --- weighted status mix (exact for 400) ---
+        int Count(Func<StarsTask, bool> f) => tasks.Count(f);
+        Assert.Equal(160, Count(t => t.Status == TaskStatus.Completed));                           // 40%
+        Assert.Equal(72, Count(t => t.Status == TaskStatus.InProgress && t.IsApproved != false));  // 18%
+        Assert.Equal(32, Count(t => t.Status == TaskStatus.InProgress && t.IsApproved == false));  // 8%
+        Assert.Equal(56, Count(t => t.Status == TaskStatus.NotStarted));                           // 14%
+        Assert.Equal(48, Count(t => t.Status == TaskStatus.DonePendingReview));                    // 12%
+        Assert.Equal(20, Count(t => t.Status == TaskStatus.OnHold));                               // 5%
+        Assert.Equal(12, Count(t => t.Status == TaskStatus.Cancelled));                            // 3%
+        Assert.Equal(160, batch2.ByStatus["Completed"]);
+        Assert.Equal(32, batch2.ByStatus["InProgress (pushed back)"]);
+        Assert.True(tasks.OrderBy(t => t.TaskNumber).Take(30).Select(t => t.Status).Distinct().Count() >= 3);
+
+        // --- accounts, assignment scopes ---
+        var activeIds = org.Active.Select(u => u.Id).ToHashSet();
+        var departmentIds = new[] { org.Ccs.Id, org.Dispatch.Id, org.Forwarding.Id }.ToHashSet();
+        foreach (var t in tasks)
+        {
+            Assert.Contains(s.Users[t.CreatedById].Role, CreatorRoles);
+            Assert.Contains(t.CreatedById, activeIds);
+            var assignees = s.Assignments[t.Id].Select(a => a.AssignedUserId).ToList();
+            Assert.NotEmpty(assignees);
+            Assert.Equal(assignees.Count, assignees.Distinct().Count());
+            Assert.All(assignees, id => Assert.Contains(id, activeIds));
+            if (t.AssignedDepartmentId.HasValue) Assert.Contains(t.AssignedDepartmentId.Value, departmentIds);
+
+            switch (t.AssignmentScope)
+            {
+                case AssignmentScope.SingleEmployee:
+                    Assert.Contains(s.Users[Assert.Single(assignees)].Role, EmployeeRoles);
+                    Assert.Null(t.TeamId);
+                    break;
+                case AssignmentScope.Team:
+                    Assert.Equal(org.Team.Id, t.TeamId);
+                    Assert.Equal(org.TeamActiveMemberIds.OrderBy(x => x), assignees.OrderBy(x => x));
+                    break;
+                case AssignmentScope.Department:
+                    Assert.Null(t.TeamId);
+                    Assert.Equal(
+                        org.Active.Where(u => u.DepartmentId == t.AssignedDepartmentId && EmployeeRoles.Contains(u.Role)).Select(u => u.Id).OrderBy(x => x),
+                        assignees.OrderBy(x => x));
+                    break;
+                default:
+                    Assert.Fail($"Unexpected scope {t.AssignmentScope}");
+                    break;
+            }
+
+            // identifiers, text, SLA, confidentiality
+            Assert.Matches("^[A-Z0-9]{8}$", t.TaskNumber!);
+            Assert.InRange(t.Title.Length, 1, 150);
+            Assert.False(t.Title.StartsWith("[Pre-Delivery]", StringComparison.OrdinalIgnoreCase));
+            Assert.False(t.IsConfidential);
+            foreach (var text in new[] { t.Title, t.Description, t.ProgressNotes, t.ReviewRemarks, t.PushBackComment, t.HoldReason, t.CancellationReason })
+            {
+                if (text is null) continue;
+                Assert.DoesNotContain("test", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("dummy", text, StringComparison.OrdinalIgnoreCase);
+            }
+            if (t.PriorityLevel == PriorityLevel.Urgent)
+            {
+                Assert.True(t.IsSLALocked);
+                Assert.Equal(TimeSpan.FromHours(24), t.Deadline - t.CreatedAt);
+            }
+            else
+            {
+                Assert.False(t.IsSLALocked);
+                Assert.True(t.Deadline > t.CreatedAt);
+            }
+        }
+        var single = tasks.Count(t => t.AssignmentScope == AssignmentScope.SingleEmployee);
+        Assert.InRange(single, 240, 340); // ~70%
+        Assert.Contains(tasks, t => t.AssignmentScope == AssignmentScope.Team);
+        Assert.Contains(tasks, t => t.AssignmentScope == AssignmentScope.Department);
+
+        // --- workflow fields per status ---
+        foreach (var t in tasks)
+        {
+            var pct = s.Assignments[t.Id].Select(a => a.CompletionPercentage).ToList();
+            var audits = s.Audits[t.Id].Where(a => a.TargetEntity == "Task").ToList();
+            Assert.Single(audits, a => a.ActionType == AuditActionType.Create);
+            switch (t.Status)
+            {
+                case TaskStatus.Completed:
+                    Assert.True(t.IsApproved);
+                    Assert.Null(t.PushBackComment);
+                    Assert.False(string.IsNullOrWhiteSpace(t.ReviewRemarks));
+                    Assert.All(pct, p => Assert.Equal(100, p));
+                    Assert.Contains(audits, a => a.ActionType == AuditActionType.StatusChange && a.NewValue == "Completed");
+                    break;
+                case TaskStatus.InProgress when t.IsApproved == false:
+                    Assert.False(string.IsNullOrWhiteSpace(t.PushBackComment));
+                    Assert.False(string.IsNullOrWhiteSpace(t.ReviewRemarks));
+                    Assert.All(pct, p => Assert.InRange(p, 40, 80));
+                    Assert.Contains(audits, IsReworkAudit);
+                    break;
+                case TaskStatus.InProgress:
+                    Assert.Null(t.IsApproved);
+                    Assert.False(string.IsNullOrWhiteSpace(t.ProgressNotes));
+                    Assert.All(pct, p => Assert.InRange(p, 20, 85));
+                    Assert.True(t.UpdatedAt > t.CreatedAt);
+                    break;
+                case TaskStatus.NotStarted:
+                    Assert.Null(t.IsApproved);
+                    Assert.Null(t.UpdatedAt);
+                    Assert.All(pct, p => Assert.Equal(0, p));
+                    break;
+                case TaskStatus.DonePendingReview:
+                    Assert.Null(t.IsApproved);
+                    Assert.False(string.IsNullOrWhiteSpace(t.ProgressNotes));
+                    Assert.All(pct, p => Assert.Equal(100, p));
+                    break;
+                case TaskStatus.OnHold:
+                    Assert.Contains(t.PreviousStatus, new TaskStatus?[] { TaskStatus.NotStarted, TaskStatus.InProgress });
+                    Assert.False(string.IsNullOrWhiteSpace(t.HoldReason));
+                    Assert.NotNull(t.HeldAt);
+                    Assert.All(pct, p => Assert.InRange(p, 0, 50));
+                    break;
+                case TaskStatus.Cancelled:
+                    Assert.Contains(t.PreviousStatus, new TaskStatus?[] { TaskStatus.NotStarted, TaskStatus.InProgress });
+                    Assert.False(string.IsNullOrWhiteSpace(t.CancellationReason));
+                    Assert.NotNull(t.UpdatedAt);
+                    break;
+                default:
+                    Assert.Fail($"Unexpected status {t.Status}");
+                    break;
+            }
+        }
+        var completed = tasks.Where(t => t.Status == TaskStatus.Completed).ToList();
+        Assert.InRange(completed.Count(t => s.Audits[t.Id].Any(IsReworkAudit)), 4, 40); // ~10% rework history
+
+        // --- dates: November for closed/overdue work, future deadlines for upcoming work ---
+        foreach (var t in completed)
+        {
+            Assert.InRange(t.CreatedAt, NovStart, new DateTime(2026, 11, 27, 0, 0, 0, DateTimeKind.Utc));
+            Assert.True(InNovember(t.Deadline));
+            Assert.True(InNovember(t.UpdatedAt!.Value) && t.UpdatedAt > t.CreatedAt);
+        }
+        Assert.InRange(completed.Count(t => t.UpdatedAt > t.Deadline) / (double)completed.Count, 0.05, 0.35); // ~18% late
+        foreach (var t in tasks.Where(t => t.Status == TaskStatus.OnHold))
+            Assert.True(InNovember(t.CreatedAt) && InNovember(t.HeldAt!.Value) && t.HeldAt > t.CreatedAt);
+        foreach (var t in tasks.Where(t => t.Status == TaskStatus.Cancelled))
+            Assert.True(InNovember(t.CreatedAt) && InNovember(t.UpdatedAt!.Value) && t.UpdatedAt > t.CreatedAt);
+
+        var active = tasks.Where(t => t.Status is TaskStatus.NotStarted or TaskStatus.InProgress or TaskStatus.DonePendingReview).ToList();
+        var overdue = 0;
+        foreach (var t in active)
+        {
+            Assert.True(t.CreatedAt < Now);
+            if (t.Deadline > Now)
+            {
+                Assert.True(t.CreatedAt >= new DateTime(2026, 11, 24, 0, 0, 0, DateTimeKind.Utc));
+                Assert.True(t.Deadline <= Now.AddDays(23));
+            }
+            else
+            {
+                overdue++;
+                Assert.NotEqual(TaskStatus.NotStarted, t.Status);
+                Assert.True(InNovember(t.CreatedAt) && InNovember(t.Deadline));
+                Assert.Equal(SlaRiskLevel.High, t.SlaRiskLevel);
+            }
+            if (t.UpdatedAt is { } u) Assert.True(u > t.CreatedAt && u <= Now);
+        }
+        Assert.InRange(overdue, 1, (int)(active.Count(t => t.Status != TaskStatus.NotStarted) * 0.25));
+
+        // --- attachments: real, magic-byte-valid files uploaded by the creator ---
+        Assert.InRange(tasks.Count(t => s.Attachments[t.Id].Any()), 190, 290); // ~60% of 400
+        var newAttachments = tasks.SelectMany(t => s.Attachments[t.Id]).ToList();
+        Assert.InRange(newAttachments.Count, 240, 420);
+        foreach (var t in tasks)
+            foreach (var a in s.Attachments[t.Id])
+            {
+                Assert.Equal(t.CreatedById, a.UploadedById);
+                Assert.Contains(a.FileType, AllowedExtensions);
+                Assert.Equal(Path.Combine(_uploadRoot, t.Id.ToString()), Path.GetDirectoryName(a.FilePath));
+                Assert.True(File.Exists(a.FilePath), $"Missing file {a.FilePath}");
+                Assert.Equal(new FileInfo(a.FilePath).Length, a.FileSize);
+                Assert.True(BackendAcceptsFile(a.FilePath, a.FileName), $"Invalid magic bytes: {a.FileName}");
+                Assert.True(a.CreatedAt > t.CreatedAt);
+            }
+        Assert.True(newAttachments.Select(a => a.FileType).Distinct().Count() >= 3);
+
+        // --- comments: chronological creator <-> assignee conversations ---
+        var withThreads = tasks.Count(t => s.Comments[t.Id].Any());
+        Assert.InRange(withThreads, 290, 370); // ~80-85%
+        var newComments = tasks.SelectMany(t => s.Comments[t.Id]).ToList();
+        Assert.InRange(newComments.Count, 650, 1400);
+        foreach (var t in tasks)
+        {
+            var thread = s.Comments[t.Id].OrderBy(c => c.CreatedAt).ToList();
+            if (thread.Count == 0) continue;
+            Assert.InRange(thread.Count, 2, 5);
+            var assignees = s.Assignments[t.Id].Select(a => a.AssignedUserId).ToHashSet();
+            Assert.All(thread, c => Assert.True(c.AuthorId == t.CreatedById || assignees.Contains(c.AuthorId)));
+            Assert.Contains(thread, c => c.AuthorId == t.CreatedById);
+            Assert.Contains(thread, c => assignees.Contains(c.AuthorId));
+            for (var i = 0; i < thread.Count; i++)
+            {
+                var c = thread[i];
+                Assert.True(c.CreatedAt > t.CreatedAt);
+                Assert.True(c.CreatedAt <= (t.UpdatedAt ?? Now));
+                if (i > 0) Assert.True(c.CreatedAt > thread[i - 1].CreatedAt);
+            }
+        }
+        var commentToTask = newComments.ToDictionary(c => c.Id, c => c.TaskId);
+        var commentAttachments = commentToTask.Keys.SelectMany(id => s.CommentAttachments[id]).ToList();
+        Assert.InRange(commentAttachments.Count / (double)newComments.Count, 0.07, 0.25); // ~15%
+        foreach (var ca in commentAttachments)
+        {
+            Assert.Equal(Path.Combine(_uploadRoot, "comments", commentToTask[ca.CommentId].ToString()), Path.GetDirectoryName(ca.FilePath));
+            Assert.True(File.Exists(ca.FilePath));
+            Assert.True(BackendAcceptsFile(ca.FilePath, ca.FileName));
+        }
+
+        // --- recommendations: criteria-based, Completed tasks only ---
+        var byId = tasks.ToDictionary(t => t.Id);
+        var recs = tasks.SelectMany(t => s.Recommendations[t.Id]).ToList();
+        Assert.InRange(recs.Count / (double)completed.Count, 0.65, 0.95); // ~75-85%
+        foreach (var r in recs)
+        {
+            var t = byId[r.TaskId];
+            Assert.Equal(TaskStatus.Completed, t.Status);
+            Assert.Equal(t.CreatedById, r.CoordinatorId);
+            Assert.Contains(r.AssigneeId, s.Assignments[t.Id].Select(a => a.AssignedUserId));
+            Assert.True(r.CreatedAt > t.UpdatedAt && InNovember(r.CreatedAt));
+            var late = t.UpdatedAt > t.Deadline;
+            switch (r.Category)
+            {
+                case RecommendationCategory.Timeliness: Assert.False(late); break;
+                case RecommendationCategory.WorkQuality:
+                    Assert.False(late);
+                    Assert.NotEmpty(s.Attachments[t.Id]);
+                    Assert.DoesNotContain(s.Audits[t.Id], IsReworkAudit);
+                    break;
+                case RecommendationCategory.Communication: Assert.True(s.Comments[t.Id].Count() >= 3); break;
+            }
+        }
+        foreach (var category in Enum.GetValues<RecommendationCategory>())
+            Assert.Contains(recs, r => r.Category == category);
+
+        // Result counters agree with what is in the database.
+        Assert.Equal(newAttachments.Count, batch2.Attachments);
+        Assert.Equal(newComments.Count, batch2.Comments);
+        Assert.Equal(commentAttachments.Count, batch2.CommentAttachments);
+        Assert.Equal(recs.Count, batch2.Recommendations);
+        Assert.Equal(batch2.Attachments + batch2.CommentAttachments, batch2.FilesWritten);
+    }
+
+    [Fact]
+    public async Task SeedBatch2_400IncrementalTasks_CompleteWithinPerformanceBudget()
+    {
+        var (_, _, _, _, batch2, elapsedMs) = await SeedTwoBatchesAsync();
+
+        Assert.Equal(400, batch2.Tasks);
+        Assert.True(elapsedMs < 6000, $"Seeding 400 incremental tasks took {elapsedMs} ms (budget 6000 ms in memory).");
+
+        await using var verify = NewContext();
+        Assert.Equal(700, await verify.Tasks.CountAsync());
     }
 }
