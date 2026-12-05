@@ -14,7 +14,7 @@
 --   AuditActionType 2 Create, 6 StatusChange, 8 Upload
 --
 -- "Test" rule (same as StarsTaskDataTool): "test" at the start of a word, or camelCase "Test".
--- Seeded tasks are recognised by their title suffix " · Ref <HUB>-<4 digits>".
+-- Seeded tasks (every batch) are recognised by their title suffix " · Ref <HUB>-<4 digits>".
 -- =============================================================================================
 
 BEGIN;
@@ -101,7 +101,9 @@ WHERE a."TargetEntity" = 'Task'
 CREATE TEMP VIEW seeded AS
 SELECT t.* FROM "Tasks" t WHERE t."Title" ~ ' · Ref [A-Z]{2,3}-[0-9]{4}$';
 
-SELECT '3a. Seeded tasks (expect 300)' AS check_name, COUNT(*) AS value FROM seeded;
+-- Cumulative across batches: 300 after Batch 1, 700 after Batch 2 (300 + 400). Compare with the
+-- pre-run baseline: each batch should add exactly its --count.
+SELECT '3a. Seeded tasks, all batches (expect 700 after Batch 2 = 300 + 400)' AS check_name, COUNT(*) AS value FROM seeded;
 
 SELECT '3b. By status' AS check_name,
        CASE WHEN s."Status" = 1 AND s."IsApproved" = false THEN 'InProgress (pushed back)'
