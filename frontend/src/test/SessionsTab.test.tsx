@@ -94,9 +94,6 @@ describe('SessionsTab', () => {
                     data: { version: 1, unchanged: false, sessions: sampleSessions },
                 });
             }
-            if (url === '/api/Auth/pending-login-approvals') {
-                return Promise.resolve({ data: [] });
-            }
             return Promise.resolve({ data: {} });
         });
 
@@ -125,9 +122,6 @@ describe('SessionsTab', () => {
                 return Promise.resolve({
                     data: { version: 2, unchanged: false, sessions: currentSessions },
                 });
-            }
-            if (url === '/api/Auth/pending-login-approvals') {
-                return Promise.resolve({ data: [] });
             }
             return Promise.resolve({ data: {} });
         });
@@ -292,45 +286,32 @@ describe('SessionsTab', () => {
         expect(await screen.findByText('Unable to reach session service.')).toBeInTheDocument();
     });
 
-    it('approves an inline pending login request from SessionsTab', async () => {
+    it('makes 0 calls to removed login-approval endpoints and shows no Pending Approvals UI', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
         mockedAxios.get.mockImplementation((url: string) => {
             if (url.startsWith('/api/Auth/sessions')) {
                 return Promise.resolve({
                     data: { version: 1, unchanged: false, sessions: sampleSessions },
                 });
             }
-            if (url === '/api/Auth/pending-login-approvals') {
-                return Promise.resolve({
-                    data: [
-                        {
-                            requestId: 'req-99',
-                            deviceName: 'Edge on Android',
-                            deviceType: 'Mobile',
-                            browser: 'Edge',
-                            operatingSystem: 'Android 15',
-                            ipAddress: '203.0.113.88',
-                            location: 'Cebu, PH',
-                            createdAt: new Date().toISOString(),
-                            expiresAt: new Date(Date.now() + 90_000).toISOString(),
-                        },
-                    ],
-                });
-            }
             return Promise.resolve({ data: {} });
         });
-        mockedAxios.post.mockResolvedValue({ data: { isSuccess: true } });
 
         renderSessionsTab();
 
-        expect(await screen.findByText('Pending Login Requests')).toBeInTheDocument();
-        expect(screen.getByText('Edge on Android')).toBeInTheDocument();
+        expect(await screen.findByText('Chrome on Windows')).toBeInTheDocument();
 
-        fireEvent.click(screen.getByRole('button', { name: /Approve Login/i }));
-
-        await waitFor(() => {
-            expect(mockedAxios.post).toHaveBeenCalledWith('/api/Auth/login-approval/req-99/approve', {});
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(10_000);
         });
-        expect(await screen.findByText('Login request approved.')).toBeInTheDocument();
+
+        const calledUrls = [...mockedAxios.get.mock.calls, ...mockedAxios.post.mock.calls].map((call) => String(call[0]));
+        expect(calledUrls.some((url) => url.includes('pending-login-approvals'))).toBe(false);
+        expect(calledUrls.some((url) => url.includes('login-approval'))).toBe(false);
+        expect(screen.queryByTestId('kpi-pending-approvals')).not.toBeInTheDocument();
+        expect(screen.queryByText('Pending Login Requests')).not.toBeInTheDocument();
+        expect(screen.getByTestId('kpi-logged-in-sessions')).toBeInTheDocument();
+        expect(screen.getByTestId('kpi-logged-out-sessions')).toBeInTheDocument();
     });
 
     it('switches to Session Logs tab, fetches paginated logs, renders badges/IPs/timestamps, and supports pagination', async () => {
@@ -354,7 +335,7 @@ describe('SessionsTab', () => {
             {
                 id: 'log-3',
                 eventType: 'Cancelled',
-                description: 'Login approval request cancelled on Edge on Android',
+                description: 'Signed out on Edge on Android',
                 ipAddress: null,
                 timestamp: '2026-12-02T09:00:00Z',
             },
@@ -379,9 +360,6 @@ describe('SessionsTab', () => {
                 return Promise.resolve({
                     data: { version: 1, unchanged: false, sessions: sampleSessions },
                 });
-            }
-            if (url === '/api/Auth/pending-login-approvals') {
-                return Promise.resolve({ data: [] });
             }
             return Promise.resolve({ data: {} });
         });
@@ -419,7 +397,7 @@ describe('SessionsTab', () => {
                 expect.anything()
             );
         });
-        expect(await screen.findByText('Login approval request cancelled on Edge on Android')).toBeInTheDocument();
+        expect(await screen.findByText('Signed out on Edge on Android')).toBeInTheDocument();
         expect(screen.getByText('Cancelled')).toBeInTheDocument();
     });
 
@@ -437,9 +415,6 @@ describe('SessionsTab', () => {
                 return Promise.resolve({
                     data: { version: 1, unchanged: false, sessions: manySessions },
                 });
-            }
-            if (url === '/api/Auth/pending-login-approvals') {
-                return Promise.resolve({ data: [] });
             }
             return Promise.resolve({ data: {} });
         });
@@ -460,9 +435,9 @@ describe('SessionsTab', () => {
             '/api/Auth/sessions?sinceVersion=1',
             { headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } }
         );
-        expect(mockedAxios.get).toHaveBeenCalledWith(
+        expect(mockedAxios.get).not.toHaveBeenCalledWith(
             '/api/Auth/pending-login-approvals',
-            { headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } }
+            expect.anything()
         );
     });
 });
