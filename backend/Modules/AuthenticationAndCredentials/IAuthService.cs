@@ -17,6 +17,11 @@ public interface IAuthService
     Task<ApiResponseDTO<OnboardingStatusDTO>> GetOnboardingStatusAsync(string employeeNumber);
     Task<ApiResponseDTO<AuthResponseDTO>> CompleteOnboardingAsync(CompleteOnboardingDTO dto, string? ipAddress = null, string? userAgent = null);
 
+    // Email OTP MFA (NIST SP 800-63B-4 §3.1.3.2)
+    Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null);
+    Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null);
+    Task<ApiResponseDTO<bool>> CancelMfaChallengeAsync(Guid challengeId, string challengeToken);
+
     // Multi-Session Management
     Task<ApiResponseDTO<SessionsListResponseDTO>> GetSessionsAsync(Guid userId, Guid? currentSessionId, long? sinceVersion = null);
     Task<ApiResponseDTO<SessionLogsResponseDTO>> GetSessionLogsAsync(Guid userId, int page = 1, int pageSize = 10, string? search = null, long? sinceVersion = null);

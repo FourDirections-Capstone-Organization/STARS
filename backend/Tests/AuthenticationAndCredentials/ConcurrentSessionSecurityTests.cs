@@ -113,6 +113,7 @@ public class ConcurrentSessionSecurityTests
         var sessionCache = new MemorySessionStateCache(memoryCache);
         var auditMock = new Mock<IAuditLogService>();
         var emailMock = new Mock<IEmailService>();
+        var emailQueue = new CapturingEmailQueue();
 
         var authService = new AuthService(
             db,
@@ -120,10 +121,12 @@ public class ConcurrentSessionSecurityTests
             emailMock.Object,
             auditMock.Object,
             NullLogger<AuthService>.Instance,
-            sessionStateCache: sessionCache);
+            sessionStateCache: sessionCache,
+            emailQueue: emailQueue);
 
         // 1. PC Login (Device 1) -> creates active UserSession immediately
-        var pcLogin = await authService.LoginAsync(
+        var pcLogin = await authService.LoginAndVerifyAsync(
+            emailQueue,
             new LoginDTO { Identifier = "concuser", Password = "Password123!" },
             "10.0.0.1",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36");
@@ -138,7 +141,8 @@ public class ConcurrentSessionSecurityTests
         Assert.Equal(pcSessionId.Value.ToString(), pcSidClaim);
 
         // 2. Mobile Login (Device 2) -> gets its own session, does NOT kick Device 1
-        var mobileLogin = await authService.LoginAsync(
+        var mobileLogin = await authService.LoginAndVerifyAsync(
+            emailQueue,
             new LoginDTO { Identifier = "concuser", Password = "Password123!" },
             "10.0.0.2",
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1");

@@ -20,6 +20,8 @@ namespace Backend.Tests.AuthenticationAndCredentials;
 
 public class OnboardingAndOrphanApprovalTests
 {
+    private readonly CapturingEmailQueue _emailQueue = new();
+
     private static AppDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -28,7 +30,7 @@ public class OnboardingAndOrphanApprovalTests
         return new AppDbContext(options);
     }
 
-    private static (AuthService Service, MemorySessionStateCache SessionCache) CreateAuthService(
+    private (AuthService Service, MemorySessionStateCache SessionCache) CreateAuthService(
         AppDbContext db,
         IMemoryCache memoryCache)
     {
@@ -50,7 +52,8 @@ public class OnboardingAndOrphanApprovalTests
             emailMock.Object,
             auditMock.Object,
             NullLogger<AuthService>.Instance,
-            sessionStateCache: sessionCache);
+            sessionStateCache: sessionCache,
+            emailQueue: _emailQueue);
 
         return (service, sessionCache);
     }
@@ -89,7 +92,8 @@ public class OnboardingAndOrphanApprovalTests
         var (authService, sessionCache) = CreateAuthService(db, memoryCache);
 
         // Initial login with temporary password creates temporary session
-        var initialLogin = await authService.LoginAsync(
+        var initialLogin = await authService.LoginAndVerifyAsync(
+            _emailQueue,
             new LoginDTO { Identifier = user.EmployeeNumber, Password = "TempPassword123!" },
             "127.0.0.1",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36");
