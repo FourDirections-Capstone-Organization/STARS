@@ -340,6 +340,7 @@ describe('ConcurrentSessionHandling', () => {
     }, 15000);
 
     describe('Direct STARS login: email OTP MFA', () => {
+        // Email code already dispatched (emailCodeSent) -> straight to the email OTP view.
         const mfaLoginResponse = {
             data: {
                 isSuccess: true,
@@ -348,6 +349,8 @@ describe('ConcurrentSessionHandling', () => {
                     mfaChallengeId: 'chal-123',
                     mfaChallengeToken: 'chal-token-xyz',
                     maskedEmail: 'j***n@speedex.com',
+                    availableMfaMethods: ['totp', 'email'],
+                    emailCodeSent: true,
                     mfaExpiresAt: new Date(Date.now() + 300_000).toISOString(),
                     remainingSeconds: 300,
                     resendCooldownSeconds: 60,
@@ -431,6 +434,7 @@ describe('ConcurrentSessionHandling', () => {
                 challengeId: 'chal-123',
                 challengeToken: 'chal-token-xyz',
                 code: '123456',
+                method: 'email',
             });
             expect(localStorage.getItem('authToken')).toBe('mfa-jwt-token');
             expect(localStorage.getItem('refreshToken')).toBe('mfa-refresh-token');
@@ -587,6 +591,213 @@ describe('ConcurrentSessionHandling', () => {
             expect(calledUrls.some((url) => url.includes('login-approval'))).toBe(false);
         }, 15000);
     });
+
+    describe('Direct STARS login: method chooser (deferred email dispatch + authenticator app)', () => {
+        const deferredResponse = (methods: string[]) => ({
+            data: {
+                isSuccess: true,
+                data: {
+                    requiresMfa: true,
+                    mfaChallengeId: 'chal-456',
+                    mfaChallengeToken: 'chal-token-abc',
+                    maskedEmail: 'j***n@speedex.com',
+                    availableMfaMethods: methods,
+                    emailCodeSent: false,
+                    mfaExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+                    remainingSeconds: 300,
+                    accessToken: '',
+                    refreshToken: '',
+                },
+            },
+        });
+
+        const sendEmailResponse = {
+            data: {
+                isSuccess: true,
+                data: {
+                    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+                    remainingSeconds: 300,
+                    resendCooldownSeconds: 60,
+                    resendsRemaining: 3,
+                },
+            },
+        };
+
+        const authPayload = {
+            accessToken: 'chooser-jwt',
+            refreshToken: 'chooser-refresh',
+            employeeNumber: '0001',
+            role: 'Manager',
+            isPasswordChanged: true,
+            hasAcceptedTerms: true,
+            termsVersionAccepted: 'v1.0',
+            fullName: 'Juan Dela Cruz',
+        };
+
+        async function submitPassword() {
+            render(
+                <MemoryRouter>
+                    <Login />
+                </MemoryRouter>
+            );
+            fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+            fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+                target: { value: 'Secret123!' },
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /^LOGIN$/i }));
+                await Promise.resolve();
+            });
+        }
+
+        async function click(testId: string) {
+            await act(async () => {
+                fireEvent.click(screen.getByTestId(testId));
+                await Promise.resolve();
+            });
+        }
+
+        async function verifyWith(code: string) {
+            fireEvent.change(screen.getByLabelText(/Verification Code/i), { target: { value: code } });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Verify & Sign In/i }));
+                await Promise.resolve();
+            });
+        }
+
+        beforeEach(() => {
+            localStorage.clear();
+        });
+
+        it('shows the chooser first and sends no email until Email is picked', async () => {
+            const postSpy = vi.spyOn(api, 'post').mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any);
+
+            await submitPassword();
+
+            expect(screen.getByTestId('mfa-method-chooser')).toBeInTheDocument();
+            expect(screen.getByText('Choose Verification Method')).toBeInTheDocument();
+            expect(screen.getByTestId('mfa-method-totp')).toBeEnabled();
+            expect(screen.getByTestId('mfa-masked-email')).toHaveTextContent('j***n@speedex.com');
+            expect(screen.queryByTestId('mfa-otp-view')).not.toBeInTheDocument();
+            expect(postSpy.mock.calls.map((c) => String(c[0]))).toEqual(['/api/Auth/login']);
+        }, 15000);
+
+        it('disables the Authenticator App option when it is not enrolled', async () => {
+            vi.spyOn(api, 'post').mockResolvedValueOnce(deferredResponse(['email']) as any);
+
+            await submitPassword();
+
+            expect(screen.queryByTestId('mfa-method-totp')).not.toBeInTheDocument();
+            expect(screen.getByTestId('mfa-method-totp-disabled')).toHaveTextContent('Not set up');
+            expect(screen.getByTestId('mfa-method-email')).toBeEnabled();
+        }, 15000);
+
+        it('Authenticator App path verifies with method "totp" and makes zero send-email calls', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: authPayload } } as any);
+            vi.spyOn(api, 'get').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { id: 'user-1', firstName: 'Juan', lastName: 'Dela Cruz' } },
+            } as any);
+
+            await submitPassword();
+            await click('mfa-method-totp');
+
+            expect(screen.getByTestId('mfa-otp-view')).toBeInTheDocument();
+            expect(screen.getByTestId('mfa-totp-notice')).toHaveTextContent('authenticator app');
+            expect(screen.queryByRole('button', { name: /Resend/i })).not.toBeInTheDocument();
+
+            await verifyWith('654321');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/verify', {
+                challengeId: 'chal-456',
+                challengeToken: 'chal-token-abc',
+                code: '654321',
+                method: 'totp',
+            });
+            expect(postSpy.mock.calls.some((c) => String(c[0]).includes('send-email'))).toBe(false);
+            expect(localStorage.getItem('authToken')).toBe('chooser-jwt');
+            expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
+        }, 15000);
+
+        it('Email path calls /mfa/send-email on demand, then verifies with method "email"', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['email']) as any)
+                .mockResolvedValueOnce(sendEmailResponse as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: authPayload } } as any);
+            vi.spyOn(api, 'get').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { id: 'user-1', firstName: 'Juan', lastName: 'Dela Cruz' } },
+            } as any);
+
+            await submitPassword();
+            await click('mfa-method-email');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/send-email', {
+                challengeId: 'chal-456',
+                challengeToken: 'chal-token-abc',
+            });
+            expect(screen.getByTestId('mfa-otp-view')).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: /Resend in 60s/i })).toBeDisabled();
+
+            await verifyWith('123456');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/verify', {
+                challengeId: 'chal-456',
+                challengeToken: 'chal-token-abc',
+                code: '123456',
+                method: 'email',
+            });
+            expect(localStorage.getItem('authToken')).toBe('chooser-jwt');
+        }, 15000);
+
+        it('switching methods keeps one challenge and sends the email only once', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any)
+                .mockResolvedValueOnce(sendEmailResponse as any);
+
+            await submitPassword();
+            await click('mfa-method-totp');
+            await click('mfa-switch-method');
+            expect(screen.getByTestId('mfa-method-chooser')).toBeInTheDocument();
+
+            await click('mfa-method-email');
+            expect(screen.getByRole('button', { name: /Resend in 60s/i })).toBeInTheDocument();
+
+            await click('mfa-switch-method');
+            await click('mfa-method-email'); // already dispatched: must not call send-email again
+            await click('mfa-switch-method');
+            await click('mfa-method-totp');
+
+            const sendCalls = postSpy.mock.calls.filter((c) => String(c[0]).includes('send-email'));
+            expect(sendCalls).toHaveLength(1);
+            expect(screen.getByTestId('mfa-totp-notice')).toBeInTheDocument();
+        }, 15000);
+
+        it('MFA_TOTP_ALREADY_USED keeps the authenticator view with the server message', async () => {
+            vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any)
+                .mockRejectedValueOnce({
+                    response: {
+                        status: 400,
+                        headers: {},
+                        data: {
+                            isSuccess: false,
+                            code: 'MFA_TOTP_ALREADY_USED',
+                            message: 'This code was already used. Wait for the next code.',
+                        },
+                    },
+                });
+
+            await submitPassword();
+            await click('mfa-method-totp');
+            await verifyWith('111111');
+
+            expect(screen.getByTestId('mfa-totp-notice')).toBeInTheDocument();
+            expect(screen.getByRole('alert')).toHaveTextContent('already used');
+            expect(screen.getByLabelText(/Verification Code/i)).toHaveValue('');
+        }, 15000);
+    });
+
 
 
     it('useSessionTimeout skips refreshToken when idle past INACTIVITY_TIMEOUT and does not fire timers when logged out', async () => {
