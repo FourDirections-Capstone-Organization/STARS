@@ -1,17 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import {
-    Check,
     Clock,
     LogOut,
     MapPin,
     Monitor,
     RefreshCw,
-    ShieldAlert,
     ShieldCheck,
     Smartphone,
     Tablet,
-    X,
 } from 'lucide-react';
 import StatusCard from '../StatusCard/StatusCard';
 import DataTable, { DataTableColumn, DataTableTab } from '../ui/DataTable';
@@ -37,20 +34,6 @@ export interface SessionItem {
     revokedReason?: string | null;
 }
 
-export interface PendingLoginApprovalItem {
-    requestId: string;
-    deviceName: string;
-    deviceType: string;
-    browser: string;
-    operatingSystem: string;
-    ipAddress?: string | null;
-    location: string;
-    createdAt: string;
-    expiresAt: string;
-    remainingSeconds?: number;
-    deadlineMs?: number;
-}
-
 export interface SessionLogItem {
     id: string;
     eventType: string;
@@ -63,14 +46,6 @@ type SessionFilterTab = 'all' | 'logged-in' | 'logged-out' | 'logs';
 
 const SESSIONS_SYNC_INTERVAL_MS = 3000;
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
-
-function resolvePendingDeadlineMs(item: PendingLoginApprovalItem, receivedAtMs: number): number {
-    if (typeof item.remainingSeconds === 'number' && Number.isFinite(item.remainingSeconds) && item.remainingSeconds >= 0) {
-        return receivedAtMs + item.remainingSeconds * 1000;
-    }
-    const parsed = new Date(item.expiresAt).getTime();
-    return Number.isFinite(parsed) ? parsed : receivedAtMs + 120_000;
-}
 
 function DeviceIcon({ deviceType }: { deviceType?: string }) {
     const normalized = (deviceType || '').toLowerCase();
@@ -112,10 +87,9 @@ function formatRevokedReason(reason?: string | null): string {
 }
 
 export default function SessionsTab({ hideStatusCards = false }: { hideStatusCards?: boolean } = {}) {
-    const { success, info, error: toastError } = useToast();
+    const { success, error: toastError } = useToast();
 
     const [sessions, setSessions] = useState<SessionItem[]>([]);
-    const [pendingApprovals, setPendingApprovals] = useState<PendingLoginApprovalItem[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const [error, setError] = useState<string>('');
@@ -137,31 +111,9 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
     const [revokeTarget, setRevokeTarget] = useState<SessionItem | null>(null);
     const [revokeAllOpen, setRevokeAllOpen] = useState<boolean>(false);
     const [actionLoading, setActionLoading] = useState<boolean>(false);
-    const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
-    const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
     const versionRef = useRef<number | null>(null);
     const logsVersionRef = useRef<number | null>(null);
-
-    const fetchPendingApprovals = useCallback(async () => {
-        try {
-            const res = await axios.get<any>('/api/Auth/pending-login-approvals', {
-                headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } as any,
-            });
-            const payload = res?.data?.data ?? res?.data;
-            if (Array.isArray(payload)) {
-                const receivedAt = Date.now();
-                const normalized: PendingLoginApprovalItem[] = payload.map((item: PendingLoginApprovalItem) => ({
-                    ...item,
-                    deadlineMs: resolvePendingDeadlineMs(item, receivedAt),
-                }));
-                setPendingApprovals(normalized);
-                setNowMs(receivedAt);
-            }
-        } catch {
-            // Best-effort secondary fetch
-        }
-    }, []);
 
     const fetchSessions = useCallback(async (opts?: { sinceVersion?: number | null; silent?: boolean }) => {
         const useSince = opts?.sinceVersion !== undefined ? opts.sinceVersion : null;
@@ -272,10 +224,7 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
     const loadAll = useCallback(
         async (isManualRefresh = false) => {
             if (isManualRefresh) setRefreshing(true);
-            const tasks: Promise<unknown>[] = [
-                fetchSessions({ sinceVersion: null, silent: false }),
-                fetchPendingApprovals(),
-            ];
+            const tasks: Promise<unknown>[] = [fetchSessions({ sinceVersion: null, silent: false })];
             if (activeFilter === 'logs') {
                 tasks.push(
                     fetchSessionLogs({
@@ -289,15 +238,12 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
             }
             await Promise.all(tasks);
         },
-        [activeFilter, debouncedLogsSearch, fetchPendingApprovals, fetchSessionLogs, fetchSessions, logsPage, logsPageSize]
+        [activeFilter, debouncedLogsSearch, fetchSessionLogs, fetchSessions, logsPage, logsPageSize]
     );
 
     useEffect(() => {
-        void Promise.all([
-            fetchSessions({ sinceVersion: null, silent: false }),
-            fetchPendingApprovals(),
-        ]);
-    }, [fetchPendingApprovals, fetchSessions]);
+        void fetchSessions({ sinceVersion: null, silent: false });
+    }, [fetchSessions]);
 
     // Debounce search query for server-paginated Session Logs
     useEffect(() => {
@@ -325,7 +271,6 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
         const sync = () => {
             if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
             void fetchSessions({ sinceVersion: versionRef.current, silent: true });
-            void fetchPendingApprovals();
             if (activeFilter === 'logs') {
                 void fetchSessionLogs({
                     page: logsPage,
@@ -345,42 +290,13 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
             }
         };
 
-        const handleApprovalResponded = () => {
-            void fetchSessions({ sinceVersion: null, silent: true });
-            void fetchPendingApprovals();
-            if (activeFilter === 'logs') {
-                void fetchSessionLogs({
-                    page: logsPage,
-                    pageSize: logsPageSize,
-                    search: debouncedLogsSearch,
-                    sinceVersion: null,
-                    silent: true,
-                });
-            }
-        };
-
         document.addEventListener('visibilitychange', handleVisibility);
-        window.addEventListener('stars:session-approval-responded', handleApprovalResponded);
 
         return () => {
             clearInterval(interval);
             document.removeEventListener('visibilitychange', handleVisibility);
-            window.removeEventListener('stars:session-approval-responded', handleApprovalResponded);
         };
-    }, [activeFilter, debouncedLogsSearch, fetchPendingApprovals, fetchSessionLogs, fetchSessions, logsPage, logsPageSize]);
-
-    // Live countdown ticker for inline pending approvals
-    useEffect(() => {
-        if (pendingApprovals.length === 0) return;
-        const timer = setInterval(() => {
-            const currentNow = Date.now();
-            setNowMs(currentNow);
-            setPendingApprovals((prev) =>
-                prev.filter((item) => (item.deadlineMs ?? new Date(item.expiresAt).getTime()) > currentNow)
-            );
-        }, 1000);
-        return () => clearInterval(timer);
-    }, [pendingApprovals.length]);
+    }, [activeFilter, debouncedLogsSearch, fetchSessionLogs, fetchSessions, logsPage, logsPageSize]);
 
     const loggedInSessions = useMemo(
         () => sessions.filter((s) => s.status === 'Logged In'),
@@ -474,33 +390,6 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
             );
         } finally {
             setActionLoading(false);
-        }
-    };
-
-    const handleRespondApproval = async (requestId: string, approve: boolean) => {
-        if (approvalBusyId) return;
-        setApprovalBusyId(requestId);
-        try {
-            await axios.post(
-                `/api/Auth/login-approval/${requestId}/${approve ? 'approve' : 'deny'}`,
-                {}
-            );
-            setPendingApprovals((prev) => prev.filter((item) => item.requestId !== requestId));
-            window.dispatchEvent(
-                new CustomEvent('stars:session-approval-responded', {
-                    detail: { requestId, approved: approve },
-                })
-            );
-            if (approve) {
-                success('Login request approved.');
-            } else {
-                info('Login request denied.');
-            }
-            void fetchSessions({ sinceVersion: null, silent: true });
-        } catch {
-            toastError('Unable to process login approval request. Please try again.');
-        } finally {
-            setApprovalBusyId(null);
         }
     };
 
@@ -651,108 +540,11 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
                     loading={loading}
                     testId="kpi-logged-out-sessions"
                 />
-                <StatusCard
-                    label="Pending Approvals"
-                    value={pendingApprovals.length}
-                    variant={pendingApprovals.length > 0 ? 'warning' : 'info'}
-                    icon={<ShieldAlert size={18} />}
-                    subtext={
-                        pendingApprovals.length > 0
-                            ? 'New device awaiting confirmation'
-                            : 'No pending login requests'
-                    }
-                    loading={loading}
-                    testId="kpi-pending-approvals"
-                />
                 </div>
             )}
 
             {error && <ErrorBanner message={error} />}
             {activeFilter === 'logs' && logsError && <ErrorBanner message={logsError} />}
-
-            {/* Pending Login Requests Section */}
-            {pendingApprovals.length > 0 && (
-                <section className="sessions-pending-section" aria-label="Pending Login Requests">
-                    <div className="sessions-pending-header">
-                        <div className="sessions-pending-title-wrap">
-                            <ShieldAlert size={18} className="sessions-pending-icon" />
-                            <div>
-                                <h3 className="sessions-pending-title">Pending Login Requests</h3>
-                                <p className="sessions-pending-subtitle">
-                                    Review and confirm new device sign-in attempts for your account.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="sessions-pending-grid">
-                        {pendingApprovals.map((req) => {
-                            const secondsLeft = Math.max(
-                                0,
-                                Math.ceil(((req.deadlineMs ?? new Date(req.expiresAt).getTime()) - nowMs) / 1000)
-                            );
-                            const busy = approvalBusyId === req.requestId;
-
-                            return (
-                                <div
-                                    key={req.requestId}
-                                    className="sessions-pending-card"
-                                    data-testid={`pending-approval-card-${req.requestId}`}
-                                >
-                                    <div className="sessions-pending-card-top">
-                                        <div className="sessions-device-cell">
-                                            <div className="sessions-device-icon is-pending">
-                                                <DeviceIcon deviceType={req.deviceType} />
-                                            </div>
-                                            <div className="sessions-device-meta">
-                                                <span className="sessions-device-name">{req.deviceName}</span>
-                                                <span className="sessions-device-sub">
-                                                    {req.browser} · {req.operatingSystem}
-                                                </span>
-                                            </div>
-                                        </div>
-                                        <span className="sessions-pending-ttl">
-                                            <Clock size={12} />
-                                            {secondsLeft}s left
-                                        </span>
-                                    </div>
-
-                                    <div className="sessions-pending-details">
-                                        <span className="sessions-location-line">
-                                            <MapPin size={14} className="sessions-location-pin" />
-                                            {req.location}
-                                        </span>
-                                        {req.ipAddress && (
-                                            <span className="sessions-ip-mono">{req.ipAddress}</span>
-                                        )}
-                                    </div>
-
-                                    <div className="sessions-pending-actions">
-                                        <button
-                                            type="button"
-                                            className="sessions-btn-deny"
-                                            disabled={busy}
-                                            onClick={() => void handleRespondApproval(req.requestId, false)}
-                                        >
-                                            <X size={14} />
-                                            Deny
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="sessions-btn-approve"
-                                            disabled={busy}
-                                            onClick={() => void handleRespondApproval(req.requestId, true)}
-                                        >
-                                            <Check size={14} />
-                                            Approve Login
-                                        </button>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </section>
-            )}
 
             {/* Sessions / Session Logs DataTable */}
             {activeFilter === 'logs' ? (
