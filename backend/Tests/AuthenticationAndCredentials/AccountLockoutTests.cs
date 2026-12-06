@@ -461,7 +461,7 @@ public class AccountLockoutTests
     }
 
     [Fact]
-    public async Task Login_NonManager_Device2ApprovalPath_ResetsFailedLoginAttemptsToZero()
+    public async Task Login_NonManager_SecondDeviceSuccess_ResetsFailedLoginAttemptsToZero()
     {
         using var db = CreateDbContext();
         var user = CreateActiveUser("0202", "user0202@stars.test", "CorrectPass123!");
@@ -477,10 +477,10 @@ public class AccountLockoutTests
         await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "Wrong1!" });
         await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "Wrong2!" });
 
-        var approvalRes = await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
-        Assert.True(approvalRes.IsSuccess);
-        Assert.NotNull(approvalRes.Data);
-        Assert.True(approvalRes.Data!.RequiresApproval);
+        var device2 = await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
+        Assert.True(device2.IsSuccess);
+        Assert.NotNull(device2.Data);
+        Assert.NotEqual(device1.Data!.SessionId, device2.Data!.SessionId);
 
         var updated = await db.Users.FindAsync(user.Id);
         Assert.NotNull(updated);

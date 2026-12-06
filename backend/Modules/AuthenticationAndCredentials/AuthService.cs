@@ -29,7 +29,7 @@ public class AuthService : IAuthService
     private readonly IDmsIntegrationService? _dmsService;
     private readonly IFomsIntegrationService? _fomsService;
     private readonly ISessionStateCache? _sessionStateCache;
-    private readonly ILoginApprovalCache? _loginApprovalCache;
+    private readonly IMfaChallengeCache? _mfaChallengeCache;
     private readonly IIpLocationResolver? _ipLocationResolver;
     private readonly SessionSettings _sessionSettings;
     private readonly PasswordHasher<User> _passwordHasher = new();
@@ -43,7 +43,7 @@ public class AuthService : IAuthService
         IDmsIntegrationService? dmsService = null,
         IFomsIntegrationService? fomsService = null,
         ISessionStateCache? sessionStateCache = null,
-        ILoginApprovalCache? loginApprovalCache = null,
+        IMfaChallengeCache? mfaChallengeCache = null,
         IIpLocationResolver? ipLocationResolver = null,
         IOptions<SessionSettings>? sessionSettings = null)
     {
@@ -55,7 +55,7 @@ public class AuthService : IAuthService
         _dmsService = dmsService;
         _fomsService = fomsService;
         _sessionStateCache = sessionStateCache;
-        _loginApprovalCache = loginApprovalCache;
+        _mfaChallengeCache = mfaChallengeCache;
         _ipLocationResolver = ipLocationResolver;
         _sessionSettings = sessionSettings?.Value ?? new SessionSettings();
     }
@@ -150,7 +150,7 @@ public class AuthService : IAuthService
                 user.LastActivityAt = null;
                 user.ActiveSessionId = null;
 
-                await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "AccountLockedOut", failedAt);
+                await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "AccountLockedOut", failedAt);
 
                 _auditLogService.StageLog(
                     user.Id,
@@ -179,170 +179,11 @@ public class AuthService : IAuthService
         }
 
         var now = DateTime.UtcNow;
-        var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
         var deviceInfo = DeviceInfoParser.Parse(userAgent);
         var location = await ResolveLocationSafeAsync(ipAddress);
         var fullName = GetFullName(user);
 
-        // Check if user already has >= 1 active, non-revoked, non-expired session
-        var activeSessions = await _db.UserSessions
-            .Where(s => s.UserId == user.Id &&
-                        s.RevokedAt == null &&
-                        s.RefreshTokenExpiry > now &&
-                        s.LastActivityAt >= inactivityCutoff)
-            .ToListAsync();
-
-        var allowedSystemsList = (user.AllowedSystems ?? "STARS")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var requiresStarsApproval = allowedSystemsList.Contains("STARS", StringComparer.OrdinalIgnoreCase);
-
-        if (activeSessions.Count > 0 && requiresStarsApproval && _loginApprovalCache != null)
-        {
-            var cacheUptime = now - _loginApprovalCache.CacheStartedAtUtc;
-            var orphanedSessions = new List<UserSession>();
-
-            foreach (var sessionCandidate in activeSessions)
-            {
-                var lastPoll = _loginApprovalCache.GetLastApproverPollUtc(sessionCandidate.Id);
-                var sessionAge = now - sessionCandidate.CreatedAt;
-
-                var isSameDevice =
-                    string.Equals(sessionCandidate.DeviceName, deviceInfo.DeviceName, StringComparison.Ordinal) &&
-                    string.Equals(sessionCandidate.Browser, deviceInfo.Browser, StringComparison.Ordinal) &&
-                    string.Equals(sessionCandidate.OperatingSystem, deviceInfo.OperatingSystem, StringComparison.Ordinal) &&
-                    string.Equals(sessionCandidate.IpAddress, ipAddress, StringComparison.Ordinal);
-
-                var isSameDeviceDeadSession =
-                    isSameDevice &&
-                    (lastPoll == null || now - lastPoll.Value > TimeSpan.FromSeconds(20)) &&
-                    (sessionAge > TimeSpan.FromSeconds(15) || (lastPoll == null && cacheUptime > TimeSpan.FromSeconds(90)));
-
-                var isNeverOpenedStarsSession =
-                    cacheUptime > TimeSpan.FromSeconds(90) &&
-                    sessionAge > TimeSpan.FromSeconds(30) &&
-                    lastPoll == null;
-
-                if (isSameDeviceDeadSession || isNeverOpenedStarsSession)
-                {
-                    orphanedSessions.Add(sessionCandidate);
-                }
-            }
-
-            if (orphanedSessions.Count > 0)
-            {
-                foreach (var orphan in orphanedSessions)
-                {
-                    orphan.RevokedAt = now;
-                    orphan.RevokedReason = "OrphanedSessionReplaced";
-                    activeSessions.Remove(orphan);
-                }
-
-                _sessionStateCache?.Invalidate(user.Id);
-                _sessionStateCache?.BumpSessionsVersion(user.Id);
-            }
-        }
-
-        if (activeSessions.Count > 0 && requiresStarsApproval)
-        {
-            // Auto-expire any superseded Pending requests from the same device so repeated attempts never stack modals
-            var stalePending = await _db.LoginApprovalRequests
-                .Where(r => r.UserId == user.Id &&
-                            r.Status == "Pending" &&
-                            r.DeviceName == deviceInfo.DeviceName)
-                .ToListAsync();
-
-            foreach (var stale in stalePending)
-            {
-                stale.Status = "Expired";
-                stale.RespondedAt = now;
-                _loginApprovalCache?.RemovePendingForUser(user.Id, stale.Id);
-                _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-                    stale.Id, user.Id, stale.ApprovalTokenHash, "Expired", stale.ExpiresAt));
-            }
-
-            // Device 2+ login: require approval from an already signed-in device without kicking existing sessions
-            var approvalToken = GenerateSecureToken();
-            var approvalTokenHash = TokenHasher.HashToken(approvalToken);
-            var expiresAt = now.AddSeconds(120);
-
-            var approvalRequest = new LoginApprovalRequest
-            {
-                Id = Guid.NewGuid(),
-                UserId = user.Id,
-                ApprovalTokenHash = approvalTokenHash,
-                Status = "Pending",
-                DeviceName = deviceInfo.DeviceName,
-                DeviceType = deviceInfo.DeviceType,
-                Browser = deviceInfo.Browser,
-                OperatingSystem = deviceInfo.OperatingSystem,
-                IpAddress = ipAddress,
-                Location = location,
-                CreatedAt = now,
-                ExpiresAt = expiresAt
-            };
-
-            _db.LoginApprovalRequests.Add(approvalRequest);
-            user.FailedLoginAttempts = 0;
-            user.LockedOutAt = null;
-            user.LockoutReason = null;
-            _auditLogService.StageLog(
-                user.Id,
-                AuditActionType.Login,
-                "LoginApprovalRequest",
-                approvalRequest.Id,
-                ipAddress,
-                $"Login approval requested for {fullName} from {deviceInfo.DeviceName}",
-                "Authentication");
-
-            await _db.SaveChangesAsync();
-
-            _loginApprovalCache?.AddPendingForUser(user.Id, new PendingLoginApprovalDTO
-            {
-                RequestId = approvalRequest.Id,
-                DeviceName = approvalRequest.DeviceName,
-                DeviceType = approvalRequest.DeviceType,
-                Browser = approvalRequest.Browser,
-                OperatingSystem = approvalRequest.OperatingSystem,
-                IpAddress = approvalRequest.IpAddress,
-                Location = approvalRequest.Location,
-                CreatedAt = approvalRequest.CreatedAt,
-                ExpiresAt = approvalRequest.ExpiresAt,
-                RemainingSeconds = 120
-            });
-            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-                approvalRequest.Id,
-                user.Id,
-                approvalTokenHash,
-                "Pending",
-                expiresAt));
-
-            _logger.LogInformation("Login approval requested for user {EmployeeNumber} from {DeviceName}", user.EmployeeNumber, deviceInfo.DeviceName);
-
-            return ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO
-            {
-                UserId = user.Id,
-                EmployeeNumber = user.EmployeeNumber,
-                Email = user.Email,
-                FirstName = user.FirstName,
-                MiddleName = user.MiddleName,
-                LastName = user.LastName,
-                Suffix = user.Suffix,
-                ContactNumber = user.ContactNumber,
-                FullName = fullName,
-                Role = user.Role,
-                IsPasswordChanged = user.IsPasswordChanged,
-                IsEmailVerified = user.IsEmailVerified,
-                HasAcceptedTerms = user.HasAcceptedTerms,
-                TermsVersionAccepted = user.TermsVersionAccepted,
-                AllowedSystems = user.AllowedSystems ?? "STARS",
-                RequiresApproval = true,
-                ApprovalRequestId = approvalRequest.Id,
-                ApprovalToken = approvalToken,
-                ApprovalExpiresAt = expiresAt
-            }, "Login approval required");
-        }
-
-        // First active session: create UserSession and issue tokens immediately
+        // Concurrent sessions are allowed: each successful login gets its own UserSession
         var refreshToken = GenerateRefreshToken();
         var refreshTokenHash = TokenHasher.HashToken(refreshToken);
         var refreshExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
@@ -490,7 +331,7 @@ public class AuthService : IAuthService
         user.LockedOutAt = null;
         user.LockoutReason = null;
         user.UpdatedAt = now;
-        await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "PasswordReset", now);
+        await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "PasswordReset", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -591,7 +432,7 @@ public class AuthService : IAuthService
         user.LockedOutAt = null;
         user.LockoutReason = null;
         user.UpdatedAt = now;
-        await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "PasswordChanged", now);
+        await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "PasswordChanged", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -735,7 +576,7 @@ public class AuthService : IAuthService
         }
 
         // Legacy/full logout when no specific sessionId is provided
-        await RevokeAllSessionsAndPendingApprovalsAsync(userId, "SignedOut", now);
+        await RevokeAllSessionsAndPendingChallengesAsync(userId, "SignedOut", now);
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
@@ -1130,7 +971,7 @@ public class AuthService : IAuthService
         user.LockedOutAt = null;
         user.LockoutReason = null;
         user.UpdatedAt = now;
-        await RevokeAllSessionsAndPendingApprovalsAsync(user.Id, "OnboardingCompleted", now);
+        await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "OnboardingCompleted", now);
 
         var deviceInfo = DeviceInfoParser.Parse(userAgent);
         var refreshToken = GenerateRefreshToken();
@@ -1421,18 +1262,6 @@ public class AuthService : IAuthService
 
     private static string MapSessionLogEventType(AuditActionType actionType, string targetEntity, string description)
     {
-        if (targetEntity == "LoginApprovalRequest")
-        {
-            if (description.StartsWith("Login approval requested", StringComparison.OrdinalIgnoreCase))
-                return "Approval Requested";
-            if (description.StartsWith("Approved", StringComparison.OrdinalIgnoreCase))
-                return "Approved";
-            if (description.StartsWith("Denied", StringComparison.OrdinalIgnoreCase))
-                return "Denied";
-            if (description.StartsWith("Cancelled", StringComparison.OrdinalIgnoreCase))
-                return "Cancelled";
-        }
-
         if (actionType == AuditActionType.Login)
             return "Login";
 
@@ -1578,325 +1407,7 @@ public class AuthService : IAuthService
         return ApiResponseDTO<int>.Success(otherSessions.Count, $"Revoked {otherSessions.Count} other session(s)");
     }
 
-    public async Task<ApiResponseDTO<List<PendingLoginApprovalDTO>>> GetPendingLoginApprovalsAsync(Guid userId, Guid? sessionId = null)
-    {
-        if (sessionId.HasValue && sessionId.Value != Guid.Empty)
-        {
-            _loginApprovalCache?.RecordApproverPoll(userId, sessionId.Value, DateTime.UtcNow);
-        }
-
-        var cached = _loginApprovalCache?.GetPendingForUser(userId);
-        if (cached != null)
-        {
-            return ApiResponseDTO<List<PendingLoginApprovalDTO>>.Success(cached.ToList());
-        }
-
-        var now = DateTime.UtcNow;
-        var pending = await _db.LoginApprovalRequests
-            .AsNoTracking()
-            .Where(r => r.UserId == userId && r.Status == "Pending" && r.ExpiresAt > now)
-            .OrderByDescending(r => r.CreatedAt)
-            .Select(r => new PendingLoginApprovalDTO
-            {
-                RequestId = r.Id,
-                DeviceName = r.DeviceName,
-                DeviceType = r.DeviceType,
-                Browser = r.Browser,
-                OperatingSystem = r.OperatingSystem,
-                IpAddress = r.IpAddress,
-                Location = r.Location,
-                CreatedAt = r.CreatedAt,
-                ExpiresAt = r.ExpiresAt,
-                RemainingSeconds = (int)Math.Max(0, Math.Ceiling((r.ExpiresAt - now).TotalSeconds))
-            })
-            .ToListAsync();
-
-        _loginApprovalCache?.SetPendingForUser(userId, pending);
-
-        return ApiResponseDTO<List<PendingLoginApprovalDTO>>.Success(pending);
-    }
-
-    public async Task<ApiResponseDTO<bool>> RespondToLoginApprovalAsync(Guid userId, Guid requestId, bool approve, Guid? responderSessionId)
-    {
-        var request = await _db.LoginApprovalRequests
-            .FirstOrDefaultAsync(r => r.Id == requestId && r.UserId == userId);
-
-        if (request is null)
-            return ApiResponseDTO<bool>.Failure("Login approval request not found");
-
-        var now = DateTime.UtcNow;
-
-        if (request.Status != "Pending")
-            return ApiResponseDTO<bool>.Failure($"Login request has already been {request.Status.ToLowerInvariant()}.");
-
-        if (request.ExpiresAt <= now)
-        {
-            request.Status = "Expired";
-            await _db.SaveChangesAsync();
-            _loginApprovalCache?.RemovePendingForUser(userId, requestId);
-            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-                request.Id, userId, request.ApprovalTokenHash, "Expired", request.ExpiresAt));
-            return ApiResponseDTO<bool>.Failure("Login approval request has expired.");
-        }
-
-        request.Status = approve ? "Approved" : "Denied";
-        request.RespondedAt = now;
-        request.RespondedBySessionId = responderSessionId;
-
-        _auditLogService.StageLog(
-            userId,
-            AuditActionType.Update,
-            "LoginApprovalRequest",
-            request.Id,
-            request.IpAddress,
-            $"{(approve ? "Approved" : "Denied")} login request from {request.DeviceName}",
-            "Authentication");
-
-        await _db.SaveChangesAsync();
-
-        _loginApprovalCache?.RemovePendingForUser(userId, requestId);
-        _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-            request.Id, userId, request.ApprovalTokenHash, request.Status, request.ExpiresAt));
-
-        return ApiResponseDTO<bool>.Success(true, approve ? "Login request approved" : "Login request denied");
-    }
-
-    public async Task<ApiResponseDTO<bool>> CancelLoginApprovalAsync(Guid requestId, string approvalToken)
-    {
-        if (string.IsNullOrWhiteSpace(approvalToken))
-            return ApiResponseDTO<bool>.Failure("Approval token is required");
-
-        var providedHash = TokenHasher.HashToken(approvalToken.Trim());
-        var request = await _db.LoginApprovalRequests
-            .FirstOrDefaultAsync(r => r.Id == requestId);
-
-        if (request is null)
-            return ApiResponseDTO<bool>.Failure("Login approval request not found");
-
-        if (!ConstantTimeEquals(request.ApprovalTokenHash, providedHash))
-            return ApiResponseDTO<bool>.Failure("Invalid approval token");
-
-        if (request.Status == "Cancelled" || request.Status == "Expired" || request.Status == "Denied")
-        {
-            _loginApprovalCache?.RemovePendingForUser(request.UserId, request.Id);
-            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-                request.Id, request.UserId, request.ApprovalTokenHash, request.Status, request.ExpiresAt));
-            return ApiResponseDTO<bool>.Success(true, $"Login request already {request.Status.ToLowerInvariant()}");
-        }
-
-        if (request.Status != "Pending")
-            return ApiResponseDTO<bool>.Failure($"Login request has already been {request.Status.ToLowerInvariant()}.");
-
-        var now = DateTime.UtcNow;
-        request.Status = "Cancelled";
-        request.RespondedAt = now;
-
-        _auditLogService.StageLog(
-            request.UserId,
-            AuditActionType.Update,
-            "LoginApprovalRequest",
-            request.Id,
-            request.IpAddress,
-            $"Cancelled login request from {request.DeviceName}",
-            "Authentication");
-
-        await _db.SaveChangesAsync();
-
-        _loginApprovalCache?.RemovePendingForUser(request.UserId, request.Id);
-        _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-            request.Id, request.UserId, request.ApprovalTokenHash, "Cancelled", request.ExpiresAt));
-
-        return ApiResponseDTO<bool>.Success(true, "Login request cancelled");
-    }
-
-    public async Task<ApiResponseDTO<LoginApprovalStatusResponseDTO>> CheckLoginApprovalStatusAsync(Guid requestId, string approvalToken)
-    {
-        if (string.IsNullOrWhiteSpace(approvalToken))
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Approval token is required");
-
-        var providedHash = TokenHasher.HashToken(approvalToken.Trim());
-        var now = DateTime.UtcNow;
-
-        // Fast-path cache check while Pending/Denied/Expired/Redeemed
-        var cached = _loginApprovalCache?.GetRequestStatus(requestId);
-        if (cached != null)
-        {
-            if (!ConstantTimeEquals(cached.ApprovalTokenHash, providedHash))
-                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Invalid approval token");
-
-            if (cached.Status == "Pending" && cached.ExpiresAt > now)
-            {
-                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-                {
-                    Status = "Pending",
-                    RemainingSeconds = (int)Math.Max(0, Math.Ceiling((cached.ExpiresAt - now).TotalSeconds))
-                });
-            }
-
-            if (cached.Status == "Cancelled")
-            {
-                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-                {
-                    Status = "Cancelled",
-                    Message = "Login request was cancelled."
-                });
-            }
-
-            if (cached.Status == "Denied")
-            {
-                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-                {
-                    Status = "Denied",
-                    Message = "Login request was denied."
-                });
-            }
-
-            if (cached.Status == "Expired")
-            {
-                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-                {
-                    Status = "Expired",
-                    Message = "Login request has expired."
-                });
-            }
-
-            if (cached.Status == "Redeemed")
-            {
-                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Login approval has already been redeemed.");
-            }
-        }
-
-        // DB path (on cache miss, Approved, or expired Pending)
-        var request = await _db.LoginApprovalRequests
-            .Include(r => r.User)
-            .FirstOrDefaultAsync(r => r.Id == requestId);
-
-        if (request is null)
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Login approval request not found");
-
-        if (!ConstantTimeEquals(request.ApprovalTokenHash, providedHash))
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Invalid approval token");
-
-        if (request.Status == "Pending")
-        {
-            if (request.ExpiresAt <= now)
-            {
-                request.Status = "Expired";
-                await _db.SaveChangesAsync();
-                _loginApprovalCache?.RemovePendingForUser(request.UserId, request.Id);
-                _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-                    request.Id, request.UserId, request.ApprovalTokenHash, "Expired", request.ExpiresAt));
-
-                return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-                {
-                    Status = "Expired",
-                    Message = "Login request has expired."
-                });
-            }
-
-            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-                request.Id, request.UserId, request.ApprovalTokenHash, "Pending", request.ExpiresAt));
-
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-            {
-                Status = "Pending",
-                RemainingSeconds = (int)Math.Max(0, Math.Ceiling((request.ExpiresAt - now).TotalSeconds))
-            });
-        }
-
-        if (request.Status == "Cancelled")
-        {
-            _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-                request.Id, request.UserId, request.ApprovalTokenHash, "Cancelled", request.ExpiresAt));
-
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-            {
-                Status = "Cancelled",
-                Message = "Login request was cancelled."
-            });
-        }
-
-        if (request.Status == "Denied")
-        {
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-            {
-                Status = "Denied",
-                Message = "Login request was denied."
-            });
-        }
-
-        if (request.Status == "Expired")
-        {
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-            {
-                Status = "Expired",
-                Message = "Login request has expired."
-            });
-        }
-
-        if (request.Status == "Redeemed")
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Login approval has already been redeemed.");
-
-        // Status == "Approved" -> atomically redeem into a new active UserSession
-        var user = request.User;
-        if (user is null || user.IsArchived || user.IsDeactivated || !user.IsActive)
-            return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Failure("Account is inactive");
-
-        var refreshToken = GenerateRefreshToken();
-        var refreshTokenHash = TokenHasher.HashToken(refreshToken);
-        var refreshExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
-
-        var newSession = new UserSession
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            RefreshTokenHash = refreshTokenHash,
-            RefreshTokenExpiry = refreshExpiry,
-            DeviceName = request.DeviceName,
-            DeviceType = request.DeviceType,
-            Browser = request.Browser,
-            OperatingSystem = request.OperatingSystem,
-            IpAddress = request.IpAddress,
-            Location = request.Location,
-            CreatedAt = now,
-            LastActivityAt = now
-        };
-        _db.UserSessions.Add(newSession);
-
-        request.Status = "Redeemed";
-        request.ApprovedSessionId = newSession.Id;
-
-        user.LastActivityAt = now;
-        user.ActiveSessionId ??= newSession.Id;
-        user.RefreshTokenExpiry = refreshExpiry;
-
-        var accessToken = GenerateJwtToken(user, newSession.Id);
-        var fullName = GetFullName(user);
-
-        _auditLogService.StageLog(
-            user.Id,
-            AuditActionType.Login,
-            "UserSession",
-            newSession.Id,
-            request.IpAddress,
-            $"User {fullName} logged in from {request.DeviceName} via device approval",
-            "Authentication");
-
-        await _db.SaveChangesAsync();
-
-        _sessionStateCache?.AddOrUpdateSession(user.Id, newSession.Id, now);
-        _sessionStateCache?.BumpSessionsVersion(user.Id);
-        _loginApprovalCache?.SetRequestStatus(new LoginApprovalCacheSnapshot(
-            request.Id, request.UserId, request.ApprovalTokenHash, "Redeemed", request.ExpiresAt));
-
-        return ApiResponseDTO<LoginApprovalStatusResponseDTO>.Success(new LoginApprovalStatusResponseDTO
-        {
-            Status = "Approved",
-            Auth = BuildAuthResponse(user, accessToken, refreshToken, fullName, newSession.Id)
-        });
-    }
-
-    private async System.Threading.Tasks.Task RevokeAllSessionsAndPendingApprovalsAsync(Guid userId, string reason, DateTime now)
+    private async System.Threading.Tasks.Task RevokeAllSessionsAndPendingChallengesAsync(Guid userId, string reason, DateTime now)
     {
         var activeSessions = await _db.UserSessions
             .Where(s => s.UserId == userId && s.RevokedAt == null)
@@ -1908,18 +1419,15 @@ public class AuthService : IAuthService
             session.RevokedReason = reason;
         }
 
-        var pendingApprovals = await _db.LoginApprovalRequests
-            .Where(r => r.UserId == userId && (r.Status == "Pending" || r.Status == "Approved"))
+        var pendingChallenges = await _db.MfaChallenges
+            .Where(c => c.UserId == userId && c.Status == MfaChallengeStatus.Pending)
             .ToListAsync();
 
-        foreach (var req in pendingApprovals)
+        foreach (var challenge in pendingChallenges)
         {
-            req.Status = "Denied";
-            req.RespondedAt = now;
-            _loginApprovalCache?.InvalidateRequestStatus(req.Id);
+            challenge.Status = MfaChallengeStatus.Cancelled;
+            _mfaChallengeCache?.Invalidate(challenge.Id);
         }
-
-        _loginApprovalCache?.InvalidatePendingForUser(userId);
     }
 
     private async Task<string> ResolveLocationSafeAsync(string? ipAddress)

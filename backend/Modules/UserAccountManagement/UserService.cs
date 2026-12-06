@@ -25,7 +25,7 @@ public class UserService : IUserService
     private readonly string _frontendUrl;
     private readonly ILogger<UserService> _logger;
     private readonly Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? _sessionStateCache;
-    private readonly Backend.Modules.AuthenticationAndCredentials.ILoginApprovalCache? _loginApprovalCache;
+    private readonly Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? _mfaChallengeCache;
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _resendCredentialsCooldowns = new();
 
@@ -40,7 +40,7 @@ public class UserService : IUserService
         ILogger<UserService> logger,
         Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null,
         IEmailBackgroundQueue? emailBackgroundQueue = null,
-        Backend.Modules.AuthenticationAndCredentials.ILoginApprovalCache? loginApprovalCache = null)
+        Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? mfaChallengeCache = null)
     {
         _db = db;
         _emailService = emailService;
@@ -55,7 +55,7 @@ public class UserService : IUserService
         _logger = logger;
         _sessionStateCache = sessionStateCache;
         _emailBackgroundQueue = emailBackgroundQueue;
-        _loginApprovalCache = loginApprovalCache;
+        _mfaChallengeCache = mfaChallengeCache;
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto, string? frontendBaseUrl = null)
@@ -702,7 +702,7 @@ public class UserService : IUserService
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
         user.UpdatedAt = now;
-        await RevokeUserSessionsAndPendingApprovalsAsync(user.Id, "AccountDeactivated", now);
+        await RevokeUserSessionsAndPendingChallengesAsync(user.Id, "AccountDeactivated", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -827,7 +827,7 @@ public class UserService : IUserService
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
         user.UpdatedAt = now;
-        await RevokeUserSessionsAndPendingApprovalsAsync(user.Id, "AccountDeactivated", now);
+        await RevokeUserSessionsAndPendingChallengesAsync(user.Id, "AccountDeactivated", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -1445,7 +1445,7 @@ public class UserService : IUserService
         _logger.LogInformation("Test accounts seeding completed");
     }
 
-    private async System.Threading.Tasks.Task RevokeUserSessionsAndPendingApprovalsAsync(Guid userId, string reason, DateTime now)
+    private async System.Threading.Tasks.Task RevokeUserSessionsAndPendingChallengesAsync(Guid userId, string reason, DateTime now)
     {
         var activeSessions = await _db.UserSessions
             .Where(s => s.UserId == userId && s.RevokedAt == null)
@@ -1457,17 +1457,14 @@ public class UserService : IUserService
             session.RevokedReason = reason;
         }
 
-        var pendingApprovals = await _db.LoginApprovalRequests
-            .Where(r => r.UserId == userId && (r.Status == "Pending" || r.Status == "Approved"))
+        var pendingChallenges = await _db.MfaChallenges
+            .Where(c => c.UserId == userId && c.Status == MfaChallengeStatus.Pending)
             .ToListAsync();
 
-        foreach (var req in pendingApprovals)
+        foreach (var challenge in pendingChallenges)
         {
-            req.Status = "Denied";
-            req.RespondedAt = now;
-            _loginApprovalCache?.InvalidateRequestStatus(req.Id);
+            challenge.Status = MfaChallengeStatus.Cancelled;
+            _mfaChallengeCache?.Invalidate(challenge.Id);
         }
-
-        _loginApprovalCache?.InvalidatePendingForUser(userId);
     }
 }

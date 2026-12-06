@@ -11,7 +11,7 @@ public class AppDbContext : DbContext
     public DbSet<JobPosition> JobPositions => Set<JobPosition>();
     public DbSet<User> Users => Set<User>();
     public DbSet<UserSession> UserSessions => Set<UserSession>();
-    public DbSet<LoginApprovalRequest> LoginApprovalRequests => Set<LoginApprovalRequest>();
+    public DbSet<MfaChallenge> MfaChallenges => Set<MfaChallenge>();
     public DbSet<Models.Task> Tasks => Set<Models.Task>();
     public DbSet<TaskAssignment> TaskAssignments => Set<TaskAssignment>();
     public DbSet<Team> Teams => Set<Team>();
@@ -794,11 +794,12 @@ public class AppDbContext : DbContext
                 .HasDatabaseName("IX_UserSessions_RefreshTokenHash");
         });
 
-        // LoginApprovalRequest Configuration
-        modelBuilder.Entity<LoginApprovalRequest>(entity =>
+        // MfaChallenge Configuration (email OTP MFA)
+        modelBuilder.Entity<MfaChallenge>(entity =>
         {
             entity.HasKey(e => e.Id);
-            entity.Property(e => e.ApprovalTokenHash).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.ChallengeTokenHash).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.OtpCodeHash).IsRequired().HasMaxLength(128);
             entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
             entity.Property(e => e.DeviceName).IsRequired().HasMaxLength(120);
             entity.Property(e => e.DeviceType).IsRequired().HasMaxLength(30);
@@ -807,13 +808,13 @@ public class AppDbContext : DbContext
             entity.Property(e => e.IpAddress).HasMaxLength(64);
             entity.Property(e => e.Location).HasMaxLength(160);
 
-            entity.HasOne(r => r.User)
+            entity.HasOne(c => c.User)
                 .WithMany()
-                .HasForeignKey(r => r.UserId)
+                .HasForeignKey(c => c.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasIndex(e => new { e.UserId, e.Status, e.ExpiresAt })
-                .HasDatabaseName("IX_LoginApprovalRequests_UserId_Status_ExpiresAt");
+                .HasDatabaseName("IX_MfaChallenges_UserId_Status_ExpiresAt");
         });
     }
 }
