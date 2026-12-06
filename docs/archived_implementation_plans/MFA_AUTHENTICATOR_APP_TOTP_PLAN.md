@@ -370,3 +370,21 @@ Users obtain their rotating 6-digit Authenticator App codes by pairing their pho
 | **EC-11** | **Password Change / Reset / Deactivation While Setup or Challenge Pending (`SEC-17`/`SEC-20`)** | Cancels all `Pending` `MfaChallenges`, clears `TotpPendingSecretEncrypted`, revokes all `UserSessions`, and evicts `IMfaChallengeCache`. |
 | **EC-12** | **Multi-System Portal Flow & Legacy DMS/FOMS Isolation** | Multi-system users (STARS + DMS + FOMS) still fire companion auth **only** after TOTP or Email OTP verification succeeds; DMS-only and FOMS-only accounts remain 100% untouched; direct `/login/confirm` without challenge redirects to `/login`. |
 | **EC-13** | **All Existing Email OTP & Multi-Session Flows Intact** | Existing `UserSessions`, `SessionsTab`, 15-min per-session idle timeout, 60s email resend cooldown, 3-resend cap, and single-use concurrent replay guard (`MfaChallenge.Status` concurrency token) continue passing 100%. |
+
+---
+
+## 6. Post-Merge CI Fix (Frontend + Docker Images)
+
+**Findings**
+- After PR #90 merged, `Continuous Integration / Frontend` and `Docker Images` failed on `main` (auto-opened issues #93 and #94). The backend job, Vercel and the CD build passed.
+- Both failed at `npm ci` with `Missing: @emnapi/core@2.0.0-beta.2 from lock file` and the same for `@emnapi/runtime`.
+- Cause: `frontend/package-lock.json` was regenerated locally with npm 11 (Node 24) when `qrcode` was added in Step 6. npm 11 leaves out the optional peer dependencies `@emnapi/core` and `@emnapi/runtime` of `@napi-rs/wasm-runtime`. CI and the frontend Dockerfile use Node 22 (npm 10.9.x), whose `npm ci` requires them and rejects the lock as out of sync.
+- This was not caught locally because the local `npm ci` uses npm 11, which accepts the lock.
+
+**Files modified**
+- `frontend/package-lock.json`
+
+**Fix**
+- Regenerated the lock with npm 10.9.9 (`npx npm@10.9.9 install --package-lock-only --ignore-scripts`). It adds the `@emnapi/core` and `@emnapi/runtime` entries (2.0.0-beta.2, optional, dev) and normalizes some `peer` flags. No `package.json` or dependency version changes.
+- Verified with `npx npm@10.9.9 ci --dry-run` (passes).
+- Lesson: regenerate the lock with npm 10 (matching CI and Docker) rather than the local npm 11.
