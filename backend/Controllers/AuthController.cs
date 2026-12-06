@@ -41,11 +41,21 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("MfaVerifyRateLimit")]
     public async Task<IActionResult> VerifyMfa([FromBody] MfaVerifyRequestDTO dto)
     {
-        var result = await _authService.VerifyMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress());
+        var result = await _authService.VerifyMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress(), dto.Method);
         if (result.IsSuccess)
             return Ok(result);
 
         return IsMfaLocked(result) ? MfaLocked(result) : BadRequest(result);
+    }
+
+    /// <summary>Sends the first email code for a challenge (login sends none); later calls act as resends.</summary>
+    [AllowAnonymous]
+    [HttpPost("mfa/send-email")]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> SendMfaEmail([FromBody] MfaSendEmailRequestDTO dto)
+    {
+        var result = await _authService.SendMfaEmailOtpAsync(dto.ChallengeId, dto.ChallengeToken, GetIpAddress());
+        return MapEmailDispatchResult(result);
     }
 
     [AllowAnonymous]
@@ -54,6 +64,11 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> ResendMfa([FromBody] MfaResendRequestDTO dto)
     {
         var result = await _authService.ResendMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, GetIpAddress());
+        return MapEmailDispatchResult(result);
+    }
+
+    private IActionResult MapEmailDispatchResult(ApiResponseDTO<MfaResendResponseDTO> result)
+    {
         if (result.IsSuccess)
             return Ok(result);
 
