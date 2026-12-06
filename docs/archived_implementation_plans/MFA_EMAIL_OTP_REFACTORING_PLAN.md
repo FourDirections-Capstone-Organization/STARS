@@ -354,3 +354,33 @@ sequenceDiagram
 **Tests:** new `MfaEmailOtpFlowTests.Verify_SecondDevice_KeepsFirstDeviceSessionValid`, which fails with `401` on the old code and passes now. `ConcurrentSessionSecurityTests` legacy middleware test renamed to `SessionTimeoutMiddleware_LegacyFallback_NeverSupersedesOtherDeviceSid`. Updated modal-text test in `ConcurrentSessionHandling.test.tsx`. Portal test asserts the "revoked from another device" text is gone.
 
 **Verification:** backend 1469/1469, STARS frontend 706/706 + `vite build`, portal 78/78 + `npm run build`.
+
+---
+
+## 8. Report Paragraph: Email OTP Verification (verified against the implementation, 2026-12-06)
+
+### 8.1 Claim-by-claim verification
+
+| Claim in the draft paragraph | Status | Evidence in code |
+| :-- | :-- | :-- |
+| Six-digit one-time code sent to the registered email | Implemented | `GenerateOtpCode()` = `RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6")`; sent via `IEmailBackgroundQueue` (`EmailJobKind.MfaOtpCode`) to `User.Email` |
+| Dedicated confirmation page | Implemented | Portal `/login/confirm` (`LoginConfirmationPage.tsx`); the direct STARS login has an inline verification view |
+| Code of at least 6 digits | Implemented | `MfaSettings` clamps the length to exactly 6 |
+| Valid for 10 minutes at most, shorter window used | Implemented, **X = 5 minutes** | `OtpLifetimeSeconds = 300`; `EffectiveOtpLifetimeSeconds` is clamped to 60..600 s; delivery and typing time count inside the window (the expiry is set when the code is generated) |
+| Each code accepted only once | Implemented | On success the challenge moves `Pending` → `Verified` with `ConsumedAt`; `MfaChallenge.Status` is an EF concurrency token, so a concurrent replay fails with `MFA_CODE_ALREADY_USED` and creates no second session (`MfaEmailOtpFlowTests` EC-2) |
+| Failed attempts limited to N consecutive failures | Implemented, **N = 5** | `MaxConsecutiveFailedAttempts = 5` (hard ceiling 100). The 5th failure locks verification for 15 minutes (`LockoutDurationMinutes`) and invalidates the pending code |
+| Requesting a new code does not reset the failure count | Implemented | The counter lives on `User.MfaConsecutiveFailedAttempts`. Resend never touches it (`AuthService` comment and EC-5 test); only a successful verification or a manager reactivation resets it |
+| Code invalidated after successful verification | Implemented | `Verified` + `ConsumedAt`; the cache entry is marked consumed |
+| Short time-to-live, single-use, strict attempt limits | Implemented | As above; additionally 60 s resend cooldown, max 3 resends per challenge, old code invalid after resend (EC-6/EC-7) |
+| Codes stored safely | Implemented (extra, can be cited) | Only `HMAC-SHA256(secret, challengeId:code)` is stored, compared with `CryptographicOperations.FixedTimeEquals`; codes are never logged |
+| Authenticator-app (TOTP) or passkey support is a planned upgrade (CISA) | **Not in the implementation or this plan** | No TOTP or passkey code or plan item exists. Removed from the paragraph below |
+| WorkOS point (account recovery) | **Not in the implementation** | Not about login codes and not used anywhere. Removed |
+| "NIST-compliant" wording | **Avoided on purpose** | NIST (as quoted in the draft) does not accept email as an out-of-band channel, so the text says "follows the code-handling requirements" and states the limitation |
+
+Not verified here: the exact NIST section number and the statement that NIST excludes email were taken from the draft and earlier plan text and were not re-checked against the NIST publication. Check them against the source before submitting.
+
+### 8.2 Revised paragraph (only claims that exist in the implementation)
+
+**Email One-Time Passcode (OTP) Verification.** After a correct password, the system verifies the login by sending a six-digit one-time passcode to the user's registered email address, which the user enters on a dedicated confirmation page. The design follows the code-handling requirements of NIST SP 800-63B-4 for out-of-band secrets, which call for a code of at least six digits that is invalid unless entered within 10 minutes (NIST, 2025, Sec. 3.1.3.2). Because NIST treats 10 minutes as a ceiling rather than a target, the system uses a shorter validity window of 5 minutes, counting email delivery and typing time inside it (Bird, n.d.). Codes are generated with a cryptographically secure random generator and stored only as a keyed hash. Each code is accepted only once, which provides replay resistance, and it is invalidated as soon as it is used. Failed attempts are limited to 5 consecutive failures, well under NIST's upper bound of 100; the fifth failure locks verification for 15 minutes. The failure count belongs to the account, so requesting a new code does not reset it; only a successful verification (or a manager reactivating the account) does. A new code can be requested at most 3 times per sign-in, no sooner than 60 seconds apart, and each new code immediately invalidates the previous one. These controls are consistent with the OWASP Multifactor Authentication Cheat Sheet, which recommends a short time-to-live, single-use codes, strict attempt limits, and invalidating the code after successful verification (OWASP, n.d.). The team notes that email is a lower-assurance channel: NIST does not permit email for out-of-band authentication, since an attacker who has a user's password may also control their inbox. The email OTP is therefore an added verification layer on top of the password, not a replacement for stronger authenticators.
+
+**References:** NIST (2025), OWASP (n.d.), Bird (n.d.). The CISA reference was dropped because it supported only the planned-upgrade sentence; keep it only if you still cite it elsewhere.

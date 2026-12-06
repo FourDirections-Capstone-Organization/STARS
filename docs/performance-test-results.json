@@ -1,0 +1,669 @@
+{
+  "testRunTimestamp": "2026-12-02T03:35:01.003Z",
+  "targetHost": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net",
+  "loadTests": [
+    {
+      "name": "Root Gateway Endpoint (Lightweight Ping)",
+      "category": "Load",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/",
+      "connections": 20,
+      "duration": 15.12,
+      "totalRequests": 5524,
+      "reqPerSec": 368.27,
+      "throughputBytesPerSec": 424563,
+      "latency": {
+        "avg": 53.93,
+        "min": 31,
+        "p50": 48,
+        "p90": 71,
+        "p95": 111,
+        "p99": 151,
+        "max": 403,
+        "stddev": 26.64
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 5524
+        }
+      }
+    },
+    {
+      "name": "Health Check API (DB Ping & Table Count)",
+      "category": "Load",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 15,
+      "duration": 15.13,
+      "totalRequests": 4004,
+      "reqPerSec": 266.94,
+      "throughputBytesPerSec": 306197,
+      "latency": {
+        "avg": 55.82,
+        "min": 31,
+        "p50": 41,
+        "p90": 68,
+        "p95": 113,
+        "p99": 173,
+        "max": 1675,
+        "stddev": 98.83
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 4004
+        }
+      }
+    },
+    {
+      "name": "Authentication API (PBKDF2 Password Verification)",
+      "category": "Load",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 10,
+      "duration": 15.3,
+      "totalRequests": 30,
+      "reqPerSec": 2,
+      "throughputBytesPerSec": 2192,
+      "latency": {
+        "avg": 176.07,
+        "min": 58,
+        "p50": 148,
+        "p90": 294,
+        "p95": 307,
+        "p99": 307,
+        "max": 307,
+        "stddev": 85.87
+      },
+      "errors": 10,
+      "timeouts": 10,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 30
+        }
+      }
+    },
+    {
+      "name": "DMS Inbound Webhook Status Ingestion",
+      "category": "Load",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
+      "connections": 10,
+      "duration": 15.26,
+      "totalRequests": 80,
+      "reqPerSec": 5.34,
+      "throughputBytesPerSec": 5883,
+      "latency": {
+        "avg": 638.24,
+        "min": 202,
+        "p50": 452,
+        "p90": 1827,
+        "p95": 2164,
+        "p99": 2260,
+        "max": 2260,
+        "stddev": 538.74
+      },
+      "errors": 7,
+      "timeouts": 7,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 80
+        }
+      }
+    },
+    {
+      "name": "Task API Guard (JWT Authorization Enforcement)",
+      "category": "Load",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/task?pageNumber=1&pageSize=10",
+      "connections": 20,
+      "duration": 15.22,
+      "totalRequests": 1173,
+      "reqPerSec": 78.2,
+      "throughputBytesPerSec": 89541,
+      "latency": {
+        "avg": 63.83,
+        "min": 36,
+        "p50": 51,
+        "p90": 92,
+        "p95": 148,
+        "p99": 197,
+        "max": 628,
+        "stddev": 45.14
+      },
+      "errors": 15,
+      "timeouts": 15,
+      "non2xx": 1173,
+      "statusCodes": {
+        "429": {
+          "count": 1173
+        }
+      }
+    }
+  ],
+  "stressTests": [
+    {
+      "name": "Health Check DB Stress - 25 Concurrency",
+      "category": "Stress",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 25,
+      "duration": 12.18,
+      "totalRequests": 2757,
+      "reqPerSec": 229.75,
+      "throughputBytesPerSec": 263386,
+      "latency": {
+        "avg": 108.08,
+        "min": 31,
+        "p50": 79,
+        "p90": 155,
+        "p95": 305,
+        "p99": 420,
+        "max": 2198,
+        "stddev": 178.85
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 2757
+        }
+      }
+    },
+    {
+      "name": "Health Check DB Stress - 50 Concurrency",
+      "category": "Stress",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 50,
+      "duration": 12.24,
+      "totalRequests": 1696,
+      "reqPerSec": 141.34,
+      "throughputBytesPerSec": 162094,
+      "latency": {
+        "avg": 349.83,
+        "min": 41,
+        "p50": 168,
+        "p90": 388,
+        "p95": 2291,
+        "p99": 6161,
+        "max": 7639,
+        "stddev": 877.2
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 1696
+        }
+      }
+    },
+    {
+      "name": "Health Check DB Stress - 100 Concurrency",
+      "category": "Stress",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 100,
+      "duration": 12.28,
+      "totalRequests": 172,
+      "reqPerSec": 14.34,
+      "throughputBytesPerSec": 16438,
+      "latency": {
+        "avg": 1604.57,
+        "min": 302,
+        "p50": 1244,
+        "p90": 2551,
+        "p95": 8465,
+        "p99": 9905,
+        "max": 9923,
+        "stddev": 1769.05
+      },
+      "errors": 88,
+      "timeouts": 88,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 172
+        }
+      }
+    },
+    {
+      "name": "Health Check DB Stress - 200 Concurrency",
+      "category": "Stress",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 200,
+      "duration": 12.28,
+      "totalRequests": 2609,
+      "reqPerSec": 217.42,
+      "throughputBytesPerSec": 250004,
+      "latency": {
+        "avg": 914.78,
+        "min": 132,
+        "p50": 550,
+        "p90": 1383,
+        "p95": 4673,
+        "p99": 4701,
+        "max": 4764,
+        "stddev": 1070.35
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 2609
+        }
+      }
+    },
+    {
+      "name": "Auth API PBKDF2 Stress - 10 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 10,
+      "duration": 12.13,
+      "totalRequests": 30,
+      "reqPerSec": 2.5,
+      "throughputBytesPerSec": 2740,
+      "latency": {
+        "avg": 155.74,
+        "min": 59,
+        "p50": 117,
+        "p90": 304,
+        "p95": 331,
+        "p99": 331,
+        "max": 331,
+        "stddev": 88.24
+      },
+      "errors": 10,
+      "timeouts": 10,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 30
+        }
+      }
+    },
+    {
+      "name": "Auth API PBKDF2 Stress - 25 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 25,
+      "duration": 12.16,
+      "totalRequests": 305,
+      "reqPerSec": 25.42,
+      "throughputBytesPerSec": 29105,
+      "latency": {
+        "avg": 77.59,
+        "min": 32,
+        "p50": 48,
+        "p90": 160,
+        "p95": 559,
+        "p99": 600,
+        "max": 607,
+        "stddev": 100.03
+      },
+      "errors": 25,
+      "timeouts": 25,
+      "non2xx": 305,
+      "statusCodes": {
+        "429": {
+          "count": 305
+        }
+      }
+    },
+    {
+      "name": "Auth API PBKDF2 Stress - 50 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 50,
+      "duration": 12.15,
+      "totalRequests": 5284,
+      "reqPerSec": 440.34,
+      "throughputBytesPerSec": 504192,
+      "latency": {
+        "avg": 79.19,
+        "min": 31,
+        "p50": 71,
+        "p90": 112,
+        "p95": 158,
+        "p99": 192,
+        "max": 259,
+        "stddev": 29.82
+      },
+      "errors": 15,
+      "timeouts": 15,
+      "non2xx": 5284,
+      "statusCodes": {
+        "429": {
+          "count": 5284
+        }
+      }
+    },
+    {
+      "name": "Auth API PBKDF2 Stress - 100 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 100,
+      "duration": 12.18,
+      "totalRequests": 8182,
+      "reqPerSec": 681.84,
+      "throughputBytesPerSec": 780672,
+      "latency": {
+        "avg": 124.6,
+        "min": 32,
+        "p50": 117,
+        "p90": 177,
+        "p95": 245,
+        "p99": 303,
+        "max": 413,
+        "stddev": 44.8
+      },
+      "errors": 15,
+      "timeouts": 15,
+      "non2xx": 8182,
+      "statusCodes": {
+        "429": {
+          "count": 8182
+        }
+      }
+    },
+    {
+      "name": "Webhook Ingestion Stress - 10 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
+      "connections": 10,
+      "duration": 12.2,
+      "totalRequests": 20,
+      "reqPerSec": 1.67,
+      "throughputBytesPerSec": 1838,
+      "latency": {
+        "avg": 1415.35,
+        "min": 228,
+        "p50": 388,
+        "p90": 2564,
+        "p95": 2608,
+        "p99": 2608,
+        "max": 2608,
+        "stddev": 1091.18
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 20
+        }
+      }
+    },
+    {
+      "name": "Webhook Ingestion Stress - 30 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
+      "connections": 30,
+      "duration": 12.17,
+      "totalRequests": 0,
+      "reqPerSec": 0,
+      "throughputBytesPerSec": 0,
+      "latency": {
+        "avg": 0,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "stddev": 0
+      },
+      "errors": 30,
+      "timeouts": 30,
+      "non2xx": 0,
+      "statusCodes": {}
+    },
+    {
+      "name": "Webhook Ingestion Stress - 60 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
+      "connections": 60,
+      "duration": 12.2,
+      "totalRequests": 941,
+      "reqPerSec": 78.42,
+      "throughputBytesPerSec": 89803,
+      "latency": {
+        "avg": 98.52,
+        "min": 32,
+        "p50": 78,
+        "p90": 148,
+        "p95": 437,
+        "p99": 448,
+        "max": 484,
+        "stddev": 81.9
+      },
+      "errors": 60,
+      "timeouts": 60,
+      "non2xx": 941,
+      "statusCodes": {
+        "429": {
+          "count": 941
+        }
+      }
+    },
+    {
+      "name": "Webhook Ingestion Stress - 120 Concurrency",
+      "category": "Stress",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/integration/dms/status",
+      "connections": 120,
+      "duration": 12.21,
+      "totalRequests": 7661,
+      "reqPerSec": 638.42,
+      "throughputBytesPerSec": 730965,
+      "latency": {
+        "avg": 164.87,
+        "min": 31,
+        "p50": 157,
+        "p90": 232,
+        "p95": 299,
+        "p99": 321,
+        "max": 542,
+        "stddev": 53.34
+      },
+      "errors": 15,
+      "timeouts": 15,
+      "non2xx": 7661,
+      "statusCodes": {
+        "429": {
+          "count": 7661
+        }
+      }
+    }
+  ],
+  "spikeTests": [
+    {
+      "name": "Pre-Spike Health Check Baseline (5 VUs)",
+      "category": "Spike - Baseline",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 5,
+      "duration": 8.1,
+      "totalRequests": 870,
+      "reqPerSec": 108.75,
+      "throughputBytesPerSec": 124756,
+      "latency": {
+        "avg": 45.6,
+        "min": 32,
+        "p50": 41,
+        "p90": 59,
+        "p95": 99,
+        "p99": 127,
+        "max": 348,
+        "stddev": 23.94
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 870
+        }
+      }
+    },
+    {
+      "name": "Sudden Traffic Surge (250 VUs Burst)",
+      "category": "Spike - Surge",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 250,
+      "duration": 15.31,
+      "totalRequests": 2866,
+      "reqPerSec": 191.07,
+      "throughputBytesPerSec": 219437,
+      "latency": {
+        "avg": 807.2,
+        "min": 117,
+        "p50": 527,
+        "p90": 1009,
+        "p95": 6322,
+        "p99": 7122,
+        "max": 8952,
+        "stddev": 1144.32
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 2866
+        }
+      }
+    },
+    {
+      "name": "Post-Spike Health Check Recovery (5 VUs)",
+      "category": "Spike - Recovery",
+      "method": "GET",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/health",
+      "connections": 5,
+      "duration": 10.09,
+      "totalRequests": 769,
+      "reqPerSec": 76.91,
+      "throughputBytesPerSec": 88226,
+      "latency": {
+        "avg": 64.62,
+        "min": 31,
+        "p50": 41,
+        "p90": 68,
+        "p95": 360,
+        "p99": 945,
+        "max": 1396,
+        "stddev": 140.82
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 769
+        }
+      }
+    },
+    {
+      "name": "Pre-Spike Auth Baseline (5 VUs)",
+      "category": "Spike - Baseline",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 5,
+      "duration": 8.15,
+      "totalRequests": 30,
+      "reqPerSec": 3.75,
+      "throughputBytesPerSec": 4110,
+      "latency": {
+        "avg": 96.5,
+        "min": 48,
+        "p50": 70,
+        "p90": 192,
+        "p95": 281,
+        "p99": 281,
+        "max": 281,
+        "stddev": 67.72
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0,
+      "statusCodes": {
+        "200": {
+          "count": 30
+        }
+      }
+    },
+    {
+      "name": "Sudden Auth Surge (150 VUs Burst)",
+      "category": "Spike - Surge",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 150,
+      "duration": 15.23,
+      "totalRequests": 8795,
+      "reqPerSec": 586.34,
+      "throughputBytesPerSec": 671334,
+      "latency": {
+        "avg": 217.74,
+        "min": 56,
+        "p50": 201,
+        "p90": 328,
+        "p95": 425,
+        "p99": 479,
+        "max": 726,
+        "stddev": 83.56
+      },
+      "errors": 25,
+      "timeouts": 25,
+      "non2xx": 8795,
+      "statusCodes": {
+        "429": {
+          "count": 8795
+        }
+      }
+    },
+    {
+      "name": "Post-Spike Auth Recovery (5 VUs)",
+      "category": "Spike - Recovery",
+      "method": "POST",
+      "url": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/auth/login",
+      "connections": 5,
+      "duration": 10.16,
+      "totalRequests": 0,
+      "reqPerSec": 0,
+      "throughputBytesPerSec": 0,
+      "latency": {
+        "avg": 0,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "stddev": 0
+      },
+      "errors": 5,
+      "timeouts": 5,
+      "non2xx": 0,
+      "statusCodes": {}
+    }
+  ]
+}
