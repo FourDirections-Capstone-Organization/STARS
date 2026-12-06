@@ -332,3 +332,25 @@ sequenceDiagram
 **Verification:** Portal 78/78 tests pass, `npm run build` succeeds. STARS `ConcurrentSessionHandling` 19/19 pass.
 
 **Required deployment action:** merge Capstone-Frontend-Integration PR #9 so Vercel serves `/login/confirm`. Until then, every STARS login on the portal misroutes to `/onboarding`. Going forward, merge and deploy the portal PR together with (or before) any backend auth-contract change.
+
+---
+
+## 7. Post-Deployment Fix: Signing In on a New Device Revoked the Other Device's Session (2026-12-06)
+
+**Symptom:** While a user was signed in on Device A, signing in on Device B made Device A show the "Session Revoked" countdown modal (STARS). The Unified Portal then showed "This session was revoked from another device. Please sign in again."
+
+**Findings (root cause):**
+- The database was correct: Device A's `UserSessions` row was never revoked. The bug was in the in-memory `ISessionStateCache`.
+- `AuthService.WarmSessionCache` (run after `VerifyMfaOtpAsync` and after the MFA-disabled direct login) **replaced** the user's cached entry with a map containing only the new session. Device A's `sid` dropped out of the cache, so `SessionTimeoutMiddleware` answered its next request with `401 SESSION_REVOKED` until the cache expired. Multi-session login was meant to keep both devices signed in.
+- The same pattern existed in the legacy refresh fallback (`RefreshTokenAsync`, `Users.RefreshToken` path), which cached an entry with **no** session map. That pushed the middleware into its old single-session branch, which rejected every other device with `SESSION_SUPERSEDED` ("signed in on another device").
+
+**Changes:**
+- `backend/Modules/AuthenticationAndCredentials/AuthService.cs`: `WarmSessionCache` now calls `AddOrUpdateSession` (adds the new `sid` to the existing map). With no cached entry it does nothing, and the middleware rebuilds the full map from `UserSessions` on the next request. The legacy refresh fallback now calls `Invalidate` instead of caching an entry without a map.
+- `backend/Middleware/SessionTimeoutMiddleware.cs`: removed the legacy `SESSION_SUPERSEDED` ("signed in on another device") rejection. The legacy path keeps only the inactivity check. A sign-in elsewhere never ends a session.
+- `frontend/src/components/Auth/SessionTimeoutWatcher.tsx`: the fallback modal text is now "Session Ended / Your session has ended. Please log in again." (was "Signed In on Another Device").
+- `Capstone-Frontend-Integration/src/pages/LoginPage.tsx`: `reason=session_revoked` now shares the neutral "Your session was ended. Please sign in again." banner with `session_terminated`. The "revoked from another device" text was removed.
+- Kept on purpose: real revocations still end a session with `SESSION_REVOKED`: per-session Revoke and "Revoke All Others" in `SessionsTab`, password change/reset, onboarding, deactivation (`SEC-17` / `SEC-20`), plus the 15-minute per-session idle timeout.
+
+**Tests:** new `MfaEmailOtpFlowTests.Verify_SecondDevice_KeepsFirstDeviceSessionValid`, which fails with `401` on the old code and passes now. `ConcurrentSessionSecurityTests` legacy middleware test renamed to `SessionTimeoutMiddleware_LegacyFallback_NeverSupersedesOtherDeviceSid`. Updated modal-text test in `ConcurrentSessionHandling.test.tsx`. Portal test asserts the "revoked from another device" text is gone.
+
+**Verification:** backend 1469/1469, STARS frontend 706/706 + `vite build`, portal 78/78 + `npm run build`.

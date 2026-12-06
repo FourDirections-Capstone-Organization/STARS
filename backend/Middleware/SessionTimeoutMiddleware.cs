@@ -218,21 +218,8 @@ public class SessionTimeoutMiddleware
             return;
         }
 
-        // Legacy single-session fallback (when JWT has no sid claim or no UserSessions exist)
-        if (!string.IsNullOrEmpty(sidClaim) && sessionState.ActiveSessionId.HasValue)
-        {
-            if (!Guid.TryParse(sidClaim, out var tokenSid) || tokenSid != sessionState.ActiveSessionId.Value)
-            {
-                context.Response.StatusCode = 401;
-                await context.Response.WriteAsJsonAsync(new
-                {
-                    message = "Your session has been ended because your account was signed in on another device. Please log in again.",
-                    code = "SESSION_SUPERSEDED"
-                });
-                return;
-            }
-        }
-
+        // Legacy fallback (no sid claim or no UserSessions rows): inactivity check only.
+        // A sign-in on another device never ends this session, so there is no "superseded" rejection.
         var inactiveMinutes = (now - sessionState.LastActivityAt!.Value).TotalMinutes;
 
         // Check if session timed out due to inactivity
