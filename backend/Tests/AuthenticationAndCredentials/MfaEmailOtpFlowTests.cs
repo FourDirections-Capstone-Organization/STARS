@@ -1,4 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using Backend.Middleware;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -743,6 +746,44 @@ public class MfaEmailOtpFlowTests : IDisposable
         Assert.False(cancel.IsSuccess);
         Assert.Equal(AuthService.MfaCodeChallengeInvalid, cancel.Code);
         Assert.Equal(MfaChallengeStatus.Pending, (await ReloadChallengeAsync(data.MfaChallengeId!.Value)).Status);
+    }
+
+    // ── Multi-device: a new login must not revoke other devices ─────────────
+
+    private async Task<int> SessionRequestStatusAsync(Guid userId, Guid sessionId)
+    {
+        var services = new ServiceCollection().AddSingleton<ISessionStateCache>(_sessionCache).BuildServiceProvider();
+        var middleware = new SessionTimeoutMiddleware(_ => Task.CompletedTask, new SessionSettings { InactivityTimeoutInMinutes = 15 });
+        var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        context.Request.Path = "/api/tasks";
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+            new Claim(JwtRegisteredClaimNames.Sid, sessionId.ToString())
+        }, "TestAuth"));
+        using var db = NewDb();
+        await middleware.InvokeAsync(context, db);
+        return context.Response.StatusCode;
+    }
+
+    [Fact]
+    public async Task Verify_SecondDevice_KeepsFirstDeviceSessionValid()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+
+        var deviceA = await auth.LoginAndVerifyAsync(_queue, Credentials(), "203.0.113.5", UserAgent);
+        var sidA = deviceA.Data!.SessionId!.Value;
+        Assert.Equal(200, await SessionRequestStatusAsync(user.Id, sidA)); // populates the cache
+
+        var deviceB = await auth.LoginAndVerifyAsync(_queue, Credentials(), "198.51.100.7",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1");
+        var sidB = deviceB.Data!.SessionId!.Value;
+
+        Assert.NotEqual(sidA, sidB);
+        Assert.Equal(200, await SessionRequestStatusAsync(user.Id, sidA)); // previously 401 SESSION_REVOKED
+        Assert.Equal(200, await SessionRequestStatusAsync(user.Id, sidB));
+        Assert.Equal(2, await _db.UserSessions.CountAsync(s => s.UserId == user.Id && s.RevokedAt == null));
     }
 
     // ── Audit trail ──────────────────────────────────────────────────────────

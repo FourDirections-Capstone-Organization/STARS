@@ -183,7 +183,7 @@ describe('ConcurrentSessionHandling', () => {
                 status: 401,
                 data: {
                     code: 'SESSION_SUPERSEDED',
-                    message: 'Your account was signed in on another device.',
+                    message: 'Your session has ended.',
                 },
             },
         });
@@ -196,8 +196,8 @@ describe('ConcurrentSessionHandling', () => {
         });
 
         expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
-        expect(screen.getByText('Signed In on Another Device')).toBeInTheDocument();
-        expect(screen.getByText('Your account was signed in on another device.')).toBeInTheDocument();
+        expect(screen.getByText('Session Ended')).toBeInTheDocument();
+        expect(screen.getByText('Your session has ended.')).toBeInTheDocument();
         expect(screen.getByTestId('session-superseded-countdown')).toHaveTextContent(
             `${SESSION_SUPERSEDED_COUNTDOWN_SECONDS}s`
         );
