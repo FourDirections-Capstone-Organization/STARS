@@ -30,7 +30,8 @@ namespace Backend.Tests.AuthenticationAndCredentials;
 
 /// <summary>
 /// Email OTP MFA flow (NIST SP 800-63B-4 §3.1.3.2): edge cases EC-1 .. EC-9 and EC-11
-/// from docs/MFA_EMAIL_OTP_REFACTORING_PLAN.md.
+/// from docs/MFA_EMAIL_OTP_REFACTORING_PLAN.md, with the email sent on POST /mfa/send-email
+/// (deferred dispatch, docs/MFA_AUTHENTICATOR_APP_TOTP_PLAN.md EC-1).
 /// </summary>
 public class MfaEmailOtpFlowTests : IDisposable
 {
@@ -112,11 +113,17 @@ public class MfaEmailOtpFlowTests : IDisposable
 
     private static LoginDTO Credentials(string password = Password) => new() { Identifier = "MFA-0001", Password = password };
 
-    private static async Task<AuthResponseDTO> StartChallengeAsync(AuthService auth)
+    /// <summary>Password step followed by the user choosing "Send code to email" (login itself sends nothing).</summary>
+    private static async Task<AuthResponseDTO> StartChallengeAsync(AuthService auth, bool sendEmail = true)
     {
         var login = await auth.LoginAsync(Credentials(), "203.0.113.5", UserAgent);
         Assert.True(login.IsSuccess, login.Message);
         Assert.True(login.Data!.RequiresMfa);
+        if (sendEmail)
+        {
+            var send = await auth.SendMfaEmailOtpAsync(login.Data.MfaChallengeId!.Value, login.Data.MfaChallengeToken!, "203.0.113.5");
+            Assert.True(send.IsSuccess, send.Message);
+        }
         return login.Data;
     }
 
@@ -142,7 +149,7 @@ public class MfaEmailOtpFlowTests : IDisposable
         var user = await SeedUserAsync();
         var auth = CreateAuthService();
 
-        var data = await StartChallengeAsync(auth);
+        var data = await StartChallengeAsync(auth, sendEmail: false);
 
         Assert.True(string.IsNullOrEmpty(data.AccessToken));
         Assert.True(string.IsNullOrEmpty(data.RefreshToken));
@@ -153,12 +160,18 @@ public class MfaEmailOtpFlowTests : IDisposable
         Assert.Equal(300, data.RemainingSeconds);
         Assert.Equal(60, data.ResendCooldownSeconds);
         Assert.NotNull(data.MfaExpiresAt);
+        Assert.False(data.EmailCodeSent);
+        Assert.Equal(new[] { MfaMethods.Email }, data.AvailableMfaMethods);
 
         Assert.Empty(await _db.UserSessions.Where(s => s.UserId == user.Id).ToListAsync());
 
         var challenge = await ReloadChallengeAsync(data.MfaChallengeId!.Value);
         Assert.Equal(MfaChallengeStatus.Pending, challenge.Status);
         Assert.Equal(user.Id, challenge.UserId);
+
+        // Deferred dispatch: nothing is emailed until the user picks email
+        Assert.Empty(_queue.Items);
+        Assert.True((await auth.SendMfaEmailOtpAsync(data.MfaChallengeId!.Value, data.MfaChallengeToken!)).IsSuccess);
 
         var email = Assert.Single(_queue.MfaItems);
         Assert.Equal(user.Email, email.ToEmail);
@@ -826,11 +839,11 @@ public class MfaEmailOtpFlowTests : IDisposable
         var service = new Mock<IAuthService>();
         var locked = ApiResponseDTO<AuthResponseDTO>.Failure("locked", AuthService.MfaCodeLocked);
         locked.RetryAfterSeconds = 120;
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "locked", It.IsAny<string>(), It.IsAny<string?>()))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "locked", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>()))
             .ReturnsAsync(locked);
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "bad", It.IsAny<string>(), It.IsAny<string?>()))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "bad", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>()))
             .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Failure("bad", AuthService.MfaCodeInvalidCode));
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "ok", It.IsAny<string>(), It.IsAny<string?>()))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "ok", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>()))
             .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO()));
         var cooldown = ApiResponseDTO<MfaResendResponseDTO>.Failure("wait", AuthService.MfaCodeResendCooldown);
         cooldown.RetryAfterSeconds = 42;

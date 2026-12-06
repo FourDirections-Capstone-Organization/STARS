@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, Mail, Clock, ArrowLeft, RefreshCw } from 'lucide-react';
+import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, Mail, Clock, ArrowLeft, RefreshCw, Smartphone, ShieldCheck, ChevronRight } from 'lucide-react';
 import { useToast } from '../../components/Toast/Toast';
 import api from '../../api';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
@@ -31,10 +31,16 @@ interface LoginResponse {
     termsVersionAccepted?: string;
 }
 
+type MfaMethod = 'totp' | 'email';
+type MfaSelectedMethod = 'choose' | MfaMethod;
+
 interface MfaChallengeState {
     challengeId: string;
     challengeToken: string;
     maskedEmail: string;
+    availableMethods: MfaMethod[];
+    selectedMethod: MfaSelectedMethod;
+    emailCodeSent: boolean;
     deadlineMs: number;
     resendAvailableMs: number;
     resendsRemaining: number | null;
@@ -51,6 +57,14 @@ const MFA_TERMINAL_CODES = new Set([
     'MFA_CODE_ALREADY_USED',
     'MFA_CHALLENGE_CANCELLED',
 ]);
+
+function parseAvailableMethods(raw: unknown): MfaMethod[] {
+    const list = Array.isArray(raw)
+        ? raw.filter((m): m is MfaMethod => m === 'totp' || m === 'email')
+        : [];
+    // Email is always a valid fallback (lost-phone recovery); older servers omit the list entirely.
+    return list.length > 0 ? Array.from(new Set(list)) : ['email'];
+}
 
 function computeDeadlineMs(remainingSeconds?: number | null, expiresAt?: string | null, fallbackSeconds = DEFAULT_OTP_LIFETIME_SECONDS): number {
     if (typeof remainingSeconds === 'number' && Number.isFinite(remainingSeconds) && remainingSeconds >= 0) {
@@ -107,6 +121,7 @@ export default function Login() {
     const [mfaResendSecondsLeft, setMfaResendSecondsLeft] = useState(0);
     const [mfaVerifying, setMfaVerifying] = useState(false);
     const [mfaResending, setMfaResending] = useState(false);
+    const [mfaSendingEmail, setMfaSendingEmail] = useState(false);
     const otpInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
@@ -286,15 +301,66 @@ export default function Login() {
 
     useEffect(() => {
         if (mfaState) otpInputRef.current?.focus();
-    }, [mfaState?.challengeId]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [mfaState?.challengeId, mfaState?.selectedMethod]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const exitMfa = useCallback((message = '', type: StatusType = '') => {
         setMfaState(null);
         setOtpCode('');
         setMfaVerifying(false);
         setMfaResending(false);
+        setMfaSendingEmail(false);
         updateStatus(message, type);
     }, [updateStatus]);
+
+    const selectMfaMethod = useCallback((method: MfaSelectedMethod) => {
+        setMfaState((prev) => prev && { ...prev, selectedMethod: method });
+        setOtpCode('');
+        updateStatus('', '');
+    }, [updateStatus]);
+
+    /** Chooses Email OTP: dispatches the first code on demand (deferred dispatch) or just switches if already sent. */
+    const handleChooseEmail = async () => {
+        if (!mfaState || mfaSendingEmail) return;
+        if (mfaState.emailCodeSent) {
+            selectMfaMethod('email');
+            return;
+        }
+        setMfaSendingEmail(true);
+        try {
+            const res = await api.post<any>('/api/Auth/mfa/send-email', {
+                challengeId: mfaState.challengeId,
+                challengeToken: mfaState.challengeToken,
+            });
+            const d = res.data?.data ?? res.data;
+            setMfaState((prev) => prev && {
+                ...prev,
+                emailCodeSent: true,
+                selectedMethod: 'email',
+                deadlineMs: computeDeadlineMs(d?.remainingSeconds, d?.expiresAt),
+                resendAvailableMs: Date.now() + (d?.resendCooldownSeconds ?? DEFAULT_RESEND_COOLDOWN_SECONDS) * 1000,
+                resendsRemaining: typeof d?.resendsRemaining === 'number' ? d.resendsRemaining : prev.resendsRemaining,
+            });
+            setOtpCode('');
+            updateStatus(`A verification code was sent to ${mfaState.maskedEmail}.`, 'success');
+        } catch (err: any) {
+            const { code, message, retryAfterSeconds, status } = readMfaError(err);
+            if (MFA_TERMINAL_CODES.has(code)) {
+                exitMfa(message || 'Verification failed. Please sign in again.', 'error');
+                return;
+            }
+            if (code === 'MFA_RESEND_COOLDOWN' && retryAfterSeconds) {
+                setMfaState((prev) => prev && { ...prev, resendAvailableMs: Date.now() + retryAfterSeconds * 1000 });
+            }
+            updateStatus(
+                message || (status === 429
+                    ? 'Too many requests. Please wait a moment and try again.'
+                    : 'Unable to send the verification code. Please try again.'),
+                'error'
+            );
+        } finally {
+            setMfaSendingEmail(false);
+        }
+    };
 
     const handleVerifyOtp = async (e?: React.FormEvent<HTMLFormElement>) => {
         e?.preventDefault();
@@ -311,6 +377,7 @@ export default function Login() {
                 challengeId: mfaState.challengeId,
                 challengeToken: mfaState.challengeToken,
                 code: otpCode,
+                method: mfaState.selectedMethod === 'totp' ? 'totp' : 'email',
             });
             const d = res.data?.data ?? res.data;
             setMfaState(null);
@@ -324,7 +391,10 @@ export default function Login() {
             }
             setOtpCode('');
             otpInputRef.current?.focus();
-            if (code === 'MFA_INVALID_CODE') {
+            if (code === 'MFA_EMAIL_NOT_SENT' || code === 'MFA_TOTP_NOT_ENABLED') {
+                setMfaState((prev) => prev && { ...prev, selectedMethod: 'choose' });
+                updateStatus(message || 'Please choose a verification method.', 'error');
+            } else if (code === 'MFA_INVALID_CODE') {
                 const attemptsText = typeof remainingAttempts === 'number'
                     ? ` ${remainingAttempts} attempt${remainingAttempts === 1 ? '' : 's'} remaining.`
                     : '';
@@ -469,10 +539,15 @@ export default function Login() {
                 setPassword('');
                 setShowPassword(false);
                 setOtpCode('');
+                const emailCodeSent = d.emailCodeSent === true;
                 setMfaState({
                     challengeId: d.mfaChallengeId,
                     challengeToken: d.mfaChallengeToken,
                     maskedEmail: d.maskedEmail || 'your registered email',
+                    availableMethods: parseAvailableMethods(d.availableMfaMethods),
+                    // No email is sent at login: the user picks a method first (unless a legacy server already sent one).
+                    emailCodeSent,
+                    selectedMethod: emailCodeSent ? 'email' : 'choose',
                     deadlineMs: computeDeadlineMs(d.remainingSeconds, d.mfaExpiresAt),
                     resendAvailableMs: Date.now() + (d.resendCooldownSeconds ?? DEFAULT_RESEND_COOLDOWN_SECONDS) * 1000,
                     resendsRemaining: null,
@@ -602,11 +677,86 @@ export default function Login() {
                 <main className="login-right">
                     <div className="login-card">
 
-                        {mfaState ? (
+                        {mfaState && mfaState.selectedMethod === 'choose' ? (
+                            <div className="mfa-otp-view" data-testid="mfa-method-chooser">
+                                <div className="card-header">
+                                    <span className="header-badge">TWO-FACTOR VERIFICATION</span>
+                                    <h1 className="card-title">Choose Verification Method</h1>
+                                    <p className="card-subtitle">
+                                        Select how you want to verify it&apos;s you.
+                                    </p>
+                                </div>
+
+                                {statusMessage && (
+                                    <div className={`status-bar ${statusType}`} role="alert">
+                                        <StatusIcon type={statusType} />
+                                        {statusMessage}
+                                    </div>
+                                )}
+
+                                <div className="mfa-method-list">
+                                    {mfaState.availableMethods.includes('totp') ? (
+                                        <button
+                                            type="button"
+                                            className="mfa-method-card"
+                                            data-testid="mfa-method-totp"
+                                            onClick={() => selectMfaMethod('totp')}
+                                            disabled={mfaSendingEmail}
+                                        >
+                                            <span className="mfa-method-icon"><Smartphone size={20} /></span>
+                                            <span className="mfa-method-text">
+                                                <strong>Authenticator App <em className="mfa-method-pill">Instant</em></strong>
+                                                <span>Enter the {OTP_LENGTH}-digit code from your authenticator app.</span>
+                                            </span>
+                                            <ChevronRight size={18} className="mfa-method-chevron" />
+                                        </button>
+                                    ) : (
+                                        <div className="mfa-method-card is-disabled" data-testid="mfa-method-totp-disabled" aria-disabled="true">
+                                            <span className="mfa-method-icon"><Smartphone size={20} /></span>
+                                            <span className="mfa-method-text">
+                                                <strong>Authenticator App</strong>
+                                                <span>Not set up &mdash; enable in Profile &rarr; Security after signing in.</span>
+                                            </span>
+                                        </div>
+                                    )}
+
+                                    <button
+                                        type="button"
+                                        className="mfa-method-card"
+                                        data-testid="mfa-method-email"
+                                        onClick={() => void handleChooseEmail()}
+                                        disabled={mfaSendingEmail}
+                                    >
+                                        <span className="mfa-method-icon"><Mail size={20} /></span>
+                                        <span className="mfa-method-text">
+                                            <strong>Email Verification Code</strong>
+                                            <span>Send a {OTP_LENGTH}-digit code to <b data-testid="mfa-masked-email">{mfaState.maskedEmail}</b>.</span>
+                                        </span>
+                                        {mfaSendingEmail
+                                            ? <Loader2 size={18} className="spin mfa-method-chevron" />
+                                            : <ChevronRight size={18} className="mfa-method-chevron" />}
+                                    </button>
+                                </div>
+
+                                <div className="mfa-otp-secondary">
+                                    <button
+                                        type="button"
+                                        className="mfa-otp-secondary-btn"
+                                        onClick={() => void handleCancelMfa()}
+                                        disabled={mfaSendingEmail}
+                                    >
+                                        <ArrowLeft size={15} />
+                                        Cancel &amp; Back to Login
+                                    </button>
+                                </div>
+                            </div>
+                        ) : mfaState ? (
                             <form className="mfa-otp-view" data-testid="mfa-otp-view" onSubmit={handleVerifyOtp} noValidate>
                                 <div className="card-header">
                                     <span className="header-badge">TWO-FACTOR VERIFICATION</span>
-                                    <h1 className="card-title">Check Your Email</h1>
+                                    <h1 className="card-title">
+                                        {mfaState.selectedMethod === 'totp' ? 'Authenticator App' : 'Check Your Email'}
+                                    </h1>
                                     <p className="card-subtitle">
                                         Enter the {OTP_LENGTH}-digit code to finish signing in.
                                     </p>
@@ -620,10 +770,16 @@ export default function Login() {
                                 )}
 
                                 <div className="mfa-otp-notice">
-                                    <Mail size={16} />
-                                    <span>
-                                        We sent a verification code to <strong data-testid="mfa-masked-email">{mfaState.maskedEmail}</strong>.
-                                    </span>
+                                    {mfaState.selectedMethod === 'totp' ? <ShieldCheck size={16} /> : <Mail size={16} />}
+                                    {mfaState.selectedMethod === 'totp' ? (
+                                        <span data-testid="mfa-totp-notice">
+                                            Open your authenticator app (e.g. Google Authenticator) and enter the current code.
+                                        </span>
+                                    ) : (
+                                        <span>
+                                            We sent a verification code to <strong data-testid="mfa-masked-email">{mfaState.maskedEmail}</strong>.
+                                        </span>
+                                    )}
                                 </div>
 
                                 <div className="field-group">
@@ -654,7 +810,9 @@ export default function Login() {
                                 >
                                     <span className="mfa-otp-timer-label">
                                         <Clock size={14} />
-                                        {mfaSecondsLeft > 0 ? 'Code expires in' : 'Code expired. Request a new code.'}
+                                        {mfaSecondsLeft > 0
+                                            ? (mfaState.selectedMethod === 'totp' ? 'Sign-in session expires in' : 'Code expires in')
+                                            : (mfaState.selectedMethod === 'totp' ? 'Session expired. Please sign in again.' : 'Code expired. Request a new code.')}
                                     </span>
                                     {mfaSecondsLeft > 0 && (
                                         <span className="mfa-otp-timer-value">{formatCountdown(mfaSecondsLeft)}</span>
@@ -670,20 +828,32 @@ export default function Login() {
                                 </button>
 
                                 <div className="mfa-otp-secondary">
+                                    {mfaState.selectedMethod === 'email' && (
+                                        <button
+                                            type="button"
+                                            className="mfa-otp-secondary-btn"
+                                            onClick={() => void handleResendOtp()}
+                                            disabled={mfaResending || mfaVerifying || mfaResendSecondsLeft > 0 || mfaState.resendsRemaining === 0}
+                                        >
+                                            {mfaResending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+                                            {mfaResending
+                                                ? 'Sending...'
+                                                : mfaState.resendsRemaining === 0
+                                                    ? 'No Resends Left'
+                                                    : mfaResendSecondsLeft > 0
+                                                        ? `Resend in ${mfaResendSecondsLeft}s`
+                                                        : 'Resend Code'}
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         className="mfa-otp-secondary-btn"
-                                        onClick={() => void handleResendOtp()}
-                                        disabled={mfaResending || mfaVerifying || mfaResendSecondsLeft > 0 || mfaState.resendsRemaining === 0}
+                                        data-testid="mfa-switch-method"
+                                        onClick={() => selectMfaMethod('choose')}
+                                        disabled={mfaVerifying || mfaSendingEmail}
                                     >
-                                        {mfaResending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
-                                        {mfaResending
-                                            ? 'Sending...'
-                                            : mfaState.resendsRemaining === 0
-                                                ? 'No Resends Left'
-                                                : mfaResendSecondsLeft > 0
-                                                    ? `Resend in ${mfaResendSecondsLeft}s`
-                                                    : 'Resend Code'}
+                                        <RefreshCw size={15} />
+                                        Use another verification method
                                     </button>
                                     <button
                                         type="button"

@@ -1114,6 +1114,7 @@ APPLICANT SECTION DIVIDER
 
 .mfa-otp-secondary {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
 }
 
@@ -1154,4 +1155,104 @@ APPLICANT SECTION DIVIDER
         letter-spacing: 0.45em;
         text-indent: 0.45em;
     }
+}
+
+/* Method chooser (authenticator app vs. email code) */
+.mfa-method-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.mfa-method-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 14px 16px;
+    border-radius: var(--radius-sm, 8px);
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--s0, #ffffff);
+    color: var(--ts, #374151);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mfa-method-card:hover:not(:disabled):not(.is-disabled) {
+    border-color: var(--primary, #00a99d);
+    background: var(--s1, #f7f9ff);
+}
+
+.mfa-method-card:focus-visible {
+    outline: none;
+    border-color: var(--primary, #00a99d);
+    box-shadow: 0 0 0 3px var(--teal-bg, rgba(0, 169, 157, 0.12));
+}
+
+.mfa-method-card:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.mfa-method-card.is-disabled {
+    background: var(--s1, #f7f9ff);
+    cursor: not-allowed;
+    opacity: 0.7;
+}
+
+.mfa-method-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
+    color: var(--teal-dark, #007a72);
+}
+
+.mfa-method-card.is-disabled .mfa-method-icon {
+    background: var(--border, #e2e8f0);
+    color: var(--ts, #64748b);
+}
+
+.mfa-method-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+.mfa-method-text strong {
+    color: var(--tp, #0f172a);
+    font-size: 0.9rem;
+}
+
+.mfa-method-text b {
+    color: var(--tp, #0f172a);
+    word-break: break-all;
+}
+
+.mfa-method-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--teal-bg, rgba(0, 169, 157, 0.12));
+    color: var(--teal-dark, #007a72);
+    font-size: 0.68rem;
+    font-style: normal;
+    font-weight: 700;
+    vertical-align: middle;
+}
+
+.mfa-method-chevron {
+    flex-shrink: 0;
+    color: var(--ts, #94a3b8);
 }

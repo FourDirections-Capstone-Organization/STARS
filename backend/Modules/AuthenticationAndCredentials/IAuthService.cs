@@ -17,10 +17,18 @@ public interface IAuthService
     Task<ApiResponseDTO<OnboardingStatusDTO>> GetOnboardingStatusAsync(string employeeNumber);
     Task<ApiResponseDTO<AuthResponseDTO>> CompleteOnboardingAsync(CompleteOnboardingDTO dto, string? ipAddress = null, string? userAgent = null);
 
-    // Email OTP MFA (NIST SP 800-63B-4 §3.1.3.2)
-    Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null);
+    // Multi-method MFA: authenticator app (RFC 6238 TOTP) or email OTP (NIST SP 800-63B-4 §3.1.3.2)
+    Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null, string method = MfaMethods.Email);
+    Task<ApiResponseDTO<MfaResendResponseDTO>> SendMfaEmailOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null);
     Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null);
     Task<ApiResponseDTO<bool>> CancelMfaChallengeAsync(Guid challengeId, string challengeToken);
+
+    // Authenticator app enrollment (OWASP MFA Cheat Sheet: re-authenticate, then prove possession)
+    Task<ApiResponseDTO<TotpStatusResponseDTO>> GetTotpStatusAsync(Guid userId);
+    Task<ApiResponseDTO<TotpSetupResponseDTO>> BeginTotpSetupAsync(Guid userId, string currentPassword, string? ipAddress = null);
+    Task<ApiResponseDTO<TotpStatusResponseDTO>> ConfirmTotpSetupAsync(Guid userId, string code, string? ipAddress = null);
+    Task<ApiResponseDTO<TotpStatusResponseDTO>> DisableTotpAsync(Guid userId, string currentPassword, string? totpCode, string? ipAddress = null);
+    Task<ApiResponseDTO<bool>> AdminResetUserTotpAsync(Guid targetUserId, Guid actorUserId, string? ipAddress = null);
 
     // Multi-Session Management
     Task<ApiResponseDTO<SessionsListResponseDTO>> GetSessionsAsync(Guid userId, Guid? currentSessionId, long? sinceVersion = null);

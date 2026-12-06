@@ -799,7 +799,9 @@ public class AppDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.ChallengeTokenHash).IsRequired().HasMaxLength(128);
+            // NOT NULL, but empty until an email code is sent (authenticator-app logins never send one)
             entity.Property(e => e.OtpCodeHash).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.VerifiedMethod).HasMaxLength(20);
             // Concurrency token: consuming a code runs UPDATE ... WHERE "Status" = 'Pending',
             // so a replayed or concurrent verification can never create a second session.
             entity.Property(e => e.Status).IsRequired().HasMaxLength(20).IsConcurrencyToken();
