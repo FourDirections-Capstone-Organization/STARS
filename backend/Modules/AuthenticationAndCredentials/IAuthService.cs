@@ -23,6 +23,13 @@ public interface IAuthService
     Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null);
     Task<ApiResponseDTO<bool>> CancelMfaChallengeAsync(Guid challengeId, string challengeToken);
 
+    // Authenticator app enrollment (OWASP MFA Cheat Sheet: re-authenticate, then prove possession)
+    Task<ApiResponseDTO<TotpStatusResponseDTO>> GetTotpStatusAsync(Guid userId);
+    Task<ApiResponseDTO<TotpSetupResponseDTO>> BeginTotpSetupAsync(Guid userId, string currentPassword, string? ipAddress = null);
+    Task<ApiResponseDTO<TotpStatusResponseDTO>> ConfirmTotpSetupAsync(Guid userId, string code, string? ipAddress = null);
+    Task<ApiResponseDTO<TotpStatusResponseDTO>> DisableTotpAsync(Guid userId, string currentPassword, string? totpCode, string? ipAddress = null);
+    Task<ApiResponseDTO<bool>> AdminResetUserTotpAsync(Guid targetUserId, Guid actorUserId, string? ipAddress = null);
+
     // Multi-Session Management
     Task<ApiResponseDTO<SessionsListResponseDTO>> GetSessionsAsync(Guid userId, Guid? currentSessionId, long? sinceVersion = null);
     Task<ApiResponseDTO<SessionLogsResponseDTO>> GetSessionLogsAsync(Guid userId, int page = 1, int pageSize = 10, string? search = null, long? sinceVersion = null);
