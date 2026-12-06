@@ -759,6 +759,9 @@ public class UserService : IUserService
         user.FailedLoginAttempts = 0;
         user.LockedOutAt = null;
         user.LockoutReason = null;
+        // A Manager unlock also clears any email OTP MFA lockout
+        user.MfaConsecutiveFailedAttempts = 0;
+        user.MfaLockedUntil = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();

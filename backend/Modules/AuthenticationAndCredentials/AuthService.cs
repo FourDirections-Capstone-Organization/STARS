@@ -32,6 +32,8 @@ public class AuthService : IAuthService
     private readonly IMfaChallengeCache? _mfaChallengeCache;
     private readonly IIpLocationResolver? _ipLocationResolver;
     private readonly SessionSettings _sessionSettings;
+    private readonly IEmailBackgroundQueue? _emailQueue;
+    private readonly MfaSettings _mfaSettings;
     private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthService(
@@ -45,7 +47,9 @@ public class AuthService : IAuthService
         ISessionStateCache? sessionStateCache = null,
         IMfaChallengeCache? mfaChallengeCache = null,
         IIpLocationResolver? ipLocationResolver = null,
-        IOptions<SessionSettings>? sessionSettings = null)
+        IOptions<SessionSettings>? sessionSettings = null,
+        IEmailBackgroundQueue? emailQueue = null,
+        IOptions<MfaSettings>? mfaSettings = null)
     {
         _db = db;
         _jwtSettings = jwtSettings.Value;
@@ -58,6 +62,9 @@ public class AuthService : IAuthService
         _mfaChallengeCache = mfaChallengeCache;
         _ipLocationResolver = ipLocationResolver;
         _sessionSettings = sessionSettings?.Value ?? new SessionSettings();
+        _emailQueue = emailQueue;
+        // Secure by default: MFA is on unless configuration explicitly disables it
+        _mfaSettings = mfaSettings?.Value ?? new MfaSettings();
     }
 
     private const int MaxFailedLoginAttempts = 3;
@@ -183,36 +190,27 @@ public class AuthService : IAuthService
         var location = await ResolveLocationSafeAsync(ipAddress);
         var fullName = GetFullName(user);
 
-        // Concurrent sessions are allowed: each successful login gets its own UserSession
-        var refreshToken = GenerateRefreshToken();
-        var refreshTokenHash = TokenHasher.HashToken(refreshToken);
-        var refreshExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
-
-        var session = new UserSession
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            RefreshTokenHash = refreshTokenHash,
-            RefreshTokenExpiry = refreshExpiry,
-            DeviceName = deviceInfo.DeviceName,
-            DeviceType = deviceInfo.DeviceType,
-            Browser = deviceInfo.Browser,
-            OperatingSystem = deviceInfo.OperatingSystem,
-            IpAddress = ipAddress,
-            Location = location,
-            CreatedAt = now,
-            LastActivityAt = now
-        };
-        _db.UserSessions.Add(session);
-
-        // Keep User columns synchronized for backward compatibility (SEC-08 / presence)
-        user.ActiveSessionId = session.Id;
-        user.RefreshToken = refreshTokenHash;
-        user.RefreshTokenExpiry = refreshExpiry;
-        user.LastActivityAt = now;
+        // Password step succeeded: clear the password failure counter (never the MFA counter)
         user.FailedLoginAttempts = 0;
         user.LockedOutAt = null;
         user.LockoutReason = null;
+
+        // STARS accounts must complete email OTP MFA before any session is issued.
+        // DMS-only / FOMS-only legacy accounts keep the direct path (EC-11).
+        if (_mfaSettings.Enabled && allowedSystems.Contains("STARS"))
+        {
+            if (user.MfaLockedUntil.HasValue && user.MfaLockedUntil.Value > now)
+            {
+                await _db.SaveChangesAsync();
+                return MfaLockedFailure<AuthResponseDTO>(user.MfaLockedUntil.Value, now);
+            }
+
+            return await IssueMfaChallengeAsync(user, fullName, deviceInfo, ipAddress, location, now);
+        }
+
+        var (session, refreshToken) = AddUserSession(
+            user, deviceInfo.DeviceName, deviceInfo.DeviceType, deviceInfo.Browser, deviceInfo.OperatingSystem,
+            ipAddress, location, now);
 
         var accessToken = GenerateJwtToken(user, session.Id);
 
@@ -227,11 +225,7 @@ public class AuthService : IAuthService
 
         await _db.SaveChangesAsync();
 
-        var activeMap = new Dictionary<Guid, DateTime> { [session.Id] = now };
-        _sessionStateCache?.Set(
-            user.Id,
-            new SessionCacheEntry(user.IsActive, user.IsDeactivated, session.Id, now, activeMap));
-        _sessionStateCache?.BumpSessionsVersion(user.Id);
+        WarmSessionCache(user, session.Id, now);
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
 
@@ -1405,6 +1399,610 @@ public class AuthService : IAuthService
         _sessionStateCache?.BumpSessionsVersion(userId);
 
         return ApiResponseDTO<int>.Success(otherSessions.Count, $"Revoked {otherSessions.Count} other session(s)");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Email OTP MFA (NIST SP 800-63B-4 §3.1.3.2)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public const string MfaCodeInvalidRequest = "MFA_INVALID_REQUEST";
+    public const string MfaCodeChallengeInvalid = "MFA_CHALLENGE_INVALID";
+    public const string MfaCodeInvalidCode = "MFA_INVALID_CODE";
+    public const string MfaCodeExpired = "MFA_CODE_EXPIRED";
+    public const string MfaCodeAlreadyUsed = "MFA_CODE_ALREADY_USED";
+    public const string MfaCodeChallengeCancelled = "MFA_CHALLENGE_CANCELLED";
+    public const string MfaCodeLocked = "MFA_LOCKED";
+    public const string MfaCodeResendCooldown = "MFA_RESEND_COOLDOWN";
+    public const string MfaCodeMaxResends = "MFA_MAX_RESENDS_REACHED";
+
+    private const string InvalidChallengeMessage = "This verification request is invalid. Please sign in again.";
+
+    public async Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null)
+    {
+        if (challengeId == Guid.Empty || string.IsNullOrWhiteSpace(challengeToken))
+            return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        var code = otpCode?.Trim() ?? string.Empty;
+        if (!IsWellFormedOtp(code))
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Enter the 6-digit verification code.", MfaCodeInvalidRequest);
+
+        var now = DateTime.UtcNow;
+        var tokenHash = TokenHasher.HashToken(challengeToken.Trim());
+
+        // Cache fast path: bad token, consumed, cancelled or expired challenges never reach PostgreSQL
+        var cacheRejection = RejectFromCache<AuthResponseDTO>(challengeId, tokenHash, now);
+        if (cacheRejection is not null)
+            return cacheRejection;
+
+        var challenge = await _db.MfaChallenges.FirstOrDefaultAsync(c => c.Id == challengeId);
+        if (challenge is null || !ConstantTimeEquals(challenge.ChallengeTokenHash, tokenHash))
+            return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        var user = await _db.Users.FindAsync(challenge.UserId);
+        if (user is null)
+            return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        if (user.MfaLockedUntil.HasValue && user.MfaLockedUntil.Value > now)
+            return MfaLockedFailure<AuthResponseDTO>(user.MfaLockedUntil.Value, now);
+
+        var stateRejection = RejectByChallengeState<AuthResponseDTO>(challenge, now);
+        if (stateRejection is not null)
+        {
+            CacheChallenge(challenge);
+            return stateRejection;
+        }
+
+        // An account disabled while the code was in flight cannot finish signing in
+        if (user.IsArchived || user.IsDeactivated || !user.IsActive || !user.IsEmailVerified)
+        {
+            challenge.Status = MfaChallengeStatus.Cancelled;
+            await _db.SaveChangesAsync();
+            CacheChallenge(challenge);
+            return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+        }
+
+        var fullName = GetFullName(user);
+
+        if (!ConstantTimeEquals(challenge.OtpCodeHash, ComputeOtpHmac(challenge.Id, code)))
+        {
+            return await RegisterFailedOtpAttemptAsync(user, challenge, fullName, ipAddress, now);
+        }
+
+        // Valid code: consume the challenge and issue the session in one SaveChanges.
+        // MfaChallenge.Status is a concurrency token, so a concurrent replay of the same code
+        // fails the UPDATE ... WHERE "Status" = 'Pending' and creates no second session (EC-2).
+        var (session, refreshToken) = AddUserSession(
+            user, challenge.DeviceName, challenge.DeviceType, challenge.Browser, challenge.OperatingSystem,
+            ipAddress ?? challenge.IpAddress, challenge.Location, now);
+
+        challenge.Status = MfaChallengeStatus.Verified;
+        challenge.ConsumedAt = now;
+        challenge.VerifiedSessionId = session.Id;
+
+        user.MfaConsecutiveFailedAttempts = 0;
+        user.MfaLockedUntil = null;
+
+        var accessToken = GenerateJwtToken(user, session.Id);
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Login,
+            "User",
+            user.Id,
+            ipAddress,
+            $"User {fullName} logged in from {challenge.DeviceName} (email verification code confirmed)",
+            "Authentication");
+
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _db.ChangeTracker.Clear();
+            return ApiResponseDTO<AuthResponseDTO>.Failure(
+                "This verification code has already been used. Please sign in again.",
+                MfaCodeAlreadyUsed);
+        }
+
+        CacheChallenge(challenge);
+        WarmSessionCache(user, session.Id, now);
+
+        _logger.LogInformation("User logged in after MFA: {EmployeeNumber} ({DeviceName})", user.EmployeeNumber, challenge.DeviceName);
+
+        var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
+        return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
+    }
+
+    public async Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null)
+    {
+        if (challengeId == Guid.Empty || string.IsNullOrWhiteSpace(challengeToken))
+            return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        var now = DateTime.UtcNow;
+        var tokenHash = TokenHasher.HashToken(challengeToken.Trim());
+        var maxResends = _mfaSettings.EffectiveMaxResendsPerChallenge;
+
+        var cached = _mfaChallengeCache?.Get(challengeId);
+        if (cached is not null)
+        {
+            if (!ConstantTimeEquals(cached.ChallengeTokenHash, tokenHash))
+                return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+            if (cached.Status != MfaChallengeStatus.Pending && cached.Status != MfaChallengeStatus.LockedOut)
+                return TerminalStatusFailure<MfaResendResponseDTO>(cached.Status);
+
+            if (cached.Status == MfaChallengeStatus.Pending)
+            {
+                var cachedThrottle = RejectResendThrottle(cached.ResendAvailableAt, cached.ResendCount, maxResends, now);
+                if (cachedThrottle is not null)
+                    return cachedThrottle;
+            }
+        }
+
+        var challenge = await _db.MfaChallenges.FirstOrDefaultAsync(c => c.Id == challengeId);
+        if (challenge is null || !ConstantTimeEquals(challenge.ChallengeTokenHash, tokenHash))
+            return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        var user = await _db.Users.FindAsync(challenge.UserId);
+        if (user is null)
+            return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        if (user.MfaLockedUntil.HasValue && user.MfaLockedUntil.Value > now)
+            return MfaLockedFailure<MfaResendResponseDTO>(user.MfaLockedUntil.Value, now);
+
+        // A time-expired but still Pending challenge may be resent: the fresh code gets a new window,
+        // bounded by the resend cap and cooldown.
+        if (challenge.Status != MfaChallengeStatus.Pending)
+        {
+            CacheChallenge(challenge);
+            return TerminalStatusFailure<MfaResendResponseDTO>(challenge.Status);
+        }
+
+        if (user.IsArchived || user.IsDeactivated || !user.IsActive || !user.IsEmailVerified)
+            return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        var throttle = RejectResendThrottle(challenge.ResendAvailableAt, challenge.ResendCount, maxResends, now);
+        if (throttle is not null)
+        {
+            CacheChallenge(challenge);
+            return throttle;
+        }
+
+        // Rotate the code. The old code stops working immediately (EC-6).
+        // NIST SP 800-63B-4 §3.1.3.2: resending never resets User.MfaConsecutiveFailedAttempts (EC-5).
+        var otpCode = GenerateOtpCode();
+        challenge.OtpCodeHash = ComputeOtpHmac(challenge.Id, otpCode);
+        challenge.ResendCount++;
+        challenge.ExpiresAt = now.AddSeconds(_mfaSettings.EffectiveOtpLifetimeSeconds);
+        challenge.LastSentAt = now;
+        challenge.ResendAvailableAt = now.AddSeconds(_mfaSettings.EffectiveResendCooldownSeconds);
+
+        var fullName = GetFullName(user);
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Sign-in verification code resent to {MaskEmail(user.Email)}",
+            "Authentication");
+
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _db.ChangeTracker.Clear();
+            return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+        }
+
+        CacheChallenge(challenge);
+        await DispatchMfaOtpEmailAsync(user, fullName, otpCode, challenge);
+
+        return ApiResponseDTO<MfaResendResponseDTO>.Success(new MfaResendResponseDTO
+        {
+            ExpiresAt = challenge.ExpiresAt,
+            RemainingSeconds = _mfaSettings.EffectiveOtpLifetimeSeconds,
+            ResendCooldownSeconds = _mfaSettings.EffectiveResendCooldownSeconds,
+            ResendsRemaining = Math.Max(0, maxResends - challenge.ResendCount)
+        }, "A new verification code has been sent.");
+    }
+
+    public async Task<ApiResponseDTO<bool>> CancelMfaChallengeAsync(Guid challengeId, string challengeToken)
+    {
+        if (challengeId == Guid.Empty || string.IsNullOrWhiteSpace(challengeToken))
+            return ApiResponseDTO<bool>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        var tokenHash = TokenHasher.HashToken(challengeToken.Trim());
+
+        var cached = _mfaChallengeCache?.Get(challengeId);
+        if (cached is not null)
+        {
+            if (!ConstantTimeEquals(cached.ChallengeTokenHash, tokenHash))
+                return ApiResponseDTO<bool>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+            if (cached.Status != MfaChallengeStatus.Pending)
+                return ApiResponseDTO<bool>.Success(true, "Verification cancelled.");
+        }
+
+        var challenge = await _db.MfaChallenges.FirstOrDefaultAsync(c => c.Id == challengeId);
+        if (challenge is null || !ConstantTimeEquals(challenge.ChallengeTokenHash, tokenHash))
+            return ApiResponseDTO<bool>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        if (challenge.Status == MfaChallengeStatus.Pending)
+        {
+            challenge.Status = MfaChallengeStatus.Cancelled;
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Already verified or cancelled by a concurrent request: nothing left to cancel
+                _db.ChangeTracker.Clear();
+                _mfaChallengeCache?.Invalidate(challengeId);
+                return ApiResponseDTO<bool>.Success(true, "Verification cancelled.");
+            }
+        }
+
+        CacheChallenge(challenge);
+        return ApiResponseDTO<bool>.Success(true, "Verification cancelled.");
+    }
+
+    private async Task<ApiResponseDTO<AuthResponseDTO>> IssueMfaChallengeAsync(
+        User user, string fullName, ParsedDeviceInfo deviceInfo, string? ipAddress, string location, DateTime now)
+    {
+        // Only one live challenge per user: a new sign-in supersedes any earlier pending code
+        var priorChallenges = await _db.MfaChallenges
+            .Where(c => c.UserId == user.Id && c.Status == MfaChallengeStatus.Pending)
+            .ToListAsync();
+        foreach (var prior in priorChallenges)
+        {
+            prior.Status = MfaChallengeStatus.Expired;
+        }
+
+        var challengeToken = GenerateSecureToken();
+        var otpCode = GenerateOtpCode();
+        var challenge = new MfaChallenge
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            ChallengeTokenHash = TokenHasher.HashToken(challengeToken),
+            Status = MfaChallengeStatus.Pending,
+            DeviceName = Truncate(deviceInfo.DeviceName, 120, "Unknown Device"),
+            DeviceType = Truncate(deviceInfo.DeviceType, 30, "Desktop"),
+            Browser = Truncate(deviceInfo.Browser, 60, "Unknown Browser"),
+            OperatingSystem = Truncate(deviceInfo.OperatingSystem, 60, "Unknown OS"),
+            IpAddress = string.IsNullOrWhiteSpace(ipAddress) ? null : Truncate(ipAddress, 64, string.Empty),
+            Location = Truncate(location, 160, "Approximate location unavailable"),
+            CreatedAt = now,
+            ExpiresAt = now.AddSeconds(_mfaSettings.EffectiveOtpLifetimeSeconds),
+            LastSentAt = now,
+            ResendAvailableAt = now.AddSeconds(_mfaSettings.EffectiveResendCooldownSeconds)
+        };
+        challenge.OtpCodeHash = ComputeOtpHmac(challenge.Id, otpCode);
+        _db.MfaChallenges.Add(challenge);
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Password verified; sign-in verification code sent to {MaskEmail(user.Email)} for {challenge.DeviceName}",
+            "Authentication");
+
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // A superseded challenge was consumed concurrently; retrying from the login form is safe
+            _db.ChangeTracker.Clear();
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Sign-in could not be completed. Please try again.");
+        }
+
+        foreach (var prior in priorChallenges)
+        {
+            _mfaChallengeCache?.Invalidate(prior.Id);
+        }
+        CacheChallenge(challenge);
+
+        await DispatchMfaOtpEmailAsync(user, fullName, otpCode, challenge);
+
+        _logger.LogInformation(
+            "MFA challenge {ChallengeId} issued for {EmployeeNumber} ({DeviceName})",
+            challenge.Id, user.EmployeeNumber, challenge.DeviceName);
+
+        var response = new AuthResponseDTO
+        {
+            RequiresMfa = true,
+            MfaChallengeId = challenge.Id,
+            MfaChallengeToken = challengeToken,
+            MaskedEmail = MaskEmail(user.Email),
+            MfaExpiresAt = challenge.ExpiresAt,
+            RemainingSeconds = _mfaSettings.EffectiveOtpLifetimeSeconds,
+            ResendCooldownSeconds = _mfaSettings.EffectiveResendCooldownSeconds,
+            AllowedSystems = user.AllowedSystems ?? "STARS"
+        };
+
+        return ApiResponseDTO<AuthResponseDTO>.Success(response, "A verification code has been sent to your registered email address.");
+    }
+
+    private async Task<ApiResponseDTO<AuthResponseDTO>> RegisterFailedOtpAttemptAsync(
+        User user, MfaChallenge challenge, string fullName, string? ipAddress, DateTime now)
+    {
+        var maxAttempts = _mfaSettings.EffectiveMaxConsecutiveFailedAttempts;
+        user.MfaConsecutiveFailedAttempts++;
+        user.UpdatedAt = now;
+
+        if (user.MfaConsecutiveFailedAttempts >= maxAttempts)
+        {
+            var lockedUntil = now.AddMinutes(_mfaSettings.EffectiveLockoutDurationMinutes);
+            user.MfaLockedUntil = lockedUntil;
+            challenge.Status = MfaChallengeStatus.LockedOut;
+
+            _auditLogService.StageLog(
+                user.Id,
+                AuditActionType.Update,
+                "User",
+                user.Id,
+                ipAddress,
+                $"Sign-in verification locked for {_mfaSettings.EffectiveLockoutDurationMinutes} minutes after {user.MfaConsecutiveFailedAttempts} consecutive invalid codes",
+                "Authentication");
+
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                _db.ChangeTracker.Clear();
+                return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+            }
+
+            CacheChallenge(challenge);
+            _logger.LogWarning("MFA locked for {EmployeeNumber} after {Attempts} invalid codes", user.EmployeeNumber, user.MfaConsecutiveFailedAttempts);
+            return MfaLockedFailure<AuthResponseDTO>(lockedUntil, now);
+        }
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Invalid sign-in verification code entered ({user.MfaConsecutiveFailedAttempts} of {maxAttempts})",
+            "Authentication");
+
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _db.ChangeTracker.Clear();
+            return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+        }
+
+        var remaining = maxAttempts - user.MfaConsecutiveFailedAttempts;
+        var failure = ApiResponseDTO<AuthResponseDTO>.Failure(
+            $"Invalid verification code. {remaining} attempt(s) remaining.",
+            MfaCodeInvalidCode);
+        failure.RemainingAttempts = remaining;
+        return failure;
+    }
+
+    private ApiResponseDTO<T>? RejectFromCache<T>(Guid challengeId, string tokenHash, DateTime now)
+    {
+        var cached = _mfaChallengeCache?.Get(challengeId);
+        if (cached is null)
+            return null;
+
+        if (!ConstantTimeEquals(cached.ChallengeTokenHash, tokenHash))
+            return ApiResponseDTO<T>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        // LockedOut needs the user's lockout end time, so it is answered from the database
+        if (cached.Status == MfaChallengeStatus.LockedOut)
+            return null;
+
+        if (cached.Status != MfaChallengeStatus.Pending)
+            return TerminalStatusFailure<T>(cached.Status);
+
+        if (cached.ExpiresAt <= now)
+            return ExpiredFailure<T>();
+
+        return null;
+    }
+
+    private static ApiResponseDTO<T>? RejectByChallengeState<T>(MfaChallenge challenge, DateTime now)
+    {
+        if (challenge.Status != MfaChallengeStatus.Pending || challenge.ConsumedAt.HasValue)
+            return TerminalStatusFailure<T>(challenge.ConsumedAt.HasValue ? MfaChallengeStatus.Verified : challenge.Status);
+
+        if (challenge.ExpiresAt <= now)
+            return ExpiredFailure<T>();
+
+        return null;
+    }
+
+    private static ApiResponseDTO<T> TerminalStatusFailure<T>(string status) => status switch
+    {
+        MfaChallengeStatus.Verified => ApiResponseDTO<T>.Failure(
+            "This verification code has already been used. Please sign in again.", MfaCodeAlreadyUsed),
+        MfaChallengeStatus.Expired => ApiResponseDTO<T>.Failure(
+            "This verification code has expired. Please sign in again.", MfaCodeExpired),
+        MfaChallengeStatus.Cancelled => ApiResponseDTO<T>.Failure(
+            "This verification request was cancelled. Please sign in again.", MfaCodeChallengeCancelled),
+        MfaChallengeStatus.LockedOut => ApiResponseDTO<T>.Failure(
+            "Too many invalid verification codes. Please sign in again later.", MfaCodeLocked),
+        _ => ApiResponseDTO<T>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid)
+    };
+
+    private static ApiResponseDTO<T> ExpiredFailure<T>() => ApiResponseDTO<T>.Failure(
+        "This verification code has expired. Request a new code or sign in again.", MfaCodeExpired);
+
+    private static ApiResponseDTO<T> MfaLockedFailure<T>(DateTime lockedUntil, DateTime now)
+    {
+        var seconds = Math.Max(1, (int)Math.Ceiling((lockedUntil - now).TotalSeconds));
+        var minutes = (int)Math.Ceiling(seconds / 60.0);
+        var failure = ApiResponseDTO<T>.Failure(
+            $"Too many invalid verification codes. Please try again in {minutes} minute(s).",
+            MfaCodeLocked);
+        failure.RetryAfterSeconds = seconds;
+        return failure;
+    }
+
+    private static ApiResponseDTO<MfaResendResponseDTO>? RejectResendThrottle(
+        DateTime resendAvailableAt, int resendCount, int maxResends, DateTime now)
+    {
+        if (resendCount >= maxResends)
+        {
+            return ApiResponseDTO<MfaResendResponseDTO>.Failure(
+                "You have reached the maximum number of code resends. Please sign in again.",
+                MfaCodeMaxResends);
+        }
+
+        if (resendAvailableAt > now)
+        {
+            var wait = Math.Max(1, (int)Math.Ceiling((resendAvailableAt - now).TotalSeconds));
+            var failure = ApiResponseDTO<MfaResendResponseDTO>.Failure(
+                $"Please wait {wait} second(s) before requesting a new code.",
+                MfaCodeResendCooldown);
+            failure.RetryAfterSeconds = wait;
+            return failure;
+        }
+
+        return null;
+    }
+
+    private void CacheChallenge(MfaChallenge challenge)
+    {
+        _mfaChallengeCache?.Set(new MfaChallengeCacheSnapshot(
+            challenge.Id,
+            challenge.UserId,
+            challenge.ChallengeTokenHash,
+            challenge.Status,
+            challenge.ExpiresAt,
+            challenge.ResendAvailableAt,
+            challenge.ResendCount));
+    }
+
+    private async System.Threading.Tasks.Task DispatchMfaOtpEmailAsync(User user, string fullName, string otpCode, MfaChallenge challenge)
+    {
+        var expiresInMinutes = (int)Math.Ceiling(_mfaSettings.EffectiveOtpLifetimeSeconds / 60.0);
+
+        // SEC-18: the OTP is never written to logs; failures log only the challenge id
+        if (_emailQueue != null)
+        {
+            try
+            {
+                await _emailQueue.EnqueueAsync(EmailQueueItem.CreateMfaOtp(
+                    user.Email, fullName, otpCode, expiresInMinutes, challenge.DeviceName, challenge.Location));
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to queue MFA email for challenge {ChallengeId}; sending directly", challenge.Id);
+            }
+        }
+
+        try
+        {
+            await _emailService.SendMfaOtpEmailAsync(
+                user.Email, fullName, otpCode, expiresInMinutes, challenge.DeviceName, challenge.Location);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send MFA email for challenge {ChallengeId}", challenge.Id);
+        }
+    }
+
+    /// <summary>Uniform 6-digit code from the OS CSPRNG (no modulo bias).</summary>
+    private static string GenerateOtpCode() => RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+
+    private static bool IsWellFormedOtp(string code) => code.Length == 6 && code.All(char.IsAsciiDigit);
+
+    /// <summary>HMAC-SHA256 keyed with the JWT secret and bound to the challenge id (SEC-06).</summary>
+    private string ComputeOtpHmac(Guid challengeId, string otpCode)
+    {
+        var key = Encoding.UTF8.GetBytes(_jwtSettings.SecretKey);
+        var payload = Encoding.UTF8.GetBytes($"{challengeId:N}:{otpCode}");
+        return Convert.ToHexString(HMACSHA256.HashData(key, payload));
+    }
+
+    internal static string MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return string.Empty;
+
+        var at = email.IndexOf('@');
+        if (at <= 0)
+            return "***";
+
+        var local = email[..at];
+        var domain = email[at..];
+        var masked = local.Length <= 2
+            ? $"{local[0]}***"
+            : $"{local[0]}***{local[^1]}";
+        return masked + domain;
+    }
+
+    private static string Truncate(string? value, int maxLength, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return fallback;
+        return value.Length <= maxLength ? value : value[..maxLength];
+    }
+
+    private (UserSession Session, string RefreshToken) AddUserSession(
+        User user, string deviceName, string deviceType, string browser, string operatingSystem,
+        string? ipAddress, string location, DateTime now)
+    {
+        // Concurrent sessions are allowed: each successful sign-in gets its own UserSession
+        var refreshToken = GenerateRefreshToken();
+        var refreshTokenHash = TokenHasher.HashToken(refreshToken);
+        var refreshExpiry = now.AddDays(_jwtSettings.RefreshTokenExpirationInDays);
+
+        var session = new UserSession
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            RefreshTokenHash = refreshTokenHash,
+            RefreshTokenExpiry = refreshExpiry,
+            DeviceName = deviceName,
+            DeviceType = deviceType,
+            Browser = browser,
+            OperatingSystem = operatingSystem,
+            IpAddress = ipAddress,
+            Location = location,
+            CreatedAt = now,
+            LastActivityAt = now
+        };
+        _db.UserSessions.Add(session);
+
+        // Keep User columns synchronized for backward compatibility (SEC-08 / presence)
+        user.ActiveSessionId = session.Id;
+        user.RefreshToken = refreshTokenHash;
+        user.RefreshTokenExpiry = refreshExpiry;
+        user.LastActivityAt = now;
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = null;
+        user.LockoutReason = null;
+
+        return (session, refreshToken);
+    }
+
+    private void WarmSessionCache(User user, Guid sessionId, DateTime now)
+    {
+        var activeMap = new Dictionary<Guid, DateTime> { [sessionId] = now };
+        _sessionStateCache?.Set(
+            user.Id,
+            new SessionCacheEntry(user.IsActive, user.IsDeactivated, sessionId, now, activeMap));
+        _sessionStateCache?.BumpSessionsVersion(user.Id);
     }
 
     private async System.Threading.Tasks.Task RevokeAllSessionsAndPendingChallengesAsync(Guid userId, string reason, DateTime now)
