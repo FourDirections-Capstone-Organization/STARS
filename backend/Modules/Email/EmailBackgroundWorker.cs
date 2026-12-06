@@ -169,6 +169,12 @@ public sealed class EmailBackgroundWorker : BackgroundService
                 item.ToName,
                 item.UrlOrEmployeeNumber ?? string.Empty,
                 item.TokenOrPassword ?? string.Empty),
+            EmailJobKind.MfaOtpCode => emailService.BuildMfaOtpEmail(
+                item.ToName,
+                item.TokenOrPassword ?? string.Empty,
+                item.ExpiresInMinutes,
+                item.DeviceName ?? string.Empty,
+                item.Location ?? string.Empty),
             _ => (item.Title, item.Message)
         };
 
@@ -193,6 +199,15 @@ public sealed class EmailBackgroundWorker : BackgroundService
                             item.ToName,
                             item.UrlOrEmployeeNumber ?? string.Empty,
                             item.TokenOrPassword ?? string.Empty);
+                        break;
+                    case EmailJobKind.MfaOtpCode:
+                        await emailService.SendMfaOtpEmailAsync(
+                            item.ToEmail,
+                            item.ToName,
+                            item.TokenOrPassword ?? string.Empty,
+                            item.ExpiresInMinutes,
+                            item.DeviceName ?? string.Empty,
+                            item.Location ?? string.Empty);
                         break;
                     case EmailJobKind.RawHtml:
                         await emailService.SendRawEmailAsync(item.ToEmail, item.Title, item.Message);
