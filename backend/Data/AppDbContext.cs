@@ -800,7 +800,9 @@ public class AppDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.ChallengeTokenHash).IsRequired().HasMaxLength(128);
             entity.Property(e => e.OtpCodeHash).IsRequired().HasMaxLength(128);
-            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            // Concurrency token: consuming a code runs UPDATE ... WHERE "Status" = 'Pending',
+            // so a replayed or concurrent verification can never create a second session.
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20).IsConcurrencyToken();
             entity.Property(e => e.DeviceName).IsRequired().HasMaxLength(120);
             entity.Property(e => e.DeviceType).IsRequired().HasMaxLength(30);
             entity.Property(e => e.Browser).HasMaxLength(60);
