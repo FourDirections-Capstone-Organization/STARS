@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, ShieldCheck, Clock, ArrowLeft } from 'lucide-react';
+import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, Mail, Clock, ArrowLeft, RefreshCw } from 'lucide-react';
 import { useToast } from '../../components/Toast/Toast';
 import api from '../../api';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
@@ -31,16 +31,28 @@ interface LoginResponse {
     termsVersionAccepted?: string;
 }
 
-interface PendingApprovalState {
-    requestId: string;
-    approvalToken: string;
-    expiresAt: string;
+interface MfaChallengeState {
+    challengeId: string;
+    challengeToken: string;
+    maskedEmail: string;
     deadlineMs: number;
+    resendAvailableMs: number;
+    resendsRemaining: number | null;
 }
 
-const APPROVAL_STATUS_POLL_MS = 2000;
+const OTP_LENGTH = 6;
+const DEFAULT_OTP_LIFETIME_SECONDS = 300;
+const DEFAULT_RESEND_COOLDOWN_SECONDS = 60;
 
-function computeApprovalDeadlineMs(remainingSeconds?: number | null, expiresAt?: string | null): number {
+/** MFA error codes that end the challenge: the user must sign in again. */
+const MFA_TERMINAL_CODES = new Set([
+    'MFA_LOCKED',
+    'MFA_CHALLENGE_INVALID',
+    'MFA_CODE_ALREADY_USED',
+    'MFA_CHALLENGE_CANCELLED',
+]);
+
+function computeDeadlineMs(remainingSeconds?: number | null, expiresAt?: string | null, fallbackSeconds = DEFAULT_OTP_LIFETIME_SECONDS): number {
     if (typeof remainingSeconds === 'number' && Number.isFinite(remainingSeconds) && remainingSeconds >= 0) {
         return Date.now() + remainingSeconds * 1000;
     }
@@ -48,7 +60,26 @@ function computeApprovalDeadlineMs(remainingSeconds?: number | null, expiresAt?:
         const parsed = new Date(expiresAt).getTime();
         if (Number.isFinite(parsed)) return parsed;
     }
-    return Date.now() + 120_000;
+    return Date.now() + fallbackSeconds * 1000;
+}
+
+function formatCountdown(totalSeconds: number): string {
+    const safe = Math.max(0, totalSeconds);
+    const m = Math.floor(safe / 60);
+    const sec = safe % 60;
+    return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function readMfaError(err: any): { code: string; message: string; remainingAttempts?: number; retryAfterSeconds?: number; status?: number } {
+    const body = err?.response?.data ?? {};
+    const retryHeader = Number(err?.response?.headers?.['retry-after']);
+    return {
+        code: body.code ?? body.Code ?? '',
+        message: body.message ?? body.Message ?? '',
+        remainingAttempts: body.remainingAttempts ?? body.RemainingAttempts,
+        retryAfterSeconds: body.retryAfterSeconds ?? body.RetryAfterSeconds ?? (Number.isFinite(retryHeader) ? retryHeader : undefined),
+        status: err?.response?.status,
+    };
 }
 
 /* ══════════════════════════════════════════
@@ -70,9 +101,13 @@ export default function Login() {
     const [pendingVerification, setPendingVerification] = useState(false);
     const [resending, setResending] = useState(false);
     const [resendCooldown, setResendCooldown] = useState(0);
-    const [approvalState, setApprovalState] = useState<PendingApprovalState | null>(null);
-    const [approvalSecondsLeft, setApprovalSecondsLeft] = useState(0);
-    const approvalDeadlineRef = useRef<number>(0);
+    const [mfaState, setMfaState] = useState<MfaChallengeState | null>(null);
+    const [otpCode, setOtpCode] = useState('');
+    const [mfaSecondsLeft, setMfaSecondsLeft] = useState(0);
+    const [mfaResendSecondsLeft, setMfaResendSecondsLeft] = useState(0);
+    const [mfaVerifying, setMfaVerifying] = useState(false);
+    const [mfaResending, setMfaResending] = useState(false);
+    const otpInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
         if (resendCooldown <= 0) return;
@@ -100,22 +135,6 @@ export default function Login() {
         const redirectParam = captureRedirectUriFromQuery();
 
         const params = new URLSearchParams(window.location.search || '');
-        const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
-        const urlApprovalRequestId = params.get('approvalRequestId') || hashParams.get('approvalRequestId');
-        const urlApprovalToken = params.get('approvalToken') || hashParams.get('approvalToken');
-        const urlApprovalExpiresAt = params.get('approvalExpiresAt') || hashParams.get('approvalExpiresAt');
-        if (urlApprovalRequestId && urlApprovalToken) {
-            const deadlineMs = computeApprovalDeadlineMs(null, urlApprovalExpiresAt);
-            approvalDeadlineRef.current = deadlineMs;
-            setApprovalState({
-                requestId: urlApprovalRequestId,
-                approvalToken: urlApprovalToken,
-                expiresAt: urlApprovalExpiresAt || new Date(deadlineMs).toISOString(),
-                deadlineMs,
-            });
-            return;
-        }
-
         if (params.get('reason') === 'inactivity') {
             updateStatus('You were logged out due to 15 minutes of inactivity.', 'info');
         }
@@ -252,117 +271,124 @@ export default function Login() {
         }
     }, [employeeId, navigate, success, updateStatus]);
 
-    const sendCancelBeacon = useCallback((requestId: string, approvalToken: string) => {
-        const payload = JSON.stringify({ requestId, approvalToken });
-        const baseUrl = ((api as any).defaults?.baseURL || '').replace(/\/$/, '');
-        const url = `${baseUrl}/api/Auth/login-approval/cancel`;
-        if (typeof fetch === 'function') {
-            void fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: payload,
-                keepalive: true,
-            }).catch(() => {});
-        }
-    }, []);
-
-    const handleCancelApproval = useCallback(async () => {
-        const current = approvalState;
-        setApprovalState(null);
-        updateStatus('', '');
-        setIsLoading(false);
-        if (current) {
-            try {
-                await api.post('/api/Auth/login-approval/cancel', {
-                    requestId: current.requestId,
-                    approvalToken: current.approvalToken,
-                });
-            } catch {
-                // Best-effort cancellation sync
-            }
-        }
-    }, [approvalState, updateStatus]);
+    // Live MFA countdown (code expiry + resend cooldown), synced from server-provided remaining seconds.
+    useEffect(() => {
+        if (!mfaState) return;
+        const tick = () => {
+            const now = Date.now();
+            setMfaSecondsLeft(Math.max(0, Math.ceil((mfaState.deadlineMs - now) / 1000)));
+            setMfaResendSecondsLeft(Math.max(0, Math.ceil((mfaState.resendAvailableMs - now) / 1000)));
+        };
+        tick();
+        const timer = setInterval(tick, 1000);
+        return () => clearInterval(timer);
+    }, [mfaState]);
 
     useEffect(() => {
-        if (!approvalState) return;
-        approvalDeadlineRef.current = approvalState.deadlineMs;
+        if (mfaState) otpInputRef.current?.focus();
+    }, [mfaState?.challengeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-        const updateCountdown = () => {
-            const remaining = Math.max(
-                0,
-                Math.ceil((approvalDeadlineRef.current - Date.now()) / 1000)
-            );
-            setApprovalSecondsLeft(remaining);
-            if (remaining <= 0) {
-                setApprovalState(null);
-                updateStatus('Login approval request expired. Please try signing in again.', 'error');
+    const exitMfa = useCallback((message = '', type: StatusType = '') => {
+        setMfaState(null);
+        setOtpCode('');
+        setMfaVerifying(false);
+        setMfaResending(false);
+        updateStatus(message, type);
+    }, [updateStatus]);
+
+    const handleVerifyOtp = async (e?: React.FormEvent<HTMLFormElement>) => {
+        e?.preventDefault();
+        if (!mfaState || mfaVerifying) return;
+        if (otpCode.length !== OTP_LENGTH) {
+            updateStatus(`Enter the ${OTP_LENGTH}-digit verification code.`, 'error');
+            return;
+        }
+
+        setMfaVerifying(true);
+        updateStatus('Verifying code...', 'info');
+        try {
+            const res = await api.post<any>('/api/Auth/mfa/verify', {
+                challengeId: mfaState.challengeId,
+                challengeToken: mfaState.challengeToken,
+                code: otpCode,
+            });
+            const d = res.data?.data ?? res.data;
+            setMfaState(null);
+            setOtpCode('');
+            await completeLogin(d);
+        } catch (err: any) {
+            const { code, message, remainingAttempts, status } = readMfaError(err);
+            if (MFA_TERMINAL_CODES.has(code)) {
+                exitMfa(message || 'Verification failed. Please sign in again.', 'error');
+                return;
             }
-        };
-
-        updateCountdown();
-        const countdownTimer = setInterval(updateCountdown, 1000);
-
-        let cancelled = false;
-        const pollStatus = async () => {
-            if (cancelled) return;
-            try {
-                const res = await api.post<any>('/api/Auth/login-approval/status', {
-                    requestId: approvalState.requestId,
-                    approvalToken: approvalState.approvalToken,
-                });
-                if (cancelled) return;
-                const outer = res.data;
-                const payload = outer?.data ?? outer;
-                const status = payload?.status;
-
-                if (typeof payload?.remainingSeconds === 'number') {
-                    approvalDeadlineRef.current = Date.now() + payload.remainingSeconds * 1000;
-                }
-
-                if (status === 'Approved' && payload?.auth) {
-                    cancelled = true;
-                    setApprovalState(null);
-                    await completeLogin(payload.auth);
-                    return;
-                }
-
-                if (status === 'Denied' || status === 'Expired' || status === 'Cancelled') {
-                    cancelled = true;
-                    setApprovalState(null);
-                    updateStatus(
-                        payload?.message ||
-                            (status === 'Denied'
-                                ? 'Login request was denied on your active device.'
-                                : status === 'Cancelled'
-                                    ? 'Login approval request was cancelled.'
-                                    : 'Login approval request expired. Please try signing in again.'),
-                        status === 'Cancelled' ? 'info' : 'error'
-                    );
-                }
-            } catch {
-                // Keep polling until expiry or user cancels
+            setOtpCode('');
+            otpInputRef.current?.focus();
+            if (code === 'MFA_INVALID_CODE') {
+                const attemptsText = typeof remainingAttempts === 'number'
+                    ? ` ${remainingAttempts} attempt${remainingAttempts === 1 ? '' : 's'} remaining.`
+                    : '';
+                updateStatus(`Invalid verification code.${attemptsText}`, 'error');
+            } else if (code) {
+                updateStatus(message || 'Verification failed. Please try again.', 'error');
+            } else if (status === 429) {
+                updateStatus('Too many verification attempts. Please wait a moment and try again.', 'error');
+            } else {
+                updateStatus('System not available at the moment. Please try again later.', 'error');
             }
-        };
+        } finally {
+            setMfaVerifying(false);
+        }
+    };
 
-        const pollTimer = setInterval(() => {
-            void pollStatus();
-        }, APPROVAL_STATUS_POLL_MS);
-
-        const handlePageHide = () => {
-            if (!cancelled) {
-                sendCancelBeacon(approvalState.requestId, approvalState.approvalToken);
+    const handleResendOtp = async () => {
+        if (!mfaState || mfaResending || mfaResendSecondsLeft > 0 || mfaState.resendsRemaining === 0) return;
+        setMfaResending(true);
+        try {
+            const res = await api.post<any>('/api/Auth/mfa/resend', {
+                challengeId: mfaState.challengeId,
+                challengeToken: mfaState.challengeToken,
+            });
+            const d = res.data?.data ?? res.data;
+            setMfaState((prev) => prev && {
+                ...prev,
+                deadlineMs: computeDeadlineMs(d?.remainingSeconds, d?.expiresAt),
+                resendAvailableMs: Date.now() + (d?.resendCooldownSeconds ?? DEFAULT_RESEND_COOLDOWN_SECONDS) * 1000,
+                resendsRemaining: typeof d?.resendsRemaining === 'number' ? d.resendsRemaining : prev.resendsRemaining,
+            });
+            setOtpCode('');
+            otpInputRef.current?.focus();
+            updateStatus(`A new verification code was sent to ${mfaState.maskedEmail}.`, 'success');
+        } catch (err: any) {
+            const { code, message, retryAfterSeconds } = readMfaError(err);
+            if (MFA_TERMINAL_CODES.has(code)) {
+                exitMfa(message || 'Verification failed. Please sign in again.', 'error');
+                return;
             }
-        };
+            if (code === 'MFA_RESEND_COOLDOWN' && retryAfterSeconds) {
+                setMfaState((prev) => prev && { ...prev, resendAvailableMs: Date.now() + retryAfterSeconds * 1000 });
+            } else if (code === 'MFA_MAX_RESENDS_REACHED') {
+                setMfaState((prev) => prev && { ...prev, resendsRemaining: 0 });
+            }
+            updateStatus(message || 'Unable to resend the verification code. Please try again.', 'error');
+        } finally {
+            setMfaResending(false);
+        }
+    };
 
-        window.addEventListener('pagehide', handlePageHide);
-
-        return () => {
-            cancelled = true;
-            clearInterval(countdownTimer);
-            clearInterval(pollTimer);
-            window.removeEventListener('pagehide', handlePageHide);
-        };
-    }, [approvalState, completeLogin, sendCancelBeacon, updateStatus]);
+    const handleCancelMfa = async () => {
+        const current = mfaState;
+        exitMfa();
+        if (!current) return;
+        try {
+            await api.post('/api/Auth/mfa/cancel', {
+                challengeId: current.challengeId,
+                challengeToken: current.challengeToken,
+            });
+        } catch {
+            // Best-effort: an abandoned challenge also expires server-side.
+        }
+    };
 
     const validateEmployeeId = (value: string): string => {
         if (!value.trim()) return 'Employee ID or Email is required.';
@@ -438,16 +464,20 @@ export default function Login() {
             // Unwrap ApiResponseDTO wrapper
             const d = data.data ?? data;
 
-            if (d.requiresApproval && d.approvalRequestId && d.approvalToken) {
-                updateStatus('', '');
-                const deadlineMs = computeApprovalDeadlineMs(d.remainingSeconds, d.approvalExpiresAt);
-                approvalDeadlineRef.current = deadlineMs;
-                setApprovalState({
-                    requestId: d.approvalRequestId,
-                    approvalToken: d.approvalToken,
-                    expiresAt: d.approvalExpiresAt || new Date(deadlineMs).toISOString(),
-                    deadlineMs,
+            if (d.requiresMfa && d.mfaChallengeId && d.mfaChallengeToken) {
+                // Password step passed; the password is no longer needed client-side.
+                setPassword('');
+                setShowPassword(false);
+                setOtpCode('');
+                setMfaState({
+                    challengeId: d.mfaChallengeId,
+                    challengeToken: d.mfaChallengeToken,
+                    maskedEmail: d.maskedEmail || 'your registered email',
+                    deadlineMs: computeDeadlineMs(d.remainingSeconds, d.mfaExpiresAt),
+                    resendAvailableMs: Date.now() + (d.resendCooldownSeconds ?? DEFAULT_RESEND_COOLDOWN_SECONDS) * 1000,
+                    resendsRemaining: null,
                 });
+                updateStatus('', '');
                 return;
             }
 
@@ -566,43 +596,100 @@ export default function Login() {
                 <main className="login-right">
                     <div className="login-card">
 
-                        {approvalState ? (
-                            <div className="approval-waiting-view" data-testid="waiting-for-approval-view">
+                        {mfaState ? (
+                            <form className="mfa-otp-view" data-testid="mfa-otp-view" onSubmit={handleVerifyOtp} noValidate>
                                 <div className="card-header">
-                                    <span className="header-badge">DEVICE VERIFICATION</span>
-                                    <h1 className="card-title">Waiting for Confirmation</h1>
+                                    <span className="header-badge">TWO-FACTOR VERIFICATION</span>
+                                    <h1 className="card-title">Check Your Email</h1>
                                     <p className="card-subtitle">
-                                        Check your active signed-in device and approve this login request.
+                                        Enter the {OTP_LENGTH}-digit code to finish signing in.
                                     </p>
                                 </div>
 
-                                <div className="approval-waiting-spinner-box">
-                                    <div className="approval-waiting-ring">
-                                        <Loader2 size={28} className="spin" />
+                                {statusMessage && (
+                                    <div className={`status-bar ${statusType}`} role="alert">
+                                        <StatusIcon type={statusType} />
+                                        {statusMessage}
                                     </div>
-                                    <div className="approval-waiting-status">
-                                        <ShieldCheck size={16} />
-                                        <span>Waiting for approval from your other session...</span>
-                                    </div>
+                                )}
+
+                                <div className="mfa-otp-notice">
+                                    <Mail size={16} />
+                                    <span>
+                                        We sent a verification code to <strong data-testid="mfa-masked-email">{mfaState.maskedEmail}</strong>.
+                                    </span>
                                 </div>
 
-                                <div className="approval-waiting-timer" data-testid="waiting-for-approval-countdown">
-                                    <span className="approval-waiting-timer-label">
+                                <div className="field-group">
+                                    <label htmlFor="mfaOtpCode" className="field-label">
+                                        Verification Code <span style={{ color: 'var(--status-failed, #E31A1A)' }}>*</span>
+                                    </label>
+                                    <input
+                                        id="mfaOtpCode"
+                                        ref={otpInputRef}
+                                        type="text"
+                                        className="mfa-otp-input"
+                                        inputMode="numeric"
+                                        autoComplete="one-time-code"
+                                        pattern="[0-9]*"
+                                        maxLength={OTP_LENGTH}
+                                        placeholder={'0'.repeat(OTP_LENGTH)}
+                                        value={otpCode}
+                                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, OTP_LENGTH))}
+                                        disabled={mfaVerifying}
+                                        aria-describedby="mfa-otp-countdown"
+                                    />
+                                </div>
+
+                                <div
+                                    id="mfa-otp-countdown"
+                                    className={`mfa-otp-timer${mfaSecondsLeft <= 0 ? ' is-expired' : ''}`}
+                                    data-testid="mfa-otp-countdown"
+                                >
+                                    <span className="mfa-otp-timer-label">
                                         <Clock size={14} />
-                                        Request expires in
+                                        {mfaSecondsLeft > 0 ? 'Code expires in' : 'Code expired. Request a new code.'}
                                     </span>
-                                    <span className="approval-waiting-timer-seconds">{approvalSecondsLeft}s</span>
+                                    {mfaSecondsLeft > 0 && (
+                                        <span className="mfa-otp-timer-value">{formatCountdown(mfaSecondsLeft)}</span>
+                                    )}
                                 </div>
 
                                 <button
-                                    type="button"
-                                    className="approval-cancel-btn"
-                                    onClick={() => void handleCancelApproval()}
+                                    type="submit"
+                                    className={`submit-btn${mfaVerifying ? ' loading' : ''}`}
+                                    disabled={mfaVerifying || otpCode.length !== OTP_LENGTH || mfaSecondsLeft <= 0}
                                 >
-                                    <ArrowLeft size={15} />
-                                    Cancel &amp; Back to Login
+                                    {mfaVerifying ? <Loader2 size={18} className="spin" /> : 'Verify & Sign In'}
                                 </button>
-                            </div>
+
+                                <div className="mfa-otp-secondary">
+                                    <button
+                                        type="button"
+                                        className="mfa-otp-secondary-btn"
+                                        onClick={() => void handleResendOtp()}
+                                        disabled={mfaResending || mfaVerifying || mfaResendSecondsLeft > 0 || mfaState.resendsRemaining === 0}
+                                    >
+                                        {mfaResending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+                                        {mfaResending
+                                            ? 'Sending...'
+                                            : mfaState.resendsRemaining === 0
+                                                ? 'No Resends Left'
+                                                : mfaResendSecondsLeft > 0
+                                                    ? `Resend in ${mfaResendSecondsLeft}s`
+                                                    : 'Resend Code'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="mfa-otp-secondary-btn"
+                                        onClick={() => void handleCancelMfa()}
+                                        disabled={mfaVerifying}
+                                    >
+                                        <ArrowLeft size={15} />
+                                        Cancel &amp; Back to Login
+                                    </button>
+                                </div>
+                            </form>
                         ) : (
                         <>
                         {/* Card header */}

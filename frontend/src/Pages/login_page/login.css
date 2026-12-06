@@ -1016,95 +1016,142 @@ APPLICANT SECTION DIVIDER
 }
 
 /* ─────────────────────────────────────────
-   WAITING FOR DEVICE APPROVAL VIEW
+   EMAIL OTP VERIFICATION VIEW (MFA)
 ───────────────────────────────────────── */
-.approval-waiting-view {
+.mfa-otp-view {
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 18px;
 }
 
-.approval-waiting-spinner-box {
+.mfa-otp-notice {
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    padding: 24px 16px;
-    border-radius: var(--radius-md, 12px);
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm, 8px);
     background: var(--s1, #f7f9ff);
     border: 1px solid var(--border, #e2e8f0);
-    text-align: center;
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: var(--ts, #374151);
 }
 
-.approval-waiting-ring {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
-    color: var(--teal, #00a99d);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.approval-waiting-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.86rem;
-    font-weight: 600;
-    color: var(--tp, #0f172a);
-}
-
-.approval-waiting-status svg {
+.mfa-otp-notice svg {
     color: var(--teal, #00a99d);
     flex-shrink: 0;
+    margin-top: 1px;
 }
 
-.approval-waiting-timer {
+.mfa-otp-notice strong {
+    color: var(--tp, #0f172a);
+    word-break: break-all;
+}
+
+.mfa-otp-input {
+    width: 100%;
+    height: 56px;
+    padding: 0 16px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius-sm, 8px);
+    background: var(--bg-main, #ffffff);
+    color: var(--text-primary, #0f172a);
+    font-family: var(--fm, monospace);
+    font-size: 1.6rem;
+    font-weight: 700;
+    letter-spacing: 0.6em;
+    text-align: center;
+    text-indent: 0.6em;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mfa-otp-input::placeholder {
+    color: var(--border-h, #cbd5e1);
+}
+
+.mfa-otp-input:focus {
+    border-color: var(--primary, #00a99d);
+    box-shadow: 0 0 0 3px var(--teal-bg, rgba(0, 169, 157, 0.12));
+}
+
+.mfa-otp-input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.mfa-otp-timer {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 10px 14px;
     border-radius: var(--radius-sm, 8px);
-    background: var(--warn-bg, rgba(217, 119, 6, 0.1));
-    border: 1px solid var(--warn-r, rgba(217, 119, 6, 0.2));
+    background: var(--teal-bg, rgba(0, 169, 157, 0.08));
+    border: 1px solid var(--teal-r, rgba(0, 169, 157, 0.2));
     font-size: 0.82rem;
+    color: var(--teal-dark, #007a72);
+}
+
+.mfa-otp-timer.is-expired {
+    background: var(--warn-bg, rgba(217, 119, 6, 0.1));
+    border-color: var(--warn-r, rgba(217, 119, 6, 0.2));
     color: var(--warn, #d97706);
 }
 
-.approval-waiting-timer-label {
+.mfa-otp-timer-label {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-weight: 500;
 }
 
-.approval-waiting-timer-seconds {
+.mfa-otp-timer-value {
     font-family: var(--fm, monospace);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
 
-.approval-cancel-btn {
+.mfa-otp-secondary {
+    display: flex;
+    gap: 10px;
+}
+
+.mfa-otp-secondary-btn {
+    flex: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    width: 100%;
-    padding: 11px 16px;
+    padding: 11px 12px;
     border-radius: var(--radius-sm, 8px);
     border: 1px solid var(--border, #e2e8f0);
     background: var(--s0, #ffffff);
     color: var(--ts, #374151);
-    font-size: 0.86rem;
+    font-family: inherit;
+    font-size: 0.82rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
-.approval-cancel-btn:hover {
+.mfa-otp-secondary-btn:hover:not(:disabled) {
     background: var(--s1, #f7f9ff);
     border-color: var(--border-h, #cbd5e1);
 }
-
+
+.mfa-otp-secondary-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+@media (max-width: 420px) {
+    .mfa-otp-secondary {
+        flex-direction: column;
+    }
+
+    .mfa-otp-input {
+        letter-spacing: 0.45em;
+        text-indent: 0.45em;
+    }
+}
