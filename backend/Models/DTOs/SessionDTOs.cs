@@ -52,6 +52,15 @@ public class MfaVerifyRequestDTO
     public Guid ChallengeId { get; set; }
     public string ChallengeToken { get; set; } = string.Empty;
     public string Code { get; set; } = string.Empty;
+
+    /// <summary>"totp" (authenticator app) or "email". Defaults to "email" for older clients.</summary>
+    public string Method { get; set; } = Backend.Models.MfaMethods.Email;
+}
+
+public class MfaSendEmailRequestDTO
+{
+    public Guid ChallengeId { get; set; }
+    public string ChallengeToken { get; set; } = string.Empty;
 }
 
 public class MfaResendRequestDTO
@@ -72,4 +81,42 @@ public class MfaResendResponseDTO
     public int RemainingSeconds { get; set; }
     public int ResendCooldownSeconds { get; set; }
     public int ResendsRemaining { get; set; }
+}
+
+public class TotpStatusResponseDTO
+{
+    public bool IsEnabled { get; set; }
+    public DateTime? EnrolledAt { get; set; }
+    public string Issuer { get; set; } = string.Empty;
+}
+
+public class TotpSetupRequestDTO
+{
+    public string CurrentPassword { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Returned once per setup so the browser can render the QR code locally. Never logged (SEC-18).
+/// </summary>
+public class TotpSetupResponseDTO
+{
+    /// <summary>Unpadded RFC 4648 Base32 secret for the "Enter a setup key" fallback.</summary>
+    public string ManualEntryKey { get; set; } = string.Empty;
+    public string OtpauthUri { get; set; } = string.Empty;
+    public string Issuer { get; set; } = string.Empty;
+    public string AccountName { get; set; } = string.Empty;
+    public string Algorithm { get; set; } = "SHA1";
+    public int Digits { get; set; } = 6;
+    public int PeriodSeconds { get; set; } = 30;
+}
+
+public class TotpConfirmRequestDTO
+{
+    public string Code { get; set; } = string.Empty;
+}
+
+public class TotpDisableRequestDTO
+{
+    public string CurrentPassword { get; set; } = string.Empty;
+    public string Code { get; set; } = string.Empty;
 }

@@ -3,7 +3,10 @@ using Microsoft.Extensions.Caching.Memory;
 namespace Backend.Modules.AuthenticationAndCredentials;
 
 /// <summary>
-/// Hot-path view of an MFA challenge. Holds only hashes and timestamps, never the OTP or token.
+/// Hot-path view of an MFA challenge. Holds only hashes, timestamps and flags, never the OTP,
+/// token or TOTP secret. <paramref name="EmailCodeSent"/> lets verify reject method "email" before any
+/// code was dispatched, and <paramref name="TotpEnabled"/> lets it reject method "totp" for users without
+/// an enrolled authenticator app, both without touching PostgreSQL.
 /// </summary>
 public sealed record MfaChallengeCacheSnapshot(
     Guid ChallengeId,
@@ -12,7 +15,9 @@ public sealed record MfaChallengeCacheSnapshot(
     string Status,
     DateTime ExpiresAt,
     DateTime ResendAvailableAt,
-    int ResendCount);
+    int ResendCount,
+    bool EmailCodeSent = true,
+    bool TotpEnabled = false);
 
 /// <summary>
 /// Lets /mfa/verify, /mfa/resend and /mfa/cancel reject expired, consumed or bad-token requests

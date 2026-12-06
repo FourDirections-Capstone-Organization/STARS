@@ -1680,6 +1680,7 @@ public class AuthService : IAuthService
             CreatedAt = now,
             ExpiresAt = now.AddSeconds(_mfaSettings.EffectiveOtpLifetimeSeconds),
             LastSentAt = now,
+            EmailOtpSentAt = now,
             ResendAvailableAt = now.AddSeconds(_mfaSettings.EffectiveResendCooldownSeconds)
         };
         challenge.OtpCodeHash = ComputeOtpHmac(challenge.Id, otpCode);
@@ -1726,6 +1727,8 @@ public class AuthService : IAuthService
             MfaExpiresAt = challenge.ExpiresAt,
             RemainingSeconds = _mfaSettings.EffectiveOtpLifetimeSeconds,
             ResendCooldownSeconds = _mfaSettings.EffectiveResendCooldownSeconds,
+            AvailableMfaMethods = new List<string> { MfaMethods.Email },
+            EmailCodeSent = true,
             AllowedSystems = user.AllowedSystems ?? "STARS"
         };
 
@@ -1888,7 +1891,8 @@ public class AuthService : IAuthService
             challenge.Status,
             challenge.ExpiresAt,
             challenge.ResendAvailableAt,
-            challenge.ResendCount));
+            challenge.ResendCount,
+            EmailCodeSent: challenge.EmailOtpSentAt.HasValue || !string.IsNullOrEmpty(challenge.OtpCodeHash)));
     }
 
     private async System.Threading.Tasks.Task DispatchMfaOtpEmailAsync(User user, string fullName, string otpCode, MfaChallenge challenge)
