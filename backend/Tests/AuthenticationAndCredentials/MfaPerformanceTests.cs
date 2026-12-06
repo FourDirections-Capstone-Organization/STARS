@@ -1,0 +1,133 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Moq;
+using Backend.Data;
+using Backend.Models;
+using Backend.Models.DTOs;
+using Backend.Models.Enums;
+using Backend.Modules.AuthenticationAndCredentials;
+using Backend.Modules.AuthenticationAndCredentials.Jwt;
+using Backend.Modules.Email;
+using Backend.Modules.TaskManagement;
+using Task = System.Threading.Tasks.Task;
+
+namespace Backend.Tests.AuthenticationAndCredentials;
+
+/// <summary>
+/// Step 7 performance verification for the Email OTP MFA flow:
+/// non-blocking OTP dispatch and cache-first rejection with zero database queries.
+/// </summary>
+public class MfaPerformanceTests : IDisposable
+{
+    private const string Password = "Password123!";
+    private readonly string _dbName = Guid.NewGuid().ToString();
+    private readonly MemoryCache _memoryCache = new(new MemoryCacheOptions());
+    private readonly MemoryMfaChallengeCache _mfaCache;
+    private readonly CapturingEmailQueue _queue = new();
+
+    public MfaPerformanceTests() => _mfaCache = new MemoryMfaChallengeCache(_memoryCache);
+
+    public void Dispose() => _memoryCache.Dispose();
+
+    private AppDbContext NewDb() =>
+        new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(_dbName).Options);
+
+    private AuthService Create(AppDbContext db, IEmailService email) => new(
+        db,
+        Options.Create(new JwtSettings
+        {
+            SecretKey = "mfa-performance-tests-secret-key-1234567890",
+            Issuer = "STARS",
+            Audience = "STARS",
+            ExpirationInMinutes = 60,
+            RefreshTokenExpirationInDays = 7
+        }),
+        email,
+        Mock.Of<IAuditLogService>(),
+        NullLogger<AuthService>.Instance,
+        sessionStateCache: new MemorySessionStateCache(_memoryCache),
+        mfaChallengeCache: _mfaCache,
+        emailQueue: _queue,
+        mfaSettings: Options.Create(new MfaSettings()));
+
+    private async Task SeedAsync()
+    {
+        using var db = NewDb();
+        var user = new User
+        {
+            Id = Guid.NewGuid(), EmployeeNumber = "PERF-0001", Email = "perf@speedex.test", Username = "perf",
+            FirstName = "Perf", LastName = "User", Role = UserRole.Coordinator, IsActive = true,
+            IsEmailVerified = true, IsPasswordChanged = true, HasAcceptedTerms = true, AllowedSystems = "STARS"
+        };
+        user.PasswordHash = new PasswordHasher<User>().HashPassword(user, Password);
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Login_QueuesOtpEmailWithoutCallingSmtpDirectly()
+    {
+        await SeedAsync();
+        var email = new Mock<IEmailService>();
+        email.Setup(e => e.SendMfaOtpEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(async () => { await Task.Delay(3000); });
+        using var db = NewDb();
+        var auth = Create(db, email.Object);
+
+        var sw = Stopwatch.StartNew();
+        var login = await auth.LoginAsync(new LoginDTO { Identifier = "PERF-0001", Password = Password }, "203.0.113.9", "Mozilla/5.0 Chrome/120.0");
+        sw.Stop();
+
+        Assert.True(login.Data!.RequiresMfa);
+        Assert.Single(_queue.MfaItems);
+        email.Verify(e => e.SendMfaOtpEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        // A 3 s SMTP round trip would dominate if login waited on it.
+        Assert.True(sw.ElapsedMilliseconds < 1500, $"Login took {sw.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public async Task Verify_CacheRejections_UseNoDatabaseAndAreSubMillisecond()
+    {
+        await SeedAsync();
+        Guid id;
+        string token;
+        string otp;
+        using (var db = NewDb())
+        {
+            var login = await Create(db, Mock.Of<IEmailService>())
+                .LoginAsync(new LoginDTO { Identifier = "PERF-0001", Password = Password }, "203.0.113.9", "Mozilla/5.0 Chrome/120.0");
+            id = login.Data!.MfaChallengeId!.Value;
+            token = login.Data.MfaChallengeToken!;
+            otp = _queue.LastOtp;
+        }
+
+        // Any query on a disposed context throws, proving the rejection never reaches PostgreSQL.
+        var dead = NewDb();
+        dead.Dispose();
+        var auth = Create(dead, Mock.Of<IEmailService>());
+
+        var cached = _mfaCache.Get(id)!;
+        _mfaCache.Set(cached with { ExpiresAt = DateTime.UtcNow.AddSeconds(-1) });
+        Assert.Equal(AuthService.MfaCodeExpired, (await auth.VerifyMfaOtpAsync(id, token, otp)).Code);
+        Assert.Equal(AuthService.MfaCodeChallengeInvalid, (await auth.VerifyMfaOtpAsync(id, "bad-token", otp)).Code);
+
+        for (var i = 0; i < 50; i++) await auth.VerifyMfaOtpAsync(id, token, otp); // warm-up
+        const int runs = 500;
+        var samples = new double[runs];
+        for (var i = 0; i < runs; i++)
+        {
+            var t = Stopwatch.GetTimestamp();
+            await auth.VerifyMfaOtpAsync(id, token, otp);
+            samples[i] = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+        }
+        Array.Sort(samples);
+        var p50 = samples[runs / 2];
+        Assert.True(p50 < 1.0, $"Cache rejection p50 {p50:F4} ms (p95 {samples[(int)(runs * 0.95)]:F4} ms)");
+    }
+}

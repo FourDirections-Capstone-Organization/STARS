@@ -192,8 +192,9 @@ await runCheck(
     if (!auth.includes('If an account matches the provided details, instructions to reset your password have been sent')) {
       throw new Error('ForgotPasswordAsync does not return uniform message on unknown identifier.');
     }
-    const resendIdx = emailVer.indexOf('ResendVerificationAsync');
-    const resendSnippet = resendIdx !== -1 ? emailVer.substring(resendIdx, emailVer.indexOf('GetVerificationStatusAsync', resendIdx)) : '';
+    const resendIdx = emailVer.indexOf('Task<ApiResponseDTO<bool>> ResendVerificationAsync');
+    const resendEnd = emailVer.indexOf('AdminResendVerificationAsync', resendIdx);
+    const resendSnippet = resendIdx !== -1 ? emailVer.substring(resendIdx, resendEnd !== -1 ? resendEnd : undefined) : '';
     if (resendSnippet.includes('Employee not found.') || resendSnippet.includes('Account is deactivated.') || resendSnippet.includes('Account is already verified.')) {
       throw new Error('EmailVerificationService.ResendVerificationAsync leaks user and account existence.');
     }
