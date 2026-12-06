@@ -17,6 +17,8 @@ namespace Backend.Tests.AuthenticationAndCredentials;
 
 public class LoginPerformanceOptimizationTests
 {
+    private readonly CapturingEmailQueue _emailQueue = new();
+
     private static AppDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -25,7 +27,7 @@ public class LoginPerformanceOptimizationTests
         return new AppDbContext(options);
     }
 
-    private static AuthService CreateAuthService(AppDbContext db, IAuditLogService? auditLogService = null)
+    private AuthService CreateAuthService(AppDbContext db, IAuditLogService? auditLogService = null)
     {
         var mockEmail = new Mock<IEmailService>();
         var audit = auditLogService ?? new Mock<IAuditLogService>().Object;
@@ -42,7 +44,8 @@ public class LoginPerformanceOptimizationTests
             jwtOptions,
             mockEmail.Object,
             audit,
-            NullLogger<AuthService>.Instance);
+            NullLogger<AuthService>.Instance,
+            emailQueue: _emailQueue);
     }
 
     private static User CreateTestUser(string password = "Password123!")
@@ -78,7 +81,7 @@ public class LoginPerformanceOptimizationTests
         await db.SaveChangesAsync();
 
         var authService = CreateAuthService(db);
-        var result = await authService.LoginAsync(new LoginDTO
+        var result = await authService.LoginAndVerifyAsync(_emailQueue, new LoginDTO
         {
             Identifier = user.EmployeeNumber,
             Password = "Password123!"
@@ -103,7 +106,7 @@ public class LoginPerformanceOptimizationTests
         await db.SaveChangesAsync();
 
         var authService = CreateAuthService(db);
-        var loginResult = await authService.LoginAsync(new LoginDTO
+        var loginResult = await authService.LoginAndVerifyAsync(_emailQueue, new LoginDTO
         {
             Identifier = user.EmployeeNumber,
             Password = "Password123!"
@@ -135,7 +138,7 @@ public class LoginPerformanceOptimizationTests
         await db.SaveChangesAsync();
 
         var authService = CreateAuthService(db);
-        var result = await authService.LoginAsync(new LoginDTO
+        var result = await authService.LoginAndVerifyAsync(_emailQueue, new LoginDTO
         {
             Identifier = identifier,
             Password = "Password123!"
@@ -166,7 +169,7 @@ public class LoginPerformanceOptimizationTests
         var auditService = new AuditLogService(db, NullLogger<AuditLogService>.Instance);
         var authService = CreateAuthService(db, auditService);
 
-        var result = await authService.LoginAsync(new LoginDTO
+        var result = await authService.LoginAndVerifyAsync(_emailQueue, new LoginDTO
         {
             Identifier = user.EmployeeNumber,
             Password = "Password123!"

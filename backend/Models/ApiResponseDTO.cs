@@ -11,6 +11,14 @@ public class ApiResponseDTO<T>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Code { get; set; }
 
+    /// <summary>MFA: verification attempts left before lockout (set on MFA_INVALID_CODE).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RemainingAttempts { get; set; }
+
+    /// <summary>MFA: seconds until the request may be retried (set on MFA_LOCKED / MFA_RESEND_COOLDOWN).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RetryAfterSeconds { get; set; }
+
     public static ApiResponseDTO<T> Success(T? data, string message = "Success")
     {
         return new ApiResponseDTO<T>
