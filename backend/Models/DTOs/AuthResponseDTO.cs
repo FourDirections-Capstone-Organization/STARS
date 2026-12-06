@@ -24,10 +24,15 @@ public class AuthResponseDTO
     public DateTime RefreshTokenExpiresAt { get; set; }
     public string AllowedSystems { get; set; } = "STARS";
 
-    // Multi-Session & Device Login Approval (backward-compatible optional fields)
-    public bool RequiresApproval { get; set; }
-    public Guid? ApprovalRequestId { get; set; }
-    public string? ApprovalToken { get; set; }
-    public DateTime? ApprovalExpiresAt { get; set; }
     public Guid? SessionId { get; set; }
-}
+
+    // Email OTP MFA challenge (set only when the password step succeeded and a code was sent;
+    // AccessToken and RefreshToken are empty until POST /api/Auth/mfa/verify succeeds)
+    public bool RequiresMfa { get; set; }
+    public Guid? MfaChallengeId { get; set; }
+    public string? MfaChallengeToken { get; set; }
+    public string? MaskedEmail { get; set; }
+    public DateTime? MfaExpiresAt { get; set; }
+    public int? RemainingSeconds { get; set; }
+    public int? ResendCooldownSeconds { get; set; }
+}

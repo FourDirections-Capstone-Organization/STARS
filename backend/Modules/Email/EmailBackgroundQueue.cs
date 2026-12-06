@@ -7,7 +7,8 @@ public enum EmailJobKind
     TaskNotification = 0,
     EmailVerification = 1,
     WelcomeCredentials = 2,
-    RawHtml = 3
+    RawHtml = 3,
+    MfaOtpCode = 4
 }
 
 public sealed record EmailQueueItem
@@ -19,6 +20,11 @@ public sealed record EmailQueueItem
     public string Message { get; init; }
     public string? TokenOrPassword { get; init; }
     public string? UrlOrEmployeeNumber { get; init; }
+
+    // Email OTP MFA context (MfaOtpCode only; the code itself travels in TokenOrPassword)
+    public int ExpiresInMinutes { get; init; }
+    public string? DeviceName { get; init; }
+    public string? Location { get; init; }
 
     // Preserved 4-arg constructor for existing TaskNotification callers & tests
     public EmailQueueItem(string toEmail, string toName, string title, string message)
@@ -45,6 +51,22 @@ public sealed record EmailQueueItem
             TokenOrPassword = tempPassword,
             UrlOrEmployeeNumber = employeeNumber
         };
+
+    public static EmailQueueItem CreateMfaOtp(string toEmail, string toName, string otpCode, int expiresInMinutes, string deviceName, string location) =>
+        new(toEmail, toName, EmailService.MfaOtpEmailSubject, string.Empty)
+        {
+            Kind = EmailJobKind.MfaOtpCode,
+            TokenOrPassword = otpCode,
+            ExpiresInMinutes = expiresInMinutes,
+            DeviceName = deviceName,
+            Location = location
+        };
+
+    /// <summary>
+    /// Never prints OTP codes, tokens or temporary passwords, so a logged queue item cannot leak them (SEC-18).
+    /// </summary>
+    public override string ToString() =>
+        $"EmailQueueItem {{ Kind = {Kind}, ToEmail = {ToEmail}, Title = {Title} }}";
 
     public static EmailQueueItem CreateRawHtml(string toEmail, string subject, string htmlBody) =>
         new(toEmail, string.Empty, subject, htmlBody)

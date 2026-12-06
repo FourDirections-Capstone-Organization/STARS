@@ -17,13 +17,14 @@ public interface IAuthService
     Task<ApiResponseDTO<OnboardingStatusDTO>> GetOnboardingStatusAsync(string employeeNumber);
     Task<ApiResponseDTO<AuthResponseDTO>> CompleteOnboardingAsync(CompleteOnboardingDTO dto, string? ipAddress = null, string? userAgent = null);
 
-    // Multi-Session Management & Device Login Approval
+    // Email OTP MFA (NIST SP 800-63B-4 §3.1.3.2)
+    Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null);
+    Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null);
+    Task<ApiResponseDTO<bool>> CancelMfaChallengeAsync(Guid challengeId, string challengeToken);
+
+    // Multi-Session Management
     Task<ApiResponseDTO<SessionsListResponseDTO>> GetSessionsAsync(Guid userId, Guid? currentSessionId, long? sinceVersion = null);
     Task<ApiResponseDTO<SessionLogsResponseDTO>> GetSessionLogsAsync(Guid userId, int page = 1, int pageSize = 10, string? search = null, long? sinceVersion = null);
     Task<ApiResponseDTO<bool>> RevokeSessionAsync(Guid userId, Guid targetSessionId, Guid? actorSessionId);
     Task<ApiResponseDTO<int>> RevokeOtherSessionsAsync(Guid userId, Guid? currentSessionId);
-    Task<ApiResponseDTO<List<PendingLoginApprovalDTO>>> GetPendingLoginApprovalsAsync(Guid userId, Guid? sessionId = null);
-    Task<ApiResponseDTO<bool>> RespondToLoginApprovalAsync(Guid userId, Guid requestId, bool approve, Guid? responderSessionId);
-    Task<ApiResponseDTO<LoginApprovalStatusResponseDTO>> CheckLoginApprovalStatusAsync(Guid requestId, string approvalToken);
-    Task<ApiResponseDTO<bool>> CancelLoginApprovalAsync(Guid requestId, string approvalToken);
 }

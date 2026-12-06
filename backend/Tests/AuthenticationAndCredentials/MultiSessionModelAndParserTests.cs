@@ -96,12 +96,14 @@ public class MultiSessionModelAndParserTests
         Assert.Contains("CREATE TABLE IF NOT EXISTS \"UserSessions\"", ddl);
         Assert.Contains("CREATE INDEX IF NOT EXISTS \"IX_UserSessions_UserId_RevokedAt\"", ddl);
         Assert.Contains("CREATE INDEX IF NOT EXISTS \"IX_UserSessions_RefreshTokenHash\"", ddl);
-        Assert.Contains("CREATE TABLE IF NOT EXISTS \"LoginApprovalRequests\"", ddl);
-        Assert.Contains("CREATE INDEX IF NOT EXISTS \"IX_LoginApprovalRequests_UserId_Status_ExpiresAt\"", ddl);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS \"MfaChallenges\"", ddl);
+        Assert.Contains("CREATE INDEX IF NOT EXISTS \"IX_MfaChallenges_UserId_Status_ExpiresAt\"", ddl);
+        Assert.Contains("DROP TABLE IF EXISTS \"LoginApprovalRequests\"", ddl);
+        Assert.DoesNotContain("CREATE TABLE IF NOT EXISTS \"LoginApprovalRequests\"", ddl);
     }
 
     [Fact]
-    public async Task AppDbContext_PersistsUserSessionAndLoginApprovalRequest()
+    public async Task AppDbContext_PersistsUserSessionAndMfaChallenge()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase($"MultiSessionModelTest_{Guid.NewGuid()}")
@@ -133,25 +135,29 @@ public class MultiSessionModelAndParserTests
         };
         db.UserSessions.Add(session);
 
-        var approval = new LoginApprovalRequest
+        var challenge = new MfaChallenge
         {
             UserId = user.Id,
-            ApprovalTokenHash = "sha256-at",
-            Status = "Pending",
+            ChallengeTokenHash = "sha256-ct",
+            OtpCodeHash = "hmac-otp",
             DeviceName = "Safari on iPhone",
             DeviceType = "Mobile",
             Browser = "Safari",
             OperatingSystem = "iOS",
             IpAddress = "203.0.113.1",
             Location = "Manila, PH",
-            ExpiresAt = DateTime.UtcNow.AddSeconds(120)
+            ExpiresAt = DateTime.UtcNow.AddSeconds(300),
+            ResendAvailableAt = DateTime.UtcNow.AddSeconds(60)
         };
-        db.LoginApprovalRequests.Add(approval);
+        db.MfaChallenges.Add(challenge);
 
         await db.SaveChangesAsync();
 
         Assert.Equal(1, await db.UserSessions.CountAsync());
-        Assert.Equal(1, await db.LoginApprovalRequests.CountAsync());
+        var stored = await db.MfaChallenges.SingleAsync();
+        Assert.Equal(MfaChallengeStatus.Pending, stored.Status);
+        Assert.Equal(0, stored.ResendCount);
+        Assert.Null(stored.ConsumedAt);
     }
 
     [Fact]
@@ -194,45 +200,5 @@ public class MultiSessionModelAndParserTests
 
         cache.Invalidate(userId);
         Assert.Null(cache.Get(userId));
-    }
-
-    [Fact]
-    public void MemoryLoginApprovalCache_HandlesPendingListsAndRequestSnapshots()
-    {
-        using var memCache = new MemoryCache(new MemoryCacheOptions());
-        var cache = new MemoryLoginApprovalCache(memCache);
-        var userId = Guid.NewGuid();
-        var req1 = Guid.NewGuid();
-        var reqExpired = Guid.NewGuid();
-
-        Assert.Null(cache.GetPendingForUser(userId));
-
-        cache.AddPendingForUser(userId, new Backend.Models.DTOs.PendingLoginApprovalDTO
-        {
-            RequestId = reqExpired,
-            DeviceName = "Old Device",
-            ExpiresAt = DateTime.UtcNow.AddSeconds(-5)
-        });
-        cache.AddPendingForUser(userId, new Backend.Models.DTOs.PendingLoginApprovalDTO
-        {
-            RequestId = req1,
-            DeviceName = "Chrome on Android",
-            ExpiresAt = DateTime.UtcNow.AddSeconds(120)
-        });
-
-        var pending = cache.GetPendingForUser(userId);
-        Assert.NotNull(pending);
-        Assert.Single(pending!);
-        Assert.Equal(req1, pending![0].RequestId);
-
-        var snapshot = new LoginApprovalCacheSnapshot(req1, userId, "hash-1", "Pending", DateTime.UtcNow.AddSeconds(120));
-        cache.SetRequestStatus(snapshot);
-        Assert.Equal("Pending", cache.GetRequestStatus(req1)?.Status);
-
-        cache.RemovePendingForUser(userId, req1);
-        Assert.Empty(cache.GetPendingForUser(userId)!);
-
-        cache.InvalidateRequestStatus(req1);
-        Assert.Null(cache.GetRequestStatus(req1));
     }
 }

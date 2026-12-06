@@ -25,6 +25,8 @@ namespace Backend.Tests.AuthenticationAndCredentials;
 
 public class TokenHashingSecurityTests
 {
+    private readonly CapturingEmailQueue _emailQueue = new();
+
     private (AppDbContext db, AuthService authService) CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -53,7 +55,8 @@ public class TokenHashingSecurityTests
             mockAudit.Object,
             NullLogger<AuthService>.Instance,
             mockDms.Object,
-            mockFoms.Object);
+            mockFoms.Object,
+            emailQueue: _emailQueue);
 
         return (db, authService);
     }
@@ -94,7 +97,7 @@ public class TokenHashingSecurityTests
         db.Users.Add(user);
         await db.SaveChangesAsync();
 
-        var result = await authService.LoginAsync(new LoginDTO
+        var result = await authService.LoginAndVerifyAsync(_emailQueue, new LoginDTO
         {
             Identifier = "EMP-001",
             Password = "SecurePass123!"

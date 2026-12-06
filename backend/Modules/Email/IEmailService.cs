@@ -9,4 +9,5 @@ public interface IEmailService
     Task SendEmailVerificationAsync(string toEmail, string toName, string verificationToken, string verificationUrl);
     Task SendTaskNotificationEmailAsync(string toEmail, string toName, string title, string message);
     Task SendOverdueEscalationEmailAsync(string toEmail, string toName, string taskTitle, DateTime deadline);
+    Task SendMfaOtpEmailAsync(string toEmail, string toName, string otpCode, int expiresInMinutes, string deviceName, string location);
 }

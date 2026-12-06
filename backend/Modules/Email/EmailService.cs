@@ -270,6 +270,65 @@ public class EmailService : IEmailService
         await SendEmailAsync(toEmail, subject, body);
     }
 
+    public const string MfaOtpEmailSubject = "Your STARS Sign-In Verification Code";
+
+    /// <summary>
+    /// Builds the email OTP message. The code is only placed in the HTML body;
+    /// callers must never log it (SEC-18).
+    /// </summary>
+    public (string Subject, string HtmlBody) BuildMfaOtpEmail(string toName, string otpCode, int expiresInMinutes, string deviceName, string location)
+    {
+        var safeName = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(toName) ? "STARS User" : toName);
+        var safeCode = System.Net.WebUtility.HtmlEncode(otpCode);
+        var safeDevice = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(deviceName) ? "Unknown Device" : deviceName);
+        var safeLocation = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(location) ? "Approximate location unavailable" : location);
+        var minutes = Math.Max(1, expiresInMinutes);
+        var minutesLabel = minutes == 1 ? "1 minute" : $"{minutes} minutes";
+
+        var body = $@"
+            <html>
+            <body style='margin: 0; padding: 0; background-color: #F8FAFC; font-family: Inter, Arial, sans-serif; line-height: 1.6; color: #0B1437;'>
+                <div style='max-width: 560px; margin: 0 auto; padding: 24px;'>
+                    <div style='background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 12px; overflow: hidden;'>
+                        <div style='background-color: #0B1437; padding: 18px 24px;'>
+                            <span style='font-family: Montserrat, Arial, sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF; letter-spacing: 0.5px;'>STARS</span>
+                            <span style='font-size: 12px; color: #00A99D; margin-left: 8px; letter-spacing: 1px;'>TWO-FACTOR VERIFICATION</span>
+                        </div>
+                        <div style='padding: 24px;'>
+                            <p style='margin-top: 0;'>Dear {safeName},</p>
+                            <p>Use this verification code to finish signing in to the Speedex Task Allocation &amp; Review System (STARS):</p>
+
+                            <div style='text-align: center; margin: 28px 0;'>
+                                <div style='display: inline-block; background-color: #EEF2F6; border: 1px solid #CBD5E1; border-radius: 10px; padding: 16px 28px; font-family: Consolas, ""Courier New"", monospace; font-size: 34px; font-weight: 700; letter-spacing: 10px; color: #00776D;'>{safeCode}</div>
+                            </div>
+
+                            <p style='text-align: center; margin: 0 0 24px;'><strong>This code expires in {minutesLabel}</strong> and can only be used once.</p>
+
+                            <div style='background-color: #F8FAFC; border: 1px solid #EEF2F6; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; font-size: 14px;'>
+                                <p style='margin: 0;'><strong>Device:</strong> {safeDevice}</p>
+                                <p style='margin: 4px 0 0;'><strong>Approximate location:</strong> {safeLocation}</p>
+                            </div>
+
+                            <div style='background-color: #FFF7ED; border-left: 4px solid #F59E0B; border-radius: 6px; padding: 12px 16px; font-size: 14px;'>
+                                <strong>Did not try to sign in?</strong> Someone may know your password. Do not share this code, and change your password immediately.
+                            </div>
+
+                            <p style='margin-bottom: 0;'>Speedex will never ask you for this code by phone, chat or email.</p>
+                        </div>
+                    </div>
+                    <p style='font-size: 12px; color: #64748B; text-align: center; margin-top: 16px;'>This is an automated message. Please do not reply to this email.</p>
+                </div>
+            </body>
+            </html>
+        ";
+        return (MfaOtpEmailSubject, body);
+    }
+
+    public async Task SendMfaOtpEmailAsync(string toEmail, string toName, string otpCode, int expiresInMinutes, string deviceName, string location)
+    {
+        var (subject, body) = BuildMfaOtpEmail(toName, otpCode, expiresInMinutes, deviceName, location);
+        await SendEmailAsync(toEmail, subject, body);
+    }
 
     public Task<bool> SendRawEmailAsync(string toEmail, string subject, string htmlBody) =>
         SendEmailAsync(toEmail, subject, htmlBody);
