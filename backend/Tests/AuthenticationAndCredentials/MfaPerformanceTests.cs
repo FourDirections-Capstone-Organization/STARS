@@ -140,4 +140,71 @@ public class MfaPerformanceTests : IDisposable
         var p50 = samples[runs / 2];
         Assert.True(p50 < 1.0, $"Cache rejection p50 {p50:F4} ms (p95 {samples[(int)(runs * 0.95)]:F4} ms)");
     }
+
+    [Fact]
+    public async Task Verify_UndispatchedEmailAndNonEnrolledTotp_AreRejectedFromCacheWithNoDatabase()
+    {
+        await SeedAsync();
+        Guid id;
+        string token;
+        using (var db = NewDb())
+        {
+            var login = await Create(db, Mock.Of<IEmailService>())
+                .LoginAsync(new LoginDTO { Identifier = "PERF-0001", Password = Password }, "203.0.113.9", "Mozilla/5.0 Chrome/120.0");
+            id = login.Data!.MfaChallengeId!.Value;
+            token = login.Data.MfaChallengeToken!;
+        }
+
+        var dead = NewDb();
+        dead.Dispose();
+        var auth = Create(dead, Mock.Of<IEmailService>());
+
+        Assert.Equal(AuthService.MfaCodeEmailNotSent, (await auth.VerifyMfaOtpAsync(id, token, "123456", null, MfaMethods.Email)).Code);
+        Assert.Equal(AuthService.MfaCodeTotpNotEnabled, (await auth.VerifyMfaOtpAsync(id, token, "123456", null, MfaMethods.Totp)).Code);
+
+        for (var i = 0; i < 50; i++) await auth.VerifyMfaOtpAsync(id, token, "123456", null, MfaMethods.Email);
+        const int runs = 500;
+        var email = new double[runs];
+        var totp = new double[runs];
+        for (var i = 0; i < runs; i++)
+        {
+            var t = Stopwatch.GetTimestamp();
+            await auth.VerifyMfaOtpAsync(id, token, "123456", null, MfaMethods.Email);
+            email[i] = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+            t = Stopwatch.GetTimestamp();
+            await auth.VerifyMfaOtpAsync(id, token, "123456", null, MfaMethods.Totp);
+            totp[i] = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+        }
+        Array.Sort(email);
+        Array.Sort(totp);
+        Assert.True(email[runs / 2] < 1.0, $"un-dispatched email rejection p50 {email[runs / 2]:F4} ms");
+        Assert.True(totp[runs / 2] < 1.0, $"non-enrolled totp rejection p50 {totp[runs / 2]:F4} ms");
+    }
+
+    [Fact]
+    public void TotpVerifyAndSecretUnprotect_P50IsUnderHalfAMillisecond()
+    {
+        var protector = new TotpSecretProtector("mfa-performance-tests-master-key-0123456789abcdef");
+        var userId = Guid.NewGuid();
+        var payload = protector.Protect(userId, TotpHelper.GenerateSecret());
+        var secret = protector.Unprotect(userId, payload);
+        var now = DateTime.UtcNow;
+        var code = TotpHelper.ComputeTotpCode(secret, TotpHelper.GetTimeStep(now));
+
+        for (var i = 0; i < 100; i++)
+            TotpHelper.TryVerifyTotp(protector.Unprotect(userId, payload), code, now, 30, 1, null, out _);
+
+        const int runs = 500;
+        var samples = new double[runs];
+        for (var i = 0; i < runs; i++)
+        {
+            var t = Stopwatch.GetTimestamp();
+            var s = protector.Unprotect(userId, payload);
+            var ok = TotpHelper.TryVerifyTotp(s, code, now, 30, 1, null, out _);
+            samples[i] = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+            Assert.True(ok);
+        }
+        Array.Sort(samples);
+        Assert.True(samples[runs / 2] < 0.5, $"TOTP verify + unprotect p50 {samples[runs / 2]:F4} ms (p95 {samples[(int)(runs * 0.95)]:F4} ms)");
+    }
 }
