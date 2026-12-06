@@ -74,7 +74,7 @@ public class ConcurrentSessionSecurityTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task LoginAsync_ConcurrentLogin_RequestsApprovalWithoutKickingDevice1_AndAllowsBothAfterApprove()
+    public async System.Threading.Tasks.Task LoginAsync_ConcurrentLogin_CreatesSeparateSessionWithoutKickingDevice1()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -111,7 +111,6 @@ public class ConcurrentSessionSecurityTests
 
         using var memoryCache = new MemoryCache(new MemoryCacheOptions());
         var sessionCache = new MemorySessionStateCache(memoryCache);
-        var approvalCache = new MemoryLoginApprovalCache(memoryCache);
         var auditMock = new Mock<IAuditLogService>();
         var emailMock = new Mock<IEmailService>();
 
@@ -121,8 +120,7 @@ public class ConcurrentSessionSecurityTests
             emailMock.Object,
             auditMock.Object,
             NullLogger<AuthService>.Instance,
-            sessionStateCache: sessionCache,
-            loginApprovalCache: approvalCache);
+            sessionStateCache: sessionCache);
 
         // 1. PC Login (Device 1) -> creates active UserSession immediately
         var pcLogin = await authService.LoginAsync(
@@ -130,7 +128,7 @@ public class ConcurrentSessionSecurityTests
             "10.0.0.1",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36");
         Assert.True(pcLogin.IsSuccess);
-        Assert.False(pcLogin.Data!.RequiresApproval);
+        Assert.False(string.IsNullOrEmpty(pcLogin.Data!.AccessToken));
         var pcSessionId = pcLogin.Data.SessionId;
         Assert.NotNull(pcSessionId);
 
@@ -139,38 +137,20 @@ public class ConcurrentSessionSecurityTests
         var pcSidClaim = pcJwt.Claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Sid)?.Value;
         Assert.Equal(pcSessionId.Value.ToString(), pcSidClaim);
 
-        // 2. Mobile Login (Device 2) -> requires approval, does NOT kick Device 1
-        var mobileAttempt = await authService.LoginAsync(
+        // 2. Mobile Login (Device 2) -> gets its own session, does NOT kick Device 1
+        var mobileLogin = await authService.LoginAsync(
             new LoginDTO { Identifier = "concuser", Password = "Password123!" },
             "10.0.0.2",
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1");
-        Assert.True(mobileAttempt.IsSuccess);
-        Assert.True(mobileAttempt.Data!.RequiresApproval);
-        Assert.NotNull(mobileAttempt.Data.ApprovalRequestId);
-        Assert.False(string.IsNullOrEmpty(mobileAttempt.Data.ApprovalToken));
-        Assert.Equal(string.Empty, mobileAttempt.Data.AccessToken);
-
-        // Device 1's refresh token is STILL valid
-        var pcRefresh = await authService.RefreshTokenAsync(pcLogin.Data.RefreshToken);
-        Assert.True(pcRefresh.IsSuccess);
-
-        // 3. Device 1 approves Device 2 -> Device 2 redeems tokens
-        var approveResult = await authService.RespondToLoginApprovalAsync(
-            user.Id,
-            mobileAttempt.Data.ApprovalRequestId!.Value,
-            approve: true,
-            responderSessionId: pcSessionId);
-        Assert.True(approveResult.IsSuccess);
-
-        var statusResult = await authService.CheckLoginApprovalStatusAsync(
-            mobileAttempt.Data.ApprovalRequestId.Value,
-            mobileAttempt.Data.ApprovalToken!);
-        Assert.True(statusResult.IsSuccess);
-        Assert.Equal("Approved", statusResult.Data!.Status);
-        Assert.NotNull(statusResult.Data.Auth);
-        var mobileSessionId = statusResult.Data.Auth!.SessionId;
+        Assert.True(mobileLogin.IsSuccess);
+        Assert.False(string.IsNullOrEmpty(mobileLogin.Data!.AccessToken));
+        var mobileSessionId = mobileLogin.Data.SessionId;
         Assert.NotNull(mobileSessionId);
         Assert.NotEqual(pcSessionId, mobileSessionId);
+
+        // 3. Device 1's refresh token is STILL valid
+        var pcRefresh = await authService.RefreshTokenAsync(pcLogin.Data.RefreshToken);
+        Assert.True(pcRefresh.IsSuccess);
 
         // 4. Both sessions are active concurrently
         var sessionsList = await authService.GetSessionsAsync(user.Id, pcSessionId);
@@ -181,7 +161,7 @@ public class ConcurrentSessionSecurityTests
         var logoutPc = await authService.LogoutAsync(user.Id, pcSessionId);
         Assert.True(logoutPc.IsSuccess);
         Assert.NotNull(sessionCache.Get(user.Id));
-        var mobileRefreshAfterPcLogout = await authService.RefreshTokenAsync(statusResult.Data.Auth.RefreshToken);
+        var mobileRefreshAfterPcLogout = await authService.RefreshTokenAsync(mobileLogin.Data.RefreshToken);
         Assert.True(mobileRefreshAfterPcLogout.IsSuccess);
 
         // 6. Full logout (or revoking last session) clears ActiveSessionId and invalidates cache

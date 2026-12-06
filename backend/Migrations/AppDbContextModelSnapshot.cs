@@ -1011,24 +1011,24 @@ namespace Backend.Migrations
                     b.ToTable("KpiItems");
                 });
 
-            modelBuilder.Entity("Backend.Models.LoginApprovalRequest", b =>
+            modelBuilder.Entity("Backend.Models.MfaChallenge", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("ApprovalTokenHash")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)");
-
-                    b.Property<Guid?>("ApprovedSessionId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Browser")
                         .IsRequired()
                         .HasMaxLength(60)
                         .HasColumnType("character varying(60)");
+
+                    b.Property<string>("ChallengeTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1050,6 +1050,9 @@ namespace Backend.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<DateTime>("LastSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Location")
                         .IsRequired()
                         .HasMaxLength(160)
@@ -1060,11 +1063,16 @@ namespace Backend.Migrations
                         .HasMaxLength(60)
                         .HasColumnType("character varying(60)");
 
-                    b.Property<DateTime?>("RespondedAt")
+                    b.Property<string>("OtpCodeHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime>("ResendAvailableAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid?>("RespondedBySessionId")
-                        .HasColumnType("uuid");
+                    b.Property<int>("ResendCount")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -1074,12 +1082,15 @@ namespace Backend.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("VerifiedSessionId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "Status", "ExpiresAt")
-                        .HasDatabaseName("IX_LoginApprovalRequests_UserId_Status_ExpiresAt");
+                        .HasDatabaseName("IX_MfaChallenges_UserId_Status_ExpiresAt");
 
-                    b.ToTable("LoginApprovalRequests");
+                    b.ToTable("MfaChallenges");
                 });
 
             modelBuilder.Entity("Backend.Models.Notification", b =>
@@ -2207,6 +2218,12 @@ namespace Backend.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<int>("MfaConsecutiveFailedAttempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("MfaLockedUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("MiddleName")
                         .HasColumnType("text");
 
@@ -2586,7 +2603,7 @@ namespace Backend.Migrations
                     b.Navigation("KpiConfiguration");
                 });
 
-            modelBuilder.Entity("Backend.Models.LoginApprovalRequest", b =>
+            modelBuilder.Entity("Backend.Models.MfaChallenge", b =>
                 {
                     b.HasOne("Backend.Models.User", "User")
                         .WithMany()
