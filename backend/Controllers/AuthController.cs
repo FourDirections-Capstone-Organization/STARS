@@ -30,7 +30,61 @@ public class AuthController : ControllerBase
         var ipAddress = GetIpAddress();
         var userAgent = Request.Headers.UserAgent.ToString();
         var result = await _authService.LoginAsync(dto, ipAddress, userAgent);
+        if (IsMfaLocked(result))
+            return MfaLocked(result);
+
         return Ok(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("mfa/verify")]
+    [EnableRateLimiting("MfaVerifyRateLimit")]
+    public async Task<IActionResult> VerifyMfa([FromBody] MfaVerifyRequestDTO dto)
+    {
+        var result = await _authService.VerifyMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress());
+        if (result.IsSuccess)
+            return Ok(result);
+
+        return IsMfaLocked(result) ? MfaLocked(result) : BadRequest(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("mfa/resend")]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> ResendMfa([FromBody] MfaResendRequestDTO dto)
+    {
+        var result = await _authService.ResendMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, GetIpAddress());
+        if (result.IsSuccess)
+            return Ok(result);
+
+        if (IsMfaLocked(result))
+            return MfaLocked(result);
+
+        if (result.Code == AuthService.MfaCodeResendCooldown)
+        {
+            Response.Headers["Retry-After"] = (result.RetryAfterSeconds ?? 1).ToString();
+            return StatusCode(StatusCodes.Status429TooManyRequests, result);
+        }
+
+        return BadRequest(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("mfa/cancel")]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> CancelMfa([FromBody] MfaCancelRequestDTO dto)
+    {
+        var result = await _authService.CancelMfaChallengeAsync(dto.ChallengeId, dto.ChallengeToken);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    private static bool IsMfaLocked<T>(ApiResponseDTO<T> result) =>
+        !result.IsSuccess && result.Code == AuthService.MfaCodeLocked;
+
+    private IActionResult MfaLocked<T>(ApiResponseDTO<T> result)
+    {
+        Response.Headers["Retry-After"] = (result.RetryAfterSeconds ?? 60).ToString();
+        return StatusCode(StatusCodes.Status429TooManyRequests, result);
     }
 
     [HttpPost("forgot-password")]
@@ -231,75 +285,6 @@ public class AuthController : ControllerBase
 
         var currentSessionId = GetSessionIdFromClaims();
         var result = await _authService.RevokeOtherSessionsAsync(userId.Value, currentSessionId);
-        return Ok(result);
-    }
-
-    [Authorize]
-    [HttpGet("pending-login-approvals")]
-    public async Task<IActionResult> GetPendingLoginApprovals()
-    {
-        var userId = GetUserIdFromClaims();
-        if (!userId.HasValue)
-            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
-
-        var sessionId = GetSessionIdFromClaims();
-        var result = await _authService.GetPendingLoginApprovalsAsync(userId.Value, sessionId);
-        return Ok(result);
-    }
-
-    [Authorize]
-    [HttpPost("login-approval/{requestId:guid}/approve")]
-    public async Task<IActionResult> ApproveLoginRequest(Guid requestId)
-    {
-        var userId = GetUserIdFromClaims();
-        if (!userId.HasValue)
-            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
-
-        var responderSessionId = GetSessionIdFromClaims();
-        var result = await _authService.RespondToLoginApprovalAsync(userId.Value, requestId, true, responderSessionId);
-        if (!result.IsSuccess)
-            return BadRequest(result);
-
-        return Ok(result);
-    }
-
-    [Authorize]
-    [HttpPost("login-approval/{requestId:guid}/deny")]
-    public async Task<IActionResult> DenyLoginRequest(Guid requestId)
-    {
-        var userId = GetUserIdFromClaims();
-        if (!userId.HasValue)
-            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
-
-        var responderSessionId = GetSessionIdFromClaims();
-        var result = await _authService.RespondToLoginApprovalAsync(userId.Value, requestId, false, responderSessionId);
-        if (!result.IsSuccess)
-            return BadRequest(result);
-
-        return Ok(result);
-    }
-
-    [AllowAnonymous]
-    [HttpPost("login-approval/status")]
-    [EnableRateLimiting("ApprovalPollRateLimit")]
-    public async Task<IActionResult> CheckLoginApprovalStatus([FromBody] LoginApprovalStatusRequestDTO dto)
-    {
-        var result = await _authService.CheckLoginApprovalStatusAsync(dto.RequestId, dto.ApprovalToken);
-        if (!result.IsSuccess)
-            return BadRequest(result);
-
-        return Ok(result);
-    }
-
-    [AllowAnonymous]
-    [HttpPost("login-approval/cancel")]
-    [EnableRateLimiting("ApprovalPollRateLimit")]
-    public async Task<IActionResult> CancelLoginApproval([FromBody] LoginApprovalStatusRequestDTO dto)
-    {
-        var result = await _authService.CancelLoginApprovalAsync(dto.RequestId, dto.ApprovalToken);
-        if (!result.IsSuccess)
-            return BadRequest(result);
-
         return Ok(result);
     }
 

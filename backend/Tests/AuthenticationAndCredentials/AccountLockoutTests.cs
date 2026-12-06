@@ -30,7 +30,7 @@ public class AccountLockoutTests
         return new AppDbContext(options);
     }
 
-    private static AuthService CreateAuthService(AppDbContext db)
+    private static AuthService CreateAuthService(AppDbContext db, CapturingEmailQueue? emailQueue = null)
     {
         var mockEmail = new Mock<IEmailService>();
         var audit = new Mock<IAuditLogService>().Object;
@@ -47,7 +47,8 @@ public class AccountLockoutTests
             jwtOptions,
             mockEmail.Object,
             audit,
-            NullLogger<AuthService>.Instance);
+            NullLogger<AuthService>.Instance,
+            emailQueue: emailQueue);
     }
 
     private static UserService CreateUserService(AppDbContext db)
@@ -346,6 +347,7 @@ public class AccountLockoutTests
         var fomsMock = new Mock<IFomsIntegrationService>();
         fomsMock.SetupGet(f => f.IsConfigured).Returns(true);
 
+        var emailQueue = new CapturingEmailQueue();
         var auth = new AuthService(
             db,
             Options.Create(new JwtSettings
@@ -360,10 +362,11 @@ public class AccountLockoutTests
             Mock.Of<IAuditLogService>(),
             Mock.Of<ILogger<AuthService>>(),
             dmsService: dmsMock.Object,
-            fomsService: fomsMock.Object);
+            fomsService: fomsMock.Object,
+            emailQueue: emailQueue);
 
         // Establish an active session first
-        var initialLogin = await auth.LoginAsync(new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" });
+        var initialLogin = await auth.LoginAndVerifyAsync(emailQueue, new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" });
         Assert.True(initialLogin.IsSuccess);
 
         for (int i = 0; i < 5; i++)
@@ -461,26 +464,27 @@ public class AccountLockoutTests
     }
 
     [Fact]
-    public async Task Login_NonManager_Device2ApprovalPath_ResetsFailedLoginAttemptsToZero()
+    public async Task Login_NonManager_SecondDeviceSuccess_ResetsFailedLoginAttemptsToZero()
     {
         using var db = CreateDbContext();
         var user = CreateActiveUser("0202", "user0202@stars.test", "CorrectPass123!");
         db.Users.Add(user);
         await db.SaveChangesAsync();
 
-        var auth = CreateAuthService(db);
+        var emailQueue = new CapturingEmailQueue();
+        var auth = CreateAuthService(db, emailQueue);
 
         // Device 1 login creates active session
-        var device1 = await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
+        var device1 = await auth.LoginAndVerifyAsync(emailQueue, new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
         Assert.True(device1.IsSuccess);
 
         await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "Wrong1!" });
         await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "Wrong2!" });
 
-        var approvalRes = await auth.LoginAsync(new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
-        Assert.True(approvalRes.IsSuccess);
-        Assert.NotNull(approvalRes.Data);
-        Assert.True(approvalRes.Data!.RequiresApproval);
+        var device2 = await auth.LoginAndVerifyAsync(emailQueue, new LoginDTO { Identifier = "0202", Password = "CorrectPass123!" });
+        Assert.True(device2.IsSuccess);
+        Assert.NotNull(device2.Data);
+        Assert.NotEqual(device1.Data!.SessionId, device2.Data!.SessionId);
 
         var updated = await db.Users.FindAsync(user.Id);
         Assert.NotNull(updated);
