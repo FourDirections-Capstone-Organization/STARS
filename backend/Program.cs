@@ -169,6 +169,7 @@ builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddSingleton<ISessionStateCache, MemorySessionStateCache>();
 builder.Services.AddSingleton<IMfaChallengeCache, MemoryMfaChallengeCache>();
+builder.Services.AddSingleton<ITotpSecretProtector, TotpSecretProtector>();
 builder.Services.AddSingleton<IIpLocationResolver, IpLocationResolver>();
 builder.Services.AddHttpClient(IpLocationResolver.HttpClientName, c =>
 {

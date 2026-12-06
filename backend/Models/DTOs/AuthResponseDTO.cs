@@ -35,4 +35,13 @@ public class AuthResponseDTO
     public DateTime? MfaExpiresAt { get; set; }
     public int? RemainingSeconds { get; set; }
     public int? ResendCooldownSeconds { get; set; }
+
+    /// <summary>
+    /// Second factors the user may choose from: ["totp", "email"] or ["email"]. Returned only after the
+    /// password step succeeded, so it never enables pre-auth enumeration (SEC-09).
+    /// </summary>
+    public List<string>? AvailableMfaMethods { get; set; }
+
+    /// <summary>Whether an email code has already been dispatched for this challenge.</summary>
+    public bool EmailCodeSent { get; set; }
 }

@@ -37,4 +37,37 @@ public class MfaSettings
     public int EffectiveResendCooldownSeconds => Math.Clamp(ResendCooldownSeconds, 0, EffectiveOtpLifetimeSeconds);
 
     public int EffectiveMaxResendsPerChallenge => Math.Clamp(MaxResendsPerChallenge, 0, 10);
+
+    // ---- Authenticator app (RFC 6238 TOTP) ----
+
+    public const string DefaultTotpIssuer = "Speedex STARS";
+    public const int TotpDigits = 6;          // RFC 4226 §5.3 / Google Authenticator default
+    public const int RequiredTotpPeriodSeconds = 30; // RFC 6238 §5.2; Google Authenticator only supports 30
+    public const int MaxTotpClockSkewSteps = 2;
+    public const int MinTotpSecretBytes = 20; // 160 bits, RFC 4226 §4 R6 / RFC 6238 §5.1
+    public const int MaxTotpSecretBytes = 32;
+
+    public string TotpIssuer { get; set; } = DefaultTotpIssuer;
+    public int TotpPeriodSeconds { get; set; } = RequiredTotpPeriodSeconds;
+    public int TotpAllowedClockSkewSteps { get; set; } = 1;
+    public int TotpSecretBytes { get; set; } = MinTotpSecretBytes;
+
+    /// <summary>
+    /// Master key for the AES-256-GCM secret protector (≥ 32 chars). Empty falls back to JwtSettings:SecretKey;
+    /// HKDF keeps the derived key separate from the JWT signing key either way. Supply via environment, never commit.
+    /// </summary>
+    public string TotpEncryptionKey { get; set; } = string.Empty;
+
+    /// <summary>Issuer shown in authenticator apps; ':' is reserved by the otpauth label, so it falls back to the default.</summary>
+    public string EffectiveTotpIssuer =>
+        string.IsNullOrWhiteSpace(TotpIssuer) || TotpIssuer.Contains(':') ? DefaultTotpIssuer : TotpIssuer.Trim();
+
+    /// <summary>Always 30 seconds (clamped 30..30) for Google Authenticator compatibility.</summary>
+    public int EffectiveTotpPeriodSeconds => Math.Clamp(TotpPeriodSeconds, RequiredTotpPeriodSeconds, RequiredTotpPeriodSeconds);
+
+    /// <summary>Clamped to 0..2 steps; RFC 6238 §5.2 recommends at most 1.</summary>
+    public int EffectiveTotpAllowedClockSkewSteps => Math.Clamp(TotpAllowedClockSkewSteps, 0, MaxTotpClockSkewSteps);
+
+    /// <summary>Clamped to 20..32 bytes (160..256 bits).</summary>
+    public int EffectiveTotpSecretBytes => Math.Clamp(TotpSecretBytes, MinTotpSecretBytes, MaxTotpSecretBytes);
 }

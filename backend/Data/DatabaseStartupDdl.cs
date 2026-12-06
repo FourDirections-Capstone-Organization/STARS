@@ -482,6 +482,15 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""MfaConsecutiveFailedAttempts"" integer NOT NULL DEFAULT 0;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""MfaLockedUntil"" timestamp with time zone NULL;
 
+        -- Authenticator app MFA (20261206143413_AddTotpAuthenticatorMfa): RFC 6238 TOTP + deferred email dispatch
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""IsTotpEnabled"" boolean NOT NULL DEFAULT FALSE;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpSecretEncrypted"" character varying(256) NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpPendingSecretEncrypted"" character varying(256) NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpEnrolledAt"" timestamp with time zone NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpLastUsedTimeStep"" bigint NULL;
+        ALTER TABLE ""MfaChallenges"" ADD COLUMN IF NOT EXISTS ""EmailOtpSentAt"" timestamp with time zone NULL;
+        ALTER TABLE ""MfaChallenges"" ADD COLUMN IF NOT EXISTS ""VerifiedMethod"" character varying(20) NULL;
+
         -- Liquidation Structured Details & Priority (20261203095610_AddLiquidationStructuredDetailsAndPriority)
         ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""VoucherReference"" character varying(100) NULL;
         ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""LeftoverCashReturned"" numeric(18,2) NULL;

@@ -41,11 +41,21 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("MfaVerifyRateLimit")]
     public async Task<IActionResult> VerifyMfa([FromBody] MfaVerifyRequestDTO dto)
     {
-        var result = await _authService.VerifyMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress());
+        var result = await _authService.VerifyMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress(), dto.Method);
         if (result.IsSuccess)
             return Ok(result);
 
         return IsMfaLocked(result) ? MfaLocked(result) : BadRequest(result);
+    }
+
+    /// <summary>Sends the first email code for a challenge (login sends none); later calls act as resends.</summary>
+    [AllowAnonymous]
+    [HttpPost("mfa/send-email")]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> SendMfaEmail([FromBody] MfaSendEmailRequestDTO dto)
+    {
+        var result = await _authService.SendMfaEmailOtpAsync(dto.ChallengeId, dto.ChallengeToken, GetIpAddress());
+        return MapEmailDispatchResult(result);
     }
 
     [AllowAnonymous]
@@ -54,6 +64,11 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> ResendMfa([FromBody] MfaResendRequestDTO dto)
     {
         var result = await _authService.ResendMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, GetIpAddress());
+        return MapEmailDispatchResult(result);
+    }
+
+    private IActionResult MapEmailDispatchResult(ApiResponseDTO<MfaResendResponseDTO> result)
+    {
         if (result.IsSuccess)
             return Ok(result);
 
@@ -76,6 +91,75 @@ public class AuthController : ControllerBase
     {
         var result = await _authService.CancelMfaChallengeAsync(dto.ChallengeId, dto.ChallengeToken);
         return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    // ---- Authenticator app (RFC 6238 TOTP) enrollment ----
+
+    [Authorize]
+    [HttpGet("mfa/totp/status")]
+    public async Task<IActionResult> GetTotpStatus()
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.GetTotpStatusAsync(userId.Value);
+        return result.IsSuccess ? Ok(result) : NotFound(result);
+    }
+
+    [Authorize]
+    [HttpPost("mfa/totp/setup")]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> BeginTotpSetup([FromBody] TotpSetupRequestDTO dto)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.BeginTotpSetupAsync(userId.Value, dto.CurrentPassword, GetIpAddress());
+        if (result.IsSuccess)
+        {
+            // The response carries the shared secret: never let a proxy or the browser cache store it
+            Response.Headers.CacheControl = "no-store";
+            Response.Headers.Pragma = "no-cache";
+            return Ok(result);
+        }
+
+        return MapTotpFailure(result);
+    }
+
+    [Authorize]
+    [HttpPost("mfa/totp/confirm")]
+    [EnableRateLimiting("MfaVerifyRateLimit")]
+    public async Task<IActionResult> ConfirmTotpSetup([FromBody] TotpConfirmRequestDTO dto)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.ConfirmTotpSetupAsync(userId.Value, dto.Code, GetIpAddress());
+        return result.IsSuccess ? Ok(result) : MapTotpFailure(result);
+    }
+
+    [Authorize]
+    [HttpPost("mfa/totp/disable")]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> DisableTotp([FromBody] TotpDisableRequestDTO dto)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.DisableTotpAsync(userId.Value, dto.CurrentPassword, dto.Code, GetIpAddress());
+        return result.IsSuccess ? Ok(result) : MapTotpFailure(result);
+    }
+
+    private IActionResult MapTotpFailure<T>(ApiResponseDTO<T> result)
+    {
+        if (IsMfaLocked(result))
+            return MfaLocked(result);
+
+        return result.Code == AuthService.TotpCodeUserNotFound ? NotFound(result) : BadRequest(result);
     }
 
     private static bool IsMfaLocked<T>(ApiResponseDTO<T> result) =>

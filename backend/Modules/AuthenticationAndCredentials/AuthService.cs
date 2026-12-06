@@ -34,6 +34,7 @@ public class AuthService : IAuthService
     private readonly SessionSettings _sessionSettings;
     private readonly IEmailBackgroundQueue? _emailQueue;
     private readonly MfaSettings _mfaSettings;
+    private readonly Lazy<ITotpSecretProtector> _totpSecretProtector;
     private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthService(
@@ -49,7 +50,8 @@ public class AuthService : IAuthService
         IIpLocationResolver? ipLocationResolver = null,
         IOptions<SessionSettings>? sessionSettings = null,
         IEmailBackgroundQueue? emailQueue = null,
-        IOptions<MfaSettings>? mfaSettings = null)
+        IOptions<MfaSettings>? mfaSettings = null,
+        ITotpSecretProtector? totpSecretProtector = null)
     {
         _db = db;
         _jwtSettings = jwtSettings.Value;
@@ -65,6 +67,10 @@ public class AuthService : IAuthService
         _emailQueue = emailQueue;
         // Secure by default: MFA is on unless configuration explicitly disables it
         _mfaSettings = mfaSettings?.Value ?? new MfaSettings();
+        // DI supplies the singleton protector; otherwise derive one from the same keys, only when TOTP is used
+        _totpSecretProtector = totpSecretProtector is not null
+            ? new Lazy<ITotpSecretProtector>(totpSecretProtector)
+            : new Lazy<ITotpSecretProtector>(() => new TotpSecretProtector(Options.Create(_mfaSettings), Options.Create(_jwtSettings)));
     }
 
     private const int MaxFailedLoginAttempts = 3;
@@ -195,7 +201,7 @@ public class AuthService : IAuthService
         user.LockedOutAt = null;
         user.LockoutReason = null;
 
-        // STARS accounts must complete email OTP MFA before any session is issued.
+        // STARS accounts must complete MFA (authenticator app or email OTP) before any session is issued.
         // DMS-only / FOMS-only legacy accounts keep the direct path (EC-11).
         if (_mfaSettings.Enabled && allowedSystems.Contains("STARS"))
         {
@@ -205,7 +211,7 @@ public class AuthService : IAuthService
                 return MfaLockedFailure<AuthResponseDTO>(user.MfaLockedUntil.Value, now);
             }
 
-            return await IssueMfaChallengeAsync(user, fullName, deviceInfo, ipAddress, location, now);
+            return await IssueMfaChallengeAsync(user, deviceInfo, ipAddress, location, now);
         }
 
         var (session, refreshToken) = AddUserSession(
@@ -1414,13 +1420,22 @@ public class AuthService : IAuthService
     public const string MfaCodeLocked = "MFA_LOCKED";
     public const string MfaCodeResendCooldown = "MFA_RESEND_COOLDOWN";
     public const string MfaCodeMaxResends = "MFA_MAX_RESENDS_REACHED";
+    public const string MfaCodeTotpNotEnabled = "MFA_TOTP_NOT_ENABLED";
+    public const string MfaCodeTotpAlreadyUsed = "MFA_TOTP_ALREADY_USED";
+    public const string MfaCodeEmailNotSent = "MFA_EMAIL_NOT_SENT";
 
     private const string InvalidChallengeMessage = "This verification request is invalid. Please sign in again.";
 
-    public async Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null)
+    /// <summary>Completes a challenge with an authenticator app code (RFC 6238) or an email OTP.</summary>
+    public async Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(
+        Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null, string method = MfaMethods.Email)
     {
         if (challengeId == Guid.Empty || string.IsNullOrWhiteSpace(challengeToken))
             return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
+
+        var normalizedMethod = NormalizeMfaMethod(method);
+        if (normalizedMethod is null)
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Choose a supported verification method.", MfaCodeInvalidRequest);
 
         var code = otpCode?.Trim() ?? string.Empty;
         if (!IsWellFormedOtp(code))
@@ -1429,8 +1444,9 @@ public class AuthService : IAuthService
         var now = DateTime.UtcNow;
         var tokenHash = TokenHasher.HashToken(challengeToken.Trim());
 
-        // Cache fast path: bad token, consumed, cancelled or expired challenges never reach PostgreSQL
-        var cacheRejection = RejectFromCache<AuthResponseDTO>(challengeId, tokenHash, now);
+        // Cache fast path: bad token, consumed, cancelled, expired, un-sent email and non-enrolled TOTP
+        // requests never reach PostgreSQL
+        var cacheRejection = RejectFromCache<AuthResponseDTO>(challengeId, tokenHash, now, normalizedMethod);
         if (cacheRejection is not null)
             return cacheRejection;
 
@@ -1448,7 +1464,7 @@ public class AuthService : IAuthService
         var stateRejection = RejectByChallengeState<AuthResponseDTO>(challenge, now);
         if (stateRejection is not null)
         {
-            CacheChallenge(challenge);
+            CacheChallenge(challenge, user);
             return stateRejection;
         }
 
@@ -1457,15 +1473,69 @@ public class AuthService : IAuthService
         {
             challenge.Status = MfaChallengeStatus.Cancelled;
             await _db.SaveChangesAsync();
-            CacheChallenge(challenge);
+            CacheChallenge(challenge, user);
             return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
         }
 
         var fullName = GetFullName(user);
+        long? matchedTimeStep = null;
 
-        if (!ConstantTimeEquals(challenge.OtpCodeHash, ComputeOtpHmac(challenge.Id, code)))
+        if (normalizedMethod == MfaMethods.Totp)
         {
-            return await RegisterFailedOtpAttemptAsync(user, challenge, fullName, ipAddress, now);
+            if (!HasActiveTotp(user))
+            {
+                CacheChallenge(challenge, user);
+                return TotpNotEnabledFailure<AuthResponseDTO>();
+            }
+
+            if (!TryDecryptTotpSecret(user.Id, user.TotpSecretEncrypted, out var secret))
+            {
+                // Tampered, cross-user or undecryptable ciphertext (EC-9): fail closed, never count it
+                // against the user, and never log the payload (SEC-18)
+                _logger.LogWarning("Stored authenticator secret for user {UserId} could not be authenticated", user.Id);
+                return ApiResponseDTO<AuthResponseDTO>.Failure(
+                    "Authenticator app verification is unavailable for this account. Send a code to your email instead.",
+                    MfaCodeTotpNotEnabled);
+            }
+
+            TotpVerificationResult totpResult;
+            long step;
+            try
+            {
+                totpResult = TotpHelper.VerifyTotp(
+                    secret, code, now,
+                    _mfaSettings.EffectiveTotpPeriodSeconds,
+                    _mfaSettings.EffectiveTotpAllowedClockSkewSteps,
+                    user.TotpLastUsedTimeStep,
+                    out step);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(secret);
+            }
+
+            // RFC 6238 §5.2: a code for an already-accepted step is a replay. Wrong and replayed codes
+            // share the one failure counter used by email OTP (NIST SP 800-63B-4 throttling).
+            if (totpResult != TotpVerificationResult.Valid)
+            {
+                return await RegisterFailedOtpAttemptAsync(
+                    user, challenge, fullName, ipAddress, now, totpReplay: totpResult == TotpVerificationResult.Replayed);
+            }
+
+            matchedTimeStep = step;
+        }
+        else
+        {
+            if (!challenge.EmailOtpSentAt.HasValue || string.IsNullOrEmpty(challenge.OtpCodeHash))
+            {
+                CacheChallenge(challenge, user);
+                return EmailNotSentFailure<AuthResponseDTO>();
+            }
+
+            if (!ConstantTimeEquals(challenge.OtpCodeHash, ComputeOtpHmac(challenge.Id, code)))
+            {
+                return await RegisterFailedOtpAttemptAsync(user, challenge, fullName, ipAddress, now);
+            }
         }
 
         // Valid code: consume the challenge and issue the session in one SaveChanges.
@@ -1478,19 +1548,24 @@ public class AuthService : IAuthService
         challenge.Status = MfaChallengeStatus.Verified;
         challenge.ConsumedAt = now;
         challenge.VerifiedSessionId = session.Id;
+        challenge.VerifiedMethod = normalizedMethod;
+
+        if (matchedTimeStep.HasValue)
+            user.TotpLastUsedTimeStep = matchedTimeStep.Value;
 
         user.MfaConsecutiveFailedAttempts = 0;
         user.MfaLockedUntil = null;
 
         var accessToken = GenerateJwtToken(user, session.Id);
 
+        var factor = normalizedMethod == MfaMethods.Totp ? "authenticator app code" : "email verification code";
         _auditLogService.StageLog(
             user.Id,
             AuditActionType.Login,
             "User",
             user.Id,
             ipAddress,
-            $"User {fullName} logged in from {challenge.DeviceName} (email verification code confirmed)",
+            $"User {fullName} logged in from {challenge.DeviceName} ({factor} confirmed)",
             "Authentication");
 
         try
@@ -1505,16 +1580,32 @@ public class AuthService : IAuthService
                 MfaCodeAlreadyUsed);
         }
 
-        CacheChallenge(challenge);
+        CacheChallenge(challenge, user);
         WarmSessionCache(user, session.Id, now);
 
-        _logger.LogInformation("User logged in after MFA: {EmployeeNumber} ({DeviceName})", user.EmployeeNumber, challenge.DeviceName);
+        _logger.LogInformation(
+            "User logged in after MFA ({Method}): {EmployeeNumber} ({DeviceName})",
+            normalizedMethod, user.EmployeeNumber, challenge.DeviceName);
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
     }
 
-    public async Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null)
+    /// <summary>
+    /// POST /api/Auth/mfa/send-email. The first call dispatches the first email code (login sends none);
+    /// later calls are resends under the same cooldown and cap as <see cref="ResendMfaOtpAsync"/>.
+    /// </summary>
+    public Task<ApiResponseDTO<MfaResendResponseDTO>> SendMfaEmailOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null) =>
+        SendOrResendEmailOtpAsync(challengeId, challengeToken, ipAddress);
+
+    /// <summary>
+    /// POST /api/Auth/mfa/resend. Rotates the email code under the cooldown and cap; when no code was sent
+    /// yet it behaves like the first /mfa/send-email call.
+    /// </summary>
+    public Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null) =>
+        SendOrResendEmailOtpAsync(challengeId, challengeToken, ipAddress);
+
+    private async Task<ApiResponseDTO<MfaResendResponseDTO>> SendOrResendEmailOtpAsync(Guid challengeId, string challengeToken, string? ipAddress)
     {
         if (challengeId == Guid.Empty || string.IsNullOrWhiteSpace(challengeToken))
             return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
@@ -1534,9 +1625,11 @@ public class AuthService : IAuthService
 
             if (cached.Status == MfaChallengeStatus.Pending)
             {
-                var cachedThrottle = RejectResendThrottle(cached.ResendAvailableAt, cached.ResendCount, maxResends, now);
-                if (cachedThrottle is not null)
-                    return cachedThrottle;
+                var cachedRejection = cached.EmailCodeSent
+                    ? RejectResendThrottle(cached.ResendAvailableAt, cached.ResendCount, maxResends, now)
+                    : (cached.ExpiresAt <= now ? ChallengeWindowExpiredFailure<MfaResendResponseDTO>() : null);
+                if (cachedRejection is not null)
+                    return cachedRejection;
             }
         }
 
@@ -1551,29 +1644,45 @@ public class AuthService : IAuthService
         if (user.MfaLockedUntil.HasValue && user.MfaLockedUntil.Value > now)
             return MfaLockedFailure<MfaResendResponseDTO>(user.MfaLockedUntil.Value, now);
 
-        // A time-expired but still Pending challenge may be resent: the fresh code gets a new window,
-        // bounded by the resend cap and cooldown.
         if (challenge.Status != MfaChallengeStatus.Pending)
         {
-            CacheChallenge(challenge);
+            CacheChallenge(challenge, user);
             return TerminalStatusFailure<MfaResendResponseDTO>(challenge.Status);
         }
 
         if (user.IsArchived || user.IsDeactivated || !user.IsActive || !user.IsEmailVerified)
             return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
 
-        var throttle = RejectResendThrottle(challenge.ResendAvailableAt, challenge.ResendCount, maxResends, now);
-        if (throttle is not null)
+        var firstSend = !challenge.EmailOtpSentAt.HasValue;
+        if (firstSend)
         {
-            CacheChallenge(challenge);
-            return throttle;
+            // The method choice must be made inside the challenge window opened by the password step
+            if (challenge.ExpiresAt <= now)
+            {
+                CacheChallenge(challenge, user);
+                return ChallengeWindowExpiredFailure<MfaResendResponseDTO>();
+            }
+        }
+        else
+        {
+            // A time-expired but still Pending challenge may be resent: the fresh code gets a new window,
+            // bounded by the resend cap and cooldown.
+            var throttle = RejectResendThrottle(challenge.ResendAvailableAt, challenge.ResendCount, maxResends, now);
+            if (throttle is not null)
+            {
+                CacheChallenge(challenge, user);
+                return throttle;
+            }
         }
 
-        // Rotate the code. The old code stops working immediately (EC-6).
-        // NIST SP 800-63B-4 §3.1.3.2: resending never resets User.MfaConsecutiveFailedAttempts (EC-5).
+        // Issue or rotate the code. A rotated code replaces the old one immediately (EC-6).
+        // NIST SP 800-63B-4 §3.1.3.2: sending never resets User.MfaConsecutiveFailedAttempts (EC-5).
         var otpCode = GenerateOtpCode();
         challenge.OtpCodeHash = ComputeOtpHmac(challenge.Id, otpCode);
-        challenge.ResendCount++;
+        if (firstSend)
+            challenge.EmailOtpSentAt = now;
+        else
+            challenge.ResendCount++;
         challenge.ExpiresAt = now.AddSeconds(_mfaSettings.EffectiveOtpLifetimeSeconds);
         challenge.LastSentAt = now;
         challenge.ResendAvailableAt = now.AddSeconds(_mfaSettings.EffectiveResendCooldownSeconds);
@@ -1585,7 +1694,9 @@ public class AuthService : IAuthService
             "User",
             user.Id,
             ipAddress,
-            $"Sign-in verification code resent to {MaskEmail(user.Email)}",
+            firstSend
+                ? $"Sign-in verification code sent to {MaskEmail(user.Email)} for {challenge.DeviceName}"
+                : $"Sign-in verification code resent to {MaskEmail(user.Email)}",
             "Authentication");
 
         try
@@ -1598,7 +1709,7 @@ public class AuthService : IAuthService
             return ApiResponseDTO<MfaResendResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
         }
 
-        CacheChallenge(challenge);
+        CacheChallenge(challenge, user);
         await DispatchMfaOtpEmailAsync(user, fullName, otpCode, challenge);
 
         return ApiResponseDTO<MfaResendResponseDTO>.Success(new MfaResendResponseDTO
@@ -1607,7 +1718,9 @@ public class AuthService : IAuthService
             RemainingSeconds = _mfaSettings.EffectiveOtpLifetimeSeconds,
             ResendCooldownSeconds = _mfaSettings.EffectiveResendCooldownSeconds,
             ResendsRemaining = Math.Max(0, maxResends - challenge.ResendCount)
-        }, "A new verification code has been sent.");
+        }, firstSend
+            ? "A verification code has been sent to your registered email address."
+            : "A new verification code has been sent.");
     }
 
     public async Task<ApiResponseDTO<bool>> CancelMfaChallengeAsync(Guid challengeId, string challengeToken)
@@ -1651,8 +1764,12 @@ public class AuthService : IAuthService
         return ApiResponseDTO<bool>.Success(true, "Verification cancelled.");
     }
 
+    /// <summary>
+    /// Opens a challenge after the password step without sending any email: the user first chooses
+    /// the authenticator app or POST /api/Auth/mfa/send-email, so abandoned logins cost no SMTP work.
+    /// </summary>
     private async Task<ApiResponseDTO<AuthResponseDTO>> IssueMfaChallengeAsync(
-        User user, string fullName, ParsedDeviceInfo deviceInfo, string? ipAddress, string location, DateTime now)
+        User user, ParsedDeviceInfo deviceInfo, string? ipAddress, string location, DateTime now)
     {
         // Only one live challenge per user: a new sign-in supersedes any earlier pending code
         var priorChallenges = await _db.MfaChallenges
@@ -1664,7 +1781,6 @@ public class AuthService : IAuthService
         }
 
         var challengeToken = GenerateSecureToken();
-        var otpCode = GenerateOtpCode();
         var challenge = new MfaChallenge
         {
             Id = Guid.NewGuid(),
@@ -1680,9 +1796,11 @@ public class AuthService : IAuthService
             CreatedAt = now,
             ExpiresAt = now.AddSeconds(_mfaSettings.EffectiveOtpLifetimeSeconds),
             LastSentAt = now,
-            ResendAvailableAt = now.AddSeconds(_mfaSettings.EffectiveResendCooldownSeconds)
+            // No email yet: an empty hash never matches, and the first /mfa/send-email is allowed at once
+            OtpCodeHash = string.Empty,
+            EmailOtpSentAt = null,
+            ResendAvailableAt = now
         };
-        challenge.OtpCodeHash = ComputeOtpHmac(challenge.Id, otpCode);
         _db.MfaChallenges.Add(challenge);
 
         _auditLogService.StageLog(
@@ -1691,7 +1809,7 @@ public class AuthService : IAuthService
             "User",
             user.Id,
             ipAddress,
-            $"Password verified; sign-in verification code sent to {MaskEmail(user.Email)} for {challenge.DeviceName}",
+            $"Password verified; sign-in verification required for {challenge.DeviceName}",
             "Authentication");
 
         try
@@ -1709,13 +1827,16 @@ public class AuthService : IAuthService
         {
             _mfaChallengeCache?.Invalidate(prior.Id);
         }
-        CacheChallenge(challenge);
-
-        await DispatchMfaOtpEmailAsync(user, fullName, otpCode, challenge);
+        CacheChallenge(challenge, user);
 
         _logger.LogInformation(
             "MFA challenge {ChallengeId} issued for {EmployeeNumber} ({DeviceName})",
             challenge.Id, user.EmployeeNumber, challenge.DeviceName);
+
+        // SEC-09: the available methods are revealed only after the password was verified
+        var methods = HasActiveTotp(user)
+            ? new List<string> { MfaMethods.Totp, MfaMethods.Email }
+            : new List<string> { MfaMethods.Email };
 
         var response = new AuthResponseDTO
         {
@@ -1726,14 +1847,16 @@ public class AuthService : IAuthService
             MfaExpiresAt = challenge.ExpiresAt,
             RemainingSeconds = _mfaSettings.EffectiveOtpLifetimeSeconds,
             ResendCooldownSeconds = _mfaSettings.EffectiveResendCooldownSeconds,
+            AvailableMfaMethods = methods,
+            EmailCodeSent = false,
             AllowedSystems = user.AllowedSystems ?? "STARS"
         };
 
-        return ApiResponseDTO<AuthResponseDTO>.Success(response, "A verification code has been sent to your registered email address.");
+        return ApiResponseDTO<AuthResponseDTO>.Success(response, "Password verified. Choose how to verify your sign-in.");
     }
 
     private async Task<ApiResponseDTO<AuthResponseDTO>> RegisterFailedOtpAttemptAsync(
-        User user, MfaChallenge challenge, string fullName, string? ipAddress, DateTime now)
+        User user, MfaChallenge challenge, string fullName, string? ipAddress, DateTime now, bool totpReplay = false)
     {
         var maxAttempts = _mfaSettings.EffectiveMaxConsecutiveFailedAttempts;
         user.MfaConsecutiveFailedAttempts++;
@@ -1764,7 +1887,7 @@ public class AuthService : IAuthService
                 return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
             }
 
-            CacheChallenge(challenge);
+            CacheChallenge(challenge, user);
             _logger.LogWarning("MFA locked for {EmployeeNumber} after {Attempts} invalid codes", user.EmployeeNumber, user.MfaConsecutiveFailedAttempts);
             return MfaLockedFailure<AuthResponseDTO>(lockedUntil, now);
         }
@@ -1775,7 +1898,9 @@ public class AuthService : IAuthService
             "User",
             user.Id,
             ipAddress,
-            $"Invalid sign-in verification code entered ({user.MfaConsecutiveFailedAttempts} of {maxAttempts})",
+            totpReplay
+                ? $"Reused authenticator app code rejected ({user.MfaConsecutiveFailedAttempts} of {maxAttempts})"
+                : $"Invalid sign-in verification code entered ({user.MfaConsecutiveFailedAttempts} of {maxAttempts})",
             "Authentication");
 
         try
@@ -1789,14 +1914,18 @@ public class AuthService : IAuthService
         }
 
         var remaining = maxAttempts - user.MfaConsecutiveFailedAttempts;
-        var failure = ApiResponseDTO<AuthResponseDTO>.Failure(
-            $"Invalid verification code. {remaining} attempt(s) remaining.",
-            MfaCodeInvalidCode);
+        var failure = totpReplay
+            ? ApiResponseDTO<AuthResponseDTO>.Failure(
+                $"This authenticator code was already used. Wait for the next code in your app. {remaining} attempt(s) remaining.",
+                MfaCodeTotpAlreadyUsed)
+            : ApiResponseDTO<AuthResponseDTO>.Failure(
+                $"Invalid verification code. {remaining} attempt(s) remaining.",
+                MfaCodeInvalidCode);
         failure.RemainingAttempts = remaining;
         return failure;
     }
 
-    private ApiResponseDTO<T>? RejectFromCache<T>(Guid challengeId, string tokenHash, DateTime now)
+    private ApiResponseDTO<T>? RejectFromCache<T>(Guid challengeId, string tokenHash, DateTime now, string method)
     {
         var cached = _mfaChallengeCache?.Get(challengeId);
         if (cached is null)
@@ -1815,7 +1944,57 @@ public class AuthService : IAuthService
         if (cached.ExpiresAt <= now)
             return ExpiredFailure<T>();
 
+        if (method == MfaMethods.Totp && !cached.TotpEnabled)
+            return TotpNotEnabledFailure<T>();
+
+        if (method == MfaMethods.Email && !cached.EmailCodeSent)
+            return EmailNotSentFailure<T>();
+
         return null;
+    }
+
+    private static ApiResponseDTO<T> TotpNotEnabledFailure<T>() => ApiResponseDTO<T>.Failure(
+        "Authenticator app verification is not set up for this account. Send a code to your email instead.",
+        MfaCodeTotpNotEnabled);
+
+    private static ApiResponseDTO<T> EmailNotSentFailure<T>() => ApiResponseDTO<T>.Failure(
+        "No email code has been sent for this sign-in yet. Choose \"Send code to email\" first.",
+        MfaCodeEmailNotSent);
+
+    private static ApiResponseDTO<T> ChallengeWindowExpiredFailure<T>() => ApiResponseDTO<T>.Failure(
+        "This verification request has expired. Please sign in again.", MfaCodeExpired);
+
+    /// <summary>Lower-cases the requested method; null/blank means "email" for older clients, unknown values are rejected.</summary>
+    private static string? NormalizeMfaMethod(string? method)
+    {
+        if (string.IsNullOrWhiteSpace(method))
+            return MfaMethods.Email;
+
+        return method.Trim().ToLowerInvariant() switch
+        {
+            MfaMethods.Totp => MfaMethods.Totp,
+            MfaMethods.Email => MfaMethods.Email,
+            _ => null
+        };
+    }
+
+    private static bool HasActiveTotp(User user) =>
+        user.IsTotpEnabled && !string.IsNullOrEmpty(user.TotpSecretEncrypted);
+
+    /// <summary>Decrypts a secret bound to the user's id; never throws and never exposes why it failed.</summary>
+    private bool TryDecryptTotpSecret(Guid userId, string? protectedPayload, out byte[] secret)
+    {
+        try
+        {
+            return _totpSecretProtector.Value.TryUnprotect(userId, protectedPayload, out secret);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Misconfigured master key: TOTP is unavailable, email OTP still works
+            _logger.LogError(ex, "TOTP secret protector is not configured");
+            secret = Array.Empty<byte>();
+            return false;
+        }
     }
 
     private static ApiResponseDTO<T>? RejectByChallengeState<T>(MfaChallenge challenge, DateTime now)
@@ -1879,16 +2058,29 @@ public class AuthService : IAuthService
         return null;
     }
 
-    private void CacheChallenge(MfaChallenge challenge)
+    /// <summary>
+    /// Caches the challenge's hot-path view. TotpEnabled comes from <paramref name="user"/> when it is loaded,
+    /// otherwise it is carried over from the existing entry (only terminal states are cached without a user).
+    /// </summary>
+    private void CacheChallenge(MfaChallenge challenge, User? user = null)
     {
-        _mfaChallengeCache?.Set(new MfaChallengeCacheSnapshot(
+        if (_mfaChallengeCache is null)
+            return;
+
+        var totpEnabled = user is not null
+            ? HasActiveTotp(user)
+            : _mfaChallengeCache.Get(challenge.Id)?.TotpEnabled ?? false;
+
+        _mfaChallengeCache.Set(new MfaChallengeCacheSnapshot(
             challenge.Id,
             challenge.UserId,
             challenge.ChallengeTokenHash,
             challenge.Status,
             challenge.ExpiresAt,
             challenge.ResendAvailableAt,
-            challenge.ResendCount));
+            challenge.ResendCount,
+            EmailCodeSent: challenge.EmailOtpSentAt.HasValue || !string.IsNullOrEmpty(challenge.OtpCodeHash),
+            TotpEnabled: totpEnabled));
     }
 
     private async System.Threading.Tasks.Task DispatchMfaOtpEmailAsync(User user, string fullName, string otpCode, MfaChallenge challenge)
@@ -2005,8 +2197,416 @@ public class AuthService : IAuthService
         _sessionStateCache?.BumpSessionsVersion(user.Id);
     }
 
+    // ---- Authenticator app (RFC 6238 TOTP) enrollment ----
+    // OWASP MFA Cheat Sheet: re-authenticate with the current password before setup and disable, and
+    // require a live code before a new factor is activated, so an abandoned setup never locks anyone out.
+
+    public const string TotpCodeInvalidPassword = "TOTP_INVALID_PASSWORD";
+    public const string TotpCodeSetupNotStarted = "TOTP_SETUP_NOT_STARTED";
+    public const string TotpCodeUserNotFound = "TOTP_USER_NOT_FOUND";
+    public const string TotpCodeUnavailable = "TOTP_UNAVAILABLE";
+
+    private const string TotpModule = "Authentication";
+
+    public async Task<ApiResponseDTO<TotpStatusResponseDTO>> GetTotpStatusAsync(Guid userId)
+    {
+        var status = await _db.Users.AsNoTracking()
+            .Where(u => u.Id == userId && !u.IsArchived && !u.IsDeactivated && u.IsActive)
+            .Select(u => new
+            {
+                Enabled = u.IsTotpEnabled && u.TotpSecretEncrypted != null && u.TotpSecretEncrypted != "",
+                u.TotpEnrolledAt
+            })
+            .FirstOrDefaultAsync();
+
+        if (status is null)
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        return ApiResponseDTO<TotpStatusResponseDTO>.Success(new TotpStatusResponseDTO
+        {
+            IsEnabled = status.Enabled,
+            EnrolledAt = status.Enabled ? status.TotpEnrolledAt : null,
+            Issuer = _mfaSettings.EffectiveTotpIssuer
+        });
+    }
+
+    /// <summary>
+    /// POST /api/Auth/mfa/totp/setup. Stores a fresh encrypted secret as pending (an existing enrollment stays
+    /// active until the new one is confirmed) and returns it once for local QR rendering. Never logged (SEC-18).
+    /// </summary>
+    public async Task<ApiResponseDTO<TotpSetupResponseDTO>> BeginTotpSetupAsync(Guid userId, string currentPassword, string? ipAddress = null)
+    {
+        var user = await FindActiveUserForTotpAsync(userId);
+        if (user is null)
+            return ApiResponseDTO<TotpSetupResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        if (string.IsNullOrEmpty(currentPassword) || !await VerifyPasswordAndRehashIfNeeded(user, currentPassword, deferSave: true))
+            return ApiResponseDTO<TotpSetupResponseDTO>.Failure("Current password is incorrect.", TotpCodeInvalidPassword);
+
+        var now = DateTime.UtcNow;
+        var secret = TotpHelper.GenerateSecret(_mfaSettings.EffectiveTotpSecretBytes);
+        try
+        {
+            string protectedSecret;
+            try
+            {
+                protectedSecret = _totpSecretProtector.Value.Protect(user.Id, secret);
+            }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogError(ex, "TOTP secret protector is not configured");
+                return ApiResponseDTO<TotpSetupResponseDTO>.Failure(
+                    "Authenticator app setup is unavailable right now. Please try again later.", TotpCodeUnavailable);
+            }
+
+            var issuer = _mfaSettings.EffectiveTotpIssuer;
+            var accountName = TotpAccountLabel(user);
+            var periodSeconds = _mfaSettings.EffectiveTotpPeriodSeconds;
+            var manualEntryKey = TotpHelper.ToBase32(secret);
+
+            user.TotpPendingSecretEncrypted = protectedSecret;
+            user.UpdatedAt = now;
+
+            _auditLogService.StageLog(
+                user.Id,
+                AuditActionType.Update,
+                "User",
+                user.Id,
+                ipAddress,
+                $"Authenticator app setup started for {GetFullName(user)} ({user.EmployeeNumber})",
+                TotpModule);
+
+            await _db.SaveChangesAsync();
+
+            return ApiResponseDTO<TotpSetupResponseDTO>.Success(new TotpSetupResponseDTO
+            {
+                ManualEntryKey = manualEntryKey,
+                OtpauthUri = TotpHelper.BuildOtpAuthUri(issuer, accountName, manualEntryKey, MfaSettings.TotpDigits, periodSeconds),
+                Issuer = issuer,
+                AccountName = accountName,
+                Algorithm = "SHA1",
+                Digits = MfaSettings.TotpDigits,
+                PeriodSeconds = periodSeconds
+            }, "Scan the QR code with your authenticator app, then enter the 6-digit code it shows.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+    }
+
+    /// <summary>
+    /// POST /api/Auth/mfa/totp/confirm. Proves possession of the pending secret with a live code, then
+    /// activates it. Wrong codes here are not counted toward sign-in lockout: the user already holds the secret.
+    /// </summary>
+    public async Task<ApiResponseDTO<TotpStatusResponseDTO>> ConfirmTotpSetupAsync(Guid userId, string code, string? ipAddress = null)
+    {
+        var user = await FindActiveUserForTotpAsync(userId);
+        if (user is null)
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        var normalizedCode = code?.Trim() ?? string.Empty;
+        if (!IsWellFormedOtp(normalizedCode))
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("Enter the 6-digit code from your authenticator app.", MfaCodeInvalidRequest);
+
+        if (string.IsNullOrEmpty(user.TotpPendingSecretEncrypted))
+            return SetupNotStartedFailure();
+
+        var now = DateTime.UtcNow;
+        if (!TryDecryptTotpSecret(user.Id, user.TotpPendingSecretEncrypted, out var secret))
+        {
+            _logger.LogWarning("Pending authenticator secret for user {UserId} could not be authenticated", user.Id);
+            user.TotpPendingSecretEncrypted = null;
+            user.UpdatedAt = now;
+            await _db.SaveChangesAsync();
+            return SetupNotStartedFailure();
+        }
+
+        TotpVerificationResult result;
+        long matchedTimeStep;
+        try
+        {
+            result = TotpHelper.VerifyTotp(
+                secret, normalizedCode, now,
+                _mfaSettings.EffectiveTotpPeriodSeconds,
+                _mfaSettings.EffectiveTotpAllowedClockSkewSteps,
+                lastUsedTimeStep: null,
+                out matchedTimeStep);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+
+        if (result != TotpVerificationResult.Valid)
+        {
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                "That code did not match. Make sure your phone's time is set automatically, then enter the current code.",
+                MfaCodeInvalidCode);
+        }
+
+        var replacedExisting = HasActiveTotp(user);
+        user.TotpSecretEncrypted = user.TotpPendingSecretEncrypted;
+        user.TotpPendingSecretEncrypted = null;
+        user.IsTotpEnabled = true;
+        user.TotpEnrolledAt = now;
+        // The confirming code is spent: it cannot be replayed at the next sign-in (RFC 6238 §5.2)
+        user.TotpLastUsedTimeStep = matchedTimeStep;
+        user.UpdatedAt = now;
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            replacedExisting
+                ? $"Authenticator app replaced for {GetFullName(user)} ({user.EmployeeNumber})"
+                : $"Authenticator app enabled for {GetFullName(user)} ({user.EmployeeNumber})",
+            TotpModule,
+            oldValue: $"{{\"IsTotpEnabled\":\"{(replacedExisting ? "true" : "false")}\"}}",
+            newValue: "{\"IsTotpEnabled\":\"true\"}");
+
+        await _db.SaveChangesAsync();
+        await InvalidatePendingChallengeCacheAsync(user.Id);
+
+        _logger.LogInformation("Authenticator app enabled for user {UserId}", user.Id);
+        return ApiResponseDTO<TotpStatusResponseDTO>.Success(BuildTotpStatus(user), "Authenticator app is now enabled.");
+    }
+
+    /// <summary>
+    /// POST /api/Auth/mfa/totp/disable. Requires the current password and a live code; wrong codes share the
+    /// sign-in failure counter and lockout (NIST SP 800-63B-4 throttling) so this cannot be used to guess codes.
+    /// </summary>
+    public async Task<ApiResponseDTO<TotpStatusResponseDTO>> DisableTotpAsync(Guid userId, string currentPassword, string? totpCode, string? ipAddress = null)
+    {
+        var user = await FindActiveUserForTotpAsync(userId);
+        if (user is null)
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        var now = DateTime.UtcNow;
+        if (user.MfaLockedUntil.HasValue && user.MfaLockedUntil.Value > now)
+            return MfaLockedFailure<TotpStatusResponseDTO>(user.MfaLockedUntil.Value, now);
+
+        if (string.IsNullOrEmpty(currentPassword) || !await VerifyPasswordAndRehashIfNeeded(user, currentPassword, deferSave: true))
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("Current password is incorrect.", TotpCodeInvalidPassword);
+
+        if (!HasActiveTotp(user))
+            return TotpNotEnabledFailure<TotpStatusResponseDTO>();
+
+        var normalizedCode = totpCode?.Trim() ?? string.Empty;
+        if (!IsWellFormedOtp(normalizedCode))
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("Enter the 6-digit code from your authenticator app.", MfaCodeInvalidRequest);
+
+        if (!TryDecryptTotpSecret(user.Id, user.TotpSecretEncrypted, out var secret))
+        {
+            _logger.LogWarning("Stored authenticator secret for user {UserId} could not be authenticated", user.Id);
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                "Your authenticator app cannot be verified. Ask a manager to reset it.", TotpCodeUnavailable);
+        }
+
+        TotpVerificationResult result;
+        try
+        {
+            result = TotpHelper.VerifyTotp(
+                secret, normalizedCode, now,
+                _mfaSettings.EffectiveTotpPeriodSeconds,
+                _mfaSettings.EffectiveTotpAllowedClockSkewSteps,
+                user.TotpLastUsedTimeStep,
+                out _);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+
+        if (result != TotpVerificationResult.Valid)
+            return await RegisterFailedTotpManagementAttemptAsync(user, ipAddress, now, result == TotpVerificationResult.Replayed);
+
+        ClearTotpEnrollment(user);
+        user.MfaConsecutiveFailedAttempts = 0;
+        user.MfaLockedUntil = null;
+        user.UpdatedAt = now;
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Authenticator app disabled for {GetFullName(user)} ({user.EmployeeNumber})",
+            TotpModule,
+            oldValue: "{\"IsTotpEnabled\":\"true\"}",
+            newValue: "{\"IsTotpEnabled\":\"false\"}");
+
+        await _db.SaveChangesAsync();
+        await InvalidatePendingChallengeCacheAsync(user.Id);
+
+        _logger.LogInformation("Authenticator app disabled for user {UserId}", user.Id);
+        return ApiResponseDTO<TotpStatusResponseDTO>.Success(BuildTotpStatus(user),
+            "Authenticator app disabled. Sign-in codes will be sent to your email.");
+    }
+
+    /// <summary>
+    /// POST /api/User/{id}/reset-totp (Manager only). Lost-phone recovery: clears the enrollment and cancels
+    /// the user's pending sign-in challenges so the next sign-in starts fresh with email codes.
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> AdminResetUserTotpAsync(Guid targetUserId, Guid actorUserId, string? ipAddress = null)
+    {
+        if (targetUserId == actorUserId)
+        {
+            return ApiResponseDTO<bool>.Failure(
+                "Use Profile → Security to manage your own authenticator app.", MfaCodeInvalidRequest);
+        }
+
+        var user = await _db.Users.FindAsync(targetUserId);
+        if (user is null)
+            return ApiResponseDTO<bool>.Failure("User not found", TotpCodeUserNotFound);
+
+        if (!user.IsTotpEnabled && string.IsNullOrEmpty(user.TotpSecretEncrypted) && string.IsNullOrEmpty(user.TotpPendingSecretEncrypted))
+        {
+            return ApiResponseDTO<bool>.Failure(
+                "This user has not set up an authenticator app.", MfaCodeTotpNotEnabled);
+        }
+
+        var now = DateTime.UtcNow;
+        ClearTotpEnrollment(user);
+        user.UpdatedAt = now;
+
+        var pendingChallenges = await _db.MfaChallenges
+            .Where(c => c.UserId == user.Id && c.Status == MfaChallengeStatus.Pending)
+            .ToListAsync();
+
+        foreach (var challenge in pendingChallenges)
+            challenge.Status = MfaChallengeStatus.Cancelled;
+
+        _auditLogService.StageLog(
+            actorUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Authenticator app reset for {GetFullName(user)} ({user.EmployeeNumber}) by a manager",
+            "UserManagement",
+            oldValue: "{\"IsTotpEnabled\":\"true\"}",
+            newValue: "{\"IsTotpEnabled\":\"false\"}");
+
+        await _db.SaveChangesAsync();
+
+        foreach (var challenge in pendingChallenges)
+            _mfaChallengeCache?.Invalidate(challenge.Id);
+
+        _logger.LogInformation("Authenticator app reset for user {UserId} by manager {ActorUserId}", user.Id, actorUserId);
+        return ApiResponseDTO<bool>.Success(true,
+            "Authenticator app reset. The user can sign in with an email code and set it up again.");
+    }
+
+    private async Task<User?> FindActiveUserForTotpAsync(Guid userId)
+    {
+        var user = await _db.Users.FindAsync(userId);
+        return user is null || user.IsArchived || user.IsDeactivated || !user.IsActive ? null : user;
+    }
+
+    private async Task<ApiResponseDTO<TotpStatusResponseDTO>> RegisterFailedTotpManagementAttemptAsync(
+        User user, string? ipAddress, DateTime now, bool replay)
+    {
+        var maxAttempts = _mfaSettings.EffectiveMaxConsecutiveFailedAttempts;
+        user.MfaConsecutiveFailedAttempts++;
+        user.UpdatedAt = now;
+
+        if (user.MfaConsecutiveFailedAttempts >= maxAttempts)
+        {
+            var lockedUntil = now.AddMinutes(_mfaSettings.EffectiveLockoutDurationMinutes);
+            user.MfaLockedUntil = lockedUntil;
+
+            _auditLogService.StageLog(
+                user.Id,
+                AuditActionType.Update,
+                "User",
+                user.Id,
+                ipAddress,
+                $"Sign-in verification locked for {_mfaSettings.EffectiveLockoutDurationMinutes} minutes after {user.MfaConsecutiveFailedAttempts} consecutive invalid codes (authenticator app disable)",
+                TotpModule);
+
+            await _db.SaveChangesAsync();
+            _logger.LogWarning("MFA locked for {EmployeeNumber} after {Attempts} invalid codes", user.EmployeeNumber, user.MfaConsecutiveFailedAttempts);
+            return MfaLockedFailure<TotpStatusResponseDTO>(lockedUntil, now);
+        }
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Invalid authenticator app code entered while disabling it ({user.MfaConsecutiveFailedAttempts} of {maxAttempts})",
+            TotpModule);
+
+        await _db.SaveChangesAsync();
+
+        var remaining = maxAttempts - user.MfaConsecutiveFailedAttempts;
+        var failure = replay
+            ? ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                $"This authenticator code was already used. Wait for the next code in your app. {remaining} attempt(s) remaining.",
+                MfaCodeTotpAlreadyUsed)
+            : ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                $"Invalid verification code. {remaining} attempt(s) remaining.",
+                MfaCodeInvalidCode);
+        failure.RemainingAttempts = remaining;
+        return failure;
+    }
+
+    /// <summary>Pending challenges cache whether TOTP is enabled; drop them so the next request re-reads the user.</summary>
+    private async System.Threading.Tasks.Task InvalidatePendingChallengeCacheAsync(Guid userId)
+    {
+        if (_mfaChallengeCache is null)
+            return;
+
+        var pendingIds = await _db.MfaChallenges
+            .Where(c => c.UserId == userId && c.Status == MfaChallengeStatus.Pending)
+            .Select(c => c.Id)
+            .ToListAsync();
+
+        foreach (var id in pendingIds)
+            _mfaChallengeCache.Invalidate(id);
+    }
+
+    private static void ClearTotpEnrollment(User user)
+    {
+        user.IsTotpEnabled = false;
+        user.TotpSecretEncrypted = null;
+        user.TotpPendingSecretEncrypted = null;
+        user.TotpEnrolledAt = null;
+        user.TotpLastUsedTimeStep = null;
+    }
+
+    private TotpStatusResponseDTO BuildTotpStatus(User user) => new()
+    {
+        IsEnabled = HasActiveTotp(user),
+        EnrolledAt = HasActiveTotp(user) ? user.TotpEnrolledAt : null,
+        Issuer = _mfaSettings.EffectiveTotpIssuer
+    };
+
+    /// <summary>The otpauth label's account part: the email (or employee number), without the reserved ':'.</summary>
+    private static string TotpAccountLabel(User user)
+    {
+        var label = (string.IsNullOrWhiteSpace(user.Email) ? user.EmployeeNumber : user.Email).Replace(":", string.Empty).Trim();
+        return string.IsNullOrEmpty(label) ? user.Id.ToString("N") : label;
+    }
+
+    private static ApiResponseDTO<TotpStatusResponseDTO> SetupNotStartedFailure() => ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+        "Authenticator app setup has not been started or has expired. Start the setup again.", TotpCodeSetupNotStarted);
+
+    /// <summary>
+    /// SEC-17 / SEC-20: revokes every session, cancels pending MFA challenges and discards any
+    /// unconfirmed authenticator enrollment. The caller saves.
+    /// </summary>
     private async System.Threading.Tasks.Task RevokeAllSessionsAndPendingChallengesAsync(Guid userId, string reason, DateTime now)
     {
+        var user = await _db.Users.FindAsync(userId);
+        if (user is not null)
+            user.TotpPendingSecretEncrypted = null;
+
         var activeSessions = await _db.UserSessions
             .Where(s => s.UserId == userId && s.RevokedAt == null)
             .ToListAsync();
