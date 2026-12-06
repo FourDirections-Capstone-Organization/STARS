@@ -1488,7 +1488,7 @@ public class AuthService : IAuthService
                 return TotpNotEnabledFailure<AuthResponseDTO>();
             }
 
-            if (!TryDecryptTotpSecret(user, out var secret))
+            if (!TryDecryptTotpSecret(user.Id, user.TotpSecretEncrypted, out var secret))
             {
                 // Tampered, cross-user or undecryptable ciphertext (EC-9): fail closed, never count it
                 // against the user, and never log the payload (SEC-18)
@@ -1981,12 +1981,12 @@ public class AuthService : IAuthService
     private static bool HasActiveTotp(User user) =>
         user.IsTotpEnabled && !string.IsNullOrEmpty(user.TotpSecretEncrypted);
 
-    /// <summary>Decrypts the enrolled secret bound to the user's id; never throws and never exposes why it failed.</summary>
-    private bool TryDecryptTotpSecret(User user, out byte[] secret)
+    /// <summary>Decrypts a secret bound to the user's id; never throws and never exposes why it failed.</summary>
+    private bool TryDecryptTotpSecret(Guid userId, string? protectedPayload, out byte[] secret)
     {
         try
         {
-            return _totpSecretProtector.Value.TryUnprotect(user.Id, user.TotpSecretEncrypted, out secret);
+            return _totpSecretProtector.Value.TryUnprotect(userId, protectedPayload, out secret);
         }
         catch (InvalidOperationException ex)
         {
@@ -2196,6 +2196,406 @@ public class AuthService : IAuthService
         _sessionStateCache?.AddOrUpdateSession(user.Id, sessionId, now);
         _sessionStateCache?.BumpSessionsVersion(user.Id);
     }
+
+    // ---- Authenticator app (RFC 6238 TOTP) enrollment ----
+    // OWASP MFA Cheat Sheet: re-authenticate with the current password before setup and disable, and
+    // require a live code before a new factor is activated, so an abandoned setup never locks anyone out.
+
+    public const string TotpCodeInvalidPassword = "TOTP_INVALID_PASSWORD";
+    public const string TotpCodeSetupNotStarted = "TOTP_SETUP_NOT_STARTED";
+    public const string TotpCodeUserNotFound = "TOTP_USER_NOT_FOUND";
+    public const string TotpCodeUnavailable = "TOTP_UNAVAILABLE";
+
+    private const string TotpModule = "Authentication";
+
+    public async Task<ApiResponseDTO<TotpStatusResponseDTO>> GetTotpStatusAsync(Guid userId)
+    {
+        var status = await _db.Users.AsNoTracking()
+            .Where(u => u.Id == userId && !u.IsArchived && !u.IsDeactivated && u.IsActive)
+            .Select(u => new
+            {
+                Enabled = u.IsTotpEnabled && u.TotpSecretEncrypted != null && u.TotpSecretEncrypted != "",
+                u.TotpEnrolledAt
+            })
+            .FirstOrDefaultAsync();
+
+        if (status is null)
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        return ApiResponseDTO<TotpStatusResponseDTO>.Success(new TotpStatusResponseDTO
+        {
+            IsEnabled = status.Enabled,
+            EnrolledAt = status.Enabled ? status.TotpEnrolledAt : null,
+            Issuer = _mfaSettings.EffectiveTotpIssuer
+        });
+    }
+
+    /// <summary>
+    /// POST /api/Auth/mfa/totp/setup. Stores a fresh encrypted secret as pending (an existing enrollment stays
+    /// active until the new one is confirmed) and returns it once for local QR rendering. Never logged (SEC-18).
+    /// </summary>
+    public async Task<ApiResponseDTO<TotpSetupResponseDTO>> BeginTotpSetupAsync(Guid userId, string currentPassword, string? ipAddress = null)
+    {
+        var user = await FindActiveUserForTotpAsync(userId);
+        if (user is null)
+            return ApiResponseDTO<TotpSetupResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        if (string.IsNullOrEmpty(currentPassword) || !await VerifyPasswordAndRehashIfNeeded(user, currentPassword, deferSave: true))
+            return ApiResponseDTO<TotpSetupResponseDTO>.Failure("Current password is incorrect.", TotpCodeInvalidPassword);
+
+        var now = DateTime.UtcNow;
+        var secret = TotpHelper.GenerateSecret(_mfaSettings.EffectiveTotpSecretBytes);
+        try
+        {
+            string protectedSecret;
+            try
+            {
+                protectedSecret = _totpSecretProtector.Value.Protect(user.Id, secret);
+            }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogError(ex, "TOTP secret protector is not configured");
+                return ApiResponseDTO<TotpSetupResponseDTO>.Failure(
+                    "Authenticator app setup is unavailable right now. Please try again later.", TotpCodeUnavailable);
+            }
+
+            var issuer = _mfaSettings.EffectiveTotpIssuer;
+            var accountName = TotpAccountLabel(user);
+            var periodSeconds = _mfaSettings.EffectiveTotpPeriodSeconds;
+            var manualEntryKey = TotpHelper.ToBase32(secret);
+
+            user.TotpPendingSecretEncrypted = protectedSecret;
+            user.UpdatedAt = now;
+
+            _auditLogService.StageLog(
+                user.Id,
+                AuditActionType.Update,
+                "User",
+                user.Id,
+                ipAddress,
+                $"Authenticator app setup started for {GetFullName(user)} ({user.EmployeeNumber})",
+                TotpModule);
+
+            await _db.SaveChangesAsync();
+
+            return ApiResponseDTO<TotpSetupResponseDTO>.Success(new TotpSetupResponseDTO
+            {
+                ManualEntryKey = manualEntryKey,
+                OtpauthUri = TotpHelper.BuildOtpAuthUri(issuer, accountName, manualEntryKey, MfaSettings.TotpDigits, periodSeconds),
+                Issuer = issuer,
+                AccountName = accountName,
+                Algorithm = "SHA1",
+                Digits = MfaSettings.TotpDigits,
+                PeriodSeconds = periodSeconds
+            }, "Scan the QR code with your authenticator app, then enter the 6-digit code it shows.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+    }
+
+    /// <summary>
+    /// POST /api/Auth/mfa/totp/confirm. Proves possession of the pending secret with a live code, then
+    /// activates it. Wrong codes here are not counted toward sign-in lockout: the user already holds the secret.
+    /// </summary>
+    public async Task<ApiResponseDTO<TotpStatusResponseDTO>> ConfirmTotpSetupAsync(Guid userId, string code, string? ipAddress = null)
+    {
+        var user = await FindActiveUserForTotpAsync(userId);
+        if (user is null)
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        var normalizedCode = code?.Trim() ?? string.Empty;
+        if (!IsWellFormedOtp(normalizedCode))
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("Enter the 6-digit code from your authenticator app.", MfaCodeInvalidRequest);
+
+        if (string.IsNullOrEmpty(user.TotpPendingSecretEncrypted))
+            return SetupNotStartedFailure();
+
+        var now = DateTime.UtcNow;
+        if (!TryDecryptTotpSecret(user.Id, user.TotpPendingSecretEncrypted, out var secret))
+        {
+            _logger.LogWarning("Pending authenticator secret for user {UserId} could not be authenticated", user.Id);
+            user.TotpPendingSecretEncrypted = null;
+            user.UpdatedAt = now;
+            await _db.SaveChangesAsync();
+            return SetupNotStartedFailure();
+        }
+
+        TotpVerificationResult result;
+        long matchedTimeStep;
+        try
+        {
+            result = TotpHelper.VerifyTotp(
+                secret, normalizedCode, now,
+                _mfaSettings.EffectiveTotpPeriodSeconds,
+                _mfaSettings.EffectiveTotpAllowedClockSkewSteps,
+                lastUsedTimeStep: null,
+                out matchedTimeStep);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+
+        if (result != TotpVerificationResult.Valid)
+        {
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                "That code did not match. Make sure your phone's time is set automatically, then enter the current code.",
+                MfaCodeInvalidCode);
+        }
+
+        var replacedExisting = HasActiveTotp(user);
+        user.TotpSecretEncrypted = user.TotpPendingSecretEncrypted;
+        user.TotpPendingSecretEncrypted = null;
+        user.IsTotpEnabled = true;
+        user.TotpEnrolledAt = now;
+        // The confirming code is spent: it cannot be replayed at the next sign-in (RFC 6238 §5.2)
+        user.TotpLastUsedTimeStep = matchedTimeStep;
+        user.UpdatedAt = now;
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            replacedExisting
+                ? $"Authenticator app replaced for {GetFullName(user)} ({user.EmployeeNumber})"
+                : $"Authenticator app enabled for {GetFullName(user)} ({user.EmployeeNumber})",
+            TotpModule,
+            oldValue: $"{{\"IsTotpEnabled\":\"{(replacedExisting ? "true" : "false")}\"}}",
+            newValue: "{\"IsTotpEnabled\":\"true\"}");
+
+        await _db.SaveChangesAsync();
+        await InvalidatePendingChallengeCacheAsync(user.Id);
+
+        _logger.LogInformation("Authenticator app enabled for user {UserId}", user.Id);
+        return ApiResponseDTO<TotpStatusResponseDTO>.Success(BuildTotpStatus(user), "Authenticator app is now enabled.");
+    }
+
+    /// <summary>
+    /// POST /api/Auth/mfa/totp/disable. Requires the current password and a live code; wrong codes share the
+    /// sign-in failure counter and lockout (NIST SP 800-63B-4 throttling) so this cannot be used to guess codes.
+    /// </summary>
+    public async Task<ApiResponseDTO<TotpStatusResponseDTO>> DisableTotpAsync(Guid userId, string currentPassword, string? totpCode, string? ipAddress = null)
+    {
+        var user = await FindActiveUserForTotpAsync(userId);
+        if (user is null)
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("User not found", TotpCodeUserNotFound);
+
+        var now = DateTime.UtcNow;
+        if (user.MfaLockedUntil.HasValue && user.MfaLockedUntil.Value > now)
+            return MfaLockedFailure<TotpStatusResponseDTO>(user.MfaLockedUntil.Value, now);
+
+        if (string.IsNullOrEmpty(currentPassword) || !await VerifyPasswordAndRehashIfNeeded(user, currentPassword, deferSave: true))
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("Current password is incorrect.", TotpCodeInvalidPassword);
+
+        if (!HasActiveTotp(user))
+            return TotpNotEnabledFailure<TotpStatusResponseDTO>();
+
+        var normalizedCode = totpCode?.Trim() ?? string.Empty;
+        if (!IsWellFormedOtp(normalizedCode))
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure("Enter the 6-digit code from your authenticator app.", MfaCodeInvalidRequest);
+
+        if (!TryDecryptTotpSecret(user.Id, user.TotpSecretEncrypted, out var secret))
+        {
+            _logger.LogWarning("Stored authenticator secret for user {UserId} could not be authenticated", user.Id);
+            return ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                "Your authenticator app cannot be verified. Ask a manager to reset it.", TotpCodeUnavailable);
+        }
+
+        TotpVerificationResult result;
+        try
+        {
+            result = TotpHelper.VerifyTotp(
+                secret, normalizedCode, now,
+                _mfaSettings.EffectiveTotpPeriodSeconds,
+                _mfaSettings.EffectiveTotpAllowedClockSkewSteps,
+                user.TotpLastUsedTimeStep,
+                out _);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+
+        if (result != TotpVerificationResult.Valid)
+            return await RegisterFailedTotpManagementAttemptAsync(user, ipAddress, now, result == TotpVerificationResult.Replayed);
+
+        ClearTotpEnrollment(user);
+        user.MfaConsecutiveFailedAttempts = 0;
+        user.MfaLockedUntil = null;
+        user.UpdatedAt = now;
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Authenticator app disabled for {GetFullName(user)} ({user.EmployeeNumber})",
+            TotpModule,
+            oldValue: "{\"IsTotpEnabled\":\"true\"}",
+            newValue: "{\"IsTotpEnabled\":\"false\"}");
+
+        await _db.SaveChangesAsync();
+        await InvalidatePendingChallengeCacheAsync(user.Id);
+
+        _logger.LogInformation("Authenticator app disabled for user {UserId}", user.Id);
+        return ApiResponseDTO<TotpStatusResponseDTO>.Success(BuildTotpStatus(user),
+            "Authenticator app disabled. Sign-in codes will be sent to your email.");
+    }
+
+    /// <summary>
+    /// POST /api/User/{id}/reset-totp (Manager only). Lost-phone recovery: clears the enrollment and cancels
+    /// the user's pending sign-in challenges so the next sign-in starts fresh with email codes.
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> AdminResetUserTotpAsync(Guid targetUserId, Guid actorUserId, string? ipAddress = null)
+    {
+        if (targetUserId == actorUserId)
+        {
+            return ApiResponseDTO<bool>.Failure(
+                "Use Profile → Security to manage your own authenticator app.", MfaCodeInvalidRequest);
+        }
+
+        var user = await _db.Users.FindAsync(targetUserId);
+        if (user is null)
+            return ApiResponseDTO<bool>.Failure("User not found", TotpCodeUserNotFound);
+
+        if (!user.IsTotpEnabled && string.IsNullOrEmpty(user.TotpSecretEncrypted) && string.IsNullOrEmpty(user.TotpPendingSecretEncrypted))
+        {
+            return ApiResponseDTO<bool>.Failure(
+                "This user has not set up an authenticator app.", MfaCodeTotpNotEnabled);
+        }
+
+        var now = DateTime.UtcNow;
+        ClearTotpEnrollment(user);
+        user.UpdatedAt = now;
+
+        var pendingChallenges = await _db.MfaChallenges
+            .Where(c => c.UserId == user.Id && c.Status == MfaChallengeStatus.Pending)
+            .ToListAsync();
+
+        foreach (var challenge in pendingChallenges)
+            challenge.Status = MfaChallengeStatus.Cancelled;
+
+        _auditLogService.StageLog(
+            actorUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Authenticator app reset for {GetFullName(user)} ({user.EmployeeNumber}) by a manager",
+            "UserManagement",
+            oldValue: "{\"IsTotpEnabled\":\"true\"}",
+            newValue: "{\"IsTotpEnabled\":\"false\"}");
+
+        await _db.SaveChangesAsync();
+
+        foreach (var challenge in pendingChallenges)
+            _mfaChallengeCache?.Invalidate(challenge.Id);
+
+        _logger.LogInformation("Authenticator app reset for user {UserId} by manager {ActorUserId}", user.Id, actorUserId);
+        return ApiResponseDTO<bool>.Success(true,
+            "Authenticator app reset. The user can sign in with an email code and set it up again.");
+    }
+
+    private async Task<User?> FindActiveUserForTotpAsync(Guid userId)
+    {
+        var user = await _db.Users.FindAsync(userId);
+        return user is null || user.IsArchived || user.IsDeactivated || !user.IsActive ? null : user;
+    }
+
+    private async Task<ApiResponseDTO<TotpStatusResponseDTO>> RegisterFailedTotpManagementAttemptAsync(
+        User user, string? ipAddress, DateTime now, bool replay)
+    {
+        var maxAttempts = _mfaSettings.EffectiveMaxConsecutiveFailedAttempts;
+        user.MfaConsecutiveFailedAttempts++;
+        user.UpdatedAt = now;
+
+        if (user.MfaConsecutiveFailedAttempts >= maxAttempts)
+        {
+            var lockedUntil = now.AddMinutes(_mfaSettings.EffectiveLockoutDurationMinutes);
+            user.MfaLockedUntil = lockedUntil;
+
+            _auditLogService.StageLog(
+                user.Id,
+                AuditActionType.Update,
+                "User",
+                user.Id,
+                ipAddress,
+                $"Sign-in verification locked for {_mfaSettings.EffectiveLockoutDurationMinutes} minutes after {user.MfaConsecutiveFailedAttempts} consecutive invalid codes (authenticator app disable)",
+                TotpModule);
+
+            await _db.SaveChangesAsync();
+            _logger.LogWarning("MFA locked for {EmployeeNumber} after {Attempts} invalid codes", user.EmployeeNumber, user.MfaConsecutiveFailedAttempts);
+            return MfaLockedFailure<TotpStatusResponseDTO>(lockedUntil, now);
+        }
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Invalid authenticator app code entered while disabling it ({user.MfaConsecutiveFailedAttempts} of {maxAttempts})",
+            TotpModule);
+
+        await _db.SaveChangesAsync();
+
+        var remaining = maxAttempts - user.MfaConsecutiveFailedAttempts;
+        var failure = replay
+            ? ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                $"This authenticator code was already used. Wait for the next code in your app. {remaining} attempt(s) remaining.",
+                MfaCodeTotpAlreadyUsed)
+            : ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+                $"Invalid verification code. {remaining} attempt(s) remaining.",
+                MfaCodeInvalidCode);
+        failure.RemainingAttempts = remaining;
+        return failure;
+    }
+
+    /// <summary>Pending challenges cache whether TOTP is enabled; drop them so the next request re-reads the user.</summary>
+    private async System.Threading.Tasks.Task InvalidatePendingChallengeCacheAsync(Guid userId)
+    {
+        if (_mfaChallengeCache is null)
+            return;
+
+        var pendingIds = await _db.MfaChallenges
+            .Where(c => c.UserId == userId && c.Status == MfaChallengeStatus.Pending)
+            .Select(c => c.Id)
+            .ToListAsync();
+
+        foreach (var id in pendingIds)
+            _mfaChallengeCache.Invalidate(id);
+    }
+
+    private static void ClearTotpEnrollment(User user)
+    {
+        user.IsTotpEnabled = false;
+        user.TotpSecretEncrypted = null;
+        user.TotpPendingSecretEncrypted = null;
+        user.TotpEnrolledAt = null;
+        user.TotpLastUsedTimeStep = null;
+    }
+
+    private TotpStatusResponseDTO BuildTotpStatus(User user) => new()
+    {
+        IsEnabled = HasActiveTotp(user),
+        EnrolledAt = HasActiveTotp(user) ? user.TotpEnrolledAt : null,
+        Issuer = _mfaSettings.EffectiveTotpIssuer
+    };
+
+    /// <summary>The otpauth label's account part: the email (or employee number), without the reserved ':'.</summary>
+    private static string TotpAccountLabel(User user)
+    {
+        var label = (string.IsNullOrWhiteSpace(user.Email) ? user.EmployeeNumber : user.Email).Replace(":", string.Empty).Trim();
+        return string.IsNullOrEmpty(label) ? user.Id.ToString("N") : label;
+    }
+
+    private static ApiResponseDTO<TotpStatusResponseDTO> SetupNotStartedFailure() => ApiResponseDTO<TotpStatusResponseDTO>.Failure(
+        "Authenticator app setup has not been started or has expired. Start the setup again.", TotpCodeSetupNotStarted);
 
     /// <summary>
     /// SEC-17 / SEC-20: revokes every session, cancels pending MFA challenges and discards any

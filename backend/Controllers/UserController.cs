@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Backend.Models;
 using Backend.Models.DTOs;
+using Backend.Modules.AuthenticationAndCredentials;
 using Backend.Modules.RoleBasedAccessControl;
 using Backend.Modules.UserAccountManagement;
 using Backend.Modules.Utilities;
@@ -18,11 +19,13 @@ namespace Backend.Controllers;
 public class UserController : ControllerBase
 {
     private readonly IUserService _userService;
+    private readonly IAuthService _authService;
     private readonly bool _isDevelopment;
 
-    public UserController(IUserService userService, IWebHostEnvironment? env = null)
+    public UserController(IUserService userService, IAuthService authService, IWebHostEnvironment? env = null)
     {
         _userService = userService;
+        _authService = authService;
         _isDevelopment = env?.IsDevelopment() ?? false;
     }
 
@@ -60,6 +63,23 @@ public class UserController : ControllerBase
             return BadRequest(result);
 
         return Ok(result);
+    }
+
+    /// <summary>Lost-phone recovery: clears the user's authenticator app enrollment (audited).</summary>
+    [HttpPost("{id:guid}/reset-totp")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [EnableRateLimiting("AuthRateLimit")]
+    public async Task<IActionResult> ResetTotp(Guid id)
+    {
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorUserId))
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var result = await _authService.AdminResetUserTotpAsync(id, actorUserId, ipAddress);
+        if (result.IsSuccess)
+            return Ok(result);
+
+        return result.Code == AuthService.TotpCodeUserNotFound ? NotFound(result) : BadRequest(result);
     }
 
     #region TEMPORARY_TESTING_EMAIL_CHANGE
