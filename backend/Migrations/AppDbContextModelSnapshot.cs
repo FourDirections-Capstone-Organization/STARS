@@ -1043,6 +1043,9 @@ namespace Backend.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<DateTime?>("EmailOtpSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1082,6 +1085,10 @@ namespace Backend.Migrations
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("VerifiedMethod")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<Guid?>("VerifiedSessionId")
                         .HasColumnType("uuid");
@@ -2201,6 +2208,9 @@ namespace Backend.Migrations
                     b.Property<bool>("IsPasswordChanged")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsTotpEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid?>("JobPositionId")
                         .HasColumnType("uuid");
 
@@ -2257,6 +2267,20 @@ namespace Backend.Migrations
                     b.Property<string>("TermsVersionAccepted")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("TotpEnrolledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("TotpLastUsedTimeStep")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TotpPendingSecretEncrypted")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("TotpSecretEncrypted")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
