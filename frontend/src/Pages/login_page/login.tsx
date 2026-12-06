@@ -481,6 +481,12 @@ export default function Login() {
                 return;
             }
 
+            // A pending-MFA response has no tokens and default profile flags; never treat it as a session.
+            if (d.requiresMfa) {
+                updateStatus('Unable to start verification. Please try signing in again.', 'error');
+                return;
+            }
+
             await completeLogin(d);
 
         } catch (err: any) {

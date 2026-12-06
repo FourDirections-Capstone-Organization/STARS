@@ -437,6 +437,19 @@ describe('ConcurrentSessionHandling', () => {
             expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
         }, 15000);
 
+        it('an incomplete requiresMfa response shows an error and never routes to onboarding', async () => {
+            vi.spyOn(api, 'post').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { requiresMfa: true, isPasswordChanged: false, accessToken: '' } },
+            } as any);
+
+            await submitPassword();
+
+            expect(screen.queryByTestId('mfa-otp-view')).not.toBeInTheDocument();
+            expect(screen.getByText(/Unable to start verification/i)).toBeInTheDocument();
+            expect(mockNavigate).not.toHaveBeenCalled();
+            expect(localStorage.getItem('authToken')).toBeNull();
+        }, 15000);
+
         it('MFA_INVALID_CODE keeps the OTP view, clears the input and shows remaining attempts', async () => {
             vi.spyOn(api, 'post')
                 .mockResolvedValueOnce(mfaLoginResponse as any)
