@@ -1450,6 +1450,11 @@ public class UserService : IUserService
 
     private async System.Threading.Tasks.Task RevokeUserSessionsAndPendingChallengesAsync(Guid userId, string reason, DateTime now)
     {
+        // SEC-20: an unconfirmed authenticator enrollment never survives deactivation or archiving
+        var user = await _db.Users.FindAsync(userId);
+        if (user is not null)
+            user.TotpPendingSecretEncrypted = null;
+
         var activeSessions = await _db.UserSessions
             .Where(s => s.UserId == userId && s.RevokedAt == null)
             .ToListAsync();

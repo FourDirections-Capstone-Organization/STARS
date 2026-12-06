@@ -69,7 +69,7 @@ public class MfaPerformanceTests : IDisposable
     }
 
     [Fact]
-    public async Task Login_QueuesOtpEmailWithoutCallingSmtpDirectly()
+    public async Task Login_QueuesNoEmail_AndSendEmailQueuesWithoutCallingSmtpDirectly()
     {
         await SeedAsync();
         var email = new Mock<IEmailService>();
@@ -84,11 +84,19 @@ public class MfaPerformanceTests : IDisposable
         sw.Stop();
 
         Assert.True(login.Data!.RequiresMfa);
+        Assert.False(login.Data.EmailCodeSent);
+        Assert.Empty(_queue.Items); // deferred dispatch: 0 emails until the user picks email
+
+        sw.Restart();
+        var send = await auth.SendMfaEmailOtpAsync(login.Data.MfaChallengeId!.Value, login.Data.MfaChallengeToken!);
+        sw.Stop();
+
+        Assert.True(send.IsSuccess, send.Message);
         Assert.Single(_queue.MfaItems);
         email.Verify(e => e.SendMfaOtpEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
-        // A 3 s SMTP round trip would dominate if login waited on it.
-        Assert.True(sw.ElapsedMilliseconds < 1500, $"Login took {sw.ElapsedMilliseconds} ms");
+        // A 3 s SMTP round trip would dominate if send-email waited on it.
+        Assert.True(sw.ElapsedMilliseconds < 1500, $"send-email took {sw.ElapsedMilliseconds} ms");
     }
 
     [Fact]
@@ -100,10 +108,12 @@ public class MfaPerformanceTests : IDisposable
         string otp;
         using (var db = NewDb())
         {
-            var login = await Create(db, Mock.Of<IEmailService>())
+            var auth0 = Create(db, Mock.Of<IEmailService>());
+            var login = await auth0
                 .LoginAsync(new LoginDTO { Identifier = "PERF-0001", Password = Password }, "203.0.113.9", "Mozilla/5.0 Chrome/120.0");
             id = login.Data!.MfaChallengeId!.Value;
             token = login.Data.MfaChallengeToken!;
+            Assert.True((await auth0.SendMfaEmailOtpAsync(id, token)).IsSuccess);
             otp = _queue.LastOtp;
         }
 
