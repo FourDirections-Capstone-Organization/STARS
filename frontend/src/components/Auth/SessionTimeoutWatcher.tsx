@@ -17,7 +17,7 @@ function getSessionEndedTitle(code?: string): string {
     if (code === 'SESSION_REVOKED') {
         return 'Session Revoked';
     }
-    return 'Signed In on Another Device';
+    return 'Session Ended';
 }
 
 function getDefaultSessionEndedMessage(code?: string): string {
@@ -27,7 +27,7 @@ function getDefaultSessionEndedMessage(code?: string): string {
     if (code === 'SESSION_REVOKED') {
         return 'This session has been revoked or ended. Please log in again.';
     }
-    return 'Your account was signed in on another device. For your security, this session will be logged out.';
+    return 'Your session has ended. Please log in again.';
 }
 
 export default function SessionTimeoutWatcher() {
