@@ -305,7 +305,7 @@ public class AccountDeactivationArchiveTests
     }
 
     [Fact]
-    public async Task Performance_ParallelCompanionSync_CompletesFasterThanSequentialSum()
+    public async Task Performance_ParallelCompanionSync_RunsDmsAndFomsConcurrently()
     {
         var (db, userService, _, _, mockDms, mockFoms) = CreateTestContext();
         var user = CreateTestUser("EMP-PERF-1", "perf.sync@speedex.com");
@@ -313,29 +313,33 @@ public class AccountDeactivationArchiveTests
         db.Users.Add(user);
         await db.SaveChangesAsync();
 
+        // Measure overlap instead of wall-clock time: CI runner overhead made a < 280 ms
+        // threshold flaky, while in-flight concurrency is deterministic.
+        var inFlight = 0;
+        var peak = 0;
+        async Task<ApiResponseDTO<bool>> TrackedCall()
+        {
+            var now = Interlocked.Increment(ref inFlight);
+            int seen;
+            while (now > (seen = Volatile.Read(ref peak)) && Interlocked.CompareExchange(ref peak, now, seen) != seen) { }
+            await Task.Delay(150);
+            Interlocked.Decrement(ref inFlight);
+            return ApiResponseDTO<bool>.Success(true);
+        }
+
         mockDms.Setup(d => d.ProvisionEmployeeAsync(
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<List<string>>(), It.IsAny<string>()))
-            .Returns(async () =>
-            {
-                await Task.Delay(150);
-                return ApiResponseDTO<bool>.Success(true);
-            });
+            .Returns(TrackedCall);
 
         mockFoms.Setup(f => f.ProvisionUserAsync(
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<decimal?>(), It.IsAny<DateTime?>(), It.IsAny<string>()))
-            .Returns(async () =>
-            {
-                await Task.Delay(150);
-                return ApiResponseDTO<bool>.Success(true);
-            });
+            .Returns(TrackedCall);
 
-        var sw = Stopwatch.StartNew();
         var result = await userService.DeactivateAsync(user.Id, Guid.NewGuid());
-        sw.Stop();
 
         Assert.True(result.IsSuccess);
-        // Sequential would be >= 300ms; parallel should finish well under 280ms
-        Assert.True(sw.ElapsedMilliseconds < 280, $"Expected parallel sync < 280ms, took {sw.ElapsedMilliseconds}ms");
+        // Both companion syncs were in flight at the same time (sequential would peak at 1).
+        Assert.Equal(2, peak);
     }
 
     [Fact]
