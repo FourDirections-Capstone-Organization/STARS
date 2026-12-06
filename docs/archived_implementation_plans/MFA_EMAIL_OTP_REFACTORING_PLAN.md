@@ -314,3 +314,21 @@ sequenceDiagram
 | **EC-11** | **DMS-only or FOMS-only legacy accounts** | Bypass STARS MFA completely; login via DMS/FOMS fallback works identically to before. |
 | **EC-12** | **Direct `/login/confirm` navigation without active challenge or page refresh** | Redirects safely back to `/login` without crashing or exposing any tokens. |
 | **EC-13** | **Multi-session `SessionsTab` & `SessionTimeoutMiddleware` intact** | Concurrent sessions across devices remain visible in `SessionsTab`, individual revocation still triggers instant `401 SESSION_REVOKED`, per-session 15-min idle timeout still isolates idle sessions, and **0** calls are made to `/pending-login-approvals`. |
+## 6. Post-Deployment Fix: MFA Login Routed to `/onboarding` Instead of `/login/confirm` (2026-12-06)
+
+**Symptom:** Signing in as `MGR001` on `https://speedex-system.vercel.app` went straight to `/onboarding?employeeId=MGR001` instead of the `/login/confirm` verification page.
+
+**Findings (root cause):**
+- STARS PR #86 (backend + STARS frontend) was merged and deployed, but Capstone-Frontend-Integration PR #9 (`/login/confirm`) was still **open**, so Vercel was serving the pre-MFA `LoginPage.tsx` from `main`.
+- The old page does not know `requiresMfa`. It treats the password-step response (`isSuccess: true`, empty tokens, `isPasswordChanged` left at its default `false`) as a completed first-time login and routes to `/onboarding`. No tokens are issued at that point, so the user lands on onboarding without a session.
+- The new code on the PR #9 branch was already correct: it checks `requiresMfa` before any onboarding logic. The gap was the deployment order (backend shipped before the portal), plus one fall-through: a `requiresMfa: true` response missing `mfaChallengeId`/`mfaChallengeToken` would still reach the onboarding path.
+
+**Changes:**
+- `Capstone-Frontend-Integration/src/pages/LoginPage.tsx`: after the `/login/confirm` branch, any `requiresMfa === true` response stops with "Unable to start verification. Please try signing in again." and never reaches `completeStarsLogin` (no onboarding, no session, no companion calls).
+- `STARS/frontend/src/Pages/login_page/login.tsx`: the same guard before `completeLogin`.
+- Tests: `tests/auth-routing-and-proxy.test.mjs` (guard runs and returns before `completeStarsLogin`), `frontend/src/test/ConcurrentSessionHandling.test.tsx` (incomplete `requiresMfa` shows an error, no navigation, no token).
+- No backend change: the response contract is correct, and filling profile flags in the pre-verification response would leak account state before the second factor.
+
+**Verification:** Portal 78/78 tests pass, `npm run build` succeeds. STARS `ConcurrentSessionHandling` 19/19 pass.
+
+**Required deployment action:** merge Capstone-Frontend-Integration PR #9 so Vercel serves `/login/confirm`. Until then, every STARS login on the portal misroutes to `/onboarding`. Going forward, merge and deploy the portal PR together with (or before) any backend auth-contract change.
