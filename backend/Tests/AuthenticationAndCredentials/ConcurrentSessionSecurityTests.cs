@@ -164,7 +164,7 @@ public class ConcurrentSessionSecurityTests
         // 5. Single-session logout revokes only PC session while Mobile stays active
         var logoutPc = await authService.LogoutAsync(user.Id, pcSessionId);
         Assert.True(logoutPc.IsSuccess);
-        Assert.NotNull(sessionCache.Get(user.Id));
+        Assert.False(sessionCache.Get(user.Id)?.ActiveSessions?.ContainsKey(pcSessionId.Value) ?? false);
         var mobileRefreshAfterPcLogout = await authService.RefreshTokenAsync(mobileLogin.Data.RefreshToken);
         Assert.True(mobileRefreshAfterPcLogout.IsSuccess);
 
@@ -176,7 +176,7 @@ public class ConcurrentSessionSecurityTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task SessionTimeoutMiddleware_RejectsSupersededSid_AndAllowsMatchingSid()
+    public async System.Threading.Tasks.Task SessionTimeoutMiddleware_LegacyFallback_NeverSupersedesOtherDeviceSid()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -213,7 +213,7 @@ public class ConcurrentSessionSecurityTests
             _ => { nextCalled = true; return System.Threading.Tasks.Task.CompletedTask; },
             new SessionSettings { InactivityTimeoutInMinutes = 30 });
 
-        // 1. PC token with old sid -> 401 SESSION_SUPERSEDED
+        // 1. Another device's sid -> allowed (signing in elsewhere never supersedes this session)
         var pcContext = new DefaultHttpContext
         {
             RequestServices = services,
@@ -227,12 +227,9 @@ public class ConcurrentSessionSecurityTests
         }, "TestAuth"));
 
         await middleware.InvokeAsync(pcContext, db);
-        Assert.False(nextCalled);
-        Assert.Equal(401, pcContext.Response.StatusCode);
-
-        pcContext.Response.Body.Seek(0, SeekOrigin.Begin);
-        var pcBody = await JsonDocument.ParseAsync(pcContext.Response.Body);
-        Assert.Equal("SESSION_SUPERSEDED", pcBody.RootElement.GetProperty("code").GetString());
+        Assert.True(nextCalled);
+        Assert.NotEqual(401, pcContext.Response.StatusCode);
+        nextCalled = false;
 
         // 2. Mobile token with current sid -> 200 OK (and hits cache)
         var mobileContext = new DefaultHttpContext

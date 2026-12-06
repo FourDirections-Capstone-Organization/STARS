@@ -714,9 +714,9 @@ public class AuthService : IAuthService
         user.LastActivityAt = now;
         await _db.SaveChangesAsync();
 
-        _sessionStateCache?.Set(
-            user.Id,
-            new SessionCacheEntry(user.IsActive, user.IsDeactivated, user.ActiveSessionId, user.LastActivityAt));
+        // Rebuild from the database on the next request rather than caching an entry without
+        // the per-session map (that dropped every other device's session).
+        _sessionStateCache?.Invalidate(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -1998,10 +1998,10 @@ public class AuthService : IAuthService
 
     private void WarmSessionCache(User user, Guid sessionId, DateTime now)
     {
-        var activeMap = new Dictionary<Guid, DateTime> { [sessionId] = now };
-        _sessionStateCache?.Set(
-            user.Id,
-            new SessionCacheEntry(user.IsActive, user.IsDeactivated, sessionId, now, activeMap));
+        // Add the new session to the cached map; never replace it. Replacing it dropped every other
+        // device's sid, so their next request got 401 SESSION_REVOKED although their rows were active.
+        // With no cached entry, the middleware rebuilds the full map from UserSessions on the next request.
+        _sessionStateCache?.AddOrUpdateSession(user.Id, sessionId, now);
         _sessionStateCache?.BumpSessionsVersion(user.Id);
     }
 
