@@ -241,7 +241,8 @@ sequenceDiagram
 ---
 
 ### Phase 4: STARS Frontend Alignment (Dev Proxy HTTPS Forwarding & `<TrustedDevicesCard />` Clarity)
-- [ ] **Step 4: Align STARS Dev Proxy & `<TrustedDevicesCard />` Origin-Scope Hint**
+- [x] **Step 4: Align STARS Dev Proxy & `<TrustedDevicesCard />` Origin-Scope Hint**
+  - **Result:** Added `xfwd: true` to the `/api` dev proxy and an origin-scope helper note (`trusted-devices-origin-note`) in `<TrustedDevicesCard />` shown only when devices exist and none is `isCurrentDevice`; +1 unit test. Frontend `npm --prefix frontend test` 749/749 passed (78 files) · `npm --prefix frontend run build` OK.
   - **Branch (STARS):** `step-3-stars-frontend-proxy-and-card-alignment` (from `feature/mfa-trusted-device-edge-fix`)
   - **Target Files:**
     - `[MODIFY] frontend/vite.config.ts`:
