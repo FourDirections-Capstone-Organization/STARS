@@ -827,7 +827,8 @@ public class AppDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Selector).IsRequired().HasMaxLength(64);
-            entity.Property(e => e.ValidatorHash).IsRequired().HasMaxLength(128);
+            // Concurrency token: two sign-ins rotating the same validator at once cannot both succeed
+            entity.Property(e => e.ValidatorHash).IsRequired().HasMaxLength(128).IsConcurrencyToken();
             entity.Property(e => e.DeviceName).IsRequired().HasMaxLength(120);
             entity.Property(e => e.DeviceType).IsRequired().HasMaxLength(30);
             entity.Property(e => e.Browser).HasMaxLength(60);

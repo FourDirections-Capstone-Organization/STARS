@@ -207,7 +207,7 @@ sequenceDiagram
 ---
 
 ### Phase 3: Backend Trusted Device Issuance, Bypass, Rotation & Security Revocation
-- [ ] **Step 3: Integrate Trusted Device Lifecycle into `AuthService`, `AuthController` & `UserService`**
+- [x] **Step 3: Integrate Trusted Device Lifecycle into `AuthService`, `AuthController` & `UserService`**
   - **Branch (STARS):** `step-2-backend-trusted-device-auth-and-revocation` (from `feature/mfa-trusted-device`)
   - **Target Files:**
     - `[MODIFY] backend/Modules/AuthenticationAndCredentials/IAuthService.cs`:
@@ -251,6 +251,13 @@ sequenceDiagram
     - `[NEW] backend/Tests/AuthenticationAndCredentials/TrustedDeviceAuthTests.cs` — Comprehensive backend tests covering `EC-01` through `EC-16`.
   - **Verification:**
     - `dotnet test backend/Tests/Backend.Tests.csproj --filter "FullyQualifiedName~TrustedDevice|FullyQualifiedName~Mfa|FullyQualifiedName~AccountLockout" --configuration Release` (0 failures).
+  - **Result (2026-12-07):** Targeted tests **262 / 262** passed; full backend suite **1,791 / 1,791** passed (+49 new in `TrustedDeviceAuthTests.cs`, EC-01 – EC-17 plus controller cookie contract and SEC-06/SEC-18 checks); no pending model changes. Implementation notes:
+    - Shared bulk revocation lives in `[NEW] backend/Modules/AuthenticationAndCredentials/TrustedDeviceRevocation.cs` (used by `AuthService` and `UserService`); revoked selectors are negative-cached with `MarkRevoked` (fail closed) instead of a plain `InvalidateUser`.
+    - `RevokeAllSessionsAndPendingChallengesAsync` takes an optional `trustedDeviceRevokedReason` (`PasswordReset` / `PasswordChanged`; onboarding uses `PasswordChanged`) instead of a bool, so the stored `RevokedReason` is exact; full logout passes none and keeps device trust.
+    - `TrustedDevice.ValidatorHash` is an EF concurrency token (snapshot updated, no schema change): two simultaneous sign-ins with one cookie cannot both rotate it, and the loser gets a retryable error instead of a false theft revocation.
+    - `RevokeTrustedDeviceAsync` takes the current cookie and returns `Data = true` when the revoked device is the calling browser, so the controller clears the cookie only then.
+    - Cookies always use `SameSite=Lax` (both frontends use same-origin proxies; a cross-origin request simply falls back to MFA). HTTPS is detected via `Request.IsHttps` or `X-Forwarded-Proto: https` (Azure/Vercel TLS termination).
+    - Existing Moq setups of `LoginAsync` / `VerifyMfaOtpAsync` gained the new trailing argument (expression trees cannot omit optional parameters).
 
 ---
 
