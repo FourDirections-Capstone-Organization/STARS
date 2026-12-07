@@ -58,6 +58,7 @@ import './SystemAdmin_Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../../components/Toast/Toast';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
+import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
 import SearchBar from '../../components/ui/SearchBar';
 import EmptyState from '../../components/ui/EmptyState';
@@ -3861,6 +3862,7 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                             </div>
                         )}
                         <AuthenticatorSetupCard />
+                        <TrustedDevicesCard />
                     </div>
 
                     {/* ── Account Overview ── */}

@@ -280,7 +280,7 @@ sequenceDiagram
     - The helper text sits outside the checkbox `<label>` and is linked with `aria-describedby`, so the `Verification Code` label query stays unambiguous.
     - `rememberDevice` resets on cancel, terminal MFA errors and successful verify. Existing verify assertions gained `rememberDevice: false` and the cookie config.
 
-- [ ] **Step 5: Create Reusable `<TrustedDevicesCard />` & Mount in Profile Security Settings**
+- [x] **Step 5: Create Reusable `<TrustedDevicesCard />` & Mount in Profile Security Settings**
   - **Branch (STARS):** `step-4-stars-frontend-trusted-devices-card` (from `feature/mfa-trusted-device`)
   - **Target Files:**
     - `[NEW] frontend/src/components/TrustedDevicesCard/TrustedDevicesCard.tsx` & `TrustedDevicesCard.css` — Clean Speedex OneUI component mirroring `<AuthenticatorSetupCard />`:
@@ -295,6 +295,9 @@ sequenceDiagram
   - **Verification:**
     - `npm --prefix frontend test` (0 failures).
     - `npm --prefix frontend run build` (0 TypeScript/Vite errors).
+  - **Result (2026-12-07):** Full STARS frontend suite **748 / 748** passed (78 files, +6 new in `TrustedDevicesCard.test.tsx`); `npm run build` clean. Implementation notes:
+    - Card uses `useToast` (no-op outside a provider) for success/error feedback and `ConfirmationModal` for both single remove and revoke-all; all three endpoints use `authCookieConfig` so the server can flag the current browser.
+    - Mounted directly after `<AuthenticatorSetupCard />` in all three dashboards.
 
 ---
 
