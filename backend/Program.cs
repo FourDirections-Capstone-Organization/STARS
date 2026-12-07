@@ -124,6 +124,7 @@ Console.WriteLine($"[STARTUP] SMTP Configured: {smtpConfigured} -> Host: '{effec
 builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("JwtSettings"));
 builder.Services.Configure<SessionSettings>(builder.Configuration.GetSection("SessionSettings"));
 builder.Services.Configure<MfaSettings>(builder.Configuration.GetSection(MfaSettings.SectionName));
+builder.Services.Configure<LockoutSettings>(builder.Configuration.GetSection(LockoutSettings.SectionName));
 builder.Services.Configure<FileStorageSettings>(builder.Configuration.GetSection("FileStorageSettings"));
 
 var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>();
@@ -169,6 +170,7 @@ builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddSingleton<ISessionStateCache, MemorySessionStateCache>();
 builder.Services.AddSingleton<IMfaChallengeCache, MemoryMfaChallengeCache>();
+builder.Services.AddSingleton<ILoginLockoutCache, MemoryLoginLockoutCache>();
 builder.Services.AddSingleton<ITotpSecretProtector, TotpSecretProtector>();
 builder.Services.AddSingleton<IIpLocationResolver, IpLocationResolver>();
 builder.Services.AddHttpClient(IpLocationResolver.HttpClientName, c =>
