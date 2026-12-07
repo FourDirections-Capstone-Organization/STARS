@@ -11030,17 +11030,15 @@ export default function OpsAdminDashboard() {
     const fetchActivityLogs = useCallback(async (page: number, silent = false) => {
         if (!silent) setActivityLogLoading(true);
         try {
-            const endpoint = (rawRole === 'Manager' || rawRole === 'Coordinator') ? '/api/audit-logs' : '/api/audit-logs/my';
+            const isManager = rawRole === 'Manager';
+            const endpoint = isManager ? '/api/audit-logs' : '/api/audit-logs/my';
             const params: any = { pageNumber: page, pageSize: ACTIVITY_LOG_PAGE_SIZE };
-            if (activityLogType) params.actionType = activityLogType;
-            if (activityLogDateFrom) params.dateRangeStart = activityLogDateFrom;
-            if (activityLogDateTo) params.dateRangeEnd = activityLogDateTo;
-            let res: any;
-            try {
-                res = await api.get(endpoint, params);
-            } catch {
-                res = await api.get('/api/audit-logs/my', params);
+            if (isManager) {
+                if (activityLogType) params.actionType = activityLogType;
+                if (activityLogDateFrom) params.dateRangeStart = activityLogDateFrom;
+                if (activityLogDateTo) params.dateRangeEnd = activityLogDateTo;
             }
+            const res = await api.get(endpoint, params);
             const json = res?.data;
             const d = json?.data;
             if (json?.isSuccess && d?.items) {
@@ -11061,14 +11059,34 @@ export default function OpsAdminDashboard() {
     }, [rawRole, activityLogType, activityLogDateFrom, activityLogDateTo]);
 
     const filteredActivityLogs = useMemo(() => {
+        const isManager = rawRole === 'Manager';
         return activityLogs.filter(log => {
-            if (activityLogEmployee) {
+            if (isManager && activityLogEmployee) {
                 const actorId = String(log.userId || log.actorId || '');
                 const actorName = (log.actorName || log.userName || [log.firstName, log.lastName].filter(Boolean).join(' ')).toLowerCase();
                 const emp = teamMembers.find(m => m.accountId === activityLogEmployee || m.employeeNumber === activityLogEmployee);
                 const empName = (emp?.employeeName || '').toLowerCase();
                 if (actorId !== activityLogEmployee && (!empName || !actorName.includes(empName))) {
                     return false;
+                }
+            }
+            if (!isManager) {
+                if (activityLogType && String(log.actionType || '').toLowerCase() !== activityLogType.toLowerCase()) {
+                    return false;
+                }
+                const logDateRaw = log.timestamp || log.createdAt;
+                if ((activityLogDateFrom || activityLogDateTo) && logDateRaw) {
+                    const logTime = new Date(logDateRaw).getTime();
+                    if (!Number.isNaN(logTime)) {
+                        if (activityLogDateFrom) {
+                            const fromTime = new Date(`${activityLogDateFrom}T00:00:00`).getTime();
+                            if (logTime < fromTime) return false;
+                        }
+                        if (activityLogDateTo) {
+                            const toTime = new Date(`${activityLogDateTo}T23:59:59.999`).getTime();
+                            if (logTime > toTime) return false;
+                        }
+                    }
                 }
             }
             if (!activityLogSearch) return true;
@@ -11082,7 +11100,7 @@ export default function OpsAdminDashboard() {
                 (log.ipAddress || '').toLowerCase().includes(q)
             );
         });
-    }, [activityLogs, activityLogSearch, activityLogEmployee, teamMembers]);
+    }, [activityLogs, activityLogSearch, activityLogEmployee, activityLogType, activityLogDateFrom, activityLogDateTo, rawRole, teamMembers]);
 
     useEffect(() => {
         if (activeTab === 'activity_logs') {
@@ -12249,17 +12267,19 @@ export default function OpsAdminDashboard() {
                             searchPlaceholder="Search by user, action, or record…"
                             filterElements={
                                 <>
-                                    <SearchableSelect
-                                        value={activityLogEmployee}
-                                        onChange={val => setActivityLogEmployee(val)}
-                                        placeholder="All Users"
-                                        searchPlaceholder="Search users..."
-                                        options={teamMembers.slice(0, 100).map(emp => ({
-                                            value: emp.accountId || emp.employeeNumber,
-                                            label: emp.employeeName
-                                        }))}
-                                        width={180}
-                                    />
+                                    {rawRole === 'Manager' && (
+                                        <SearchableSelect
+                                            value={activityLogEmployee}
+                                            onChange={val => setActivityLogEmployee(val)}
+                                            placeholder="All Users"
+                                            searchPlaceholder="Search users..."
+                                            options={teamMembers.slice(0, 100).map(emp => ({
+                                                value: emp.accountId || emp.employeeNumber,
+                                                label: emp.employeeName
+                                            }))}
+                                            width={180}
+                                        />
+                                    )}
                                     <select
                                         value={activityLogType}
                                         onChange={e => { setActivityLogType(e.target.value); }}
