@@ -2,6 +2,8 @@
  * Types and interfaces for Integration 4: FOMS Client Account Sync → STARS Reference Data
  */
 
+import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
+
 export interface FomsClientAccount {
     id: string;
     clientAccountId: string;
@@ -88,4 +90,5 @@ export interface ClientManagementViewProps {
     onOpenTask?: (taskId: string) => void;
     showHeader?: boolean;
     fallbackClients?: FomsClientAccount[];
+    onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
 }

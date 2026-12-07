@@ -3,7 +3,8 @@ import {
     UserCircle2, Users, Building, Search, CheckCircle2, AlertCircle,
     Loader2, X, Lock, Save, Lightbulb, Activity, Bell, FileText, Calendar,
     Shield, ChevronRight, ChevronLeft, Clock, Briefcase, ExternalLink,
-    Brain, TrendingUp, Zap, ChevronDown, ChevronUp, Plus, ArrowRight, Check, Truck
+    Brain, TrendingUp, Zap, ChevronDown, ChevronUp, Plus, ArrowRight, Check, Truck,
+    FileCheck, Receipt, Building2
 } from 'lucide-react';
 import './AIAssignmentView.css';
 import api from '../../api';
@@ -13,6 +14,8 @@ import StatusBadge from '../../components/ui/StatusBadge';
 import { aiService, SlaRiskResponseDTO, SuitabilityResponseDTO } from '../../services/aiService';
 import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { AI_ANALYTICS_ENABLED } from '../../config/features';
+import { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
+import type { FomsClientAccount } from '../../components/ClientManagement/types';
 import {
     useAiTextSuggestion,
     AiTextSuggestButton,
@@ -120,7 +123,19 @@ const getInitials = (name: string): string => {
 const PRIORITY_LEVELS: Priority[] = ['Urgent', 'High', 'Medium', 'Low'];
 const PRIORITY_MAP: Record<string, number> = { Urgent: 3, High: 2, Medium: 1, Low: 0 };
 
-const CATEGORIES = ['Operations', 'Logistics', 'IT & Admin', 'Customer Service', 'Maintenance', 'Other'];
+const CATEGORIES = [
+    'Operations',
+    'Logistics',
+    'Delivery Operations',
+    'Financial Operations',
+    'Invoice Endorsement',
+    'Collection Follow-up',
+    'Delivery',
+    'IT & Admin',
+    'Customer Service',
+    'Maintenance',
+    'Other',
+];
 
 const formatDateForInput = (d: Date): string => {
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -204,9 +219,16 @@ export const getQuickPickOptions = (priority: Priority | '') => {
 interface AIAssignmentViewProps {
     onBack?: () => void;
     onTaskCreated?: () => void;
+    initialIntegration?: TaskCreationIntegrationContext | null;
+    onClearIntegration?: () => void;
 }
 
-const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreated }) => {
+const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
+    onBack,
+    onTaskCreated,
+    initialIntegration = null,
+    onClearIntegration,
+}) => {
     const { success, error } = useToast();
 
     // ── Form State ──
@@ -259,6 +281,63 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
         courierEmployeeId: '',
         specialInstructions: '',
     });
+    const [dmsMeta, setDmsMeta] = useState<{
+        dmsOrderId?: string;
+        dmsWaybillNo?: string;
+        dmsStatus?: string;
+        taskType?: string;
+        packageType?: string;
+        weight?: number | null;
+        itemCount?: number | null;
+        courierFullName?: string;
+        isHistoricalDeadline?: boolean;
+        originalExpectedDelivery?: string;
+    } | null>(null);
+
+    // ── FOMS Endorsement Integration State ──
+    const [includeEndorsementDetails, setIncludeEndorsementDetails] = useState(true);
+    const [endorsementDetails, setEndorsementDetails] = useState({
+        invoiceNumber: '',
+        clientName: '',
+        amount: '',
+        billingDate: '',
+        dueDate: '',
+        dueTerms: '30 days upon receipt',
+        address: '',
+        contactPerson: '',
+        contactNumber: '',
+        email: '',
+        documentUrl: '',
+        remarks: '',
+    });
+
+    // ── FOMS Liquidation Integration State ──
+    const [liquidationMeta, setLiquidationMeta] = useState<{
+        requestId: string;
+        voucherReference: string;
+        requesterLabel: string;
+        liquidationStatus: string;
+        totalLiquidatedFormatted: string;
+        leftoverCashFormatted: string;
+        reimbursementDueFormatted: string;
+        correctionReason: string;
+        purpose: string;
+        expenseSummary: string;
+        supportingNotes: string;
+    } | null>(null);
+
+    // ── FOMS Client Integration State ──
+    const [fomsClients, setFomsClients] = useState<FomsClientAccount[]>([]);
+    const [selectedClientId, setSelectedClientId] = useState<string>('');
+    const selectedFomsClient = useMemo(() => {
+        if (initialIntegration?.source !== 'foms_client') return null;
+        return fomsClients.find(c => c.clientAccountId === selectedClientId) ||
+            (initialIntegration.client.clientAccountId === selectedClientId ? initialIntegration.client : null);
+    }, [fomsClients, selectedClientId, initialIntegration]);
+    const isSelectedFomsClientInactive = useMemo(() => {
+        if (!selectedFomsClient) return false;
+        return String(selectedFomsClient.status).toLowerCase() === 'inactive';
+    }, [selectedFomsClient]);
 
     // ── Data State ──
     const [employees, setEmployees] = useState<AvailableEmployee[]>([]);
@@ -279,6 +358,244 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
     useEffect(() => {
         if (!AI_ANALYTICS_ENABLED) setAiEnabled(false);
     }, []);
+
+    // ── Sync external DMS / FOMS integration context into Create Task page ──
+    useEffect(() => {
+        if (!initialIntegration) {
+            setDmsMeta(null);
+            setLiquidationMeta(null);
+            return;
+        }
+
+        setStep('form');
+        setFormError('');
+        setErrors({});
+
+        if (initialIntegration.source === 'dms_pre_delivery') {
+            const order = initialIntegration.order;
+            let dmsDeadline = '';
+            let isHistoricalDeadline = false;
+            let originalExpectedDelivery = '';
+            const rawDate = (order as any).expectedDeliveryDate || order.expectedDelivery;
+            const normPriority: Priority = ['Urgent', 'High', 'Medium', 'Low'].includes(order.priority)
+                ? (order.priority as Priority)
+                : 'Medium';
+
+            if (rawDate) {
+                const parsed = new Date(rawDate);
+                if (!isNaN(parsed.getTime())) {
+                    const pad = (n: number) => String(n).padStart(2, '0');
+                    const isDateOnly = typeof rawDate === 'string' && (!rawDate.includes('T') || /^(\d{4})-(\d{2})-(\d{2})(?:[T\s]00:00(?::00(?:\.000)?)?(?:Z|[+-]00:?00)?)?$/.test(rawDate.trim()));
+                    originalExpectedDelivery = isDateOnly
+                        ? `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T00:00`
+                        : formatDateForInput(parsed);
+                    const now = new Date();
+                    if (parsed.getTime() <= now.getTime()) {
+                        isHistoricalDeadline = true;
+                        const hours = normPriority === 'Urgent' ? 24 : normPriority === 'High' ? 48 : normPriority === 'Medium' ? 72 : 168;
+                        dmsDeadline = formatDateForInput(new Date(now.getTime() + hours * 3600000));
+                    } else {
+                        dmsDeadline = originalExpectedDelivery;
+                    }
+                }
+            }
+            if (!dmsDeadline) {
+                const hours = normPriority === 'Urgent' ? 24 : normPriority === 'High' ? 48 : normPriority === 'Medium' ? 72 : 168;
+                dmsDeadline = formatDateForInput(new Date(Date.now() + hours * 3600000));
+            }
+
+            const sanitizeCourier = (val?: string | null) => {
+                const t = (val || '').trim();
+                return /^unassigned$/i.test(t) ? '' : t;
+            };
+            const courierIdVal = sanitizeCourier(order.driverEmployeeId);
+            const courierFullName = sanitizeCourier((order as any).driverName) || sanitizeCourier((order as any).courierFullName);
+
+            setForm({
+                taskTitle: `[Pre-Delivery] Delivery to ${order.recipientName} - Waybill ${order.waybillNo}`,
+                taskDescription: `Pre-delivery operational validation for DMS Waybill ${order.waybillNo}.\nRecipient: ${order.recipientName} (${order.recipientContact})\nAddress: ${order.recipientAddress}, ${order.area}\nPackage: ${order.packageDescription}\nSpecial Instructions: ${order.specialInstructions || 'N/A'}${isHistoricalDeadline ? `\n\n[Note: Original DMS expected delivery (${originalExpectedDelivery}) was in the past and has been automatically adjusted to a valid future SLA deadline.]` : ''}`,
+                dueAt: dmsDeadline,
+                priority: normPriority,
+                classification: 0,
+                category: 'Delivery Operations',
+                isConfidential: false,
+            });
+            setEnableDelivery(true);
+            setDeliveryForm({
+                recipientName: order.recipientName || '',
+                recipientContact: order.recipientContact || '',
+                deliveryAddress: order.recipientAddress || '',
+                area: order.area || '',
+                senderAddress: order.senderAddress || 'STARS Operations Office',
+                packageDescription: order.packageDescription || '',
+                courierEmployeeId: courierIdVal,
+                specialInstructions: order.specialInstructions || '',
+            });
+            setDmsMeta({
+                dmsOrderId: order.orderId,
+                dmsWaybillNo: order.waybillNo,
+                dmsStatus: order.status,
+                taskType: order.taskType,
+                packageType: order.packageType,
+                weight: order.weight,
+                itemCount: order.itemCount,
+                courierFullName,
+                isHistoricalDeadline,
+                originalExpectedDelivery,
+            });
+            setLiquidationMeta(null);
+            return;
+        }
+
+        // All FOMS integrations keep DMS delivery disabled so DMS & FOMS stay strictly separate
+        setEnableDelivery(false);
+        setDmsMeta(null);
+
+        if (initialIntegration.source === 'foms_endorsement') {
+            const item = initialIntegration.item;
+            const amountStr = item.invoiceAmount
+                ? `₱${item.invoiceAmount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : '₱0.00';
+            const rawDeadline = item.dueDate || new Date(Date.now() + 30 * 86400000).toISOString();
+            const parsedDue = new Date(rawDeadline);
+            const now = new Date();
+            const effectiveDue = !isNaN(parsedDue.getTime()) && parsedDue.getTime() > now.getTime()
+                ? formatDateForInput(parsedDue)
+                : formatDateForInput(new Date(Date.now() + 48 * 3600000));
+            const billingDateOnly = item.billingDate
+                ? (item.billingDate.includes('T') ? item.billingDate.split('T')[0] : item.billingDate.substring(0, 10))
+                : '';
+            const dueDateOnly = item.dueDate
+                ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
+                : '';
+
+            setForm({
+                taskTitle: `[FOMS Endorsement] Invoice ${item.invoiceNumber} - ${item.clientName}`,
+                taskDescription: `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.`,
+                dueAt: effectiveDue,
+                priority: 'High',
+                classification: 0,
+                category: 'Financial Operations',
+                isConfidential: false,
+            });
+            setIncludeEndorsementDetails(true);
+            setEndorsementDetails({
+                invoiceNumber: item.invoiceNumber,
+                clientName: item.clientName,
+                amount: amountStr,
+                billingDate: billingDateOnly,
+                dueDate: dueDateOnly,
+                dueTerms: '30 days upon receipt',
+                address: item.clientAddress || 'Client Office Address',
+                contactPerson: item.clientContactPerson || 'Client Finance Representative',
+                contactNumber: item.clientContactNumber || '',
+                email: item.clientEmail || 'N/A',
+                documentUrl: item.invoiceDocumentUrl || 'Attached in FOMS',
+                remarks: item.deliveryRemarks || '',
+            });
+            setLiquidationMeta(null);
+            return;
+        }
+
+        if (initialIntegration.source === 'foms_liquidation') {
+            const item = initialIntegration.item;
+            const fmtPhp = (v?: number | null) =>
+                v !== null && v !== undefined && !isNaN(Number(v))
+                    ? `₱${Number(v).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : '₱0.00';
+            const voucherRef = item.voucherReference || item.deliveryReference || item.requestId || 'N/A';
+            const totalLiq = fmtPhp(item.amount);
+            const leftover = fmtPhp(item.leftoverCashReturned ?? 0);
+            const reimb = fmtPhp(item.reimbursementDue ?? 0);
+            const purpose = item.purpose || 'Operational Liquidation';
+            const expenseSummary = item.expenseSummary || 'See attached FOMS liquidation breakdown';
+            const supportingNotes = item.supportingNotes || item.resolutionRemarks || item.correctionReason || 'N/A';
+
+            const isUrgentLiq = (item.liquidationStatus || '').toLowerCase().includes('reject') || item.priorityLevel === 'Urgent';
+            const normPriority: Priority = isUrgentLiq
+                ? 'Urgent'
+                : (['High', 'Medium', 'Low'].includes(item.priorityLevel || '') ? (item.priorityLevel as Priority) : 'High');
+
+            let dueAtVal = '';
+            if (item.dueDate) {
+                const pd = new Date(item.dueDate);
+                if (!isNaN(pd.getTime()) && pd.getTime() > Date.now()) {
+                    dueAtVal = formatDateForInput(pd);
+                }
+            }
+            if (!dueAtVal) {
+                const hours = normPriority === 'Urgent' ? 24 : 48;
+                dueAtVal = formatDateForInput(new Date(Date.now() + hours * 3600000));
+            }
+
+            setForm({
+                taskTitle: `[Liquidation Correction] ${item.requestId} - ${item.requester}`,
+                taskDescription:
+                    `Automated liquidation correction routed from FOMS.\n` +
+                    `Request ID: ${item.requestId}\n` +
+                    `Voucher / Trip Reference: ${voucherRef}\n` +
+                    (item.liquidationId ? `Liquidation ID: ${item.liquidationId}\n` : '') +
+                    `Requester: ${item.requester}${item.requesterEmployeeId ? ` (${item.requesterEmployeeId})` : ''}\n` +
+                    (item.deliveryReference ? `Delivery/Trip Reference: ${item.deliveryReference}\n` : '') +
+                    `Status: ${item.liquidationStatus}\n` +
+                    `Correction Reason: ${item.correctionReason}\n` +
+                    `Total Liquidated Amount: ${totalLiq}\n` +
+                    `Leftover Cash Returned: ${leftover}\n` +
+                    `Reimbursement Due: ${reimb}\n` +
+                    `Purpose: ${purpose}\n` +
+                    `Expense Summary: ${expenseSummary}\n` +
+                    `Due Date: ${item.dueDate ? item.dueDate.substring(0, 10) : 'N/A'}\n` +
+                    `Supporting Notes / Receipt Remarks: ${supportingNotes}`,
+                dueAt: dueAtVal,
+                priority: normPriority,
+                classification: 1,
+                category: 'Financial Operations',
+                isConfidential: false,
+            });
+            setLiquidationMeta({
+                requestId: item.requestId,
+                voucherReference: voucherRef,
+                requesterLabel: `${item.requester}${item.requesterEmployeeId ? ` (${item.requesterEmployeeId})` : ''}`,
+                liquidationStatus: item.liquidationStatus,
+                totalLiquidatedFormatted: totalLiq,
+                leftoverCashFormatted: leftover,
+                reimbursementDueFormatted: reimb,
+                correctionReason: item.correctionReason || '—',
+                purpose,
+                expenseSummary,
+                supportingNotes,
+            });
+            return;
+        }
+
+        if (initialIntegration.source === 'foms_client') {
+            const client = initialIntegration.client;
+            const list = initialIntegration.availableClients && initialIntegration.availableClients.length > 0
+                ? initialIntegration.availableClients
+                : [client];
+            setFomsClients(list);
+            setSelectedClientId(client.clientAccountId);
+            setForm({
+                taskTitle: `[Invoice Endorsement] ${client.clientName}`,
+                taskDescription: '',
+                dueAt: formatDateForInput(new Date(Date.now() + 72 * 3600000)),
+                priority: 'Medium',
+                classification: 0,
+                category: 'Invoice Endorsement',
+                isConfidential: false,
+            });
+            setLiquidationMeta(null);
+
+            if (!initialIntegration.availableClients || initialIntegration.availableClients.length === 0) {
+                api.get('/api/foms-integration/clients')
+                    .then(res => {
+                        const data = res.data?.data || res.data || [];
+                        if (Array.isArray(data) && data.length > 0) setFomsClients(data);
+                    })
+                    .catch(() => {});
+            }
+        }
+    }, [initialIntegration]);
 
     // ── Validation & Summary State ──
     const [validationResult, setValidationResult] = useState<{
@@ -656,16 +973,18 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                 const now = new Date();
                 if (isNaN(selected.getTime())) return 'Invalid date format.';
                 if (selected.getTime() < now.getTime() - 60000) return 'Deadline must not be in the past.';
-                
-                if (form.priority === 'High') {
-                    const maxHigh = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000 + 300000); // 2 days + grace
-                    if (selected > maxHigh) {
-                        return 'For High priority, deadline must be 1 to 2 days only from current date.';
-                    }
-                } else if (form.priority === 'Medium') {
-                    const maxMed = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000 + 300000); // 7 days + grace
-                    if (selected > maxMed) {
-                        return 'For Medium priority, deadline must be within 1 week (7 days) from current date.';
+
+                if (!initialIntegration) {
+                    if (form.priority === 'High') {
+                        const maxHigh = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000 + 300000); // 2 days + grace
+                        if (selected > maxHigh) {
+                            return 'For High priority, deadline must be 1 to 2 days only from current date.';
+                        }
+                    } else if (form.priority === 'Medium') {
+                        const maxMed = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000 + 300000); // 7 days + grace
+                        if (selected > maxMed) {
+                            return 'For Medium priority, deadline must be within 1 week (7 days) from current date.';
+                        }
                     }
                 }
                 return '';
@@ -698,6 +1017,11 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                 .map(key => labelMap[key] ?? key)
                 .join(', ');
             setFormError(`Missing or invalid required information: ${missing}. Please check the highlighted fields.`);
+            return false;
+        }
+
+        if (initialIntegration?.source === 'foms_client' && isSelectedFomsClientInactive) {
+            setFormError('Client account is inactive in FOMS. Tasks cannot be created for inactive accounts.');
             return false;
         }
 
@@ -915,10 +1239,79 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                         packageDescription: deliveryForm.packageDescription?.trim() || payload.title,
                         specialInstructions: deliveryForm.specialInstructions?.trim() || null,
                         courierEmployeeId: deliveryForm.courierEmployeeId?.trim() || null,
+                        ...(dmsMeta?.dmsOrderId ? { dmsOrderId: dmsMeta.dmsOrderId } : {}),
+                        ...(dmsMeta?.dmsWaybillNo ? { dmsWaybillNo: dmsMeta.dmsWaybillNo } : {}),
+                        ...(dmsMeta?.taskType ? { taskType: dmsMeta.taskType } : {}),
+                        ...(dmsMeta?.packageType ? { packageType: dmsMeta.packageType } : {}),
+                        ...(dmsMeta?.weight !== undefined && dmsMeta?.weight !== null ? { weight: dmsMeta.weight } : {}),
+                        ...(dmsMeta?.itemCount !== undefined && dmsMeta?.itemCount !== null ? { itemCount: dmsMeta.itemCount } : {}),
                     });
+                    if (dmsMeta?.dmsOrderId || dmsMeta?.dmsWaybillNo) {
+                        try {
+                            const raw = localStorage.getItem('stars_created_dms_orders');
+                            const arr = raw ? JSON.parse(raw) : [];
+                            const set = new Set<string>(Array.isArray(arr) ? arr : []);
+                            if (dmsMeta.dmsOrderId) set.add(String(dmsMeta.dmsOrderId));
+                            if (dmsMeta.dmsWaybillNo) set.add(String(dmsMeta.dmsWaybillNo));
+                            localStorage.setItem('stars_created_dms_orders', JSON.stringify(Array.from(set)));
+                        } catch { }
+                        window.dispatchEvent(new CustomEvent('stars:dms-task-created', {
+                            detail: { orderId: dmsMeta.dmsOrderId, waybillNo: dmsMeta.dmsWaybillNo, taskId }
+                        }));
+                    }
                 } catch (delErr) {
                     console.error('Failed to attach DMS delivery details to task:', delErr);
                 }
+            }
+
+            // Link FOMS Invoice Endorsement if created from FOMS Endorsement integration
+            if (taskId && initialIntegration?.source === 'foms_endorsement') {
+                const item = initialIntegration.item;
+                try {
+                    await api.post('/api/foms-integration/tasks/link-endorsement', {
+                        taskId,
+                        invoiceNumber: item.invoiceNumber,
+                        clientName: item.clientName,
+                        invoiceAmount: item.invoiceAmount,
+                    });
+                } catch { }
+                try {
+                    const raw = localStorage.getItem('stars_created_endorsements');
+                    const arr = raw ? JSON.parse(raw) : [];
+                    const set = new Set<string>(Array.isArray(arr) ? arr : []);
+                    if (item.id) set.add(item.id);
+                    if (item.taskId) set.add(item.taskId);
+                    set.add(String(taskId));
+                    if (item.invoiceNumber) set.add(item.invoiceNumber);
+                    localStorage.setItem('stars_created_endorsements', JSON.stringify(Array.from(set)));
+                } catch { }
+            }
+
+            // Link FOMS Liquidation Correction if created from FOMS Liquidation integration
+            if (taskId && initialIntegration?.source === 'foms_liquidation') {
+                const item = initialIntegration.item;
+                try {
+                    await api.post('/api/foms-integration/tasks/link-liquidation', {
+                        taskId,
+                        requestId: item.requestId,
+                        requester: item.requester,
+                        requesterEmployeeId: item.requesterEmployeeId,
+                        deliveryReference: item.deliveryReference,
+                        liquidationStatus: item.liquidationStatus,
+                        correctionReason: item.correctionReason,
+                        amount: item.amount,
+                    });
+                } catch { }
+                try {
+                    const raw = localStorage.getItem('stars_created_liquidations');
+                    const arr = raw ? JSON.parse(raw) : [];
+                    const set = new Set<string>(Array.isArray(arr) ? arr : []);
+                    if (item.id) set.add(item.id);
+                    if (item.taskId) set.add(item.taskId);
+                    set.add(String(taskId));
+                    if (item.requestId) set.add(item.requestId);
+                    localStorage.setItem('stars_created_liquidations', JSON.stringify(Array.from(set)));
+                } catch { }
             }
 
             // Upload supporting documents (one or more files) if provided
@@ -980,9 +1373,31 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
 
         const scopeNum = scope === 'SingleEmployee' ? 0 : scope === 'Team' ? 1 : 2;
 
+        let finalDescription = form.taskDescription.trim();
+        if (initialIntegration?.source === 'foms_endorsement' && includeEndorsementDetails) {
+            const contactLine = `${endorsementDetails.contactPerson || 'Client Finance Representative'}${endorsementDetails.contactNumber ? ` (${endorsementDetails.contactNumber})` : ''}`;
+            finalDescription = [
+                finalDescription,
+                `Amount: ${endorsementDetails.amount || '₱0.00'}`,
+                endorsementDetails.billingDate ? `Billing Date: ${endorsementDetails.billingDate}` : '',
+                `Due Date: ${endorsementDetails.dueDate || endorsementDetails.dueTerms || '30 days upon receipt'}`,
+                `Address: ${endorsementDetails.address || 'Client Office Address'}`,
+                `Contact: ${contactLine}`,
+                `Email: ${endorsementDetails.email || 'N/A'}`,
+                `Document: ${endorsementDetails.documentUrl || 'Attached in FOMS'}`,
+                endorsementDetails.remarks ? `Remarks: ${endorsementDetails.remarks}` : '',
+            ].filter(Boolean).join('\n');
+        } else if (initialIntegration?.source === 'foms_client' && selectedFomsClient) {
+            const clientTag = `[FOMS Client: ${selectedFomsClient.clientAccountId} - ${selectedFomsClient.clientName}]`;
+            if (!finalDescription.includes(selectedFomsClient.clientAccountId)) {
+                finalDescription = `${finalDescription}\n\n${clientTag}`;
+            }
+        }
+
         const payload = {
             title: form.taskTitle.trim(),
-            description: form.taskDescription.trim(),
+            description: finalDescription,
+            category: form.category || undefined,
             priorityLevel: PRIORITY_MAP[form.priority as Priority] ?? 1,
             classification: form.classification,
             assignmentScope: scopeNum,
@@ -1304,6 +1719,62 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                         <span className="ai-review-row-label">Waybill Status</span>
                                         <span className="ai-review-row-val">Queued — will auto-generate in DMS upon task completion</span>
                                     </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Card 5 (FOMS): FOMS Integration Linked */}
+                        {initialIntegration && initialIntegration.source !== 'dms_pre_delivery' && (
+                            <div className="ai-review-card" style={{ gridColumn: '1 / -1' }}>
+                                <div className="ai-review-card-header">
+                                    <h4><FileCheck size={15} color="#00A99D" /> 5. FOMS Integration Linked</h4>
+                                    <span style={{ background: 'rgba(0, 169, 157, 0.12)', color: '#007a71' }}>Synced to FOMS</span>
+                                </div>
+                                <div className="ai-review-card-body">
+                                    {initialIntegration.source === 'foms_endorsement' && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Invoice Number</span>
+                                                <span className="ai-review-row-val">{endorsementDetails.invoiceNumber}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Client</span>
+                                                <span className="ai-review-row-val">{endorsementDetails.clientName}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Amount</span>
+                                                <span className="ai-review-row-val">{endorsementDetails.amount}</span>
+                                            </div>
+                                        </>
+                                    )}
+                                    {initialIntegration.source === 'foms_liquidation' && liquidationMeta && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Request ID</span>
+                                                <span className="ai-review-row-val">{liquidationMeta.requestId}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Requester</span>
+                                                <span className="ai-review-row-val">{liquidationMeta.requesterLabel}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Total Liquidated</span>
+                                                <span className="ai-review-row-val">{liquidationMeta.totalLiquidatedFormatted}</span>
+                                            </div>
+                                        </>
+                                    )}
+                                    {initialIntegration.source === 'foms_client' && selectedFomsClient && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Client Account</span>
+                                                <span className="ai-review-row-val">{selectedFomsClient.clientAccountId} - {selectedFomsClient.clientName}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Status</span>
+                                                <span className="ai-review-row-val">{selectedFomsClient.status}</span>
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                         )}
@@ -1648,6 +2119,71 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                 </div>
                             </div>
                         )}
+                        {/* Card 5 (FOMS): FOMS Integration Details */}
+                        {initialIntegration && initialIntegration.source !== 'dms_pre_delivery' && (
+                            <div className="ai-review-card" style={{ border: '1.5px solid var(--primary, #00A99D)', gridColumn: 'span 2' }}>
+                                <div className="ai-review-card-header">
+                                    <h4><FileCheck size={16} color="var(--primary, #00A99D)" /> 5. FOMS Integration Details</h4>
+                                    <span style={{ padding: '2px 8px', borderRadius: 12, background: 'rgba(0, 169, 157, 0.12)', color: '#007a71', fontSize: 11, fontWeight: 700 }}>
+                                        Synced with FOMS
+                                    </span>
+                                </div>
+                                <div className="ai-review-card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px' }}>
+                                    {initialIntegration.source === 'foms_endorsement' && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Invoice Number</span>
+                                                <span className="ai-review-row-val" style={{ fontWeight: 600 }}>{endorsementDetails.invoiceNumber}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Client Name</span>
+                                                <span className="ai-review-row-val">{endorsementDetails.clientName}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Invoice Amount</span>
+                                                <span className="ai-review-row-val">{endorsementDetails.amount}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Contact Person</span>
+                                                <span className="ai-review-row-val">{endorsementDetails.contactPerson}</span>
+                                            </div>
+                                        </>
+                                    )}
+                                    {initialIntegration.source === 'foms_liquidation' && liquidationMeta && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Request ID</span>
+                                                <span className="ai-review-row-val" style={{ fontWeight: 600 }}>{liquidationMeta.requestId}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Requester</span>
+                                                <span className="ai-review-row-val">{liquidationMeta.requesterLabel}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Total Liquidated</span>
+                                                <span className="ai-review-row-val">{liquidationMeta.totalLiquidatedFormatted}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Correction Reason</span>
+                                                <span className="ai-review-row-val">{liquidationMeta.correctionReason}</span>
+                                            </div>
+                                        </>
+                                    )}
+                                    {initialIntegration.source === 'foms_client' && selectedFomsClient && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Client Account</span>
+                                                <span className="ai-review-row-val" style={{ fontWeight: 600 }}>{selectedFomsClient.clientAccountId} - {selectedFomsClient.clientName}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Account Status</span>
+                                                <span className="ai-review-row-val">{selectedFomsClient.status}</span>
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* Bottom Action Bar */}
@@ -1727,6 +2263,63 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                     </div>
                 </div>
             </div>
+
+            {/* Active Integration Banner (DMS or FOMS) */}
+            {initialIntegration && (
+                <div
+                    data-testid="create-task-integration-banner"
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        padding: '12px 16px',
+                        marginBottom: 14,
+                        borderRadius: 10,
+                        border: initialIntegration.source === 'dms_pre_delivery'
+                            ? '1.5px solid rgba(2, 132, 199, 0.35)'
+                            : '1.5px solid rgba(0, 169, 157, 0.4)',
+                        background: initialIntegration.source === 'dms_pre_delivery'
+                            ? 'rgba(2, 132, 199, 0.06)'
+                            : 'rgba(0, 169, 157, 0.06)',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {initialIntegration.source === 'dms_pre_delivery' ? (
+                            <Truck size={18} color="#0284c7" />
+                        ) : initialIntegration.source === 'foms_endorsement' ? (
+                            <FileCheck size={18} color="#00A99D" />
+                        ) : initialIntegration.source === 'foms_liquidation' ? (
+                            <Receipt size={18} color="#00A99D" />
+                        ) : (
+                            <Building2 size={18} color="#00A99D" />
+                        )}
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                                {initialIntegration.source === 'dms_pre_delivery' && `DMS Pre-Delivery Integration — Waybill ${initialIntegration.order.waybillNo}`}
+                                {initialIntegration.source === 'foms_endorsement' && `FOMS Invoice Endorsement Integration — ${initialIntegration.item.invoiceNumber}`}
+                                {initialIntegration.source === 'foms_liquidation' && `FOMS Liquidation Correction Integration — ${initialIntegration.item.requestId}`}
+                                {initialIntegration.source === 'foms_client' && `FOMS Client Account Integration — ${selectedFomsClient?.clientName || initialIntegration.client.clientName}`}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                                {initialIntegration.source === 'dms_pre_delivery'
+                                    ? 'Pre-filled from Delivery Management System (DMS). Completing and approving this task will dispatch the waybill.'
+                                    : 'Pre-filled from Financial Operations Management System (FOMS). Review details and assign an active STARS employee.'}
+                            </div>
+                        </div>
+                    </div>
+                    {onClearIntegration && (
+                        <button
+                            type="button"
+                            className="btn"
+                            onClick={onClearIntegration}
+                            style={{ fontSize: 12, padding: '6px 12px', whiteSpace: 'nowrap' }}
+                        >
+                            Switch to Standard Task
+                        </button>
+                    )}
+                </div>
+            )}
 
             <div className="ai-creation-layout">
                 {/* ── LEFT COLUMN: Task Details & Cascading Assignment ── */}
@@ -1864,7 +2457,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                         value={form.dueAt}
                                         onChange={slaLocked ? undefined : setFormField('dueAt')}
                                         min={priorityRange.min}
-                                        max={priorityRange.max}
+                                        max={!initialIntegration ? priorityRange.max : undefined}
                                         readOnly={slaLocked}
                                         className={`${errors.dueAt ? 'ai-input-error' : ''}${slaLocked ? 'ai-sla-locked' : ''}`}
                                         style={slaLocked ? { background: '#fef2f2', cursor: 'not-allowed', opacity: 0.85 } : {}}
@@ -1985,8 +2578,9 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                         </div>
                     </div>
 
-                    {/* SECTION 1.5: DMS Delivery & Dispatch Details (Optional) */}
-                    <div className="ai-card" style={{ border: enableDelivery ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)', background: enableDelivery ? 'rgba(2, 132, 199, 0.02)' : 'var(--bg-card, #ffffff)' }}>
+                    {/* SECTION 1.5: DMS Delivery & Dispatch Details (shown for standard tasks or DMS Pre-Delivery integration) */}
+                    {(!initialIntegration || initialIntegration.source === 'dms_pre_delivery') && (
+                    <div className="ai-card" data-testid="dms-integration-section" style={{ border: enableDelivery ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)', background: enableDelivery ? 'rgba(2, 132, 199, 0.02)' : 'var(--bg-card, #ffffff)' }}>
                         <div className="ai-card-header" style={{ justifyContent: 'space-between' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                 <Truck size={18} color="var(--primary, #0284c7)" />
@@ -2011,8 +2605,44 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                             When enabled, completing and approving this task will automatically dispatch a delivery order to the Delivery Management System (DMS) and generate an official Waybill.
                         </p>
 
+                        {dmsMeta?.isHistoricalDeadline && (
+                            <div style={{ marginTop: 8, marginBottom: 8, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: 12, color: '#92400e' }}>
+                                Original DMS expected delivery ({dmsMeta.originalExpectedDelivery}) was in the past and has been adjusted to a valid future SLA deadline.
+                            </div>
+                        )}
+
                         {enableDelivery && (
                             <div className="ai-form-grid" style={{ marginTop: 12 }}>
+                                {dmsMeta && (
+                                    <div className="ai-field-row" style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                        <div className="ai-field">
+                                            <label>DMS Waybill No.</label>
+                                            <input value={dmsMeta.dmsWaybillNo || '—'} readOnly style={{ background: '#f1f5f9', fontWeight: 600 }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>DMS Order ID</label>
+                                            <input value={dmsMeta.dmsOrderId || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>DMS Status</label>
+                                            <input value={dmsMeta.dmsStatus || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Task / Package Type</label>
+                                            <input value={[dmsMeta.taskType, dmsMeta.packageType].filter(Boolean).join(' • ') || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Weight / Item Count</label>
+                                            <input value={`${dmsMeta.weight ?? '—'} kg • ${dmsMeta.itemCount ?? '—'} item(s)`} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                        {dmsMeta.courierFullName && (
+                                            <div className="ai-field">
+                                                <label>DMS Assigned Courier</label>
+                                                <input value={dmsMeta.courierFullName} readOnly style={{ background: '#f1f5f9' }} />
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                                 <div className="ai-field-row">
                                     <div className="ai-field">
                                         <label>Recipient Full Name <span className="ai-required">*</span></label>
@@ -2091,6 +2721,291 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                             </div>
                         )}
                     </div>
+                    )}
+
+                    {/* SECTION 1.5 (FOMS Endorsement): FOMS Invoice Endorsement Details */}
+                    {initialIntegration?.source === 'foms_endorsement' && (
+                        <div className="ai-card" data-testid="foms-endorsement-integration-section" style={{ border: includeEndorsementDetails ? '1.5px solid var(--primary, #00A99D)' : '1px solid var(--border, #e2e8f0)', background: includeEndorsementDetails ? 'rgba(0, 169, 157, 0.02)' : 'var(--bg-card, #ffffff)' }}>
+                            <div className="ai-card-header" style={{ justifyContent: 'space-between' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <FileCheck size={18} color="var(--primary, #00A99D)" />
+                                    <h3>FOMS Endorsement Details</h3>
+                                </div>
+                                <span style={{ fontSize: 11, background: 'rgba(0, 169, 157, 0.12)', color: '#007a71', padding: '3px 8px', borderRadius: 6, fontWeight: 700 }}>
+                                    Synced from FOMS
+                                </span>
+                            </div>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: '4px 0 4px 0' }}>
+                                <input
+                                    type="checkbox"
+                                    checked={includeEndorsementDetails}
+                                    onChange={(e) => setIncludeEndorsementDetails(e.target.checked)}
+                                />
+                                <span>Include Endorsement Details from FOMS (Auto-Sync to FOMS)</span>
+                            </label>
+                            <p className="ai-card-desc">
+                                Pre-filled invoice, billing, and client receiving details synced from the FOMS team.
+                            </p>
+
+                            {includeEndorsementDetails && (
+                                <div className="ai-form-grid" style={{ marginTop: 12 }}>
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Invoice Number</label>
+                                            <input value={endorsementDetails.invoiceNumber} readOnly style={{ background: '#f8fafc', fontWeight: 600 }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Invoice Amount</label>
+                                            <input
+                                                value={endorsementDetails.amount}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, amount: e.target.value }))}
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Client Name</label>
+                                            <input value={endorsementDetails.clientName} readOnly style={{ background: '#f8fafc' }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Billing Date</label>
+                                            <input
+                                                type="date"
+                                                value={endorsementDetails.billingDate}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, billingDate: e.target.value }))}
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Due Date</label>
+                                            <input
+                                                type="date"
+                                                value={endorsementDetails.dueDate}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, dueDate: e.target.value }))}
+                                            />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Payment Terms</label>
+                                            <input
+                                                value={endorsementDetails.dueTerms}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, dueTerms: e.target.value }))}
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Contact Person</label>
+                                            <input
+                                                value={endorsementDetails.contactPerson}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactPerson: e.target.value }))}
+                                                placeholder="Client Finance Representative"
+                                            />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Contact Number</label>
+                                            <input
+                                                value={endorsementDetails.contactNumber}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactNumber: e.target.value }))}
+                                                placeholder="N/A"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Client Email</label>
+                                            <input
+                                                value={endorsementDetails.email}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, email: e.target.value }))}
+                                                placeholder="N/A"
+                                            />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Invoice Document</label>
+                                            <input
+                                                value={endorsementDetails.documentUrl}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, documentUrl: e.target.value }))}
+                                                placeholder="Attached in FOMS"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="ai-field ai-field-full">
+                                        <label>Client Delivery Address</label>
+                                        <textarea
+                                            rows={2}
+                                            value={endorsementDetails.address}
+                                            onChange={(e) => setEndorsementDetails(prev => ({ ...prev, address: e.target.value }))}
+                                            placeholder="Client Office Address"
+                                        />
+                                    </div>
+                                    <div className="ai-field ai-field-full">
+                                        <label>Endorsement Remarks / Instructions</label>
+                                        <textarea
+                                            rows={2}
+                                            value={endorsementDetails.remarks}
+                                            onChange={(e) => setEndorsementDetails(prev => ({ ...prev, remarks: e.target.value }))}
+                                            placeholder="Optional receiving/endorsement instructions from FOMS..."
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* SECTION 1.5 (FOMS Liquidation): FOMS Liquidation Details */}
+                    {initialIntegration?.source === 'foms_liquidation' && liquidationMeta && (
+                        <div className="ai-card" data-testid="foms-liquidation-integration-section" style={{ border: '1.5px solid var(--primary, #00A99D)', background: 'rgba(0, 169, 157, 0.02)' }}>
+                            <div className="ai-card-header" style={{ justifyContent: 'space-between' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <Receipt size={18} color="var(--primary, #00A99D)" />
+                                    <h3>FOMS Liquidation Details</h3>
+                                </div>
+                                <span style={{ fontSize: 11, background: 'rgba(0, 169, 157, 0.12)', color: '#007a71', padding: '3px 8px', borderRadius: 6, fontWeight: 700 }}>
+                                    From FOMS
+                                </span>
+                            </div>
+                            <p className="ai-card-desc">
+                                Pre-filled liquidation breakdown and expense remarks synced from FOMS.
+                            </p>
+
+                            <div className="ai-form-grid" style={{ marginTop: 12 }}>
+                                <div className="ai-field-row">
+                                    <div className="ai-field">
+                                        <label>Request ID</label>
+                                        <input value={liquidationMeta.requestId} readOnly style={{ background: '#f8fafc', fontWeight: 600 }} />
+                                    </div>
+                                    <div className="ai-field">
+                                        <label>Voucher / Trip Ref</label>
+                                        <input value={liquidationMeta.voucherReference} readOnly style={{ background: '#f8fafc' }} />
+                                    </div>
+                                </div>
+                                <div className="ai-field-row">
+                                    <div className="ai-field">
+                                        <label>Requester</label>
+                                        <input value={liquidationMeta.requesterLabel} readOnly style={{ background: '#f8fafc' }} />
+                                    </div>
+                                    <div className="ai-field">
+                                        <label>Liquidation Status</label>
+                                        <input value={liquidationMeta.liquidationStatus} readOnly style={{ background: '#f8fafc' }} />
+                                    </div>
+                                </div>
+                                <div className="ai-field-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+                                    <div className="ai-field">
+                                        <label>Total Liquidated</label>
+                                        <input value={liquidationMeta.totalLiquidatedFormatted} readOnly style={{ background: '#f8fafc', fontWeight: 600 }} />
+                                    </div>
+                                    <div className="ai-field">
+                                        <label>Leftover Cash</label>
+                                        <input value={liquidationMeta.leftoverCashFormatted} readOnly style={{ background: '#f8fafc' }} />
+                                    </div>
+                                    <div className="ai-field">
+                                        <label>Reimbursement Due</label>
+                                        <input value={liquidationMeta.reimbursementDueFormatted} readOnly style={{ background: '#f8fafc' }} />
+                                    </div>
+                                </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Correction Reason</label>
+                                    <input value={liquidationMeta.correctionReason} readOnly style={{ background: '#f8fafc' }} />
+                                </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Purpose</label>
+                                    <input value={liquidationMeta.purpose} readOnly style={{ background: '#f8fafc' }} />
+                                </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Expense Summary</label>
+                                    <input value={liquidationMeta.expenseSummary} readOnly style={{ background: '#f8fafc' }} />
+                                </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Supporting Notes / Receipt Remarks</label>
+                                    <textarea rows={2} value={liquidationMeta.supportingNotes} readOnly style={{ background: '#f8fafc' }} />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* SECTION 1.5 (FOMS Client Account): Linked Client Account (FOMS Reference) */}
+                    {initialIntegration?.source === 'foms_client' && (
+                        <div
+                            className="ai-card"
+                            data-testid="foms-client-integration-section"
+                            style={{
+                                border: isSelectedFomsClientInactive ? '1.5px solid #ef4444' : '1.5px solid var(--primary, #00A99D)',
+                                background: 'rgba(0, 169, 157, 0.02)',
+                            }}
+                        >
+                            <div className="ai-card-header" style={{ justifyContent: 'space-between' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <Building2 size={18} color="var(--primary, #00A99D)" />
+                                    <h3>Linked Client Account (FOMS Reference)</h3>
+                                </div>
+                                <span style={{ fontSize: 11, background: 'rgba(0, 169, 157, 0.12)', color: '#007a71', padding: '3px 8px', borderRadius: 6, fontWeight: 700 }}>
+                                    Synced from FOMS
+                                </span>
+                            </div>
+
+                            {isSelectedFomsClientInactive && (
+                                <div className="client-inactive-error-banner" data-testid="client-inactive-error" role="alert" style={{ marginBottom: 12 }}>
+                                    <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                                    <span>Client account is inactive in FOMS. Tasks cannot be created for inactive accounts.</span>
+                                </div>
+                            )}
+
+                            <div className="ai-form-grid">
+                                <div className="ai-field ai-field-full">
+                                    <label>Client Account</label>
+                                    <select
+                                        data-testid="client-selector"
+                                        value={selectedClientId}
+                                        onChange={(e) => {
+                                            setSelectedClientId(e.target.value);
+                                            const matched = fomsClients.find(c => c.clientAccountId === e.target.value);
+                                            if (matched) {
+                                                setForm(prev => ({
+                                                    ...prev,
+                                                    taskTitle: `[${prev.category || 'Invoice Endorsement'}] ${matched.clientName}`,
+                                                }));
+                                            }
+                                        }}
+                                    >
+                                        <option value="">-- None / General Operational Task --</option>
+                                        {fomsClients.map(c => {
+                                            const inactive = String(c.status).toLowerCase() === 'inactive';
+                                            return (
+                                                <option key={c.clientAccountId} value={c.clientAccountId}>
+                                                    {c.clientAccountId} - {c.clientName} {inactive ? '[Inactive - FOMS]' : '(Active)'}
+                                                </option>
+                                            );
+                                        })}
+                                    </select>
+                                </div>
+
+                                {selectedFomsClient && (
+                                    <div className="ai-field-row" style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                        <div className="ai-field">
+                                            <label>Account Status</label>
+                                            <input value={selectedFomsClient.status} readOnly style={{ background: '#f1f5f9', fontWeight: 600 }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Managing Coordinator</label>
+                                            <input value={selectedFomsClient.assignedCoordinatorName || 'Unassigned'} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Contact Person</label>
+                                            <input
+                                                value={`${selectedFomsClient.contactPerson || 'N/A'}${selectedFomsClient.contactNumber ? ` (${selectedFomsClient.contactNumber})` : ''}`}
+                                                readOnly
+                                                style={{ background: '#f1f5f9' }}
+                                            />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Client Email</label>
+                                            <input value={selectedFomsClient.email || 'N/A'} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     {/* SECTION 2: Cascading Assignment Hierarchy (Right Column) */}
                     </div>

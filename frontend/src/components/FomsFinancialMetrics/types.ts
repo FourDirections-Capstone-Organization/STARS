@@ -1,3 +1,5 @@
+import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
+
 export interface FomsClientFinancialSummaryItem {
     clientAccountId: string;
     clientName: string;
@@ -131,6 +133,7 @@ export interface FomsEndorsementPanelProps {
     onOpenTask?: (taskId: string) => void;
     onViewClientTasks?: (clientName: string, accountId: string) => void;
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
+    onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
     initialSubTab?: 'pending' | 'active' | 'all';
 }
 
@@ -143,6 +146,7 @@ export interface FomsFinancialMetricsViewProps {
     onViewClientTasks?: (clientName: string, accountId: string) => void;
     onOpenTask?: (taskId: string) => void;
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
+    onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
     onTaskCreated?: () => void;
     initialClientAccountId?: string | null;
     onSummaryDataChange?: (summary: FomsDashboardFinancialSummary) => void;

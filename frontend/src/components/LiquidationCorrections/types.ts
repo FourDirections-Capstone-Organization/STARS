@@ -1,3 +1,5 @@
+import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
+
 export type LiquidationStatus = 'For Correction' | 'Rejected';
 export type FomsSyncStatus = 'Pending' | 'CallbackSuccess' | 'Failed';
 export type CorrectionProgressStatus = 'PendingCorrection' | 'InProgress' | 'Corrected' | 'Completed';
@@ -48,6 +50,7 @@ export interface LiquidationCorrectionsViewProps {
     currentUserId?: string;
     onOpenTask?: (taskId: string) => void;
     onTaskCreated?: () => void;
+    onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
 }
 
 export interface LiquidationTasksListProps {

@@ -109,6 +109,7 @@ import { FomsFinancialMetricsView, FomsEndorsementItem } from '../../components/
 import { aiService, SuitabilityResponseDTO } from '../../services/aiService';
 import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { recordCreatedDmsOrder, syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
+import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
 
 const NOTIF_TYPE_MAP: Record<number, string> = {
     0: 'TaskAssigned', 1: 'TaskUpdated', 2: 'TaskOverdue', 3: 'DeadlineWarning',
@@ -2849,8 +2850,9 @@ const DashboardTab: React.FC<{
     tasks?: any[];
     onViewTask?: (task: any) => void;
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
+    onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
     onOpenTask?: (taskId: string) => void;
-}> = ({ dashboardData, dashboardEmployees, dashboardDepartments, dashboardLoading, dashboardError, filters, onFilterChange, onClearFilters, onNewTask, onRefresh, isCoordinator = false, tasks, onViewTask, onCreateTaskForEndorsement, onOpenTask }) => {
+}> = ({ dashboardData, dashboardEmployees, dashboardDepartments, dashboardLoading, dashboardError, filters, onFilterChange, onClearFilters, onNewTask, onRefresh, isCoordinator = false, tasks, onViewTask, onCreateTaskForEndorsement, onNavigateToCreateTask, onOpenTask }) => {
     // Local filters for Workload Summary only — does NOT trigger full dashboard re-fetch
     const [wlFilters, setWlFilters] = useState({ employeeId: '', departmentId: '', assignmentScope: '', taskStatus: '', dateStart: '', dateEnd: '' });
     const [dashboardMetricsMode, setDashboardMetricsMode] = useState<'workload' | 'foms'>('workload');
@@ -3011,6 +3013,7 @@ const DashboardTab: React.FC<{
                         <FomsFinancialMetricsView
                             embedded={true}
                             onCreateTaskForEndorsement={onCreateTaskForEndorsement}
+                            onNavigateToCreateTask={onNavigateToCreateTask}
                             onViewClientTasks={() => {
                                 onNewTask ? onNewTask() : null;
                             }}
@@ -10430,6 +10433,7 @@ export default function OpsAdminDashboard() {
         setReviewingRequest(null);
     }, []);
     const [taskSubTab, setTaskSubTab] = useState<'list' | 'summary' | 'create' | 'templates'>('list');
+    const [taskCreationIntegration, setTaskCreationIntegration] = useState<TaskCreationIntegrationContext | null>(null);
     const [settingsSubTab, setSettingsSubTab] = useState<'notification_settings' | 'evaluation_templates'>('notification_settings');
     const SIDEBAR_NAV_GROUPS = React.useMemo(() => [
         {
@@ -10641,9 +10645,15 @@ export default function OpsAdminDashboard() {
         setPreDeliveryRefreshTrigger(prev => prev + 1);
     }, []);
 
+    const handleNavigateToCreateTaskWithIntegration = useCallback((ctx: TaskCreationIntegrationContext) => {
+        setTaskCreationIntegration(ctx);
+        setTaskSubTab('create');
+        setShowNew(false);
+        handleNavChange('tasks');
+    }, [handleNavChange]);
+
     const handleCreateTaskFromPreDeliveryOrder = (order: DmsPendingOrder) => {
-        setInitialTaskData(buildPreDeliveryTaskInitialData(order));
-        setShowNew(true);
+        handleNavigateToCreateTaskWithIntegration({ source: 'dms_pre_delivery', order });
     };
 
     const handleCreateTaskFromEndorsement = async (item: FomsEndorsementItem) => {
@@ -12128,12 +12138,13 @@ export default function OpsAdminDashboard() {
                             filters={dashboardFilters}
                             onFilterChange={setDashboardFilters}
                             onClearFilters={handleDashboardClearFilters}
-                            onNewTask={() => { handleNavChange('tasks'); setTaskSubTab('create'); }}
+                            onNewTask={() => { setTaskCreationIntegration(null); handleNavChange('tasks'); setTaskSubTab('create'); }}
                             onRefresh={() => doFetchDashboard().catch(() => { })}
                             isCoordinator={displayRole === 'Coordinator'}
                             tasks={tasks}
                             onViewTask={task => { setActiveTab('tasks'); setDetailTask(task); }}
                             onCreateTaskForEndorsement={handleCreateTaskFromEndorsement}
+                            onNavigateToCreateTask={handleNavigateToCreateTaskWithIntegration}
                             onOpenTask={(taskId) => {
                                 const found = tasks.find(t => t.taskId === taskId) || allTasks.find(t => t.taskId === taskId);
                                 if (found) {
@@ -12216,7 +12227,7 @@ export default function OpsAdminDashboard() {
                                         filterAssignee={taskFilterAssignee}
                                         onFilterAssigneeChange={val => { setTaskFilterAssignee(val); setTaskPage(1); }}
                                         teamMembers={teamMembers.map(m => ({ accountId: m.accountId, employeeName: m.employeeName }))}
-                                        onNewTask={() => { setTaskSubTab('create'); setShowNew(false); }}
+                                        onNewTask={() => { setTaskCreationIntegration(null); setTaskSubTab('create'); setShowNew(false); }}
                                         onEdit={id => setEditingTask(tasks.find(t => t.taskId === id) ?? null)}
                                         onView={id => handleOpenTaskById(id)}
                                         onArchive={ids => { ids.forEach(id => handleDeleteTask(id)); }}
@@ -12232,7 +12243,14 @@ export default function OpsAdminDashboard() {
                                 )}
                                 {taskSubTab === 'create' && (
                                     <AIAssignmentView
+                                        initialIntegration={taskCreationIntegration}
+                                        onClearIntegration={() => setTaskCreationIntegration(null)}
+                                        onBack={() => {
+                                            setTaskCreationIntegration(null);
+                                            setTaskSubTab('list');
+                                        }}
                                         onTaskCreated={() => {
+                                            setTaskCreationIntegration(null);
                                             setTaskSubTab('list');
                                             fetchTasks().catch(() => { });
                                             doFetchDashboard().catch(() => { });
@@ -12508,6 +12526,7 @@ export default function OpsAdminDashboard() {
                     <div className="dashboard-content">
                         <FomsFinancialMetricsView
                             onCreateTaskForEndorsement={handleCreateTaskFromEndorsement}
+                            onNavigateToCreateTask={handleNavigateToCreateTaskWithIntegration}
                             onTaskCreated={() => { fetchTasks(); }}
                             onViewClientTasks={() => {
                                 handleNavChange('tasks');

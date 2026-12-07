@@ -29,6 +29,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     onOpenTask,
     showHeader = true,
     fallbackClients = [],
+    onNavigateToCreateTask,
 }) => {
     const [clients, setClients] = useState<FomsClientAccount[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
@@ -225,6 +226,10 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                 onViewClientDetails={client => setSelectedDetailClient(client)}
                 onAssignCoordinator={client => setAssigningClient(client)}
                 onCreateTask={client => {
+                    if (onNavigateToCreateTask) {
+                        onNavigateToCreateTask({ source: 'foms_client', client, availableClients: clients });
+                        return;
+                    }
                     setTaskCreateClient(client);
                     setIsTaskModalOpen(true);
                 }}
@@ -241,6 +246,10 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                 }}
                 onCreateTask={client => {
                     setSelectedDetailClient(null);
+                    if (onNavigateToCreateTask) {
+                        onNavigateToCreateTask({ source: 'foms_client', client, availableClients: clients });
+                        return;
+                    }
                     setTaskCreateClient(client);
                     setIsTaskModalOpen(true);
                 }}

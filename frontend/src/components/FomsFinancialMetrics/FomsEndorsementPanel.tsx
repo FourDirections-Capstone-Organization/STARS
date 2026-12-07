@@ -50,6 +50,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     onOpenTask,
     onViewClientTasks,
     onCreateTaskForEndorsement,
+    onNavigateToCreateTask,
     initialSubTab = 'pending',
 }) => {
     const [endorsements, setEndorsements] = useState<FomsEndorsementItem[]>([]);
@@ -291,6 +292,11 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
         // Inactive Account Gate Enforcement: Block new client-linked tasks if client is Inactive
         if (String((item as any).clientStatus).toLowerCase() === 'inactive' || (item as any).isInactive) {
             toastError('Client account is inactive in FOMS. Tasks cannot be created for inactive accounts.');
+            return;
+        }
+
+        if (onNavigateToCreateTask) {
+            onNavigateToCreateTask({ source: 'foms_endorsement', item });
             return;
         }
 
@@ -1815,7 +1821,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                         className="emp-picker-radio"
                                                         checked={isSelected}
                                                         disabled={disabled}
-                                                        onChange={() => {}}
+                                                        onChange={() => { }}
                                                     />
                                                     <div className="emp-picker-info">
                                                         <span className="emp-picker-name">{u.fullName}</span>

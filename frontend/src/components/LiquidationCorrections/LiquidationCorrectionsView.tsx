@@ -36,6 +36,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     currentUserId,
     onOpenTask: propOnOpenTask,
     onTaskCreated,
+    onNavigateToCreateTask,
 }) => {
     const { success: toastSuccess, error: toastError } = useToast();
 
@@ -114,32 +115,32 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                         // Parse fields directly from task title and description (no N+1 per-task fan-out)
                         const enriched = liqTasks.map((t: any) => {
                             const desc = t.description || '';
-                                const reqMatch = desc.match(/Request ID:\s*([^\n]+)/i);
-                                const courierMatch = desc.match(/Requester:\s*([^\n]+)/i);
-                                const reasonMatch = desc.match(/Correction Reason:\s*([^\n]+)/i);
-                                const amountMatch = desc.match(/Amount:\s*₱?([^\n]+)/i);
-                                const refMatch = desc.match(/Delivery\/Trip Reference:\s*([^\n]+)/i);
-                                const statusMatch = desc.match(/Status:\s*([^\n]+)/i);
+                            const reqMatch = desc.match(/Request ID:\s*([^\n]+)/i);
+                            const courierMatch = desc.match(/Requester:\s*([^\n]+)/i);
+                            const reasonMatch = desc.match(/Correction Reason:\s*([^\n]+)/i);
+                            const amountMatch = desc.match(/Amount:\s*₱?([^\n]+)/i);
+                            const refMatch = desc.match(/Delivery\/Trip Reference:\s*([^\n]+)/i);
+                            const statusMatch = desc.match(/Status:\s*([^\n]+)/i);
 
-                                return {
-                                    id: `liq-${t.id}`,
-                                    taskId: t.id,
-                                    taskNumber: t.taskNumber || 'TASK',
-                                    requestId: reqMatch ? reqMatch[1].trim() : (t.title.match(/\[Liquidation Correction\]\s*([^\s-]+)/i)?.[1] || 'LIQ-TASK'),
-                                    requester: courierMatch ? courierMatch[1].trim() : 'Assigned Personnel',
-                                    deliveryReference: refMatch ? refMatch[1].trim() : null,
-                                    liquidationStatus: statusMatch ? statusMatch[1].trim() : 'For Correction',
-                                    correctionReason: reasonMatch ? reasonMatch[1].trim() : 'Receipt discrepancy noted by Finance',
-                                    dueDate: t.deadline,
-                                    amount: amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) : null,
-                                    correctionStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'Corrected' : 'InProgress',
-                                    fomsSyncStatus: 'Pending',
-                                    taskStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'DonePendingReview' : 'InProgress',
-                                    priorityLevel: t.priorityLevel === 3 ? 'Urgent' : t.priorityLevel === 2 ? 'High' : t.priorityLevel === 1 ? 'Medium' : 'Low',
-                                    createdAt: t.createdAt,
-                                    updatedAt: t.updatedAt,
-                                } as LiquidationTaskItem;
-                            });
+                            return {
+                                id: `liq-${t.id}`,
+                                taskId: t.id,
+                                taskNumber: t.taskNumber || 'TASK',
+                                requestId: reqMatch ? reqMatch[1].trim() : (t.title.match(/\[Liquidation Correction\]\s*([^\s-]+)/i)?.[1] || 'LIQ-TASK'),
+                                requester: courierMatch ? courierMatch[1].trim() : 'Assigned Personnel',
+                                deliveryReference: refMatch ? refMatch[1].trim() : null,
+                                liquidationStatus: statusMatch ? statusMatch[1].trim() : 'For Correction',
+                                correctionReason: reasonMatch ? reasonMatch[1].trim() : 'Receipt discrepancy noted by Finance',
+                                dueDate: t.deadline,
+                                amount: amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) : null,
+                                correctionStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'Corrected' : 'InProgress',
+                                fomsSyncStatus: 'Pending',
+                                taskStatus: t.status === 3 ? 'Completed' : t.status === 2 ? 'DonePendingReview' : 'InProgress',
+                                priorityLevel: t.priorityLevel === 3 ? 'Urgent' : t.priorityLevel === 2 ? 'High' : t.priorityLevel === 1 ? 'Medium' : 'Low',
+                                createdAt: t.createdAt,
+                                updatedAt: t.updatedAt,
+                            } as LiquidationTaskItem;
+                        });
                         fetchedList = enriched;
                     }
                 } catch (fallbackErr) {
@@ -235,7 +236,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
         const voucherMatch = desc.match(/Voucher\s*\/\s*Trip Reference:\s*([^\n]+)/i) || desc.match(/Delivery\/Trip Reference:\s*([^\n]+)/i);
         const purposeMatch = desc.match(/Expense Summary:\s*([^\n]+)/i); // matches both "Expense Summary:" and legacy "Purpose / Expense Summary:"
         const purposeOnlyMatch = desc.match(/(?:^|\n)Purpose:\s*([^\n]+)/i); // distinct "Purpose:" line (not the legacy combined label)
-        const notesMatch =desc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
+        const notesMatch = desc.match(/(?:Supporting Notes\s*\/\s*Receipt Remarks|Remarks):\s*([^\n]+)/i);
 
         const voucherReference = item.voucherReference || (voucherMatch ? voucherMatch[1].trim() : null) || item.deliveryReference || item.requestId;
         const totalLiquidatedAmount = item.amount != null ? item.amount : parseMoney(/(?:Total Liquidated Amount|Amount):\s*₱?([^\n]+)/i);
@@ -260,6 +261,10 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     }, []);
 
     const handleOpenCreateTaskModal = async (item: LiquidationTaskItem) => {
+        if (onNavigateToCreateTask) {
+            onNavigateToCreateTask({ source: 'foms_liquidation', item });
+            return;
+        }
         const meta = extractLiquidationDetails(item);
         setTaskModalItem(item);
         setTaskTitle(`[Liquidation Correction] ${item.requestId} - ${item.requester}`);
@@ -480,7 +485,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                     liquidationStatus: taskModalItem.liquidationStatus,
                     correctionReason: taskModalItem.correctionReason,
                     amount: taskModalItem.amount,
-                }).catch(() => {});
+                }).catch(() => { });
             }
 
             try {
@@ -1055,7 +1060,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                                                     className="emp-picker-radio"
                                                                     checked={isSelected}
                                                                     disabled={disabled}
-                                                                    onChange={() => {}}
+                                                                    onChange={() => { }}
                                                                 />
                                                                 <div className="emp-picker-info">
                                                                     <span className="emp-picker-name">{u.fullName}</span>

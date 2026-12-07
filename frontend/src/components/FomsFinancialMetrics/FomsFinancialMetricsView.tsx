@@ -69,6 +69,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
     onViewClientTasks,
     onOpenTask,
     onCreateTaskForEndorsement,
+    onNavigateToCreateTask,
     onTaskCreated,
     initialClientAccountId,
     onSummaryDataChange,
@@ -921,6 +922,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     currentUserId={currentUserId}
                     onOpenTask={onOpenTask}
                     onTaskCreated={onTaskCreated}
+                    onNavigateToCreateTask={onNavigateToCreateTask}
                 />
             ) : activeHubTab === 'clients' && !isCoordinator ? (
                 <ClientManagementView
@@ -929,6 +931,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     userRole={currentUserRole}
                     currentUserId={currentUserId}
                     onOpenTask={onOpenTask}
+                    onNavigateToCreateTask={onNavigateToCreateTask}
                     fallbackClients={(activeSummary.topOutstandingClients || []).map((c: any) => ({
                         id: c.clientAccountId,
                         clientAccountId: c.clientAccountId,
@@ -943,6 +946,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     onOpenTask={onOpenTask}
                     onViewClientTasks={onViewClientTasks}
                     onCreateTaskForEndorsement={onCreateTaskForEndorsement}
+                    onNavigateToCreateTask={onNavigateToCreateTask}
                     initialSubTab="pending"
                 />
             ) : activeHubTab === 'routing' ? (
