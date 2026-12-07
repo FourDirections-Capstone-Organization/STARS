@@ -124,6 +124,11 @@ export default function TrustedDevicesCard() {
                     <p className="td-muted">
                         These browsers skip verification codes after you enter your password. Remove any you no longer use.
                     </p>
+                    {!devices.some((d) => d.isCurrentDevice) && (
+                        <p className="td-muted" data-testid="trusted-devices-origin-note">
+                            Browsers trusted on the Speedex Portal (speedex-system.vercel.app) are listed and can be removed here. The &quot;This device&quot; label only appears on the site where you signed in.
+                        </p>
+                    )}
                     <ul className="td-list">
                         {devices.map((d) => (
                             <li key={d.id} className="td-item" data-testid="trusted-device-item">

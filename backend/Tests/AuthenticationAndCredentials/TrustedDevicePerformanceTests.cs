@@ -54,6 +54,64 @@ public class TrustedDevicePerformanceTests
         Assert.True(p50 < BudgetMs, $"p50 was {p50:F4} ms, expected < {BudgetMs} ms");
     }
 
+    [Fact]
+    public void ClientHintsParsing_P50UnderFiftyMicroseconds()
+    {
+        const string reducedEdgeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+        const string secChUa = "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"Microsoft Edge\";v=\"120\"";
+        const string platform = "\"Windows\"";
+
+        for (var i = 0; i < 200; i++)
+            _ = DeviceInfoParser.Parse(reducedEdgeUa, secChUa, platform);
+
+        var samples = new double[Iterations];
+        for (var i = 0; i < Iterations; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            var info = DeviceInfoParser.Parse(reducedEdgeUa, secChUa, platform);
+            samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Assert.Equal("Edge", info.Browser);
+        }
+
+        Array.Sort(samples);
+        var p50 = samples[Iterations / 2];
+        var p99 = samples[(int)(Iterations * 0.99)];
+        _output.WriteLine($"DeviceInfoParser.Parse(ua, sec-ch-ua, platform) over {Iterations} runs: p50 {p50 * 1000:F2} us, p99 {p99 * 1000:F2} us");
+        Assert.True(p50 < 0.05, $"p50 was {p50:F5} ms, expected < 0.05 ms");
+    }
+
+    [Fact]
+    public void GraceWindowValidatorVerification_P50UnderHalfMillisecond()
+    {
+        var previous = TrustedDeviceTokenHelper.GenerateToken();
+        TrustedDeviceTokenHelper.TryParseCookieValue(previous.CookieValue, out var selector, out var staleValidator);
+        var current = TrustedDeviceTokenHelper.GenerateRotatedValidator(selector);
+
+        // Mirrors EvaluateTrustedDeviceAsync: the current hash misses, then the previous hash hits.
+        static void Verify(string validator, string currentHash, string previousHash)
+        {
+            Assert.False(TrustedDeviceTokenHelper.ValidatorMatches(validator, currentHash));
+            Assert.True(TrustedDeviceTokenHelper.ValidatorMatches(validator, previousHash));
+        }
+
+        for (var i = 0; i < 100; i++)
+            Verify(staleValidator, current.ValidatorHash, previous.ValidatorHash);
+
+        var samples = new double[Iterations];
+        for (var i = 0; i < Iterations; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            Verify(staleValidator, current.ValidatorHash, previous.ValidatorHash);
+            samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        Array.Sort(samples);
+        var p50 = samples[Iterations / 2];
+        var p99 = samples[(int)(Iterations * 0.99)];
+        _output.WriteLine($"Grace-window double validator check over {Iterations} runs: p50 {p50 * 1000:F1} us, p99 {p99 * 1000:F1} us");
+        Assert.True(p50 < BudgetMs, $"p50 was {p50:F4} ms, expected < {BudgetMs} ms");
+    }
+
     private static void RunTokenCycle()
     {
         var token = TrustedDeviceTokenHelper.GenerateToken();

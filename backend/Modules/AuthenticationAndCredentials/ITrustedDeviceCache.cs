@@ -8,6 +8,8 @@ namespace Backend.Modules.AuthenticationAndCredentials;
 /// Hot-path view of a trusted device, keyed by its public selector. Holds only the SHA-256 validator
 /// hash, never the raw validator or cookie (SEC-06). <paramref name="IsRevoked"/> entries are negative
 /// cache entries that let stale cookies be rejected without a PostgreSQL query.
+/// <paramref name="PreviousValidatorHash"/> and <paramref name="PreviousValidatorExpiresAt"/> mirror the
+/// rotation grace window of <see cref="Backend.Models.TrustedDevice"/> (hash only, never the validator).
 /// </summary>
 public sealed record TrustedDeviceCacheEntry(
     Guid DeviceId,
@@ -17,7 +19,9 @@ public sealed record TrustedDeviceCacheEntry(
     string Browser,
     string OperatingSystem,
     DateTime ExpiresAt,
-    bool IsRevoked = false);
+    bool IsRevoked = false,
+    string? PreviousValidatorHash = null,
+    DateTime? PreviousValidatorExpiresAt = null);
 
 /// <summary>
 /// Lets /api/Auth/login reject revoked, expired or cross-user trusted-device cookies without touching

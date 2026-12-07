@@ -6,7 +6,11 @@ namespace Backend.Modules.AuthenticationAndCredentials;
 public interface IAuthService
 {
     /// <param name="trustedDeviceToken">Raw value of the trusted-device cookie, if the browser sent one.</param>
-    Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(LoginDTO dto, string? ipAddress = null, string? userAgent = null, string? trustedDeviceToken = null);
+    /// <param name="secChUa">Sec-CH-UA request header (User-Agent Client Hints), preferred over the User-Agent browser.</param>
+    /// <param name="secChUaPlatform">Sec-CH-UA-Platform request header, preferred over the User-Agent operating system.</param>
+    Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(
+        LoginDTO dto, string? ipAddress = null, string? userAgent = null, string? trustedDeviceToken = null,
+        string? secChUa = null, string? secChUaPlatform = null);
     Task<ApiResponseDTO<bool>> ForgotPasswordAsync(ForgotPasswordDTO dto, string resetUrl);
     Task<ApiResponseDTO<bool>> ResetPasswordAsync(ResetPasswordDTO dto);
     Task<ApiResponseDTO<bool>> ChangePasswordAsync(Guid userId, ChangePasswordDTO dto);
@@ -19,7 +23,13 @@ public interface IAuthService
     Task<ApiResponseDTO<AuthResponseDTO>> CompleteOnboardingAsync(CompleteOnboardingDTO dto, string? ipAddress = null, string? userAgent = null);
 
     // Multi-method MFA: authenticator app (RFC 6238 TOTP) or email OTP (NIST SP 800-63B-4 §3.1.3.2)
-    Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null, string method = MfaMethods.Email, bool rememberDevice = false);
+    /// <param name="existingTrustedDeviceToken">
+    /// The trusted-device cookie the browser already holds. With <paramref name="rememberDevice"/>, a still-valid
+    /// device of the same user is renewed in place instead of adding a duplicate row.
+    /// </param>
+    Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(
+        Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null, string method = MfaMethods.Email,
+        bool rememberDevice = false, string? existingTrustedDeviceToken = null);
     Task<ApiResponseDTO<MfaResendResponseDTO>> SendMfaEmailOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null);
     Task<ApiResponseDTO<MfaResendResponseDTO>> ResendMfaOtpAsync(Guid challengeId, string challengeToken, string? ipAddress = null);
     Task<ApiResponseDTO<bool>> CancelMfaChallengeAsync(Guid challengeId, string challengeToken);

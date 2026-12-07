@@ -27,9 +27,12 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("AuthRateLimit")]
     public async Task<IActionResult> Login(LoginDTO dto)
     {
+        SetNoStoreAuthHeaders();
         var ipAddress = GetIpAddress();
         var userAgent = Request.Headers.UserAgent.ToString();
-        var result = await _authService.LoginAsync(dto, ipAddress, userAgent, ReadTrustedDeviceCookie());
+        var result = await _authService.LoginAsync(
+            dto, ipAddress, userAgent, ReadTrustedDeviceCookie(),
+            Request.Headers["Sec-CH-UA"].ToString(), Request.Headers["Sec-CH-UA-Platform"].ToString());
         ApplyTrustedDeviceCookie(result.Data);
 
         // RFC 6585 §4: a temporary login lockout is 429 + Retry-After, like an MFA lockout
@@ -44,8 +47,10 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("MfaVerifyRateLimit")]
     public async Task<IActionResult> VerifyMfa([FromBody] MfaVerifyRequestDTO dto)
     {
+        SetNoStoreAuthHeaders();
         var result = await _authService.VerifyMfaOtpAsync(
-            dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress(), dto.Method, dto.RememberDevice);
+            dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress(), dto.Method, dto.RememberDevice,
+            ReadTrustedDeviceCookie());
         if (result.IsSuccess)
         {
             ApplyTrustedDeviceCookie(result.Data);
@@ -389,6 +394,7 @@ public class AuthController : ControllerBase
     [HttpGet("trusted-devices")]
     public async Task<IActionResult> GetTrustedDevices()
     {
+        SetNoStoreAuthHeaders();
         var userId = GetUserIdFromClaims();
         if (!userId.HasValue)
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
@@ -401,6 +407,7 @@ public class AuthController : ControllerBase
     [HttpDelete("trusted-devices/{deviceId:guid}")]
     public async Task<IActionResult> RevokeTrustedDevice(Guid deviceId)
     {
+        SetNoStoreAuthHeaders();
         var userId = GetUserIdFromClaims();
         if (!userId.HasValue)
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
@@ -420,6 +427,7 @@ public class AuthController : ControllerBase
     [HttpPost("trusted-devices/revoke-all")]
     public async Task<IActionResult> RevokeAllTrustedDevices()
     {
+        SetNoStoreAuthHeaders();
         var userId = GetUserIdFromClaims();
         if (!userId.HasValue)
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
@@ -427,6 +435,18 @@ public class AuthController : ControllerBase
         var result = await _authService.RevokeAllTrustedDevicesAsync(userId.Value, GetIpAddress());
         ClearTrustedDeviceCookie();
         return Ok(result);
+    }
+
+    /// <summary>
+    /// RFC 9111 §5.2.2.5 / §5.2.2.7 (Set-Cookie does not inhibit caching) and the OWASP Session Management
+    /// Cheat Sheet: responses that issue, rotate or clear the trusted-device cookie, or list devices, must never
+    /// be stored by the browser or a shared proxy (Vercel rewrites). Vary: Cookie keeps any cache keyed on it.
+    /// </summary>
+    private void SetNoStoreAuthHeaders()
+    {
+        Response.Headers.CacheControl = "no-store, private";
+        Response.Headers.Pragma = "no-cache";
+        Response.Headers.Append("Vary", "Cookie");
     }
 
     /// <summary>
