@@ -196,6 +196,26 @@ public class UserController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>Manager early unlock of a temporary login lockout (and any MFA lockout).</summary>
+    [HttpPatch("{id:guid}/unlock")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    public async Task<IActionResult> Unlock(Guid id)
+    {
+        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        Guid? requestUserId = Guid.TryParse(userId, out var guid) ? guid : null;
+
+        var result = await _userService.UnlockAsync(id, requestUserId);
+        if (!result.IsSuccess)
+        {
+            if (result.Message.Contains("not found"))
+                return NotFound(result);
+
+            return BadRequest(result);
+        }
+
+        return Ok(result);
+    }
+
     [HttpPatch("{id:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
     public async Task<IActionResult> Archive(Guid id)
