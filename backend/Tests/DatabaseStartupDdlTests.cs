@@ -55,6 +55,21 @@ public class DatabaseStartupDdlTests
     }
 
     [Fact]
+    public void StartupDdlSql_AddsTrustedDeviceRotationGraceColumnsIdempotently()
+    {
+        var sql = DatabaseStartupDdl.StartupDdlSql;
+
+        // Fresh databases get the columns from CREATE TABLE, existing ones from ALTER TABLE
+        Assert.Contains(@"""PreviousValidatorHash"" character varying(128) NULL,", sql);
+        Assert.Contains(@"""PreviousValidatorExpiresAt"" timestamp with time zone NULL,", sql);
+        Assert.Contains(@"ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorHash"" character varying(128) NULL;", sql);
+        Assert.Contains(@"ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorExpiresAt"" timestamp with time zone NULL;", sql);
+        Assert.True(
+            sql.IndexOf(@"CREATE TABLE IF NOT EXISTS ""TrustedDevices""", StringComparison.Ordinal)
+            < sql.IndexOf(@"ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorHash""", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void StartupDdlSql_RegistersBothLatestMigrationsInHistory()
     {
         var sql = DatabaseStartupDdl.StartupDdlSql;
