@@ -65,6 +65,7 @@ import TaskView, { TaskViewTask, formatDriverDisplay } from '../../components/Ta
 import { formatDriverDisplay as formatDriverDisplayShared } from '../../utils/driverUtils';
 import { useToast } from '../../components/Toast/Toast';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
+import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
 import { formatDeadlineWithRemaining, formatDateOnly, parseLocalDate } from '../../utils/dateUtils';
 
@@ -9935,6 +9936,7 @@ function ProfileTab() {
                         </div>
                     )}
                     <AuthenticatorSetupCard />
+                    <TrustedDevicesCard />
                     </div>
 
                     {/* -- Account Overview ------------------------------------------- */}
