@@ -80,7 +80,7 @@ import GlobalHeader from '../../components/GlobalHeader/GlobalHeader';
 import Sidebar from '../../components/Sidebar/Sidebar';
 import StatusCard from '../../components/StatusCard/StatusCard';
 import ActionButton from '../../components/ActionButton/ActionButton';
-import DataTable, { ActionsDropdown } from '../../components/ui/DataTable';
+import DataTable, { ActionsDropdown, DropdownAction } from '../../components/ui/DataTable';
 import DateRangePicker from '../../components/ui/DateRangePicker';
 import SubTabNav from '../../components/ui/SubTabNav';
 import OrgStructureTab from './OrgStructureTab/OrgStructureTab';
@@ -3235,7 +3235,7 @@ export function ManageEmployeesTab({
         return () => clearInterval(timer);
     }, [hasTemporaryLocks]);
 
-    const buildRowActions = (emp: RecentEmployee, lockSecondsLeft: number) => [
+    const buildRowActions = (emp: RecentEmployee, lockSecondsLeft: number): DropdownAction[] => [
         { label: 'View Details', icon: <Eye size={12} />, onClick: () => onViewEmployee(emp) },
         ...(onUnlockEmployee && lockSecondsLeft > 0 ? [
             { label: 'Unlock Account', icon: <LockOpen size={12} />, onClick: () => onUnlockEmployee(emp), variant: 'success' as const },

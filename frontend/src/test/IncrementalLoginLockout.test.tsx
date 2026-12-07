@@ -148,7 +148,7 @@ describe('Incremental login lockout: direct STARS login page', () => {
         expect(mockNavigate).not.toHaveBeenCalled();
     });
 
-    it('429 AUTH_LOCKED_OUT shows the tier, a live MM:SS countdown and Forgot Password, and disables submit', async () => {
+    it('429 AUTH_LOCKED_OUT shows the cooldown (no tier), a live MM:SS countdown and Forgot Password, and disables submit', async () => {
         vi.spyOn(api, 'post').mockRejectedValueOnce(lockedOut429(900, 1));
 
         renderLogin();
@@ -157,7 +157,8 @@ describe('Incremental login lockout: direct STARS login page', () => {
 
         const banner = screen.getByTestId('login-lockout-banner');
         expect(banner).toBeInTheDocument();
-        expect(screen.getByTestId('login-lockout-tier')).toHaveTextContent('Tier 1 — 15 min cooldown');
+        expect(screen.getByTestId('login-lockout-duration')).toHaveTextContent('15 min cooldown');
+        expect(banner).not.toHaveTextContent(/tier/i);
         expect(screen.getByTestId('login-lockout-countdown')).toHaveTextContent('15:00');
         expect(within(banner).getByTestId('login-lockout-forgot')).toHaveAttribute('href', '/forgotpassword_page');
         expect(screen.getByTestId('login-submit')).toBeDisabled();
@@ -206,7 +207,8 @@ describe('Incremental login lockout: direct STARS login page', () => {
         renderLogin();
         fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
         expect(screen.getByTestId('login-lockout-countdown')).toHaveTextContent('02:00');
-        expect(screen.getByTestId('login-lockout-tier')).toHaveTextContent('Tier 2 — 30 min cooldown');
+        expect(screen.getByTestId('login-lockout-duration')).toHaveTextContent('30 min cooldown');
+        expect(screen.getByTestId('login-lockout-banner')).not.toHaveTextContent(/tier/i);
 
         fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0002' } });
         expect(screen.queryByTestId('login-lockout-banner')).not.toBeInTheDocument();
@@ -281,7 +283,8 @@ describe('Incremental login lockout: account locked page', () => {
 
         expect(screen.getByText('TEMPORARY LOCKOUT')).toBeInTheDocument();
         expect(screen.getByTestId('account-locked-countdown')).toHaveTextContent('00:02');
-        expect(screen.getByTestId('account-locked-countdown')).toHaveTextContent('Tier 1');
+        expect(screen.getByTestId('account-locked-countdown')).not.toHaveTextContent(/tier/i);
+        expect(screen.queryByText(/tier/i)).not.toBeInTheDocument();
         expect(screen.getByRole('link', { name: /Forgot Password/i })).toHaveAttribute('href', '/forgotpassword_page');
         expect(screen.queryByText(/Contact your Manager\./i)).not.toBeInTheDocument();
 
