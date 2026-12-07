@@ -302,7 +302,7 @@ sequenceDiagram
 ---
 
 ### Phase 5: Capstone-Frontend-Integration Alignment (Unified Portal `/login` & `/login/confirm`)
-- [ ] **Step 6: Align Unified Portal (`LoginPage.tsx`, `LoginConfirmationPage.tsx`, `mfaAuthFlow.ts`) & Tests**
+- [x] **Step 6: Align Unified Portal (`LoginPage.tsx`, `LoginConfirmationPage.tsx`, `mfaAuthFlow.ts`) & Tests**
   - **Branch (Capstone-Frontend-Integration):** `step-6-portal-trusted-device-remember-me` (from `feature/mfa-trusted-device`)
   - **Target Files:**
     - `[MODIFY] src/pages/LoginPage.tsx`:
@@ -319,6 +319,9 @@ sequenceDiagram
   - **Verification:**
     - `npm test` (0 failures).
     - `npm run build` (0 TypeScript/Vite errors).
+  - **Result (2026-12-07):** Unified Portal suite **92 / 92** passed (+3 new in `auth-routing-and-proxy.test.mjs`; two existing assertions updated for the new `rememberDevice` verify payload); `npm run build` clean. Implementation notes:
+    - `credentials: 'include'` added only to the STARS `/api/Auth/login`, `/api/Auth/mfa/verify`, `/resend`, `/send-email` calls (shared `postMfa`); DMS/FOMS fallback fetches untouched (asserted by test). The `/mfa/cancel` beacon is unchanged.
+    - `rememberDevice` defaults to `false`; the trust checkbox and helper text (linked via `aria-describedby`) render above Verify in both TOTP and email modes. `/login` checkbox relabelled **Remember Employee ID**.
 
 ---
 
