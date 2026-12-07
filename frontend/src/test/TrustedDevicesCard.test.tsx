@@ -45,6 +45,18 @@ describe('TrustedDevicesCard', () => {
         expect(screen.getByText('Safari on iPhone')).toBeInTheDocument();
     });
 
+    it('shows the origin-scope note only when no listed device is the current one', async () => {
+        vi.spyOn(api, 'get').mockResolvedValueOnce(listRes([device({ id: 'a' })]) as any);
+        const first = render(<TrustedDevicesCard />);
+        expect(await screen.findByTestId('trusted-devices-origin-note')).toHaveTextContent('speedex-system.vercel.app');
+        first.unmount();
+
+        vi.spyOn(api, 'get').mockResolvedValueOnce(listRes([device({ id: 'a', isCurrentDevice: true })]) as any);
+        render(<TrustedDevicesCard />);
+        await screen.findByTestId('trusted-device-current');
+        expect(screen.queryByTestId('trusted-devices-origin-note')).not.toBeInTheDocument();
+    });
+
     it('shows the empty state and no revoke-all button when there are no devices', async () => {
         vi.spyOn(api, 'get').mockResolvedValue(listRes([]) as any);
 

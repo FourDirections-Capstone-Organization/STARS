@@ -23,6 +23,8 @@ export default defineConfig({
                 target: 'http://localhost:5100',
                 changeOrigin: true,
                 secure: false,
+                // Forward X-Forwarded-Proto: https so the backend issues the Secure device cookie like production.
+                xfwd: true,
             },
             '/hubs': {
                 target: 'http://localhost:5100',
