@@ -1048,6 +1048,42 @@ APPLICANT SECTION DIVIDER
     word-break: break-all;
 }
 
+.mfa-trust-device {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--ts, #374151);
+}
+
+.mfa-trust-device input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 1px 0 0;
+    flex-shrink: 0;
+    accent-color: var(--teal, #00a99d);
+    cursor: pointer;
+}
+
+.mfa-trust-device-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mfa-trust-device-text label {
+    cursor: pointer;
+    color: var(--tp, #0f172a);
+    font-weight: 600;
+}
+
+.mfa-trust-device-text span {
+    color: var(--ts, #6b7280);
+    font-size: 0.78rem;
+}
+
 .mfa-otp-input {
     width: 100%;
     height: 56px;

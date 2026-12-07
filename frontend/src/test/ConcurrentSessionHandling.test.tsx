@@ -435,10 +435,64 @@ describe('ConcurrentSessionHandling', () => {
                 challengeToken: 'chal-token-xyz',
                 code: '123456',
                 method: 'email',
-            });
+                rememberDevice: false,
+            }, { baseURL: '', withCredentials: true });
             expect(localStorage.getItem('authToken')).toBe('mfa-jwt-token');
             expect(localStorage.getItem('refreshToken')).toBe('mfa-refresh-token');
             expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
+        }, 15000);
+
+        it('trust-this-device checkbox is unchecked by default, carries cookies on login, and sends rememberDevice: true when checked', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: authPayload } } as any);
+            vi.spyOn(api, 'get').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { id: 'user-1', firstName: 'Juan', lastName: 'Dela Cruz' } },
+            } as any);
+
+            await submitPassword();
+
+            expect(postSpy.mock.calls[0][0]).toBe('/api/Auth/login');
+            expect(postSpy.mock.calls[0][2]).toEqual({ baseURL: '', withCredentials: true });
+
+            const checkbox = screen.getByTestId('mfa-remember-device') as HTMLInputElement;
+            expect(checkbox.checked).toBe(false);
+            expect(screen.getByText('Trust this device for 30 days')).toBeInTheDocument();
+            fireEvent.click(checkbox);
+            expect(checkbox.checked).toBe(true);
+
+            await enterCode('123456');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/verify', {
+                challengeId: 'chal-123',
+                challengeToken: 'chal-token-xyz',
+                code: '123456',
+                method: 'email',
+                rememberDevice: true,
+            }, { baseURL: '', withCredentials: true });
+        }, 15000);
+
+        it('trust-this-device choice resets after cancelling back to login', async () => {
+            vi.spyOn(api, 'post').mockResolvedValue(mfaLoginResponse as any);
+
+            await submitPassword();
+            fireEvent.click(screen.getByTestId('mfa-remember-device'));
+            expect((screen.getByTestId('mfa-remember-device') as HTMLInputElement).checked).toBe(true);
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Cancel & Back to Login/i }));
+                await Promise.resolve();
+            });
+            fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+            fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+                target: { value: 'Secret123!' },
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /^LOGIN$/i }));
+                await Promise.resolve();
+            });
+
+            expect((screen.getByTestId('mfa-remember-device') as HTMLInputElement).checked).toBe(false);
         }, 15000);
 
         it('an incomplete requiresMfa response shows an error and never routes to onboarding', async () => {
@@ -714,7 +768,8 @@ describe('ConcurrentSessionHandling', () => {
                 challengeToken: 'chal-token-abc',
                 code: '654321',
                 method: 'totp',
-            });
+                rememberDevice: false,
+            }, { baseURL: '', withCredentials: true });
             expect(postSpy.mock.calls.some((c) => String(c[0]).includes('send-email'))).toBe(false);
             expect(localStorage.getItem('authToken')).toBe('chooser-jwt');
             expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
@@ -746,7 +801,8 @@ describe('ConcurrentSessionHandling', () => {
                 challengeToken: 'chal-token-abc',
                 code: '123456',
                 method: 'email',
-            });
+                rememberDevice: false,
+            }, { baseURL: '', withCredentials: true });
             expect(localStorage.getItem('authToken')).toBe('chooser-jwt');
         }, 15000);
 
