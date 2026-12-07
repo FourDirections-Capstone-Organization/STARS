@@ -1345,7 +1345,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                         <div className="table-card-wrap">
                             {tableTab === 'payments' && !isCoordinator ? (
                                 <div className="foms-table-scroll">
-                                    <table className="foms-clients-table" data-testid="foms-payments-table">
+                                    <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 800 }} data-testid="foms-payments-table">
                                         <thead>
                                             <tr>
                                                 <th>Invoice Number</th>
@@ -1414,28 +1414,49 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                             )}
                                         </tbody>
                                     </table>
-                                    {paymentsTotalPages > 1 && (
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 1rem', borderTop: '1px solid #e2e8f0' }}>
-                                            <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                                                Page {paymentsPage} of {paymentsTotalPages} ({paymentsTotalCount} total)
+                                    {payments.length > 0 && (
+                                        <div className="table-card-pagination-bar" data-testid="foms-payments-pagination">
+                                            <span className="table-card-pagination-info">
+                                                Showing {Math.min((paymentsPage - 1) * 20 + 1, paymentsTotalCount)} to {Math.min(paymentsPage * 20, paymentsTotalCount)} of {paymentsTotalCount} payments
                                             </span>
-                                            <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                                <button
-                                                    type="button"
-                                                    className="foms-page-btn"
-                                                    disabled={paymentsPage <= 1 || paymentsLoading}
-                                                    onClick={() => setPaymentsPage(p => Math.max(1, p - 1))}
-                                                >
-                                                    Previous
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="foms-page-btn"
-                                                    disabled={paymentsPage >= paymentsTotalPages || paymentsLoading}
-                                                    onClick={() => setPaymentsPage(p => Math.min(paymentsTotalPages, p + 1))}
-                                                >
-                                                    Next
-                                                </button>
+                                            <div className="table-card-pagination-controls">
+                                                <div className="dt-page-btns" role="group" aria-label="Payments page navigation">
+                                                    <button
+                                                        type="button"
+                                                        className="dt-page-btn dt-page-btn--icon"
+                                                        disabled={paymentsPage <= 1 || paymentsLoading}
+                                                        onClick={() => setPaymentsPage(p => Math.max(1, p - 1))}
+                                                        aria-label="Previous payments page"
+                                                        title="Previous page"
+                                                    >
+                                                        <ChevronLeft size={14} />
+                                                    </button>
+                                                    <span className="dt-page-btns-inner">
+                                                        {Array.from({ length: Math.max(1, paymentsTotalPages) }, (_, i) => i + 1).map(pageNum => (
+                                                            <button
+                                                                key={pageNum}
+                                                                type="button"
+                                                                className={`dt-page-btn ${paymentsPage === pageNum ? 'dt-page-btn--active' : ''}`}
+                                                                disabled={paymentsLoading}
+                                                                onClick={() => setPaymentsPage(pageNum)}
+                                                                aria-label={`Payments page ${pageNum}`}
+                                                                aria-current={paymentsPage === pageNum ? 'page' : undefined}
+                                                            >
+                                                                {pageNum}
+                                                            </button>
+                                                        ))}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        className="dt-page-btn dt-page-btn--icon"
+                                                        disabled={paymentsPage >= paymentsTotalPages || paymentsLoading}
+                                                        onClick={() => setPaymentsPage(p => Math.min(paymentsTotalPages, p + 1))}
+                                                        aria-label="Next payments page"
+                                                        title="Next page"
+                                                    >
+                                                        <ChevronRight size={14} />
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
                                     )}
@@ -1668,7 +1689,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                         </div>
 
                         {/* Pagination Bar */}
-                        {filteredClients.length > 0 && (
+                        {tableTab === 'clients' && filteredClients.length > 0 && (
                             <div className="table-card-pagination-bar">
                                 <span className="table-card-pagination-info">
                                     Showing {Math.min((currentPage - 1) * pageSize + 1, filteredClients.length)} to {Math.min(currentPage * pageSize, filteredClients.length)} of {filteredClients.length} accounts

@@ -99,6 +99,8 @@ import PreDeliveryTab, { DmsPendingOrder } from '../../components/PreDeliveryTab
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
 import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import api from '../../api';
+import { aiService, SuitabilityResponseDTO } from '../../services/aiService';
+import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
 import BiomarkerDashboard from '../EmergingTechAI/BiomarkerDashboard';
 import AIAssignmentView from '../EmergingTechAI/AIAssignmentView';
@@ -4191,7 +4193,9 @@ export default function Dashboard() {
     const [editTaskFilterTeamId, setEditTaskFilterTeamId] = useState('');
     const [newTaskEligibleEmployees, setNewTaskEligibleEmployees] = useState<WorkloadInfo[]>([]);
     const [editEligibleEmployees, setEditEligibleEmployees] = useState<WorkloadInfo[]>([]);
-    const [newTaskRecommendation, setNewTaskRecommendation] = useState<{ employeeName: string; accountId: string; availabilityStatus: string; workload: number; reason: string } | null>(null);
+    const [newTaskRecommendation, setNewTaskRecommendation] = useState<{ employeeName: string; accountId: string; availabilityStatus: string; workload: number; reason: string; rank?: number } | null>(null);
+    const [newTaskSuitabilityRanks, setNewTaskSuitabilityRanks] = useState<Record<string, { rank?: number; rationale?: string; score: number }>>({});
+    const [newTaskEvaluatingSuitability, setNewTaskEvaluatingSuitability] = useState(false);
     const [editTaskRecommendation, setEditTaskRecommendation] = useState<{ employeeName: string; accountId: string; availabilityStatus: string; workload: number; reason: string } | null>(null);
     const [newTaskSingleSearch, setNewTaskSingleSearch] = useState('');
     const [newTaskTeamSearch, setNewTaskTeamSearch] = useState('');
@@ -5391,6 +5395,62 @@ export default function Dashboard() {
     // they stay in the header dropdown (mergedHeaderNotifications) only.
     const mergedAllNotifications = useMemo(() => allNotifications, [allNotifications]);
 
+    const handleNewTaskEvaluateSuitability = useCallback(async () => {
+        if (newTaskEvaluatingSuitability) return;
+        const deptId = newTaskFilterDeptId || newTaskForm.assignedDepartmentId;
+        const cacheKey = suitabilityCache.generateKey({
+            departmentId: deptId || undefined,
+            classification: 0,
+        });
+
+        const cached = suitabilityCache.get(cacheKey);
+        if (cached && cached.items.length > 0) {
+            const top = cached.items[0];
+            const ranks: Record<string, { rank?: number; rationale?: string; score: number }> = {};
+            cached.items.forEach(item => {
+                ranks[item.employeeId] = { rank: item.rank, rationale: item.rationale, score: item.suitabilityScore };
+            });
+            setNewTaskSuitabilityRanks(ranks);
+            setNewTaskRecommendation({
+                accountId: top.employeeId,
+                employeeName: top.fullName,
+                availabilityStatus: 'Available',
+                workload: 0,
+                reason: top.rationale || `Suitability Score: ${top.suitabilityScore.toFixed(2)} (Cached)`,
+                rank: top.rank ?? 1,
+            });
+            return;
+        }
+
+        setNewTaskEvaluatingSuitability(true);
+        try {
+            const res = await aiService.getSuitabilityPreview(deptId || undefined, 0, 1, deptId ? 10 : 20);
+            const items: SuitabilityResponseDTO[] = res.data?.isSuccess && res.data?.data?.items ? res.data.data.items : [];
+            if (items.length > 0) {
+                const rankedItems = reRankSuitabilityItems(items);
+                suitabilityCache.set(cacheKey, rankedItems);
+                const ranks: Record<string, { rank?: number; rationale?: string; score: number }> = {};
+                rankedItems.forEach(item => {
+                    ranks[item.employeeId] = { rank: item.rank, rationale: item.rationale, score: item.suitabilityScore };
+                });
+                setNewTaskSuitabilityRanks(ranks);
+                const top = rankedItems[0];
+                setNewTaskRecommendation({
+                    accountId: top.employeeId,
+                    employeeName: top.fullName,
+                    availabilityStatus: 'Available',
+                    workload: 0,
+                    reason: top.rationale || `Suitability Score: ${top.suitabilityScore.toFixed(2)}`,
+                    rank: top.rank ?? 1,
+                });
+            }
+        } catch (err) {
+            console.error('Failed to evaluate suitability in Manager New Task modal:', err);
+        } finally {
+            setNewTaskEvaluatingSuitability(false);
+        }
+    }, [newTaskEvaluatingSuitability, newTaskFilterDeptId, newTaskForm.assignedDepartmentId]);
+
     const openManagerTaskById = (id: string) => {
         api.get(`/api/Task/${id}`)
             .then(res => {
@@ -5987,9 +6047,8 @@ export default function Dashboard() {
                                 if (found) {
                                     setActiveTab('tasks');
                                     setTmDetailTask(mapManagerTaskToView(found));
-                                } else {
-                                    openManagerTaskById(taskId);
                                 }
+                                openManagerTaskById(taskId);
                             }}
                         />
                     </div>
@@ -6004,9 +6063,8 @@ export default function Dashboard() {
                                 if (found) {
                                     setActiveTab('tasks');
                                     setTmDetailTask(mapManagerTaskToView(found));
-                                } else {
-                                    openManagerTaskById(taskId);
                                 }
+                                openManagerTaskById(taskId);
                             }}
                             refreshPendingTrigger={preDeliveryRefreshTrigger}
                             onRefreshPending={refetchPendingOrders}
@@ -6326,7 +6384,115 @@ export default function Dashboard() {
 
 
             {/* ── New Task Modal ── */}
-            {showNewTask && (
+            {showNewTask && (() => {
+                const attachmentAndVisibility = (
+                    <>
+                        {/* ── Supporting Document ── */}
+                        <div className="fm-section fm-section-card">
+                            <h5 className="fm-section-title">Attachment</h5>
+                            <div className="fm-field">
+                                <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
+                                {newTaskForm.supportingEvidenceUrl && newTaskSupportingEvidence.length === 0 && (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
+                                        <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {(newTaskForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
+                                        </span>
+                                    </div>
+                                )}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                                    <input ref={newTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
+                                        onChange={e => {
+                                            const files = Array.from(e.target.files ?? []);
+                                            if (newTaskFileRef.current) newTaskFileRef.current.value = '';
+                                            if (files.length === 0) return;
+                                            const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
+                                            for (const file of files) {
+                                                const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+                                                if (!allowed.includes(ext)) { setNewTaskApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
+                                                if (file.size > 20 * 1024 * 1024) { setNewTaskApiError('File size must not exceed 20MB.'); return; }
+                                            }
+                                            setNewTaskApiError('');
+                                            const existingKeys = new Set(newTaskSupportingEvidence.map(f => `${f.name}-${f.size}`));
+                                            const newUnique = files.filter(f => !existingKeys.has(`${f.name}-${f.size}`));
+                                            setNewTaskSupportingEvidence(prev => [...prev, ...newUnique]);
+                                        }}
+                                        style={{ display: newTaskSupportingEvidence.length > 0 ? 'none' : 'block', flex: 1, fontSize: 13 }} />
+                                </div>
+                                {newTaskSupportingEvidence.length > 0 && (
+                                    <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                            {newTaskSupportingEvidence.map((file, idx) => (
+                                                <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
+                                                    <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                        ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const next = newTaskSupportingEvidence.filter((_, i) => i !== idx);
+                                                            setNewTaskSupportingEvidence(next);
+                                                        }}
+                                                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
+                                                        aria-label={`Remove ${file.name}`}
+                                                    >
+                                                        <X size={14} />
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => newTaskFileRef.current?.click()}
+                                                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', fontSize: 12, fontWeight: 600, color: 'var(--primary, #0284c7)', background: 'rgba(2, 132, 199, 0.08)', border: '1px dashed rgba(2, 132, 199, 0.4)', borderRadius: 6, cursor: 'pointer' }}
+                                            >
+                                                <Plus size={13} /> Upload more
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setNewTaskSupportingEvidence([]);
+                                                    if (newTaskFileRef.current) newTaskFileRef.current.value = '';
+                                                }}
+                                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4, fontSize: 11, fontWeight: 600 }}
+                                            >
+                                                Clear all
+                                            </button>
+                                        </div>
+                                        <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                                            {newTaskSupportingEvidence.length} file{newTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="fm-section fm-section-card">
+                            <h5 className="fm-section-title">Visibility</h5>
+                            <label className={`conf-card${newTaskForm.isConfidential ? ' active' : ''}`}>
+                                <input type="checkbox" checked={newTaskForm.isConfidential}
+                                    onChange={e => setNewTaskForm(p => ({ ...p, isConfidential: e.target.checked }))} />
+                                <div className="conf-card-body">
+                                    <div className="conf-label-row">
+                                        <span className="conf-icon">
+                                            <Lock size={14} color={newTaskForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
+                                        </span>
+                                        <span className="conf-title">Confidential Task</span>
+                                        {newTaskForm.isConfidential && <span className="conf-badge">Restricted</span>}
+                                    </div>
+                                    <span className="conf-desc">
+                                        {newTaskForm.isConfidential ? (
+                                            <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
+                                        ) : (
+                                            'Restrict visibility to Coordinators and Manager only'
+                                        )}
+                                    </span>
+                                </div>
+                            </label>
+                        </div>
+                    </>
+                );
+                return (
                 <FormModal
                     isOpen={true}
                     onClose={() => setShowNewTask(false)}
@@ -6508,307 +6674,28 @@ export default function Dashboard() {
                                 </div>
                             </div>
 
-                            {/* ── Supporting Document ── */}
-                            <div className="fm-section fm-section-card">
-                                <h5 className="fm-section-title">Attachment</h5>
-                                <div className="fm-field">
-                                    <label className="fm-label">Supporting Document <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(optional) — select one or more files</span></label>
-                                    {newTaskForm.supportingEvidenceUrl && newTaskSupportingEvidence.length === 0 && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, padding: '8px 12px', background: 'rgba(0,169,157,0.04)', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 8, marginBottom: 8 }}>
-                                            <span style={{ fontSize: 12, color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                {(newTaskForm.supportingEvidenceUrl.split('/').pop() || '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '')}
-                                            </span>
-                                        </div>
-                                    )}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                                        <input ref={newTaskFileRef} type="file" multiple accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png"
+                            {!newEnableDelivery && attachmentAndVisibility}
+                            {newEnableDelivery && (
+                                <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={newEnableDelivery}
                                             onChange={e => {
-                                                const files = Array.from(e.target.files ?? []);
-                                                if (newTaskFileRef.current) newTaskFileRef.current.value = '';
-                                                if (files.length === 0) return;
-                                                const allowed = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'];
-                                                for (const file of files) {
-                                                    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-                                                    if (!allowed.includes(ext)) { setNewTaskApiError('Invalid file format. Allowed: PDF, DOCX, XLSX, JPG, PNG.'); return; }
-                                                    if (file.size > 20 * 1024 * 1024) { setNewTaskApiError('File size must not exceed 20MB.'); return; }
+                                                const checked = e.target.checked;
+                                                setNewEnableDelivery(checked);
+                                                if (checked && !newDeliveryForm.packageDescription) {
+                                                    setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
                                                 }
-                                                setNewTaskApiError('');
-                                                const existingKeys = new Set(newTaskSupportingEvidence.map(f => `${f.name}-${f.size}`));
-                                                const newUnique = files.filter(f => !existingKeys.has(`${f.name}-${f.size}`));
-                                                setNewTaskSupportingEvidence(prev => [...prev, ...newUnique]);
                                             }}
-                                            style={{ display: newTaskSupportingEvidence.length > 0 ? 'none' : 'block', flex: 1, fontSize: 13 }} />
-                                    </div>
-                                    {newTaskSupportingEvidence.length > 0 && (
-                                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                                {newTaskSupportingEvidence.map((file, idx) => (
-                                                    <div key={`${file.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(0,169,157,0.05)', border: '1px solid rgba(0,169,157,0.18)', borderRadius: 6 }}>
-                                                        <span style={{ fontSize: 11, color: 'var(--status-active)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                            ✓ {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                const next = newTaskSupportingEvidence.filter((_, i) => i !== idx);
-                                                                setNewTaskSupportingEvidence(next);
-                                                            }}
-                                                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 2 }}
-                                                            aria-label={`Remove ${file.name}`}
-                                                        >
-                                                            <X size={14} />
-                                                        </button>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => newTaskFileRef.current?.click()}
-                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', fontSize: 12, fontWeight: 600, color: 'var(--primary, #0284c7)', background: 'rgba(2, 132, 199, 0.08)', border: '1px dashed rgba(2, 132, 199, 0.4)', borderRadius: 6, cursor: 'pointer' }}
-                                                >
-                                                    <Plus size={13} /> Upload more
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setNewTaskSupportingEvidence([]);
-                                                        if (newTaskFileRef.current) newTaskFileRef.current.value = '';
-                                                    }}
-                                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ee5d50', padding: 4, fontSize: 11, fontWeight: 600 }}
-                                                >
-                                                    Clear all
-                                                </button>
-                                            </div>
-                                            <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                                                {newTaskSupportingEvidence.length} file{newTaskSupportingEvidence.length === 1 ? '' : 's'} selected — uploaded after the task is saved.
-                                            </span>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
+                                        />
+                                        <Truck size={15} color="var(--primary, #0284c7)" />
+                                        <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
+                                    </label>
+                                    <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                        Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
+                                    </p>
 
-                            <div className="fm-section fm-section-card">
-                                <h5 className="fm-section-title">Visibility</h5>
-                                <label className={`conf-card${newTaskForm.isConfidential ? ' active' : ''}`}>
-                                    <input type="checkbox" checked={newTaskForm.isConfidential}
-                                        onChange={e => setNewTaskForm(p => ({ ...p, isConfidential: e.target.checked }))} />
-                                    <div className="conf-card-body">
-                                        <div className="conf-label-row">
-                                            <span className="conf-icon">
-                                                <Lock size={14} color={newTaskForm.isConfidential ? '#ee5d50' : 'var(--text-secondary)'} />
-                                            </span>
-                                            <span className="conf-title">Confidential Task</span>
-                                            {newTaskForm.isConfidential && <span className="conf-badge">Restricted</span>}
-                                        </div>
-                                        <span className="conf-desc">
-                                            {newTaskForm.isConfidential ? (
-                                                <>Only <strong>Coordinators</strong> &amp; <strong>Manager</strong> can view this task</>
-                                            ) : (
-                                                'Restrict visibility to Coordinators and Manager only'
-                                            )}
-                                        </span>
-                                    </div>
-                                </label>
-                            </div>
-                        </div>
-                        <div className="fm-col">
-                            <div className="fm-section fm-section-card">
-                                <h5 className="fm-section-title">Assignment Scope</h5>
-                                <div className="fm-field">
-                                    <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                                        {['SingleEmployee', 'Department'].map(scope => (
-                                            <label key={scope} onClick={() => setNewTaskForm(p => ({
-                                                ...p, assignmentScope: scope, assignedDepartmentId: '',
-                                                assignedTo: '', assignedUserIds: [],
-                                            }))}
-                                                style={{
-                                                    flex: 1, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
-                                                    fontSize: 12, fontWeight: 600, border: `2px solid ${newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--border)'}`,
-                                                    background: newTaskForm.assignmentScope === scope ? 'rgba(67,24,255,0.06)' : '#fff',
-                                                    color: newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--text-secondary)',
-                                                }}
-                                            >
-                                                <input type="radio" name="scope" value={scope}
-                                                    checked={newTaskForm.assignmentScope === scope}
-                                                    onChange={() => { }} style={{ display: 'none' }} />
-                                                {scope === 'SingleEmployee' ? 'Single' : 'Department'}
-                                            </label>
-                                        ))}
-                                    </div>
-                                    {newTaskErrors.assignmentScope && (
-                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                            <AlertCircle size={11} />{newTaskErrors.assignmentScope}
-                                        </span>
-                                    )}
-                                </div>
-                                {newTaskForm.assignmentScope === 'Department' && (
-                                    <div className="fm-field">
-                                        <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                        <select className="fm-input"
-                                            value={newTaskForm.assignedDepartmentId}
-                                            onChange={e => setNewTaskForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
-                                        >
-                                            <option value="">Select department</option>
-                                            {departments.map(d => (
-                                                <option key={d.id} value={d.id}>{d.name}</option>
-                                            ))}
-                                        </select>
-                                        {newTaskErrors.assignedDepartmentId && (
-                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                <AlertCircle size={11} />{newTaskErrors.assignedDepartmentId}
-                                            </span>
-                                        )}
-                                    </div>
-                                )}
-
-                                {newTaskForm.assignmentScope === 'SingleEmployee' && (
-                                    <div className="fm-field" style={{ marginTop: 10 }}>
-                                        <label className="fm-label">Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                        {newTaskRecommendation && (
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
-                                                <Lightbulb size={12} />
-                                                <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{newTaskRecommendation.employeeName}</strong> — {newTaskRecommendation.reason}</span>
-                                            </div>
-                                        )}
-
-                                        {/* Cascading Filters for New Task Single Employee */}
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                                            <div>
-                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                                    Filter by Department
-                                                </label>
-                                                <select
-                                                    className="fm-select"
-                                                    style={{ fontSize: 12, padding: '5px 8px' }}
-                                                    value={newTaskFilterDeptId}
-                                                    onChange={e => {
-                                                        const dId = e.target.value;
-                                                        setNewTaskFilterDeptId(dId);
-                                                        setNewTaskFilterTeamId('');
-                                                        if (newTaskForm.assignedTo) {
-                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
-                                                            if (dId && emp && emp.departmentId !== dId) {
-                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
-                                                            }
-                                                        }
-                                                    }}
-                                                >
-                                                    <option value="">All Departments ({departments.length})</option>
-                                                    {departments.map(d => (
-                                                        <option key={d.id} value={d.id}>{d.name}</option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                                    Filter by Team
-                                                </label>
-                                                <select
-                                                    className="fm-select"
-                                                    style={{ fontSize: 12, padding: '5px 8px' }}
-                                                    value={newTaskFilterTeamId}
-                                                    onChange={e => {
-                                                        const tId = e.target.value;
-                                                        setNewTaskFilterTeamId(tId);
-                                                        if (newTaskForm.assignedTo && tId) {
-                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
-                                                            const teamObj = managerTeams.find(t => t.id === tId);
-                                                            if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
-                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
-                                                            }
-                                                        }
-                                                    }}
-                                                >
-                                                    <option value="">All Teams</option>
-                                                    {managerTeams
-                                                        .filter(t => !newTaskFilterDeptId || t.departmentId === newTaskFilterDeptId)
-                                                        .map(t => (
-                                                            <option key={t.id} value={t.id}>{t.name}</option>
-                                                        ))}
-                                                </select>
-                                            </div>
-                                        </div>
-
-                                        <input type="text" className="emp-picker-search" placeholder="Search employees…" value={newTaskSingleSearch}
-                                            onChange={e => setNewTaskSingleSearch(e.target.value)} />
-                                        {(() => {
-                                            const filtered = newTaskEligibleEmployees.filter(e => {
-                                                if (newTaskFilterDeptId && e.departmentId !== newTaskFilterDeptId) return false;
-                                                if (newTaskFilterTeamId) {
-                                                    const teamObj = managerTeams.find(t => t.id === newTaskFilterTeamId);
-                                                    const matchTeam = e.teamId === newTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
-                                                    if (!matchTeam) return false;
-                                                }
-                                                if (newTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(newTaskSingleSearch.toLowerCase())) return false;
-                                                return true;
-                                            });
-
-                                            return filtered.length > 0 ? (
-                                                <div className="emp-picker-list">
-                                                    {filtered.map(e => {
-                                                        const isSelected = newTaskForm.assignedTo === e.accountId;
-                                                        const disabled = !e.isAvailable;
-                                                        const isRecommended = newTaskRecommendation?.accountId === e.accountId;
-                                                        const status = e.availabilityStatus || 'Unknown';
-                                                        const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
-                                                        return (
-                                                            <div key={e.accountId}
-                                                                className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
-                                                                onClick={() => { if (disabled) return; setNewTaskForm(p => ({ ...p, assignedTo: e.accountId })); }}
-                                                            >
-                                                                <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
-                                                                <div className="emp-picker-info">
-                                                                    <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
-                                                                    <div className="emp-picker-meta">
-                                                                        <span className={`emp-picker-dot ${statusDot}`} />
-                                                                        <span>{status}</span>
-                                                                        <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
-                                                                        {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
-                                                                    </div>
-                                                                </div>
-                                                                {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
-                                                                {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            ) : (
-                                                <div className="emp-picker-empty">No eligible employees found matching filters.</div>
-                                            );
-                                        })()}
-                                        {newTaskErrors.assignedTo && (
-                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                <AlertCircle size={11} />{newTaskErrors.assignedTo}
-                                            </span>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* ── DMS Delivery Details Card (Optional) ── */}
-                            <div className="fm-section" style={{ border: newEnableDelivery ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)', borderRadius: 8, padding: 12, background: newEnableDelivery ? 'rgba(2, 132, 199, 0.03)' : 'var(--bg-input, #f8fafc)' }}>
-                                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={newEnableDelivery}
-                                        onChange={e => {
-                                            const checked = e.target.checked;
-                                            setNewEnableDelivery(checked);
-                                            if (checked && !newDeliveryForm.packageDescription) {
-                                                setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
-                                            }
-                                        }}
-                                    />
-                                    <Truck size={15} color="var(--primary, #0284c7)" />
-                                    <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
-                                </label>
-                                <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
-                                    Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
-                                </p>
-
-                                {newEnableDelivery && (
                                     <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                                             <div className="fm-field" style={{ margin: 0 }}>
@@ -7000,12 +6887,287 @@ export default function Dashboard() {
                                             />
                                         </div>
                                     </div>
+                                </div>
+                            )}
+                        </div>
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <h5 className="fm-section-title">Assignment Scope</h5>
+                                <div className="fm-field">
+                                    <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                                        {['SingleEmployee', 'Department'].map(scope => (
+                                            <label key={scope} onClick={() => setNewTaskForm(p => ({
+                                                ...p, assignmentScope: scope, assignedDepartmentId: '',
+                                                assignedTo: '', assignedUserIds: [],
+                                            }))}
+                                                style={{
+                                                    flex: 1, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
+                                                    fontSize: 12, fontWeight: 600, border: `2px solid ${newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--border)'}`,
+                                                    background: newTaskForm.assignmentScope === scope ? 'rgba(67,24,255,0.06)' : '#fff',
+                                                    color: newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--text-secondary)',
+                                                }}
+                                            >
+                                                <input type="radio" name="scope" value={scope}
+                                                    checked={newTaskForm.assignmentScope === scope}
+                                                    onChange={() => { }} style={{ display: 'none' }} />
+                                                {scope === 'SingleEmployee' ? 'Single' : 'Department'}
+                                            </label>
+                                        ))}
+                                    </div>
+                                    {newTaskErrors.assignmentScope && (
+                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                            <AlertCircle size={11} />{newTaskErrors.assignmentScope}
+                                        </span>
+                                    )}
+                                </div>
+                                {newTaskForm.assignmentScope === 'Department' && (
+                                    <div className="fm-field">
+                                        <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <select className="fm-input"
+                                            value={newTaskForm.assignedDepartmentId}
+                                            onChange={e => setNewTaskForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
+                                        >
+                                            <option value="">Select department</option>
+                                            {departments.map(d => (
+                                                <option key={d.id} value={d.id}>{d.name}</option>
+                                            ))}
+                                        </select>
+                                        {newTaskErrors.assignedDepartmentId && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{newTaskErrors.assignedDepartmentId}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+
+                                {newTaskForm.assignmentScope === 'SingleEmployee' && (
+                                    <div className="fm-field" style={{ marginTop: 10 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                                            <label className="fm-label" style={{ margin: 0 }}>Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                            <button
+                                                type="button"
+                                                className="evaluate-suitability-btn"
+                                                onClick={handleNewTaskEvaluateSuitability}
+                                                disabled={newTaskEvaluatingSuitability}
+                                                title="Evaluate employee suitability with AI"
+                                                style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: 5,
+                                                    padding: '3px 9px',
+                                                    fontSize: 11,
+                                                    fontWeight: 600,
+                                                    color: '#ffffff',
+                                                    background: 'var(--primary, #0284c7)',
+                                                    border: 'none',
+                                                    borderRadius: 5,
+                                                    cursor: newTaskEvaluatingSuitability ? 'not-allowed' : 'pointer',
+                                                }}
+                                            >
+                                                {newTaskEvaluatingSuitability ? (
+                                                    <>
+                                                        <Loader2 size={12} className="spin" />
+                                                        <span>Evaluating...</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Zap size={12} />
+                                                        <span>Evaluate Suitability</span>
+                                                    </>
+                                                )}
+                                            </button>
+                                        </div>
+                                        {newTaskRecommendation && (
+                                            <div className="emp-picker-rec-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <Lightbulb size={12} />
+                                                    <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{newTaskRecommendation.employeeName}</strong> {newTaskRecommendation.rank ? `(Rank #${newTaskRecommendation.rank})` : ''} — {newTaskRecommendation.reason}</span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setNewTaskForm(p => ({ ...p, assignedTo: newTaskRecommendation.accountId }))}
+                                                    style={{
+                                                        background: 'none',
+                                                        border: '1px solid currentColor',
+                                                        borderRadius: 4,
+                                                        padding: '2px 8px',
+                                                        fontSize: 11,
+                                                        fontWeight: 600,
+                                                        cursor: 'pointer',
+                                                        color: 'inherit',
+                                                        flexShrink: 0,
+                                                    }}
+                                                >
+                                                    Assign
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {/* Cascading Filters for New Task Single Employee */}
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                                            <div>
+                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                    Filter by Department
+                                                </label>
+                                                <select
+                                                    className="fm-select"
+                                                    style={{ fontSize: 12, padding: '5px 8px' }}
+                                                    value={newTaskFilterDeptId}
+                                                    onChange={e => {
+                                                        const dId = e.target.value;
+                                                        setNewTaskFilterDeptId(dId);
+                                                        setNewTaskFilterTeamId('');
+                                                        if (newTaskForm.assignedTo) {
+                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
+                                                            if (dId && emp && emp.departmentId !== dId) {
+                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    <option value="">All Departments ({departments.length})</option>
+                                                    {departments.map(d => (
+                                                        <option key={d.id} value={d.id}>{d.name}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                    Filter by Team
+                                                </label>
+                                                <select
+                                                    className="fm-select"
+                                                    style={{ fontSize: 12, padding: '5px 8px' }}
+                                                    value={newTaskFilterTeamId}
+                                                    onChange={e => {
+                                                        const tId = e.target.value;
+                                                        setNewTaskFilterTeamId(tId);
+                                                        if (newTaskForm.assignedTo && tId) {
+                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
+                                                            const teamObj = managerTeams.find(t => t.id === tId);
+                                                            if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
+                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    <option value="">All Teams</option>
+                                                    {managerTeams
+                                                        .filter(t => !newTaskFilterDeptId || t.departmentId === newTaskFilterDeptId)
+                                                        .map(t => (
+                                                            <option key={t.id} value={t.id}>{t.name}</option>
+                                                        ))}
+                                                </select>
+                                            </div>
+                                        </div>
+
+                                        <input type="text" className="emp-picker-search" placeholder="Search employees…" value={newTaskSingleSearch}
+                                            onChange={e => setNewTaskSingleSearch(e.target.value)} />
+                                        {(() => {
+                                            const filtered = newTaskEligibleEmployees.filter(e => {
+                                                if (newTaskFilterDeptId && e.departmentId !== newTaskFilterDeptId) return false;
+                                                if (newTaskFilterTeamId) {
+                                                    const teamObj = managerTeams.find(t => t.id === newTaskFilterTeamId);
+                                                    const matchTeam = e.teamId === newTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
+                                                    if (!matchTeam) return false;
+                                                }
+                                                if (newTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(newTaskSingleSearch.toLowerCase())) return false;
+                                                return true;
+                                            }).sort((a, b) => {
+                                                const recId = newTaskRecommendation?.accountId;
+                                                if (recId) {
+                                                    if (a.accountId === recId && b.accountId !== recId) return -1;
+                                                    if (b.accountId === recId && a.accountId !== recId) return 1;
+                                                }
+                                                const aiA = newTaskSuitabilityRanks[a.accountId];
+                                                const aiB = newTaskSuitabilityRanks[b.accountId];
+                                                if (!aiA && !aiB) return 0;
+                                                if (!aiA) return 1;
+                                                if (!aiB) return -1;
+                                                if (aiA.rank !== undefined && aiB.rank !== undefined && aiA.rank !== aiB.rank) {
+                                                    return aiA.rank - aiB.rank;
+                                                }
+                                                return (aiB.score ?? 0) - (aiA.score ?? 0);
+                                            });
+
+                                            return filtered.length > 0 ? (
+                                                <div className="emp-picker-list">
+                                                    {filtered.map(e => {
+                                                        const isSelected = newTaskForm.assignedTo === e.accountId;
+                                                        const disabled = !e.isAvailable;
+                                                        const recInfo = newTaskSuitabilityRanks[e.accountId];
+                                                        const isRecommended = newTaskRecommendation?.accountId === e.accountId;
+                                                        const status = e.availabilityStatus || 'Unknown';
+                                                        const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
+                                                        return (
+                                                            <div key={e.accountId}
+                                                                className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
+                                                                onClick={() => { if (disabled) return; setNewTaskForm(p => ({ ...p, assignedTo: e.accountId })); }}
+                                                            >
+                                                                <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
+                                                                <div className="emp-picker-info">
+                                                                    <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
+                                                                    <div className="emp-picker-meta">
+                                                                        <span className={`emp-picker-dot ${statusDot}`} />
+                                                                        <span>{status}</span>
+                                                                        <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
+                                                                        {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
+                                                                    </div>
+                                                                    {recInfo?.rationale && (
+                                                                        <div className="emp-picker-rationale" style={{ fontSize: 10, color: 'var(--teal-dark, #007A72)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                                            <Lightbulb size={10} />
+                                                                            <span>{recInfo.rationale}</span>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                                {recInfo?.rank && <span className="emp-picker-tag" style={{ background: 'rgba(0, 169, 157, 0.12)', color: 'var(--teal, #00A99D)', fontWeight: 700 }}>#{recInfo.rank}</span>}
+                                                                {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
+                                                                {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            ) : (
+                                                <div className="emp-picker-empty">No eligible employees found matching filters.</div>
+                                            );
+                                        })()}
+                                        {newTaskErrors.assignedTo && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{newTaskErrors.assignedTo}
+                                            </span>
+                                        )}
+                                    </div>
                                 )}
                             </div>
+
+                            {newEnableDelivery ? attachmentAndVisibility : (
+                                <div className="fm-section" style={{ border: '1px solid var(--border, #e2e8f0)', borderRadius: 8, padding: 12, background: 'var(--bg-input, #f8fafc)' }}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={newEnableDelivery}
+                                            onChange={e => {
+                                                const checked = e.target.checked;
+                                                setNewEnableDelivery(checked);
+                                                if (checked && !newDeliveryForm.packageDescription) {
+                                                    setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
+                                                }
+                                            }}
+                                        />
+                                        <Truck size={15} color="var(--primary, #0284c7)" />
+                                        <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
+                                    </label>
+                                    <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                        Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </FormModal>
-            )}
+                );
+            })()}
 
             {/* ── Task Created Success Modal ── */}
             {createdTaskSuccess && (
@@ -7343,6 +7505,12 @@ export default function Dashboard() {
                                                 }
                                                 if (editTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(editTaskSingleSearch.toLowerCase())) return false;
                                                 return true;
+                                            }).sort((a, b) => {
+                                                const recId = editTaskRecommendation?.accountId;
+                                                if (!recId) return 0;
+                                                if (a.accountId === recId && b.accountId !== recId) return -1;
+                                                if (b.accountId === recId && a.accountId !== recId) return 1;
+                                                return 0;
                                             });
 
                                             return filtered.length > 0 ? (

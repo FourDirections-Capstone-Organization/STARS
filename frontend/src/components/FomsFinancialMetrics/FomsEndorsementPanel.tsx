@@ -29,8 +29,14 @@ import {
     Package,
     ClipboardCheck,
     PlusCircle,
+    Zap,
+    Loader2,
+    Lightbulb,
+    Users,
 } from 'lucide-react';
 import api from '../../api';
+import { aiService, SuitabilityResponseDTO } from '../../services/aiService';
+import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { useToast } from '../Toast/Toast';
 import { FomsEndorsementItem, FomsEndorsementPanelProps, SubmitSignedEndorsementPayload } from './types';
 import FormModal from '../FormModal/FormModal';
@@ -49,19 +55,37 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     const [endorsements, setEndorsements] = useState<FomsEndorsementItem[]>([]);
     // Task Creation modal state (STARS #75)
     const [taskModalItem, setTaskModalItem] = useState<FomsEndorsementItem | null>(null);
-    const [assignableUsers, setAssignableUsers] = useState<Array<{ id: string; fullName: string; role?: string; employeeNumber?: string }>>([]);
+    const [assignableUsers, setAssignableUsers] = useState<Array<{
+        id: string;
+        fullName: string;
+        role?: string;
+        employeeNumber?: string;
+        workload?: number;
+        isAvailable?: boolean;
+        availabilityStatus?: string;
+        department?: string;
+        teamName?: string;
+    }>>([]);
     const [loadingUsers, setLoadingUsers] = useState(false);
     const [selectedAssigneeId, setSelectedAssigneeId] = useState('');
+    const [assigneeSearch, setAssigneeSearch] = useState('');
+    const [isEvaluatingSuitability, setIsEvaluatingSuitability] = useState(false);
+    const [suitabilityRanks, setSuitabilityRanks] = useState<Record<string, { rank?: number; rationale?: string; score: number }>>({});
+    const [recommendation, setRecommendation] = useState<{ accountId: string; employeeName: string; reason: string; employeeNumber?: string; rank?: number } | null>(null);
+    const [includeEndorsementDetails, setIncludeEndorsementDetails] = useState(true);
     const [taskTitle, setTaskTitle] = useState('');
     const [taskDescription, setTaskDescription] = useState('');
     const [endorsementDetails, setEndorsementDetails] = useState({
         amount: '',
+        billingDate: '',
+        dueDate: '',
         dueTerms: '30 days upon receipt',
         address: '',
         contactPerson: '',
         contactNumber: '',
         email: '',
         documentUrl: '',
+        remarks: '',
     });
     const [taskPriority, setTaskPriority] = useState<'High' | 'Medium' | 'Low'>('High');
     const [taskDeadline, setTaskDeadline] = useState('');
@@ -142,6 +166,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                 const directItems: FomsEndorsementItem[] = itemsList.map((d: any) => {
                     const calculatedDue = d.calculatedPaymentDueDate ||
                         (d.actualReceivedDate ? new Date(new Date(d.actualReceivedDate).getTime() + 30 * 86400000).toISOString() : null);
+
                     return {
                         ...d,
                         calculatedPaymentDueDate: calculatedDue,
@@ -274,24 +299,37 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
             : '₱0.00';
         const rawDeadline = item.dueDate || new Date(Date.now() + 30 * 86400000).toISOString();
         const dateOnly = rawDeadline.includes('T') ? rawDeadline.split('T')[0] : rawDeadline.substring(0, 10);
+        const billingDateOnly = item.billingDate
+            ? (item.billingDate.includes('T') ? item.billingDate.split('T')[0] : item.billingDate.substring(0, 10))
+            : '';
+        const dueDateOnly = item.dueDate
+            ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
+            : '';
 
         setTaskModalItem(item);
         setTaskTitle(`[FOMS Endorsement] Invoice ${item.invoiceNumber} - ${item.clientName}`);
         setTaskDescription(
             `Deliver finalized invoice ${item.invoiceNumber} to client ${item.clientName} for official receiving endorsement and wet signature.`
         );
+        setIncludeEndorsementDetails(true);
         setEndorsementDetails({
             amount: amountStr,
+            billingDate: billingDateOnly,
+            dueDate: dueDateOnly,
             dueTerms: '30 days upon receipt',
             address: item.clientAddress || 'Client Office Address',
             contactPerson: item.clientContactPerson || 'Client Finance Representative',
             contactNumber: item.clientContactNumber || '',
             email: item.clientEmail || 'N/A',
             documentUrl: item.invoiceDocumentUrl || 'Attached in FOMS',
+            remarks: item.deliveryRemarks || '',
         });
         setTaskPriority('High');
         setTaskDeadline(dateOnly);
         setSelectedAssigneeId('');
+        setAssigneeSearch('');
+        setSuitabilityRanks({});
+        setRecommendation(null);
 
         setLoadingUsers(true);
         try {
@@ -301,8 +339,13 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                 .map((u: any) => ({
                     id: String(u.userId || u.id || ''),
                     fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Unknown Employee',
-                    role: u.role,
+                    role: u.roleName || u.role,
                     employeeNumber: u.employeeNumber,
+                    workload: typeof u.activeTaskCount === 'number' ? u.activeTaskCount : (typeof u.workload === 'number' ? u.workload : undefined),
+                    isAvailable: u.isAvailable !== false && u.availabilityStatus !== 'Offline' && u.availabilityStatus !== 'On Leave',
+                    availabilityStatus: u.availabilityStatus || (u.isAvailable === false ? 'Unavailable' : 'Available'),
+                    department: u.departmentName || u.department,
+                    teamName: u.teamName,
                 }))
                 .filter((u: any) => u.id.length > 0);
             setAssignableUsers(normalized);
@@ -313,6 +356,124 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
             setLoadingUsers(false);
         }
     };
+
+    const handleEvaluateSuitability = useCallback(async () => {
+        if (isEvaluatingSuitability) return;
+        const taskId = taskModalItem?.taskId && !String(taskModalItem.taskId).startsWith('live-endorse-')
+            ? taskModalItem.taskId
+            : undefined;
+        const cacheKey = suitabilityCache.generateKey({
+            taskId,
+            classification: 0,
+        });
+
+        const cached = suitabilityCache.get(cacheKey);
+        if (cached && cached.items.length > 0) {
+            const top = cached.items[0];
+            const ranks: Record<string, { rank?: number; rationale?: string; score: number }> = {};
+            cached.items.forEach(item => {
+                ranks[item.employeeId] = { rank: item.rank, rationale: item.rationale, score: item.suitabilityScore };
+            });
+            setSuitabilityRanks(ranks);
+            setRecommendation({
+                accountId: top.employeeId,
+                employeeName: top.fullName,
+                reason: top.rationale || `Suitability Score: ${top.suitabilityScore.toFixed(2)} (Cached)`,
+                employeeNumber: top.employeeNumber || '',
+                rank: top.rank ?? 1,
+            });
+            return;
+        }
+
+        setIsEvaluatingSuitability(true);
+        try {
+            let items: SuitabilityResponseDTO[] = [];
+            if (taskId) {
+                const res = await aiService.getSuitability(taskId, 1, 10);
+                if (res.data?.isSuccess && res.data?.data?.items) {
+                    items = res.data.data.items;
+                }
+            }
+            if (items.length === 0) {
+                const res = await aiService.getSuitabilityPreview(undefined, 0, 1, 20);
+                if (res.data?.isSuccess && res.data?.data?.items) {
+                    items = res.data.data.items;
+                }
+            }
+            if (items.length > 0) {
+                const rankedItems = reRankSuitabilityItems(items);
+                suitabilityCache.set(cacheKey, rankedItems);
+                const ranks: Record<string, { rank?: number; rationale?: string; score: number }> = {};
+                rankedItems.forEach(item => {
+                    ranks[item.employeeId] = { rank: item.rank, rationale: item.rationale, score: item.suitabilityScore };
+                });
+                setSuitabilityRanks(ranks);
+                const top = rankedItems[0];
+                setRecommendation({
+                    accountId: top.employeeId,
+                    employeeName: top.fullName,
+                    reason: top.rationale || `Suitability Score: ${top.suitabilityScore.toFixed(2)}`,
+                    employeeNumber: top.employeeNumber || '',
+                    rank: top.rank ?? 1,
+                });
+            }
+        } catch (err) {
+            console.error('Failed to evaluate suitability in FomsEndorsementPanel:', err);
+        } finally {
+            setIsEvaluatingSuitability(false);
+        }
+    }, [isEvaluatingSuitability, taskModalItem?.taskId]);
+
+    const topRecommendedId = useMemo(() => {
+        const hasAiRanks = Object.keys(suitabilityRanks).length > 0;
+        if (hasAiRanks) {
+            let topId: string | null = null;
+            let lowestRank = Infinity;
+            let highestScore = -Infinity;
+            for (const u of assignableUsers) {
+                const info = suitabilityRanks[u.id];
+                if (!info) continue;
+                const r = info.rank ?? Infinity;
+                if (r < lowestRank || (r === lowestRank && (info.score ?? -Infinity) > highestScore)) {
+                    lowestRank = r;
+                    highestScore = info.score ?? -Infinity;
+                    topId = u.id;
+                }
+            }
+            if (topId) return topId;
+        }
+        return recommendation?.accountId ?? null;
+    }, [suitabilityRanks, assignableUsers, recommendation?.accountId]);
+
+    const filteredAssignableUsers = useMemo(() => {
+        let list = assignableUsers;
+        if (assigneeSearch.trim()) {
+            const q = assigneeSearch.toLowerCase();
+            list = list.filter(u =>
+                u.fullName.toLowerCase().includes(q) ||
+                (u.role && u.role.toLowerCase().includes(q)) ||
+                (u.employeeNumber && u.employeeNumber.toLowerCase().includes(q))
+            );
+        }
+        if (Object.keys(suitabilityRanks).length > 0 || topRecommendedId) {
+            list = [...list].sort((a, b) => {
+                if (topRecommendedId) {
+                    if (a.id === topRecommendedId && b.id !== topRecommendedId) return -1;
+                    if (b.id === topRecommendedId && a.id !== topRecommendedId) return 1;
+                }
+                const aiA = suitabilityRanks[a.id];
+                const aiB = suitabilityRanks[b.id];
+                if (!aiA && !aiB) return 0;
+                if (!aiA) return 1;
+                if (!aiB) return -1;
+                if (aiA.rank !== undefined && aiB.rank !== undefined && aiA.rank !== aiB.rank) {
+                    return aiA.rank - aiB.rank;
+                }
+                return (aiB.score ?? 0) - (aiA.score ?? 0);
+            });
+        }
+        return list;
+    }, [assignableUsers, assigneeSearch, suitabilityRanks, topRecommendedId]);
 
     // Handler: Submit Task Creation modal (requires active STARS employee selection)
     const handleSubmitCreateTask = async (e: React.FormEvent) => {
@@ -332,15 +493,19 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                 : (taskModalItem.dueDate || new Date(Date.now() + 30 * 86400000).toISOString());
 
             const contactLine = `${endorsementDetails.contactPerson || 'Client Finance Representative'}${endorsementDetails.contactNumber ? ` (${endorsementDetails.contactNumber})` : ''}`;
-            const fullDescription = [
-                taskDescription.trim(),
-                `Amount: ${endorsementDetails.amount || '₱0.00'}`,
-                `Due Date: ${endorsementDetails.dueTerms || '30 days upon receipt'}`,
-                `Address: ${endorsementDetails.address || 'Client Office Address'}`,
-                `Contact: ${contactLine}`,
-                `Email: ${endorsementDetails.email || 'N/A'}`,
-                `Document: ${endorsementDetails.documentUrl || 'Attached in FOMS'}`,
-            ].filter(Boolean).join('\n');
+            const fullDescription = includeEndorsementDetails
+                ? [
+                    taskDescription.trim(),
+                    `Amount: ${endorsementDetails.amount || '₱0.00'}`,
+                    endorsementDetails.billingDate ? `Billing Date: ${endorsementDetails.billingDate}` : '',
+                    `Due Date: ${endorsementDetails.dueDate || endorsementDetails.dueTerms || '30 days upon receipt'}`,
+                    `Address: ${endorsementDetails.address || 'Client Office Address'}`,
+                    `Contact: ${contactLine}`,
+                    `Email: ${endorsementDetails.email || 'N/A'}`,
+                    `Document: ${endorsementDetails.documentUrl || 'Attached in FOMS'}`,
+                    endorsementDetails.remarks ? `Remarks: ${endorsementDetails.remarks}` : '',
+                ].filter(Boolean).join('\n')
+                : taskDescription.trim();
 
             const taskPayload = {
                 title: taskTitle.trim() || `[FOMS Endorsement] Invoice ${taskModalItem.invoiceNumber} - ${taskModalItem.clientName}`,
@@ -365,7 +530,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                     invoiceNumber: taskModalItem.invoiceNumber,
                     clientName: taskModalItem.clientName,
                     invoiceAmount: taskModalItem.invoiceAmount,
-                }).catch(() => {});
+                }).catch(() => { });
             }
 
             try {
@@ -1258,10 +1423,10 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                     <span>
                                         {signForm.actualReceivedDate
                                             ? new Date(new Date(signForm.actualReceivedDate).getTime() + 30 * 86400000).toLocaleDateString('en-US', {
-                                                  month: 'short',
-                                                  day: 'numeric',
-                                                  year: 'numeric',
-                                              })
+                                                month: 'short',
+                                                day: 'numeric',
+                                                year: 'numeric',
+                                            })
                                             : '—'}
                                     </span>
                                 </div>
@@ -1351,12 +1516,336 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                     <textarea
                                         id="endorse-task-description"
                                         className="fm-input"
-                                        rows={4}
+                                        rows={3}
                                         value={taskDescription}
                                         onChange={(e) => setTaskDescription(e.target.value)}
                                         required
                                     />
                                 </div>
+                            </div>
+
+                            {/* ── FOMS Endorsement Details Card (structured like Require Delivery via DMS) ── */}
+                            <div
+                                className="fm-section fm-section-card"
+                                style={{
+                                    border: includeEndorsementDetails ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)',
+                                    background: includeEndorsementDetails ? 'rgba(2, 132, 199, 0.03)' : 'var(--s1, #F7F9FF)',
+                                }}
+                            >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>
+                                        <FileCheck size={15} color="var(--primary, #0284c7)" />
+                                        <span>FOMS Endorsement Details</span>
+                                    </div>
+                                    <span style={{ fontSize: 10, background: 'rgba(2,132,199,0.1)', color: '#0284c7', padding: '2px 6px', borderRadius: 4, fontWeight: 600 }}>
+                                        Synced from FOMS
+                                    </span>
+                                </div>
+
+                                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12.5, color: 'var(--text-primary)', margin: '0 0 4px 0' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={includeEndorsementDetails}
+                                        onChange={(e) => setIncludeEndorsementDetails(e.target.checked)}
+                                    />
+                                    <span>Include Endorsement Details from FOMS (Auto-Sync to FOMS)</span>
+                                </label>
+                                <p style={{ margin: '0 0 10px 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                    Pre-filled invoice, billing, and client receiving details synced from the FOMS team.
+                                </p>
+
+                                {includeEndorsementDetails && (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Invoice Number</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={taskModalItem.invoiceNumber}
+                                                    readOnly
+                                                    style={{ fontSize: 12, background: '#f8fafc', fontWeight: 600 }}
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Invoice Amount</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={endorsementDetails.amount}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, amount: e.target.value }))}
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Client Name</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={taskModalItem.clientName}
+                                                    readOnly
+                                                    style={{ fontSize: 12, background: '#f8fafc' }}
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Billing Date</label>
+                                                <input
+                                                    type="date"
+                                                    className="fm-input"
+                                                    value={endorsementDetails.billingDate}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, billingDate: e.target.value }))}
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Due Date</label>
+                                                <input
+                                                    type="date"
+                                                    className="fm-input"
+                                                    value={endorsementDetails.dueDate}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, dueDate: e.target.value }))}
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Payment Terms</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={endorsementDetails.dueTerms}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, dueTerms: e.target.value }))}
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Contact Person</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={endorsementDetails.contactPerson}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactPerson: e.target.value }))}
+                                                    placeholder="Client Finance Representative"
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Contact Number</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={endorsementDetails.contactNumber}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactNumber: e.target.value }))}
+                                                    placeholder="N/A"
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Client Email</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={endorsementDetails.email}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, email: e.target.value }))}
+                                                    placeholder="N/A"
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Invoice Document</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={endorsementDetails.documentUrl}
+                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, documentUrl: e.target.value }))}
+                                                    placeholder="Attached in FOMS"
+                                                    style={{ fontSize: 12, background: '#fff' }}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Client Delivery Address</label>
+                                            <textarea
+                                                className="fm-input"
+                                                rows={2}
+                                                value={endorsementDetails.address}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, address: e.target.value }))}
+                                                placeholder="Client Office Address"
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+
+                                        <div className="fm-field" style={{ margin: 0 }}>
+                                            <label className="fm-label" style={{ fontSize: 11 }}>Endorsement Remarks / Instructions</label>
+                                            <textarea
+                                                className="fm-input"
+                                                rows={2}
+                                                value={endorsementDetails.remarks}
+                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, remarks: e.target.value }))}
+                                                placeholder="Optional receiving/endorsement instructions from FOMS..."
+                                                style={{ fontSize: 12, background: '#fff' }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="fm-col">
+                            <div className="fm-section fm-section-card">
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                                    <h5 className="fm-section-title" style={{ margin: 0, border: 'none', padding: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <Users size={14} /> Operational Assignment
+                                    </h5>
+                                    <button
+                                        type="button"
+                                        className="evaluate-suitability-btn"
+                                        onClick={handleEvaluateSuitability}
+                                        disabled={isEvaluatingSuitability || loadingUsers}
+                                        title="Evaluate employee suitability with AI"
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 5,
+                                            padding: '4px 10px',
+                                            fontSize: 11,
+                                            fontWeight: 600,
+                                            color: '#ffffff',
+                                            background: 'var(--primary, #0284c7)',
+                                            border: 'none',
+                                            borderRadius: 5,
+                                            cursor: (isEvaluatingSuitability || loadingUsers) ? 'not-allowed' : 'pointer',
+                                        }}
+                                    >
+                                        {isEvaluatingSuitability ? (
+                                            <>
+                                                <Loader2 size={12} className="spin" />
+                                                <span>Evaluating...</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Zap size={12} />
+                                                <span>Evaluate Suitability</span>
+                                            </>
+                                        )}
+                                    </button>
+                                </div>
+
+                                {recommendation && (
+                                    <div className="emp-picker-rec-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <Lightbulb size={13} />
+                                            <span>Recommended: <strong>{recommendation.employeeName}</strong> {recommendation.rank ? `(Rank #${recommendation.rank})` : ''} — {recommendation.reason}</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedAssigneeId(recommendation.accountId)}
+                                            style={{
+                                                background: 'none',
+                                                border: '1px solid currentColor',
+                                                borderRadius: 4,
+                                                padding: '2px 8px',
+                                                fontSize: 11,
+                                                fontWeight: 600,
+                                                cursor: 'pointer',
+                                                color: 'inherit',
+                                            }}
+                                        >
+                                            Assign
+                                        </button>
+                                    </div>
+                                )}
+
+                                <div className="fm-field" style={{ marginBottom: 10 }}>
+                                    <label htmlFor="endorse-task-assignee" className="fm-label">
+                                        Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
+                                    </label>
+                                    <select
+                                        id="endorse-task-assignee"
+                                        className="fm-select"
+                                        value={selectedAssigneeId}
+                                        onChange={(e) => setSelectedAssigneeId(e.target.value)}
+                                        required
+                                        disabled={loadingUsers}
+                                    >
+                                        <option value="">
+                                            {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
+                                        </option>
+                                        {filteredAssignableUsers.map((u) => (
+                                            <option key={u.id} value={u.id}>
+                                                {topRecommendedId === u.id ? '★ Best pick — ' : ''}{u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <input
+                                    type="text"
+                                    className="emp-picker-search"
+                                    placeholder="Search employees…"
+                                    value={assigneeSearch}
+                                    onChange={(e) => setAssigneeSearch(e.target.value)}
+                                />
+
+                                {loadingUsers ? (
+                                    <div className="emp-picker-empty">Loading active STARS employees...</div>
+                                ) : filteredAssignableUsers.length > 0 ? (
+                                    <div className="emp-picker-list" style={{ maxHeight: 240 }}>
+                                        {filteredAssignableUsers.map((u) => {
+                                            const isSelected = selectedAssigneeId === u.id;
+                                            const recInfo = suitabilityRanks[u.id];
+                                            const isRecommended = Boolean(topRecommendedId && topRecommendedId === u.id);
+                                            const disabled = u.isAvailable === false;
+                                            return (
+                                                <div
+                                                    key={u.id}
+                                                    className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
+                                                    onClick={() => {
+                                                        if (disabled) return;
+                                                        setSelectedAssigneeId(u.id);
+                                                    }}
+                                                >
+                                                    <input
+                                                        type="radio"
+                                                        name="endorseEmp"
+                                                        className="emp-picker-radio"
+                                                        checked={isSelected}
+                                                        disabled={disabled}
+                                                        onChange={() => {}}
+                                                    />
+                                                    <div className="emp-picker-info">
+                                                        <span className="emp-picker-name">{u.fullName}</span>
+                                                        <div className="emp-picker-meta">
+                                                            <span className={`emp-picker-dot ${u.isAvailable !== false ? 'active' : 'leave'}`} />
+                                                            <span>{u.availabilityStatus || 'Available'}</span>
+                                                            {u.workload !== undefined && <span>{u.workload} tasks</span>}
+                                                            {u.role && <span style={{ color: '#64748b' }}>• {u.role}</span>}
+                                                        </div>
+                                                        {recInfo?.rationale && (
+                                                            <div className="emp-picker-rationale" style={{ fontSize: 10, color: 'var(--teal-dark, #007A72)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                                <Lightbulb size={10} />
+                                                                <span>{recInfo.rationale}</span>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    {recInfo?.rank && (
+                                                        <span className="emp-picker-tag" style={{ background: 'rgba(0, 169, 157, 0.12)', color: 'var(--teal, #00A99D)', fontWeight: 700 }}>
+                                                            #{recInfo.rank}
+                                                        </span>
+                                                    )}
+                                                    {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
+                                                    {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className="emp-picker-empty">No eligible employees found matching search.</div>
+                                )}
                             </div>
 
                             <div className="fm-section fm-section-card">
@@ -1384,152 +1873,6 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                             value={taskDeadline}
                                             onChange={(e) => setTaskDeadline(e.target.value)}
                                             required
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="fm-col">
-                            <div className="fm-section fm-section-card">
-                                <h5 className="fm-section-title">Assignment</h5>
-                                <div className="fm-field" style={{ marginBottom: 0 }}>
-                                    <label htmlFor="endorse-task-assignee" className="fm-label">
-                                        Assign to STARS Employee <span style={{ color: '#dc2626' }}>*</span>
-                                    </label>
-                                    <select
-                                        id="endorse-task-assignee"
-                                        className="fm-select"
-                                        value={selectedAssigneeId}
-                                        onChange={(e) => setSelectedAssigneeId(e.target.value)}
-                                        required
-                                        disabled={loadingUsers}
-                                    >
-                                        <option value="">
-                                            {loadingUsers ? 'Loading active STARS employees...' : '-- Select an active STARS employee --'}
-                                        </option>
-                                        {assignableUsers.map((u) => (
-                                            <option key={u.id} value={u.id}>
-                                                {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            {/* ── FOMS Endorsement Details Card (structured like DMS Delivery Details) ── */}
-                            <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
-                                        <FileCheck size={15} color="var(--primary, #0284c7)" />
-                                        <span>FOMS Endorsement Details</span>
-                                    </div>
-                                    <span style={{ fontSize: 10, background: 'rgba(2,132,199,0.1)', color: '#0284c7', padding: '2px 6px', borderRadius: 4, fontWeight: 600 }}>
-                                        From FOMS
-                                    </span>
-                                </div>
-                                <p style={{ margin: '3px 0 0 23px', fontSize: 11, color: 'var(--text-secondary)' }}>
-                                    Pre-filled invoice and client endorsement details synced from FOMS.
-                                </p>
-
-                                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Number</label>
-                                            <input
-                                                className="fm-input"
-                                                value={taskModalItem.invoiceNumber}
-                                                readOnly
-                                                style={{ fontSize: 12, background: '#f8fafc', fontWeight: 600 }}
-                                            />
-                                        </div>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Amount</label>
-                                            <input
-                                                className="fm-input"
-                                                value={endorsementDetails.amount}
-                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, amount: e.target.value }))}
-                                                style={{ fontSize: 12, background: '#fff' }}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Client Name</label>
-                                            <input
-                                                className="fm-input"
-                                                value={taskModalItem.clientName}
-                                                readOnly
-                                                style={{ fontSize: 12, background: '#f8fafc' }}
-                                            />
-                                        </div>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Due Terms</label>
-                                            <input
-                                                className="fm-input"
-                                                value={endorsementDetails.dueTerms}
-                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, dueTerms: e.target.value }))}
-                                                style={{ fontSize: 12, background: '#fff' }}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Contact Person</label>
-                                            <input
-                                                className="fm-input"
-                                                value={endorsementDetails.contactPerson}
-                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactPerson: e.target.value }))}
-                                                placeholder="Client Finance Representative"
-                                                style={{ fontSize: 12, background: '#fff' }}
-                                            />
-                                        </div>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Contact Number</label>
-                                            <input
-                                                className="fm-input"
-                                                value={endorsementDetails.contactNumber}
-                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, contactNumber: e.target.value }))}
-                                                placeholder="N/A"
-                                                style={{ fontSize: 12, background: '#fff' }}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Client Email</label>
-                                            <input
-                                                className="fm-input"
-                                                value={endorsementDetails.email}
-                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, email: e.target.value }))}
-                                                placeholder="N/A"
-                                                style={{ fontSize: 12, background: '#fff' }}
-                                            />
-                                        </div>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Invoice Document</label>
-                                            <input
-                                                className="fm-input"
-                                                value={endorsementDetails.documentUrl}
-                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, documentUrl: e.target.value }))}
-                                                placeholder="Attached in FOMS"
-                                                style={{ fontSize: 12, background: '#fff' }}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div className="fm-field" style={{ margin: 0 }}>
-                                        <label className="fm-label" style={{ fontSize: 11 }}>Client Delivery Address</label>
-                                        <textarea
-                                            className="fm-input"
-                                            rows={2}
-                                            value={endorsementDetails.address}
-                                            onChange={(e) => setEndorsementDetails(prev => ({ ...prev, address: e.target.value }))}
-                                            placeholder="Client Office Address"
-                                            style={{ fontSize: 12, background: '#fff' }}
                                         />
                                     </div>
                                 </div>

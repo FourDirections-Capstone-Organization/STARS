@@ -13,7 +13,9 @@ import {
     CheckSquare,
     X,
     Loader2,
-    PlusCircle
+    PlusCircle,
+    Users,
+    Lightbulb,
 } from 'lucide-react';
 import { LiquidationTaskItem, LiquidationCorrectionsViewProps } from './types';
 import LiquidationTasksList from './LiquidationTasksList';
@@ -21,6 +23,8 @@ import SubmitCorrectionModal from './SubmitCorrectionModal';
 import TaskDetailModal from '../TaskDetailModal/TaskDetailModal';
 import FormModal from '../FormModal/FormModal';
 import api from '../../api';
+import { aiService, SuitabilityResponseDTO } from '../../services/aiService';
+import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { useToast } from '../Toast/Toast';
 import StatusCard from '../StatusCard/StatusCard';
 import './LiquidationCorrections.css';
@@ -56,9 +60,21 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     // Create STARS Task modal state
     const [taskModalItem, setTaskModalItem] = useState<LiquidationTaskItem | null>(null);
     const [detailModalItem, setDetailModalItem] = useState<LiquidationTaskItem | null>(null);
-    const [assignableUsers, setAssignableUsers] = useState<{ id: string; fullName: string; role: string; employeeNumber?: string }[]>([]);
+    const [assignableUsers, setAssignableUsers] = useState<{
+        id: string;
+        fullName: string;
+        role: string;
+        employeeNumber?: string;
+        workload?: number;
+        isAvailable?: boolean;
+        availabilityStatus?: string;
+    }[]>([]);
     const [loadingUsers, setLoadingUsers] = useState<boolean>(false);
     const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>('');
+    const [assigneeSearch, setAssigneeSearch] = useState<string>('');
+    const [isEvaluatingSuitability, setIsEvaluatingSuitability] = useState<boolean>(false);
+    const [suitabilityRanks, setSuitabilityRanks] = useState<Record<string, { rank?: number; rationale?: string; score: number }>>({});
+    const [recommendation, setRecommendation] = useState<{ accountId: string; employeeName: string; reason: string; employeeNumber?: string; rank?: number } | null>(null);
     const [taskTitle, setTaskTitle] = useState<string>('');
     const [taskDescription, setTaskDescription] = useState<string>('');
     const [taskPriority, setTaskPriority] = useState<'Urgent' | 'High' | 'Medium' | 'Low'>('High');
@@ -274,6 +290,9 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             : new Date(Date.now() + 2 * 86400000).toISOString().substring(0, 10);
         setTaskDeadline(defaultDue);
         setSelectedAssigneeId('');
+        setAssigneeSearch('');
+        setSuitabilityRanks({});
+        setRecommendation(null);
 
         setLoadingUsers(true);
         try {
@@ -286,6 +305,9 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                     fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Unknown Employee',
                     role: u.roleName || u.role || 'Staff',
                     employeeNumber: u.employeeNumber,
+                    workload: typeof u.activeTaskCount === 'number' ? u.activeTaskCount : (typeof u.workload === 'number' ? u.workload : undefined),
+                    isAvailable: u.isAvailable !== false && u.availabilityStatus !== 'Offline' && u.availabilityStatus !== 'On Leave',
+                    availabilityStatus: u.availabilityStatus || (u.isAvailable === false ? 'Unavailable' : 'Available'),
                 }))
                 .filter((u: any) => u.id.length > 0);
             setAssignableUsers(activeStaff);
@@ -300,6 +322,122 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             setLoadingUsers(false);
         }
     };
+
+    const handleEvaluateSuitability = useCallback(async () => {
+        if (isEvaluatingSuitability) return;
+        const taskId = taskModalItem?.taskId || undefined;
+        const cacheKey = suitabilityCache.generateKey({
+            taskId,
+            classification: 1,
+        });
+
+        const cached = suitabilityCache.get(cacheKey);
+        if (cached && cached.items.length > 0) {
+            const top = cached.items[0];
+            const ranks: Record<string, { rank?: number; rationale?: string; score: number }> = {};
+            cached.items.forEach(item => {
+                ranks[item.employeeId] = { rank: item.rank, rationale: item.rationale, score: item.suitabilityScore };
+            });
+            setSuitabilityRanks(ranks);
+            setRecommendation({
+                accountId: top.employeeId,
+                employeeName: top.fullName,
+                reason: top.rationale || `Suitability Score: ${top.suitabilityScore.toFixed(2)} (Cached)`,
+                employeeNumber: top.employeeNumber || '',
+                rank: top.rank ?? 1,
+            });
+            return;
+        }
+
+        setIsEvaluatingSuitability(true);
+        try {
+            let items: SuitabilityResponseDTO[] = [];
+            if (taskId) {
+                const res = await aiService.getSuitability(taskId, 1, 10);
+                if (res.data?.isSuccess && res.data?.data?.items) {
+                    items = res.data.data.items;
+                }
+            }
+            if (items.length === 0) {
+                const res = await aiService.getSuitabilityPreview(undefined, 1, 1, 20);
+                if (res.data?.isSuccess && res.data?.data?.items) {
+                    items = res.data.data.items;
+                }
+            }
+            if (items.length > 0) {
+                const rankedItems = reRankSuitabilityItems(items);
+                suitabilityCache.set(cacheKey, rankedItems);
+                const ranks: Record<string, { rank?: number; rationale?: string; score: number }> = {};
+                rankedItems.forEach(item => {
+                    ranks[item.employeeId] = { rank: item.rank, rationale: item.rationale, score: item.suitabilityScore };
+                });
+                setSuitabilityRanks(ranks);
+                const top = rankedItems[0];
+                setRecommendation({
+                    accountId: top.employeeId,
+                    employeeName: top.fullName,
+                    reason: top.rationale || `Suitability Score: ${top.suitabilityScore.toFixed(2)}`,
+                    employeeNumber: top.employeeNumber || '',
+                    rank: top.rank ?? 1,
+                });
+            }
+        } catch (err) {
+            console.error('Failed to evaluate suitability in LiquidationCorrectionsView:', err);
+        } finally {
+            setIsEvaluatingSuitability(false);
+        }
+    }, [isEvaluatingSuitability, taskModalItem?.taskId]);
+
+    const topRecommendedId = useMemo(() => {
+        const hasAiRanks = Object.keys(suitabilityRanks).length > 0;
+        if (hasAiRanks) {
+            let topId: string | null = null;
+            let lowestRank = Infinity;
+            let highestScore = -Infinity;
+            for (const u of assignableUsers) {
+                const info = suitabilityRanks[u.id];
+                if (!info) continue;
+                const r = info.rank ?? Infinity;
+                if (r < lowestRank || (r === lowestRank && (info.score ?? -Infinity) > highestScore)) {
+                    lowestRank = r;
+                    highestScore = info.score ?? -Infinity;
+                    topId = u.id;
+                }
+            }
+            if (topId) return topId;
+        }
+        return recommendation?.accountId ?? null;
+    }, [suitabilityRanks, assignableUsers, recommendation?.accountId]);
+
+    const filteredAssignableUsers = useMemo(() => {
+        let list = assignableUsers;
+        if (assigneeSearch.trim()) {
+            const q = assigneeSearch.toLowerCase();
+            list = list.filter(u =>
+                u.fullName.toLowerCase().includes(q) ||
+                (u.role && u.role.toLowerCase().includes(q)) ||
+                (u.employeeNumber && u.employeeNumber.toLowerCase().includes(q))
+            );
+        }
+        if (Object.keys(suitabilityRanks).length > 0 || topRecommendedId) {
+            list = [...list].sort((a, b) => {
+                if (topRecommendedId) {
+                    if (a.id === topRecommendedId && b.id !== topRecommendedId) return -1;
+                    if (b.id === topRecommendedId && a.id !== topRecommendedId) return 1;
+                }
+                const aiA = suitabilityRanks[a.id];
+                const aiB = suitabilityRanks[b.id];
+                if (!aiA && !aiB) return 0;
+                if (!aiA) return 1;
+                if (!aiB) return -1;
+                if (aiA.rank !== undefined && aiB.rank !== undefined && aiA.rank !== aiB.rank) {
+                    return aiA.rank - aiB.rank;
+                }
+                return (aiB.score ?? 0) - (aiA.score ?? 0);
+            });
+        }
+        return list;
+    }, [assignableUsers, assigneeSearch, suitabilityRanks, topRecommendedId]);
 
     const handleSubmitCreateTask = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -708,7 +846,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                                 <label className="fm-label">Description</label>
                                                 <textarea
                                                     className="fm-input"
-                                                    rows={5}
+                                                    rows={4}
                                                     value={taskDescription}
                                                     onChange={e => setTaskDescription(e.target.value)}
                                                     required
@@ -716,68 +854,10 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                             </div>
                                         </div>
 
-                                        <div className="fm-section fm-section-card">
-                                            <h5 className="fm-section-title">Schedule &amp; Priority</h5>
-                                            <div className="fm-field-grid">
-                                                <div className="fm-field" style={{ marginBottom: 0 }}>
-                                                    <label className="fm-label">Priority</label>
-                                                    <select
-                                                        className="fm-select"
-                                                        value={taskPriority}
-                                                        onChange={e => setTaskPriority(e.target.value as any)}
-                                                    >
-                                                        <option value="Urgent">Urgent</option>
-                                                        <option value="High">High</option>
-                                                        <option value="Medium">Medium</option>
-                                                        <option value="Low">Low</option>
-                                                    </select>
-                                                </div>
-                                                <div className="fm-field" style={{ marginBottom: 0 }}>
-                                                    <label className="fm-label">Due Date</label>
-                                                    <input
-                                                        type="date"
-                                                        className="fm-input"
-                                                        value={taskDeadline}
-                                                        onChange={e => setTaskDeadline(e.target.value)}
-                                                    />
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div className="fm-col">
-                                        <div className="fm-section fm-section-card">
-                                            <h5 className="fm-section-title">Assignment</h5>
-                                            <div className="fm-field" style={{ marginBottom: 0 }}>
-                                                <label className="fm-label">
-                                                    Assign To (Active STARS Employee) <span style={{ color: '#dc2626' }}>*</span>
-                                                </label>
-                                                {loadingUsers ? (
-                                                    <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6, padding: '8px 0' }}>
-                                                        <Loader2 size={13} className="spin" /> Loading employees...
-                                                    </div>
-                                                ) : (
-                                                    <select
-                                                        className="fm-select"
-                                                        value={selectedAssigneeId}
-                                                        onChange={e => setSelectedAssigneeId(e.target.value)}
-                                                        required
-                                                    >
-                                                        <option value="">-- Select Assignee --</option>
-                                                        {assignableUsers.map(u => (
-                                                            <option key={u.id} value={u.id}>
-                                                                {u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                )}
-                                            </div>
-                                        </div>
-
                                         {/* ── FOMS Liquidation Details Card ── */}
-                                        <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
+                                        <div className="fm-section fm-section-card" style={{ border: '1.5px solid var(--primary, #0284c7)', background: 'rgba(2, 132, 199, 0.03)' }}>
                                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>
                                                     <Receipt size={15} color="var(--primary, #0284c7)" />
                                                     <span>FOMS Liquidation Details</span>
                                                 </div>
@@ -850,6 +930,188 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                                 <div className="fm-field" style={{ margin: 0 }}>
                                                     <label className="fm-label" style={{ fontSize: 11 }}>Supporting Notes / Receipt Remarks</label>
                                                     <textarea className="fm-input" rows={2} value={meta.supportingNotes} readOnly style={{ fontSize: 12, background: '#f8fafc' }} />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="fm-col">
+                                        <div className="fm-section fm-section-card">
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                                                <h5 className="fm-section-title" style={{ margin: 0, border: 'none', padding: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <Users size={14} /> Operational Assignment
+                                                </h5>
+                                                <button
+                                                    type="button"
+                                                    className="evaluate-suitability-btn"
+                                                    onClick={handleEvaluateSuitability}
+                                                    disabled={isEvaluatingSuitability || loadingUsers}
+                                                    title="Evaluate employee suitability with AI"
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: 5,
+                                                        padding: '4px 10px',
+                                                        fontSize: 11,
+                                                        fontWeight: 600,
+                                                        color: '#ffffff',
+                                                        background: 'var(--primary, #0284c7)',
+                                                        border: 'none',
+                                                        borderRadius: 5,
+                                                        cursor: (isEvaluatingSuitability || loadingUsers) ? 'not-allowed' : 'pointer',
+                                                    }}
+                                                >
+                                                    {isEvaluatingSuitability ? (
+                                                        <>
+                                                            <Loader2 size={12} className="spin" />
+                                                            <span>Evaluating...</span>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Zap size={12} />
+                                                            <span>Evaluate Suitability</span>
+                                                        </>
+                                                    )}
+                                                </button>
+                                            </div>
+
+                                            {recommendation && (
+                                                <div className="emp-picker-rec-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                        <Lightbulb size={13} />
+                                                        <span>Recommended: <strong>{recommendation.employeeName}</strong> {recommendation.rank ? `(Rank #${recommendation.rank})` : ''} — {recommendation.reason}</span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSelectedAssigneeId(recommendation.accountId)}
+                                                        style={{
+                                                            background: 'none',
+                                                            border: '1px solid currentColor',
+                                                            borderRadius: 4,
+                                                            padding: '2px 8px',
+                                                            fontSize: 11,
+                                                            fontWeight: 600,
+                                                            cursor: 'pointer',
+                                                            color: 'inherit',
+                                                        }}
+                                                    >
+                                                        Assign
+                                                    </button>
+                                                </div>
+                                            )}
+
+                                            <div className="fm-field" style={{ marginBottom: 10 }}>
+                                                <label className="fm-label">
+                                                    Assign To (Active STARS Employee) <span style={{ color: '#dc2626' }}>*</span>
+                                                </label>
+                                                {loadingUsers ? (
+                                                    <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6, padding: '8px 0' }}>
+                                                        <Loader2 size={13} className="spin" /> Loading employees...
+                                                    </div>
+                                                ) : (
+                                                    <select
+                                                        className="fm-select"
+                                                        value={selectedAssigneeId}
+                                                        onChange={e => setSelectedAssigneeId(e.target.value)}
+                                                        required
+                                                    >
+                                                        <option value="">-- Select Assignee --</option>
+                                                        {filteredAssignableUsers.map(u => (
+                                                            <option key={u.id} value={u.id}>
+                                                                {topRecommendedId === u.id ? '★ Best pick — ' : ''}{u.fullName}{u.role ? ` (${u.role})` : ''}{u.employeeNumber ? ` [${u.employeeNumber}]` : ''}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                )}
+                                            </div>
+
+                                            <input
+                                                type="text"
+                                                className="emp-picker-search"
+                                                placeholder="Search employees…"
+                                                value={assigneeSearch}
+                                                onChange={(e) => setAssigneeSearch(e.target.value)}
+                                            />
+
+                                            {!loadingUsers && filteredAssignableUsers.length > 0 ? (
+                                                <div className="emp-picker-list" style={{ maxHeight: 240 }}>
+                                                    {filteredAssignableUsers.map((u) => {
+                                                        const isSelected = selectedAssigneeId === u.id;
+                                                        const recInfo = suitabilityRanks[u.id];
+                                                        const isRecommended = Boolean(topRecommendedId && topRecommendedId === u.id);
+                                                        const disabled = u.isAvailable === false;
+                                                        return (
+                                                            <div
+                                                                key={u.id}
+                                                                className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
+                                                                onClick={() => {
+                                                                    if (disabled) return;
+                                                                    setSelectedAssigneeId(u.id);
+                                                                }}
+                                                            >
+                                                                <input
+                                                                    type="radio"
+                                                                    name="liqEmp"
+                                                                    className="emp-picker-radio"
+                                                                    checked={isSelected}
+                                                                    disabled={disabled}
+                                                                    onChange={() => {}}
+                                                                />
+                                                                <div className="emp-picker-info">
+                                                                    <span className="emp-picker-name">{u.fullName}</span>
+                                                                    <div className="emp-picker-meta">
+                                                                        <span className={`emp-picker-dot ${u.isAvailable !== false ? 'active' : 'leave'}`} />
+                                                                        <span>{u.availabilityStatus || 'Available'}</span>
+                                                                        {u.workload !== undefined && <span>{u.workload} tasks</span>}
+                                                                        {u.role && <span style={{ color: '#64748b' }}>• {u.role}</span>}
+                                                                    </div>
+                                                                    {recInfo?.rationale && (
+                                                                        <div className="emp-picker-rationale" style={{ fontSize: 10, color: 'var(--teal-dark, #007A72)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                                            <Lightbulb size={10} />
+                                                                            <span>{recInfo.rationale}</span>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                                {recInfo?.rank && (
+                                                                    <span className="emp-picker-tag" style={{ background: 'rgba(0, 169, 157, 0.12)', color: 'var(--teal, #00A99D)', fontWeight: 700 }}>
+                                                                        #{recInfo.rank}
+                                                                    </span>
+                                                                )}
+                                                                {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
+                                                                {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            ) : !loadingUsers ? (
+                                                <div className="emp-picker-empty">No eligible employees found matching search.</div>
+                                            ) : null}
+                                        </div>
+
+                                        <div className="fm-section fm-section-card">
+                                            <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                            <div className="fm-field-grid">
+                                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                                    <label className="fm-label">Priority</label>
+                                                    <select
+                                                        className="fm-select"
+                                                        value={taskPriority}
+                                                        onChange={e => setTaskPriority(e.target.value as any)}
+                                                    >
+                                                        <option value="Urgent">Urgent</option>
+                                                        <option value="High">High</option>
+                                                        <option value="Medium">Medium</option>
+                                                        <option value="Low">Low</option>
+                                                    </select>
+                                                </div>
+                                                <div className="fm-field" style={{ marginBottom: 0 }}>
+                                                    <label className="fm-label">Due Date</label>
+                                                    <input
+                                                        type="date"
+                                                        className="fm-input"
+                                                        value={taskDeadline}
+                                                        onChange={e => setTaskDeadline(e.target.value)}
+                                                    />
                                                 </div>
                                             </div>
                                         </div>

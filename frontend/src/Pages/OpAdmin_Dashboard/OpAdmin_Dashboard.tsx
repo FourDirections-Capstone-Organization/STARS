@@ -1266,8 +1266,30 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 (e.teamName && e.teamName.toLowerCase().includes(q))
             );
         }
+
+        // Determine the top recommended employee ID (AI suitability rank #1 or initial recommendation)
+        let bestId: string | null = recommendation?.accountId ?? null;
         if (Object.keys(suitabilityRanks).length > 0) {
+            let lowestRank = Infinity;
+            let highestScore = -Infinity;
+            for (const emp of list) {
+                const info = suitabilityRanks[emp.accountId];
+                if (!info) continue;
+                const r = info.rank ?? Infinity;
+                if (r < lowestRank || (r === lowestRank && (info.score ?? -Infinity) > highestScore)) {
+                    lowestRank = r;
+                    highestScore = info.score ?? -Infinity;
+                    bestId = emp.accountId;
+                }
+            }
+        }
+
+        if (Object.keys(suitabilityRanks).length > 0 || bestId) {
             list = [...list].sort((a, b) => {
+                if (bestId) {
+                    if (a.accountId === bestId && b.accountId !== bestId) return -1;
+                    if (b.accountId === bestId && a.accountId !== bestId) return 1;
+                }
                 const aiA = suitabilityRanks[a.accountId];
                 const aiB = suitabilityRanks[b.accountId];
                 if (!aiA && !aiB) return 0;
@@ -1280,7 +1302,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             });
         }
         return list;
-    }, [eligibleEmployees, filterDeptId, filterTeamId, singleSearch, teamsForTask, suitabilityRanks]);
+    }, [eligibleEmployees, filterDeptId, filterTeamId, singleSearch, teamsForTask, suitabilityRanks, recommendation?.accountId]);
 
     const topRecommendedId = useMemo(() => {
         const hasAiRanks = Object.keys(suitabilityRanks).length > 0;
@@ -11628,24 +11650,24 @@ export default function OpsAdminDashboard() {
     // -- Open a task in coordinator TaskView by ID with RBAC Enforcement --
     const handleOpenTaskById = useCallback(async (taskId: string) => {
         if (!taskId || taskId === '00000000-0000-0000-0000-000000000000') return;
+        const found = tasks.find(t => t.taskId === taskId) || allTasks.find(t => t.taskId === taskId);
+        if (found) {
+            setActiveTab('tasks');
+            setTaskSubTab('list');
+            setDetailTask(found as any);
+        }
         try {
-            const found = tasks.find(t => t.taskId === taskId) || allTasks.find(t => t.taskId === taskId);
-            if (found) {
-                setActiveTab('tasks');
-                setTaskSubTab('list');
-                setDetailTask(found as any);
-                return;
-            }
             const res = await api.get(`/api/Task/${taskId}`);
             const data = res.data?.data ?? res.data;
             if (data) {
                 setActiveTab('tasks');
                 setTaskSubTab('list');
                 setDetailTask(mapTaskDetailToTaskView(data));
-            } else {
+            } else if (!found) {
                 error('Task not found.');
             }
         } catch (err: any) {
+            if (found) return;
             const status = err?.response?.status;
             if (status === 403 || status === 401) {
                 const message = err?.response?.data?.message || 'Access Denied: You do not have permission to view this task.';
@@ -12144,7 +12166,7 @@ export default function OpsAdminDashboard() {
                                         teamMembers={teamMembers.map(m => ({ accountId: m.accountId, employeeName: m.employeeName }))}
                                         onNewTask={() => { setTaskSubTab('create'); setShowNew(false); }}
                                         onEdit={id => setEditingTask(tasks.find(t => t.taskId === id) ?? null)}
-                                        onView={id => setDetailTask(tasks.find(t => t.taskId === id) ?? null)}
+                                        onView={id => handleOpenTaskById(id)}
                                         onArchive={ids => { ids.forEach(id => handleDeleteTask(id)); }}
                                         onRestore={ids => { ids.forEach(id => handleRestoreTask(id)); }}
                                         onDelete={ids => { ids.forEach(id => handleDeleteTask(id)); }}

@@ -1716,6 +1716,17 @@ const TaskView: React.FC<TaskViewProps> = ({
         fetchDeliveryDetail(false);
     }, [fetchDeliveryDetail]);
 
+    useEffect(() => {
+        const handleDmsUpdated = (e: Event) => {
+            const detail = (e as CustomEvent)?.detail;
+            if (!detail?.taskId || detail.taskId === task.taskId) {
+                fetchDeliveryDetail(true);
+            }
+        };
+        window.addEventListener('stars:dms-task-updated', handleDmsUpdated);
+        return () => window.removeEventListener('stars:dms-task-updated', handleDmsUpdated);
+    }, [task.taskId, fetchDeliveryDetail]);
+
     // Live Auto-Refresh polling while task modal is open and delivery is in progress (6s polling with in-flight guard & backoff, halts on terminal status)
     const syncInFlightRef = useRef(false);
 
@@ -1806,16 +1817,20 @@ const TaskView: React.FC<TaskViewProps> = ({
         try {
             const res = await api.put(`/api/dms-integration/tasks/${task.taskId}/delivery-details`, editingDelivery);
             const savedData = res?.data?.data ?? res?.data;
-            setDeliveryDetail(prev => ({
-                ...(prev || {}),
+            const mergedDelivery = {
+                ...(deliveryDetail || {}),
                 ...(savedData || {}),
-                itemCount: savedData?.itemCount ?? editingDelivery.itemCount ?? prev?.itemCount ?? 1,
-                taskType: savedData?.taskType || editingDelivery.taskType || prev?.taskType,
-                packageType: savedData?.packageType || editingDelivery.packageType || prev?.packageType,
-                weight: savedData?.weight || editingDelivery.weight || prev?.weight,
-            }));
+                itemCount: savedData?.itemCount ?? editingDelivery.itemCount ?? deliveryDetail?.itemCount ?? 1,
+                taskType: savedData?.taskType || editingDelivery.taskType || deliveryDetail?.taskType,
+                packageType: savedData?.packageType || editingDelivery.packageType || deliveryDetail?.packageType,
+                weight: savedData?.weight || editingDelivery.weight || deliveryDetail?.weight,
+            };
+            setDeliveryDetail(mergedDelivery);
             setShowEditDeliveryModal(false);
             toastSuccess('Delivery details saved successfully.');
+            window.dispatchEvent(new CustomEvent('stars:dms-task-updated', { detail: { taskId: task.taskId } }));
+            onUpdate?.({ ...task, deliveryDetails: mergedDelivery } as any);
+            fetchDeliveryDetail(true);
         } catch (err: any) {
             toastError(err?.response?.data?.message || err?.message || 'Failed to save delivery details.');
         } finally {
