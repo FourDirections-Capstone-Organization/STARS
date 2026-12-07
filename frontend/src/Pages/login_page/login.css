@@ -1280,7 +1280,7 @@ APPLICANT SECTION DIVIDER
     gap: 8px;
 }
 
-.login-lockout-tier {
+.login-lockout-duration {
     padding: 2px 8px;
     border-radius: 999px;
     background: rgba(220, 38, 38, 0.12);
