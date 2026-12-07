@@ -7,6 +7,15 @@ import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl, getTabAuthItem, setTabAuthItem, removeTabAuthItem } from '../../components/Auth/authRedirect';
 import { clearVoluntaryLogout } from '../../components/Auth/sessionSuperseded';
 import { cleanEmail } from '../../utils/emailHelper';
+import {
+    LoginLockout,
+    clearLoginLockout,
+    formatCountdown,
+    parseLoginLockout,
+    readLoginLockout,
+    saveLoginLockout,
+    useLockoutCountdown,
+} from '../../utils/loginLockout';
 import './login.css';
 
 /* ── Types ── */
@@ -33,6 +42,9 @@ interface LoginResponse {
 
 type MfaMethod = 'totp' | 'email';
 type MfaSelectedMethod = 'choose' | MfaMethod;
+
+/** Temporary login lockout for one identifier (normalized). */
+type ActiveLoginLockout = LoginLockout & { identifier: string };
 
 interface MfaChallengeState {
     challengeId: string;
@@ -77,13 +89,6 @@ function computeDeadlineMs(remainingSeconds?: number | null, expiresAt?: string 
     return Date.now() + fallbackSeconds * 1000;
 }
 
-function formatCountdown(totalSeconds: number): string {
-    const safe = Math.max(0, totalSeconds);
-    const m = Math.floor(safe / 60);
-    const sec = safe % 60;
-    return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
-}
-
 function readMfaError(err: any): { code: string; message: string; remainingAttempts?: number; retryAfterSeconds?: number; status?: number } {
     const body = err?.response?.data ?? {};
     const retryHeader = Number(err?.response?.headers?.['retry-after']);
@@ -123,6 +128,9 @@ export default function Login() {
     const [mfaResending, setMfaResending] = useState(false);
     const [mfaSendingEmail, setMfaSendingEmail] = useState(false);
     const otpInputRef = useRef<HTMLInputElement | null>(null);
+    const [lockout, setLockout] = useState<ActiveLoginLockout | null>(null);
+    const lockoutSecondsLeft = useLockoutCountdown(lockout?.deadlineMs ?? null);
+    const isLockedOut = lockout !== null && lockoutSecondsLeft > 0;
 
     useEffect(() => {
         if (resendCooldown <= 0) return;
@@ -176,6 +184,39 @@ export default function Login() {
         setStatusMessage(message);
         setStatusType(type);
     }, []);
+
+    // A lockout belongs to one account: restore it (sessionStorage survives a refresh) when the
+    // typed identifier has an active one, and drop it when the user switches to another identifier.
+    useEffect(() => {
+        const identifier = employeeId.trim().toLowerCase();
+        const stored = readLoginLockout(identifier);
+        setLockout(stored ? { ...stored, identifier } : null);
+    }, [employeeId]);
+
+    // Countdown reached 00:00: re-enable the form. The server lockout has expired by then too.
+    useEffect(() => {
+        if (lockout && lockoutSecondsLeft === 0) {
+            clearLoginLockout(lockout.identifier);
+            setLockout(null);
+            updateStatus('Your temporary lockout has ended. You can sign in again.', 'info');
+        }
+    }, [lockout, lockoutSecondsLeft, updateStatus]);
+
+    const startLockout = useCallback((next: LoginLockout) => {
+        const identifier = employeeId.trim().toLowerCase();
+        saveLoginLockout(identifier, next);
+        setLockout({ ...next, identifier });
+        setPassword('');
+        setShowPassword(false);
+        updateStatus('', '');
+    }, [employeeId, updateStatus]);
+
+    /** Unlocked early (password reset / Manager unlock): let the user try again; the server still enforces. */
+    const dismissLockout = useCallback(() => {
+        if (lockout) clearLoginLockout(lockout.identifier);
+        setLockout(null);
+        updateStatus('', '');
+    }, [lockout, updateStatus]);
 
     const completeLogin = useCallback(async (d: any) => {
         const roleMap: Record<number, string> = { 0: 'Manager', 1: 'Coordinator', 2: 'Dispatcher', 3: 'Encoder', 4: 'Courier', 5: 'Accountant' };
@@ -479,6 +520,7 @@ export default function Login() {
         setEmployeeIdError(idErr);
         setPasswordError(pwErr);
         if (idErr || pwErr) return;
+        if (isLockedOut) return;
 
         setPendingVerification(false);
         setResending(false);
@@ -494,6 +536,12 @@ export default function Login() {
             const data = response.data;
 
             if (!data.isSuccess) {
+                const temporaryLockout = parseLoginLockout(data);
+                if (temporaryLockout) {
+                    startLockout(temporaryLockout);
+                    return;
+                }
+
                 const msg = data.message ?? data.Message ?? 'Login failed.';
                 const msgLower = msg.toLowerCase();
 
@@ -510,7 +558,8 @@ export default function Login() {
                     return;
                 }
 
-                if (msgLower.includes('deactivated') || msgLower.includes('locked')) {
+                // Permanent restrictions only (deactivated / legacy permanent lockout); temporary lockouts stay inline.
+                if (msgLower.includes('deactivated') || (msgLower.includes('locked') && !msgLower.includes('temporarily'))) {
                     navigate('/account_locked', {
                         state: {
                             employeeNumber: employeeId.trim(),
@@ -567,6 +616,11 @@ export default function Login() {
         } catch (err: any) {
             if (err?.response?.status === 429) {
                 const retryAfter = err?.response?.headers?.['retry-after'];
+                const temporaryLockout = parseLoginLockout(err?.response?.data, retryAfter);
+                if (temporaryLockout) {
+                    startLockout(temporaryLockout);
+                    return;
+                }
                 const rateLimitMsg =
                     err?.response?.data?.message ||
                     err?.response?.data?.Message ||
@@ -884,6 +938,34 @@ export default function Login() {
                                 {statusMessage}
                             </div>
                         )}
+                        {isLockedOut && lockout && (
+                            <div className="login-lockout-banner" role="alert" data-testid="login-lockout-banner">
+                                <div className="login-lockout-title">
+                                    <Clock size={16} />
+                                    <strong>Account temporarily locked</strong>
+                                    {lockout.tier !== null && (
+                                        <span className="login-lockout-tier" data-testid="login-lockout-tier">
+                                            Tier {lockout.tier}{lockout.durationMinutes ? ` — ${lockout.durationMinutes} min cooldown` : ''}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="login-lockout-text">
+                                    Too many failed sign-in attempts. You can try again in{' '}
+                                    <span className="login-lockout-timer" data-testid="login-lockout-countdown">
+                                        {formatCountdown(lockoutSecondsLeft)}
+                                    </span>
+                                    .
+                                </p>
+                                <div className="login-lockout-actions">
+                                    <Link to="/forgotpassword_page" className="login-lockout-reset" data-testid="login-lockout-forgot">
+                                        Forgot password? Reset it to unlock now
+                                    </Link>
+                                    <button type="button" className="login-lockout-dismiss" onClick={dismissLockout}>
+                                        Already unlocked? Try again
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                         {pendingVerification && (
                             <button
                                 type="button"
@@ -991,11 +1073,14 @@ export default function Login() {
                             <button
                                 type="submit"
                                 className={`submit-btn${isLoading ? ' loading' : ''}`}
-                                disabled={isLoading}
+                                disabled={isLoading || isLockedOut}
+                                data-testid="login-submit"
                             >
                                 {isLoading
                                     ? <Loader2 size={18} className="spin" />
-                                    : 'LOGIN'
+                                    : isLockedOut
+                                        ? `LOCKED · ${formatCountdown(lockoutSecondsLeft)}`
+                                        : 'LOGIN'
                                 }
                             </button>
 
