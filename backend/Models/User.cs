@@ -64,6 +64,12 @@ public class User
     [MaxLength(100)]
     public string? LockoutReason { get; set; }
 
+    // Progressive login lockout (LockoutSettings): 5 failures per tier, 15 / 30 / 60 min cooldowns.
+    // A temporary lockout never deactivates the account; it expires on its own at LockoutEndUtc.
+    public DateTime? LockoutEndUtc { get; set; }
+    public int LockoutTier { get; set; } = 0;
+    public DateTime? LastFailedLoginAt { get; set; }
+
     // Email OTP MFA (NIST SP 800-63B-4 §3.1.3.2). Only a successful OTP verification or a
     // Manager reactivation resets the counter; issuing or resending a code never does.
     public int MfaConsecutiveFailedAttempts { get; set; } = 0;

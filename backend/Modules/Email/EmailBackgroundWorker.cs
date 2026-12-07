@@ -175,6 +175,14 @@ public sealed class EmailBackgroundWorker : BackgroundService
                 item.ExpiresInMinutes,
                 item.DeviceName ?? string.Empty,
                 item.Location ?? string.Empty),
+            EmailJobKind.LoginLockoutSecurityAlert => emailService.BuildLoginLockoutAlertEmail(
+                item.ToName,
+                item.FailedAttempts,
+                item.LockoutTier,
+                item.LockoutDurationMinutes,
+                item.DeviceName ?? string.Empty,
+                item.IpAddress ?? string.Empty,
+                item.OccurredAtUtc),
             _ => (item.Title, item.Message)
         };
 
@@ -208,6 +216,17 @@ public sealed class EmailBackgroundWorker : BackgroundService
                             item.ExpiresInMinutes,
                             item.DeviceName ?? string.Empty,
                             item.Location ?? string.Empty);
+                        break;
+                    case EmailJobKind.LoginLockoutSecurityAlert:
+                        await emailService.SendLoginLockoutAlertEmailAsync(
+                            item.ToEmail,
+                            item.ToName,
+                            item.FailedAttempts,
+                            item.LockoutTier,
+                            item.LockoutDurationMinutes,
+                            item.DeviceName ?? string.Empty,
+                            item.IpAddress ?? string.Empty,
+                            item.OccurredAtUtc);
                         break;
                     case EmailJobKind.RawHtml:
                         await emailService.SendRawEmailAsync(item.ToEmail, item.Title, item.Message);

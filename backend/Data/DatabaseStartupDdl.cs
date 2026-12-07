@@ -507,6 +507,11 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockedOutAt"" timestamp with time zone NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutReason"" character varying(100) NULL;
 
+        -- Progressive login lockout (20261207090000_AddIncrementalLoginLockoutFields): 15 / 30 / 60 min tiers
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutEndUtc"" timestamp with time zone NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutTier"" integer NOT NULL DEFAULT 0;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LastFailedLoginAt"" timestamp with time zone NULL;
+
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 
             ('20261029101146_AddKpiConfigurationAndItems', '9.0.0'),
