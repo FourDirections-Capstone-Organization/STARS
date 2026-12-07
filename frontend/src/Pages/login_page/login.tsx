@@ -7,6 +7,7 @@ import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl, getTabAuthItem, setTabAuthItem, removeTabAuthItem } from '../../components/Auth/authRedirect';
 import { clearVoluntaryLogout } from '../../components/Auth/sessionSuperseded';
 import { cleanEmail } from '../../utils/emailHelper';
+import { authCookieConfig } from '../../utils/authCookieConfig';
 import {
     LoginLockout,
     clearLoginLockout,
@@ -127,6 +128,7 @@ export default function Login() {
     const [mfaVerifying, setMfaVerifying] = useState(false);
     const [mfaResending, setMfaResending] = useState(false);
     const [mfaSendingEmail, setMfaSendingEmail] = useState(false);
+    const [rememberDevice, setRememberDevice] = useState(false);
     const otpInputRef = useRef<HTMLInputElement | null>(null);
     const [lockout, setLockout] = useState<ActiveLoginLockout | null>(null);
     const lockoutSecondsLeft = useLockoutCountdown(lockout?.deadlineMs ?? null);
@@ -350,6 +352,7 @@ export default function Login() {
         setMfaVerifying(false);
         setMfaResending(false);
         setMfaSendingEmail(false);
+        setRememberDevice(false);
         updateStatus(message, type);
     }, [updateStatus]);
 
@@ -419,10 +422,12 @@ export default function Login() {
                 challengeToken: mfaState.challengeToken,
                 code: otpCode,
                 method: mfaState.selectedMethod === 'totp' ? 'totp' : 'email',
-            });
+                rememberDevice,
+            }, authCookieConfig);
             const d = res.data?.data ?? res.data;
             setMfaState(null);
             setOtpCode('');
+            setRememberDevice(false);
             await completeLogin(d);
         } catch (err: any) {
             const { code, message, remainingAttempts, status } = readMfaError(err);
@@ -531,7 +536,7 @@ export default function Login() {
             const response = await api.post<any>('/api/Auth/login', {
                 identifier: employeeId.trim(),
                 password,
-            });
+            }, authCookieConfig);
 
             const data = response.data;
 
@@ -871,6 +876,22 @@ export default function Login() {
                                     {mfaSecondsLeft > 0 && (
                                         <span className="mfa-otp-timer-value">{formatCountdown(mfaSecondsLeft)}</span>
                                     )}
+                                </div>
+
+                                <div className="mfa-trust-device">
+                                    <input
+                                        id="mfaRememberDevice"
+                                        type="checkbox"
+                                        data-testid="mfa-remember-device"
+                                        checked={rememberDevice}
+                                        onChange={(e) => setRememberDevice(e.target.checked)}
+                                        disabled={mfaVerifying}
+                                        aria-describedby="mfaRememberDeviceHelp"
+                                    />
+                                    <div className="mfa-trust-device-text">
+                                        <label htmlFor="mfaRememberDevice">Trust this device for 30 days</label>
+                                        <span id="mfaRememberDeviceHelp">Skip verification codes on this browser for 30 days. Don't check on shared computers.</span>
+                                    </div>
                                 </div>
 
                                 <button
