@@ -616,7 +616,7 @@ public class AccountLockoutTests
         stored!.LockoutEndUtc = null;
         await db.SaveChangesAsync();
 
-        foreach (var identifier in new[] { user.Email.ToUpperInvariant(), user.Username, $"  {user.EmployeeNumber.ToLowerInvariant()} " })
+        foreach (var identifier in new[] { user.Email.ToUpperInvariant(), user.Username!, $"  {user.EmployeeNumber.ToLowerInvariant()} " })
         {
             var attempt = await auth.LoginAsync(new LoginDTO { Identifier = identifier, Password = "CorrectPass123!" });
             AssertLockedOut(attempt, expectedTier: 1, expectedSeconds: 900);
@@ -626,13 +626,13 @@ public class AccountLockoutTests
 
         Assert.False(cache.TryGet(user.EmployeeNumber, out _));
         Assert.False(cache.TryGet(user.Email, out _));
-        Assert.False(cache.TryGet(user.Username, out _));
+        Assert.False(cache.TryGet(user.Username!, out _));
     }
 
     // ---- EC-12: Manager exemption and legacy rows ----
 
     [Fact]
-    public async Task Login_StarsManager_IsNeverLockedOut()
+    public async Task Login_StarsManager_GetsTemporaryLockoutWithoutDeactivation()
     {
         using var db = CreateDbContext();
         var manager = CreateActiveUser("MGR001", "mgr001@stars.test", "ManagerPass123!", "mgr001");
@@ -650,24 +650,50 @@ public class AccountLockoutTests
         var initialLogin = await auth.LoginAndVerifyAsync(emailQueue, new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" });
         Assert.True(initialLogin.IsSuccess);
 
-        for (var i = 0; i < 12; i++)
+        for (var expectedRemaining = 4; expectedRemaining >= 1; expectedRemaining--)
         {
             var res = await FailAsync(auth, "MGR001");
-            Assert.False(res.IsSuccess);
-            Assert.Equal("Invalid credentials", res.Message);
             Assert.Equal(AuthService.AuthCodeInvalidCredentials, res.Code);
+            Assert.Equal(expectedRemaining, res.RemainingAttempts);
         }
 
+        AssertLockedOut(await FailAsync(auth, "MGR001"), expectedTier: 1, expectedSeconds: 900);
+
+        // Even the correct password is refused until the lockout ends
+        var duringLockout = await auth.LoginAsync(new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" });
+        AssertLockedOut(duringLockout, expectedTier: 1, expectedSeconds: 900);
+
         var updated = await db.Users.FindAsync(manager.Id);
-        Assert.Equal(0, updated!.FailedLoginAttempts);
-        Assert.Equal(0, updated.LockoutTier);
-        Assert.Null(updated.LockoutEndUtc);
+        Assert.Equal(1, updated!.LockoutTier);
+        Assert.NotNull(updated.LockoutEndUtc);
         Assert.True(updated.IsActive);
         Assert.False(updated.IsDeactivated);
         Assert.NotEmpty(await db.UserSessions.Where(s => s.UserId == manager.Id && s.RevokedAt == null).ToListAsync());
-        Assert.DoesNotContain(emailQueue.Items, i => i.Kind == EmailJobKind.LoginLockoutSecurityAlert);
+        Assert.Single(emailQueue.Items, i => i.Kind == EmailJobKind.LoginLockoutSecurityAlert);
+        dms.Verify(d => d.ProvisionEmployeeAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>()), Times.Never);
+        foms.Verify(f => f.ProvisionUserAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<decimal?>(),
+            It.IsAny<DateTime?>(), It.IsAny<string?>()), Times.Never);
+    }
 
-        Assert.True((await auth.LoginAsync(new LoginDTO { Identifier = "MGR001", Password = "ManagerPass123!" })).IsSuccess);
+    [Fact]
+    public async Task Login_LockedManager_CanBeUnlockedByAnotherManager()
+    {
+        using var db = CreateDbContext();
+        var manager = CreateActiveUser("MGR002", "mgr002@stars.test", "ManagerPass123!", "mgr002");
+        manager.Role = UserRole.Manager;
+        await SeedAsync(db, manager);
+        var cache = CreateCache();
+        var auth = CreateAuthService(db, cache);
+        await FailTimesAsync(auth, "MGR002", 5);
+
+        var unlock = await CreateUserService(db, cache).UnlockAsync(manager.Id, Guid.NewGuid());
+        Assert.True(unlock.IsSuccess);
+
+        Assert.True((await auth.LoginAsync(new LoginDTO { Identifier = "MGR002", Password = "ManagerPass123!" })).IsSuccess);
     }
 
     [Fact]

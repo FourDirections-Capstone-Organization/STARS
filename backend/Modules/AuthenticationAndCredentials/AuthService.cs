@@ -177,12 +177,8 @@ public class AuthService : IAuthService
         // Verify password using PBKDF2 (PasswordHasher)
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
         {
-            // STARS Managers are never locked out, so a guessed Employee ID cannot lock out the administrators
-            if (user.Role == UserRole.Manager && allowedSystems.Contains("STARS"))
-            {
-                return ApiResponseDTO<AuthResponseDTO>.Failure("Invalid credentials", AuthCodeInvalidCredentials);
-            }
-
+            // Every role, Managers included, gets the same temporary lockout. It never deactivates the
+            // account and expires on its own, so it cannot strand an administrator.
             return await RegisterFailedLoginAsync(user, ipAddress, userAgent);
         }
 
