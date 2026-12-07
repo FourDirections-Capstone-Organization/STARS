@@ -1,7 +1,8 @@
-import React from 'react';
-import { useLocation } from 'react-router-dom';
-import { Lock, ArrowLeft, Package, AlertCircle, UserX, Clock } from 'lucide-react';
+import React, { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Lock, ArrowLeft, Package, AlertCircle, UserX, Clock, KeyRound } from 'lucide-react';
 import { getCentralLoginUrl } from '../../components/Auth/authRedirect';
+import { AUTH_LOCKED_OUT, computeLockoutDeadlineMs, formatCountdown, useLockoutCountdown } from '../../utils/loginLockout';
 import './account_locked.css';
 
 function FeatureItem({ title, description }: { title: string; description: string }) {
@@ -13,21 +14,38 @@ function FeatureItem({ title, description }: { title: string; description: strin
     );
 }
 
-function getReasonMeta(reason: string): {
+type RestrictionType = 'temporary' | 'failed' | 'leave' | 'deactivated';
+
+interface ReasonMeta {
     icon: React.ReactNode;
     title: string;
     description: string;
     why: string;
-    type: 'failed' | 'leave' | 'deactivated';
-} {
+    type: RestrictionType;
+}
+
+const TEMPORARY_META: ReasonMeta = {
+    icon: <Clock size={18} />,
+    title: 'Temporarily Locked',
+    description: 'Your account is temporarily locked after too many failed sign-in attempts.',
+    why: 'This lockout expires on its own. You can sign in again once the timer ends, reset your password now, or ask a Manager to unlock your account early.',
+    type: 'temporary',
+};
+
+function getReasonMeta(reason: string): ReasonMeta {
     const r = reason.toLowerCase();
 
-    if (r.includes('3 consecutive') || r.includes('failed login') || r.includes('attempts')) {
+    if (r.includes('temporarily locked')) {
+        return TEMPORARY_META;
+    }
+
+    // Legacy permanent lockout (accounts deactivated by the former failed-login rule).
+    if (r.includes('failed login') || r.includes('attempts')) {
         return {
             icon: <Lock size={18} />,
             title: 'Too Many Failed Attempts',
-            description: 'Your account has been locked due to 3 consecutive failed login attempts.',
-            why: 'The system automatically locks accounts after 3 failed login attempts to prevent unauthorized access.',
+            description: 'Your account was locked after repeated failed login attempts and must be reactivated by a Manager.',
+            why: 'This lock does not expire on its own. A Manager must verify your identity and reactivate your account.',
             type: 'failed',
         };
     }
@@ -51,22 +69,38 @@ function getReasonMeta(reason: string): {
     };
 }
 
+interface AccountLockedState {
+    employeeNumber?: string;
+    employeeName?: string;
+    reason?: string;
+    code?: string;
+    lockoutEndUtc?: string;
+    retryAfterSeconds?: number;
+    lockoutTier?: number;
+}
+
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 export default function AccountLocked() {
     const location = useLocation();
     const params = new URLSearchParams(location.search);
-
-    const state = location.state as {
-        employeeNumber?: string;
-        employeeName?: string;
-        reason?: string;
-    } | null;
+    const state = location.state as AccountLockedState | null;
 
     const employeeNumber = state?.employeeNumber || params.get('employeeNumber') || '—';
     const employeeName = state?.employeeName || `Employee #${employeeNumber}`;
     const reason = state?.reason || '';
-    const meta = getReasonMeta(reason);
+
+    const hasLockoutTiming = state?.lockoutEndUtc != null || state?.retryAfterSeconds != null;
+    const isTemporary = state?.code === AUTH_LOCKED_OUT || hasLockoutTiming || reason.toLowerCase().includes('temporarily locked');
+    const meta = isTemporary ? TEMPORARY_META : getReasonMeta(reason);
+    const tier = typeof state?.lockoutTier === 'number' && state.lockoutTier > 0 ? state.lockoutTier : null;
+
+    // Fixed once on arrival; the countdown then runs on the local clock (no polling).
+    const [deadlineMs] = useState<number | null>(() =>
+        isTemporary && hasLockoutTiming ? computeLockoutDeadlineMs(state?.retryAfterSeconds, state?.lockoutEndUtc) : null
+    );
+    const secondsLeft = useLockoutCountdown(deadlineMs);
+    const temporaryExpired = isTemporary && deadlineMs !== null && secondsLeft === 0;
 
     const initials = employeeName
         .split(' ')
@@ -74,6 +108,10 @@ export default function AccountLocked() {
         .slice(0, 2)
         .join('')
         .toUpperCase();
+
+    const goToLogin = () => {
+        window.location.href = getCentralLoginUrl();
+    };
 
     return (
         <div className="locked-page">
@@ -99,11 +137,19 @@ export default function AccountLocked() {
                         </p>
                     </div>
                     <p className="brand-sub">HOW TO UNLOCK YOUR ACCOUNT?</p>
-                    <div className="feature-list">
-                        <FeatureItem title="STEP 1" description="Contact your Manager." />
-                        <FeatureItem title="STEP 2" description="A Manager will verify your identity and reactivate your account." />
-                        <FeatureItem title="STEP 3" description="You will receive a new system-generated password." />
-                    </div>
+                    {isTemporary ? (
+                        <div className="feature-list">
+                            <FeatureItem title="OPTION 1" description="Wait for the timer to end, then sign in again." />
+                            <FeatureItem title="OPTION 2" description="Reset your password with Forgot Password to unlock right away." />
+                            <FeatureItem title="OPTION 3" description="Ask a Manager to unlock your account early." />
+                        </div>
+                    ) : (
+                        <div className="feature-list">
+                            <FeatureItem title="STEP 1" description="Contact your Manager." />
+                            <FeatureItem title="STEP 2" description="A Manager will verify your identity and reactivate your account." />
+                            <FeatureItem title="STEP 3" description="You will receive a new system-generated password." />
+                        </div>
+                    )}
                 </div>
             </aside>
 
@@ -111,13 +157,24 @@ export default function AccountLocked() {
             <div className="locked-right">
                 <div className="locked-card">
                     <div className="locked-header">
-                        <div className="locked-icon-wrapper"><Lock size={32} /></div>
+                        <div className="locked-icon-wrapper">{isTemporary ? <Clock size={32} /> : <Lock size={32} />}</div>
                         <span className="locked-label label" style={{ color: 'var(--status-failed)' }}>
-                            ACCOUNT LOCKED
+                            {isTemporary ? 'TEMPORARY LOCKOUT' : 'ACCOUNT LOCKED'}
                         </span>
-                        <h2 className="locked-title">Access Restricted</h2>
-                        <p className="locked-text">{meta.description}</p>
+                        <h2 className="locked-title">{temporaryExpired ? 'Lockout Ended' : 'Access Restricted'}</h2>
+                        <p className="locked-text">
+                            {temporaryExpired ? 'Your temporary lockout has ended. You can sign in again.' : meta.description}
+                        </p>
                     </div>
+
+                    {isTemporary && deadlineMs !== null && !temporaryExpired && (
+                        <div className="locked-countdown" data-testid="account-locked-countdown" role="timer" aria-live="polite">
+                            <span className="locked-countdown-label">
+                                Try again in{tier !== null ? ` · Tier ${tier}` : ''}
+                            </span>
+                            <span className="locked-countdown-value">{formatCountdown(secondsLeft)}</span>
+                        </div>
+                    )}
 
                     <div className="locked-info-box">
                         <div className="locked-info-icon"><AlertCircle size={18} /></div>
@@ -139,16 +196,25 @@ export default function AccountLocked() {
                         </span>
                     </div>
 
-                    <button
-                        type="button"
-                        className="locked-back-link"
-                        onClick={() => {
-                            window.location.href = getCentralLoginUrl();
-                        }}
-                    >
-                        <ArrowLeft size={16} />
-                        Back to Login
-                    </button>
+                    {isTemporary && temporaryExpired && (
+                        <button type="button" className="locked-contact-btn" onClick={goToLogin}>
+                            Return to Login
+                        </button>
+                    )}
+
+                    {isTemporary && !temporaryExpired && (
+                        <Link to="/forgotpassword_page" className="locked-contact-btn locked-reset-link">
+                            <KeyRound size={16} />
+                            Forgot Password
+                        </Link>
+                    )}
+
+                    {!temporaryExpired && (
+                        <button type="button" className="locked-back-link" onClick={goToLogin}>
+                            <ArrowLeft size={16} />
+                            Back to Login
+                        </button>
+                    )}
 
                     <div className="locked-footer">
                         © 2026{' '}

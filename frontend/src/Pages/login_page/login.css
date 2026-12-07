@@ -1256,3 +1256,72 @@ APPLICANT SECTION DIVIDER
     flex-shrink: 0;
     color: var(--ts, #94a3b8);
 }
+
+/* ─────────────────────────────────────────
+   TEMPORARY LOGIN LOCKOUT BANNER
+───────────────────────────────────────── */
+.login-lockout-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--status-failed-bg);
+    border: 1px solid rgba(220, 38, 38, 0.2);
+    color: var(--status-failed);
+    font-size: 0.82rem;
+    line-height: 1.4;
+}
+
+.login-lockout-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.login-lockout-tier {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(220, 38, 38, 0.12);
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+.login-lockout-text {
+    margin: 0;
+}
+
+.login-lockout-timer {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.login-lockout-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.login-lockout-reset {
+    font-weight: 600;
+    color: var(--primary);
+    text-decoration: none;
+}
+
+.login-lockout-reset:hover {
+    text-decoration: underline;
+}
+
+.login-lockout-dismiss {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    text-decoration: underline;
+}
