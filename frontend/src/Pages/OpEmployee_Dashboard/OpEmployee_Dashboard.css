@@ -396,6 +396,30 @@ body {
     align-self: center;
 }
 
+.btn.btn-primary {
+    background: var(--teal, #00A99D);
+    color: #fff;
+    border-color: var(--teal, #00A99D);
+}
+
+.btn.btn-primary:hover:not(:disabled) {
+    background: var(--teal-hover, #009189);
+    border-color: var(--teal-hover, #009189);
+    box-shadow: 0 4px 12px rgba(0, 169, 157, 0.25);
+}
+
+.btn.btn-danger {
+    background: transparent;
+    color: var(--err, #DC2626);
+    border-color: var(--err, #DC2626);
+}
+
+.btn.btn-danger:hover:not(:disabled) {
+    background: var(--err, #DC2626);
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(220, 38, 38, 0.2);
+}
+
 
 
 
@@ -475,6 +499,12 @@ body {
     background: var(--new-bg, rgba(79, 70, 229, 0.08));
     color: var(--new, #4F46E5);
     border-color: rgba(79, 70, 229, 0.2);
+}
+
+.badge-teal {
+    background: rgba(0, 169, 157, 0.1);
+    color: #00897B;
+    border-color: rgba(0, 169, 157, 0.28);
 }
 
 /* ─── Priority Pills ─────────────────────────────────────────────────────── */

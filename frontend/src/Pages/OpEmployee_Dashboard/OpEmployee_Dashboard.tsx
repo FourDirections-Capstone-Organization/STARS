@@ -99,7 +99,7 @@ const getAccountIdFromToken = (): string => {
 
 export type Priority = 'urgent' | 'high' | 'medium' | 'low';
 type TaskStatus = 'pending' | 'assigned' | 'in-progress' | 'pending-review' | 'done' | 'completed' | 'on-hold' | 'overdue' | 'cancelled';
-type NavTab = 'dashboard' | 'my-tasks' | 'task-progress-review' | 'scorecard' | 'my-teams' | 'profile' | 'activity_logs' | 'announcements' | 'notifications' | 'sessions';
+type NavTab = 'dashboard' | 'my-tasks' | 'scorecard' | 'my-teams' | 'profile' | 'activity_logs' | 'announcements' | 'notifications' | 'sessions';
 
 export interface Task {
     id: string;
@@ -347,8 +347,8 @@ const statusMeta: Record<string, { label: string; cls: string; icon: React.React
     pending: { label: 'Pending', cls: 'badge-blue', icon: <Clock size={11} /> },
     assigned: { label: 'Assigned', cls: 'badge-purple', icon: <Clock size={11} /> },
     'in-progress': { label: 'In Progress', cls: 'badge-amber', icon: <Loader2 size={11} /> },
-    'pending-review': { label: 'Pending Review', cls: 'badge-purple', icon: <Eye size={11} /> },
-    done: { label: 'Pending Review', cls: 'badge-purple', icon: <CheckCircle2 size={11} /> },
+    'pending-review': { label: 'Pending Review', cls: 'badge-teal', icon: <Eye size={11} /> },
+    done: { label: 'Pending Review', cls: 'badge-teal', icon: <CheckCircle2 size={11} /> },
     completed: { label: 'Completed', cls: 'badge-green', icon: <CheckCircle2 size={11} /> },
     'on-hold': { label: 'On Hold', cls: 'badge-gray', icon: <PauseCircle size={11} /> },
     overdue: { label: 'Overdue', cls: 'badge-red', icon: <AlertCircle size={11} /> },
@@ -385,7 +385,6 @@ const NAV_GROUPS: { label: string; items: { tab: NavTab; icon: React.FC<any>; la
     {
         label: 'WORKFLOW',
         items: [
-            { tab: 'task-progress-review', icon: Eye, label: 'Task Progress Review' },
             { tab: 'scorecard', icon: Award, label: 'My Scorecard' },
         ],
     },
@@ -3178,7 +3177,6 @@ export default function EmployeeDashboard() {
                     subItems: [
                         { label: 'Dashboard', onClick: () => setActiveTab('dashboard'), active: activeTab === 'dashboard' },
                         { label: 'My Tasks', onClick: () => setActiveTab('my-tasks'), active: activeTab === 'my-tasks' },
-                        { label: 'Task Progress Review', onClick: () => setActiveTab('task-progress-review'), active: activeTab === 'task-progress-review' },
                         { label: 'My Scorecard', onClick: () => setActiveTab('scorecard'), active: activeTab === 'scorecard' },
                         { label: 'My Teams', onClick: () => setActiveTab('my-teams'), active: activeTab === 'my-teams' },
                         { label: 'Activity Logs', onClick: () => setActiveTab('activity_logs'), active: activeTab === 'activity_logs' },
@@ -3419,13 +3417,17 @@ export default function EmployeeDashboard() {
     const [activityLogDateTo, setActivityLogDateTo] = useState('');
     const ACTIVITY_LOG_PAGE_SIZE = 15;
 
+    const hasActiveActivityLogFilter = Boolean(
+        activityLogSearch || activityLogType || activityLogDateFrom || activityLogDateTo
+    );
+
     const fetchActivityLogs = useCallback(async (page: number) => {
         setActivityLogLoading(true);
         try {
-            const params: any = { pageNumber: page, pageSize: ACTIVITY_LOG_PAGE_SIZE };
-            if (activityLogType) params.actionType = activityLogType;
-            if (activityLogDateFrom) params.dateRangeStart = activityLogDateFrom;
-            if (activityLogDateTo) params.dateRangeEnd = activityLogDateTo;
+            const params: any = {
+                pageNumber: hasActiveActivityLogFilter ? 1 : page,
+                pageSize: hasActiveActivityLogFilter ? 100 : ACTIVITY_LOG_PAGE_SIZE,
+            };
             const res = await api.get('/api/audit-logs/my', params);
             const json = res.data;
             const d = json?.data;
@@ -3444,20 +3446,40 @@ export default function EmployeeDashboard() {
         } finally {
             setActivityLogLoading(false);
         }
-    }, [activityLogType, activityLogDateFrom, activityLogDateTo]);
+    }, [hasActiveActivityLogFilter]);
 
     const filteredActivityLogs = useMemo(() => {
-        if (!activityLogSearch) return activityLogs;
-        const q = activityLogSearch.toLowerCase().trim();
-        return activityLogs.filter((log: any) =>
-            (log.actorName || '').toLowerCase().includes(q) ||
-            (log.actorRole || '').toLowerCase().includes(q) ||
-            (log.actionType || '').toLowerCase().includes(q) ||
-            (log.description || '').toLowerCase().includes(q) ||
-            (log.targetEntity || '').toLowerCase().includes(q) ||
-            (log.ipAddress || '').toLowerCase().includes(q)
-        );
-    }, [activityLogs, activityLogSearch]);
+        return activityLogs.filter((log: any) => {
+            if (activityLogType) {
+                const logType = String(log.actionType ?? log.activityType ?? '').toLowerCase();
+                if (logType !== activityLogType.toLowerCase()) return false;
+            }
+            const logDateRaw = log.timestamp || log.createdAt;
+            if ((activityLogDateFrom || activityLogDateTo) && logDateRaw) {
+                const logTime = new Date(logDateRaw).getTime();
+                if (!Number.isNaN(logTime)) {
+                    if (activityLogDateFrom) {
+                        const fromTime = new Date(`${activityLogDateFrom}T00:00:00`).getTime();
+                        if (logTime < fromTime) return false;
+                    }
+                    if (activityLogDateTo) {
+                        const toTime = new Date(`${activityLogDateTo}T23:59:59.999`).getTime();
+                        if (logTime > toTime) return false;
+                    }
+                }
+            }
+            if (!activityLogSearch) return true;
+            const q = activityLogSearch.toLowerCase().trim();
+            return (
+                (log.actorName || '').toLowerCase().includes(q) ||
+                (log.actorRole || '').toLowerCase().includes(q) ||
+                (log.actionType || log.activityType || '').toLowerCase().includes(q) ||
+                (log.description || '').toLowerCase().includes(q) ||
+                (log.targetEntity || '').toLowerCase().includes(q) ||
+                (log.ipAddress || '').toLowerCase().includes(q)
+            );
+        });
+    }, [activityLogs, activityLogSearch, activityLogType, activityLogDateFrom, activityLogDateTo]);
 
     const handleLogout = async () => {
         await performLogout();
@@ -3710,7 +3732,6 @@ export default function EmployeeDashboard() {
     const pageTitles: Record<NavTab, string> = {
         dashboard: 'My Dashboard',
         'my-tasks': 'My Tasks',
-        'task-progress-review': 'Task Progress Review',
         scorecard: 'My KPI Scorecard',
         'my-teams': 'My Teams',
         profile: 'My Profile',
@@ -3781,23 +3802,19 @@ export default function EmployeeDashboard() {
                     }}
                 />
 
-                {selectedTask && (activeTab === 'dashboard' || activeTab === 'my-tasks' || activeTab === 'task-progress-review') ? (
+                {selectedTask && (activeTab === 'dashboard' || activeTab === 'my-tasks') ? (
                     <div className="tab-content">
                         <TaskView
                             task={taskToTaskViewTask(selectedTask, user)}
                             backLabel={
                                 activeTab === 'dashboard'
                                     ? 'Back to Dashboard'
-                                    : activeTab === 'task-progress-review'
-                                        ? 'Back to Task Progress Review'
-                                        : 'Back to My Tasks'
+                                    : 'Back to My Tasks'
                             }
                             breadcrumbRoot={
                                 activeTab === 'dashboard'
                                     ? 'Dashboard'
-                                    : activeTab === 'task-progress-review'
-                                        ? 'Task Progress Review'
-                                        : 'My Tasks'
+                                    : 'My Tasks'
                             }
                             hideEditButton={true}
                             isEmployeeView={true}
@@ -3833,13 +3850,6 @@ export default function EmployeeDashboard() {
                                 loading={tasksLoading} error={tasksError}
                                 onView={setViewingId} onUpdate={setUpdatingId}
                                 onKanbanMove={handleKanbanMove}
-                                onRetry={fetchTasks}
-                            />
-                        )}
-                        {activeTab === 'task-progress-review' && (
-                            <TaskProgressReviewTab
-                                tasks={tasks} loading={tasksLoading} error={tasksError}
-                                onView={setViewingId} onUpdate={setUpdatingId}
                                 onRetry={fetchTasks}
                             />
                         )}
@@ -3905,9 +3915,9 @@ export default function EmployeeDashboard() {
                             loading={activityLogLoading}
                             emptyMessage="No audit logs found."
                             emptyIcon={<Activity size={24} />}
-                            totalRecords={activityLogTotalRecords || filteredActivityLogs.length}
-                            currentPage={activityLogPage}
-                            totalPages={activityLogTotalPages}
+                            totalRecords={hasActiveActivityLogFilter ? filteredActivityLogs.length : (activityLogTotalRecords || filteredActivityLogs.length)}
+                            currentPage={hasActiveActivityLogFilter ? 1 : activityLogPage}
+                            totalPages={hasActiveActivityLogFilter ? 1 : activityLogTotalPages}
                             onPageChange={p => fetchActivityLogs(p)}
                         >
                             {filteredActivityLogs.map((log: any) => {

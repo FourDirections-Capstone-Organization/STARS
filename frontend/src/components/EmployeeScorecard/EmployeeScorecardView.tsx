@@ -376,9 +376,14 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                 const arcLength = Math.PI * 58;
                 const arcOffset = arcLength * (1 - clampedScore / 100);
                 const formatShortPeriod = (s: string, e: string) => {
+                    const parseDate = (val: string) => {
+                        const trimmed = (val || '').trim();
+                        if (!trimmed) return new Date(NaN);
+                        return trimmed.includes('T') ? new Date(trimmed) : new Date(`${trimmed}T00:00:00`);
+                    };
                     try {
-                        const ds = new Date(s + 'T00:00:00');
-                        const de = new Date(e + 'T00:00:00');
+                        const ds = parseDate(s);
+                        const de = parseDate(e);
                         if (!Number.isNaN(ds.getTime()) && !Number.isNaN(de.getTime())) {
                             return `${ds.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${de.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
                         }
