@@ -30,6 +30,16 @@ public class DatabaseStartupDdlTests
     }
 
     [Fact]
+    public void StartupDdlSql_AddsIncrementalLoginLockoutColumnsIdempotently()
+    {
+        var sql = DatabaseStartupDdl.StartupDdlSql;
+
+        Assert.Contains(@"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutEndUtc"" timestamp with time zone NULL;", sql);
+        Assert.Contains(@"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutTier"" integer NOT NULL DEFAULT 0;", sql);
+        Assert.Contains(@"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LastFailedLoginAt"" timestamp with time zone NULL;", sql);
+    }
+
+    [Fact]
     public void StartupDdlSql_RegistersBothLatestMigrationsInHistory()
     {
         var sql = DatabaseStartupDdl.StartupDdlSql;
