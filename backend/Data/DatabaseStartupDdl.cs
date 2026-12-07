@@ -512,6 +512,27 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutTier"" integer NOT NULL DEFAULT 0;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LastFailedLoginAt"" timestamp with time zone NULL;
 
+        -- MFA trusted devices (20261207120000_AddTrustedDevices): split-token ""Remember this device""
+        CREATE TABLE IF NOT EXISTS ""TrustedDevices"" (
+            ""Id"" uuid NOT NULL CONSTRAINT ""PK_TrustedDevices"" PRIMARY KEY,
+            ""UserId"" uuid NOT NULL CONSTRAINT ""FK_TrustedDevices_Users_UserId"" REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
+            ""Selector"" character varying(64) NOT NULL,
+            ""ValidatorHash"" character varying(128) NOT NULL,
+            ""DeviceName"" character varying(120) NOT NULL,
+            ""DeviceType"" character varying(30) NOT NULL,
+            ""Browser"" character varying(60) NOT NULL,
+            ""OperatingSystem"" character varying(60) NOT NULL,
+            ""IpAddress"" character varying(64) NULL,
+            ""Location"" character varying(160) NOT NULL,
+            ""CreatedAt"" timestamp with time zone NOT NULL,
+            ""LastUsedAt"" timestamp with time zone NOT NULL,
+            ""ExpiresAt"" timestamp with time zone NOT NULL,
+            ""RevokedAt"" timestamp with time zone NULL,
+            ""RevokedReason"" character varying(60) NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ""IX_TrustedDevices_Selector"" ON ""TrustedDevices"" (""Selector"");
+        CREATE INDEX IF NOT EXISTS ""IX_TrustedDevices_UserId_RevokedAt_ExpiresAt"" ON ""TrustedDevices"" (""UserId"", ""RevokedAt"", ""ExpiresAt"");
+
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 
             ('20261029101146_AddKpiConfigurationAndItems', '9.0.0'),

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Backend.Models.Enums;
 
 namespace Backend.Models.DTOs;
@@ -44,4 +45,24 @@ public class AuthResponseDTO
 
     /// <summary>Whether an email code has already been dispatched for this challenge.</summary>
     public bool EmailCodeSent { get; set; }
+
+    // Trusted device ("Remember this device")
+
+    /// <summary>True when the second factor was skipped because the request carried a valid trusted-device cookie.</summary>
+    public bool TrustedDeviceUsed { get; set; }
+
+    /// <summary>Absolute (non-sliding) end of the device's trust; omitted unless a trusted device was issued or used.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? TrustedDeviceExpiresAt { get; set; }
+
+    /// <summary>
+    /// Raw "{selector}.{validator}" for AuthController to write into the HttpOnly cookie. Never serialized
+    /// into a response body (SEC-06) and never logged (SEC-18).
+    /// </summary>
+    [JsonIgnore]
+    public string? IssuedTrustedDeviceCookieValue { get; set; }
+
+    /// <summary>Tells AuthController to delete a revoked, expired or tampered trusted-device cookie. Never serialized.</summary>
+    [JsonIgnore]
+    public bool ClearTrustedDeviceCookie { get; set; }
 }

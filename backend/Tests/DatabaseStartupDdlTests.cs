@@ -40,6 +40,21 @@ public class DatabaseStartupDdlTests
     }
 
     [Fact]
+    public void StartupDdlSql_CreatesTrustedDevicesTableAndIndexesIdempotently()
+    {
+        var sql = DatabaseStartupDdl.StartupDdlSql;
+
+        Assert.Contains(@"CREATE TABLE IF NOT EXISTS ""TrustedDevices""", sql);
+        Assert.Contains(@"""UserId"" uuid NOT NULL CONSTRAINT ""FK_TrustedDevices_Users_UserId"" REFERENCES ""Users"" (""Id"") ON DELETE CASCADE", sql);
+        Assert.Contains(@"""Selector"" character varying(64) NOT NULL", sql);
+        Assert.Contains(@"""ValidatorHash"" character varying(128) NOT NULL", sql);
+        Assert.Contains(@"""ExpiresAt"" timestamp with time zone NOT NULL", sql);
+        Assert.Contains(@"""RevokedReason"" character varying(60) NULL", sql);
+        Assert.Contains(@"CREATE UNIQUE INDEX IF NOT EXISTS ""IX_TrustedDevices_Selector"" ON ""TrustedDevices"" (""Selector"");", sql);
+        Assert.Contains(@"CREATE INDEX IF NOT EXISTS ""IX_TrustedDevices_UserId_RevokedAt_ExpiresAt"" ON ""TrustedDevices"" (""UserId"", ""RevokedAt"", ""ExpiresAt"");", sql);
+    }
+
+    [Fact]
     public void StartupDdlSql_RegistersBothLatestMigrationsInHistory()
     {
         var sql = DatabaseStartupDdl.StartupDdlSql;
