@@ -108,13 +108,15 @@ export const exportHierarchyScope = async (
     format: 'pdf' | 'excel' = 'pdf',
     startDate?: string,
     endDate?: string,
-    role?: string
+    role?: string,
+    configurationId?: string
 ): Promise<void> => {
     const params: Record<string, string> = { level, format };
     if (scopeId) params.scopeId = scopeId;
     if (startDate) params.startDate = startDate;
     if (endDate) params.endDate = endDate;
     if (role) params.role = role;
+    if (configurationId) params.configurationId = configurationId;
 
     const res = await api.get('/api/kpi/export/scope', params, {
         responseType: 'blob'

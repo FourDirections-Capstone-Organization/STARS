@@ -12,7 +12,8 @@ import {
     TeamOption,
     DepartmentKpiSummaryDTO,
     TeamKpiSummaryDTO,
-    EmployeeKpiEvaluationResultDTO
+    EmployeeKpiEvaluationResultDTO,
+    KpiConfigurationOption
 } from './types';
 import { KpiBreadcrumbs } from './KpiBreadcrumbs';
 import { KpiScopeControls } from './KpiScopeControls';
@@ -91,6 +92,31 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
     const [loading, setLoading] = useState<boolean>(true);
     const [apiError, setApiError] = useState<string | null>(null);
     const [isExporting, setIsExporting] = useState<'pdf' | 'excel' | null>(null);
+    const [configOptions, setConfigOptions] = useState<KpiConfigurationOption[]>([]);
+
+    useEffect(() => {
+        let cancelled = false;
+        api.get('/api/kpi/configurations', { isActive: true })
+            .then((res) => {
+                if (cancelled) return;
+                const raw = res.data?.data ?? res.data;
+                if (Array.isArray(raw)) {
+                    setConfigOptions(
+                        raw.map((c: any) => ({
+                            id: c.id ?? c.Id,
+                            title: c.title ?? c.Title ?? 'Untitled Template',
+                            targetRole: c.targetRole ?? c.TargetRole,
+                            departmentName: c.departmentName ?? c.DepartmentName,
+                            version: c.version ?? c.Version
+                        })).filter((c: KpiConfigurationOption) => Boolean(c.id))
+                    );
+                }
+            })
+            .catch(() => {
+                // Non-manager roles or offline tests may not have access to configurations list
+            });
+        return () => { cancelled = true; };
+    }, []);
 
     // Fetch scope evaluation
     const fetchScopeData = useCallback(async (currentFilters: ScopeFilterState, bypassCache = false) => {
@@ -101,6 +127,9 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
 
         if (currentFilters.role) {
             params.role = currentFilters.role;
+        }
+        if (currentFilters.configurationId) {
+            params.configurationId = currentFilters.configurationId;
         }
         if (currentFilters.employeeId) {
             params.employeeId = currentFilters.employeeId;
@@ -269,7 +298,8 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                 format,
                 filters.startDate,
                 filters.endDate,
-                filters.role
+                filters.role,
+                filters.configurationId
             );
             toastMethods.success(`${format.toUpperCase()} report exported successfully.`);
         } catch (err: any) {
@@ -546,6 +576,7 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                         searchQuery={searchQuery}
                         departments={departments}
                         teams={availableTeams}
+                        configurations={configOptions}
                         isLoading={loading}
                         onFilterChange={handleFilterChange}
                         onSearchChange={setSearchQuery}

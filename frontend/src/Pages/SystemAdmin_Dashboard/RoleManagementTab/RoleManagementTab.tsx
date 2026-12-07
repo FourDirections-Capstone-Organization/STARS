@@ -685,7 +685,7 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         setPosLoading(true);
         const mock = getLocalMockRoleData();
         try {
-            const res = await api.get('/api/job-positions');
+            const res = await api.get('/api/job-positions?pageSize=100');
             const data = res.data;
             const normalize = (p: any): JobPositionResponseDTO => ({
                 jobPositionId: p.jobPositionId ?? p.JobPositionId ?? p.id ?? p.Id,
@@ -705,11 +705,7 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                 createdAt: p.createdAt ?? p.CreatedAt,
             });
             const rawPos = data?.data?.items ?? (Array.isArray(data?.data) ? data.data : []);
-            if ((!Array.isArray(rawPos) || rawPos.length === 0) && mock?.MOCK_POSITIONS) {
-                setPositions(mock.MOCK_POSITIONS);
-            } else {
-                setPositions(Array.isArray(rawPos) ? rawPos.map(normalize) : []);
-            }
+            setPositions(Array.isArray(rawPos) ? rawPos.map(normalize) : []);
         } catch (e: any) {
             if (mock?.MOCK_POSITIONS) {
                 setPositions(mock.MOCK_POSITIONS);
@@ -1269,10 +1265,13 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                     if (activate) {
                         toastError('Activation requires backend support. Use the Edit function to update position details.');
                     } else {
-                        const res = await api.delete(`/api/job-positions/${pos.jobPositionId}`);
+                        await api.delete(`/api/job-positions/${pos.jobPositionId}`);
+                        setPositions(prev => prev.filter(p => p.jobPositionId !== pos.jobPositionId));
+                        if (selectedPosId === pos.jobPositionId) setSelectedPosId('');
                         toastSuccess(`Position deactivated.`);
                     }
-                    setConfirmModal(CONFIRM_CLOSED); fetchPositions();
+                    setConfirmModal(CONFIRM_CLOSED);
+                    await fetchPositions();
                 } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to deactivate.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });
@@ -1291,8 +1290,12 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
             onConfirm: empCount > 0 ? () => setConfirmModal(CONFIRM_CLOSED) : async () => {
                 setActionLoading(true);
                 try {
-                    const res = await api.delete(`/api/job-positions/${pos.jobPositionId}`);
-                    toastSuccess('Position deleted.'); setConfirmModal(CONFIRM_CLOSED); fetchPositions();
+                    await api.delete(`/api/job-positions/${pos.jobPositionId}`);
+                    setPositions(prev => prev.filter(p => p.jobPositionId !== pos.jobPositionId));
+                    if (selectedPosId === pos.jobPositionId) setSelectedPosId('');
+                    toastSuccess('Position deleted.');
+                    setConfirmModal(CONFIRM_CLOSED);
+                    await fetchPositions();
                 } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to delete position.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });

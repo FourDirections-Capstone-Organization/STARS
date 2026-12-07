@@ -2881,10 +2881,10 @@ input.emp-picker-checkbox {
 }
 
 
-/* ─── Two-Column Report Layout (Matching KPI Tracking Basis) ─────────────── */
+/* ─── Two-Column Report Layout (Dynamic Full-Width Flow) ─────────────── */
 .report-two-col-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     align-items: start;
     width: 100%;
@@ -2911,7 +2911,7 @@ input.emp-picker-checkbox {
 .report-two-col-right .stats-row-4,
 .report-two-col-right .stats-row-5 {
     display: grid !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) !important;
     gap: 8px !important;
     margin-top: 0 !important;
     margin-bottom: 0 !important;
@@ -2922,7 +2922,7 @@ input.emp-picker-checkbox {
 .report-two-col-right .stats-row-3,
 .report-two-col-right .stats-row-6 {
     display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) !important;
     gap: 8px !important;
     margin-top: 0 !important;
     margin-bottom: 0 !important;
@@ -2931,7 +2931,7 @@ input.emp-picker-checkbox {
 .report-two-col-left .report-summary-grid,
 .report-two-col-right .report-summary-grid {
     display: grid !important;
-    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)) !important;
     gap: 8px !important;
     margin-top: 0 !important;
     margin-bottom: 0 !important;
@@ -2961,7 +2961,7 @@ input.emp-picker-checkbox {
 }
 
 .report-two-col-left .report-charts-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)) !important;
     gap: 10px !important;
     margin-top: 0 !important;
 }

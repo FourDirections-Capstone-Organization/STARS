@@ -126,6 +126,15 @@ export interface ScopeFilterState {
     departmentId?: string;
     teamId?: string;
     employeeId?: string;
+    configurationId?: string;
+}
+
+export interface KpiConfigurationOption {
+    id: string;
+    title: string;
+    targetRole?: string;
+    departmentName?: string;
+    version?: number;
 }
 
 export interface DepartmentOption {

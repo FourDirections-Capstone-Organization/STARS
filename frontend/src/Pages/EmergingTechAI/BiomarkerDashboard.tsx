@@ -472,6 +472,36 @@ export default function BiomarkerDashboard() {
                 />
             </div>
 
+            {/* ── Biomarker Flags Summary ── */}
+            <div className="bd-section">
+                <div className="bd-section-header">
+                    <h4>Biomarker Flag Summary — {safeScanMeta.batchId}</h4>
+                </div>
+                <div className="bd-flags-summary">
+                    <StatusCard
+                        variant="danger"
+                        label="Red Flags"
+                        value={summary.redFlags}
+                        icon={<XCircle size={18} />}
+                        subtext="Immediate action required — compound violations"
+                    />
+                    <StatusCard
+                        variant="warning"
+                        label="Amber Flags"
+                        value={summary.amberFlags}
+                        icon={<AlertTriangle size={18} />}
+                        subtext="Requires monitoring — recurring or trending patterns"
+                    />
+                    <StatusCard
+                        variant="success"
+                        label="Green Flags"
+                        value={summary.greenFlags}
+                        icon={<CheckCircle2 size={18} />}
+                        subtext="Positive resolution — conditions normalized"
+                    />
+                </div>
+            </div>
+
             {/* ── Analytics Overview ── */}
             <div className="bd-section">
                 <div className="bd-section-header">
@@ -631,36 +661,6 @@ export default function BiomarkerDashboard() {
                 totalRecords={totalCount}
                 pageSize={10}
             />
-
-            {/* ── Biomarker Flags Summary ── */}
-            <div className="bd-section">
-                <div className="bd-section-header">
-                    <h4>Biomarker Flag Summary — {safeScanMeta.batchId}</h4>
-                </div>
-                <div className="bd-flags-summary">
-                    <StatusCard
-                        variant="danger"
-                        label="Red Flags"
-                        value={summary.redFlags}
-                        icon={<XCircle size={18} />}
-                        subtext="Immediate action required — compound violations"
-                    />
-                    <StatusCard
-                        variant="warning"
-                        label="Amber Flags"
-                        value={summary.amberFlags}
-                        icon={<AlertTriangle size={18} />}
-                        subtext="Requires monitoring — recurring or trending patterns"
-                    />
-                    <StatusCard
-                        variant="success"
-                        label="Green Flags"
-                        value={summary.greenFlags}
-                        icon={<CheckCircle2 size={18} />}
-                        subtext="Positive resolution — conditions normalized"
-                    />
-                </div>
-            </div>
 
             {/* ── Compliance Note ── */}
             <div className="bd-compliance-note">

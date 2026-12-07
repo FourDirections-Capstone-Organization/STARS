@@ -6,13 +6,15 @@ import {
     RotateCcw,
     Layers,
     Users,
-    Shield
+    Shield,
+    Sliders
 } from 'lucide-react';
 import {
     ScopeFilterState,
     TimeframePreset,
     DepartmentOption,
-    TeamOption
+    TeamOption,
+    KpiConfigurationOption
 } from './types';
 
 interface KpiScopeControlsProps {
@@ -20,6 +22,7 @@ interface KpiScopeControlsProps {
     searchQuery: string;
     departments?: DepartmentOption[];
     teams?: TeamOption[];
+    configurations?: KpiConfigurationOption[];
     isLoading: boolean;
     onFilterChange: (newFilters: Partial<ScopeFilterState>) => void;
     onSearchChange: (query: string) => void;
@@ -33,6 +36,7 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
     searchQuery,
     departments = [],
     teams = [],
+    configurations = [],
     isLoading,
     onFilterChange,
     onSearchChange,
@@ -221,6 +225,32 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                             {teams.map((t) => (
                                 <option key={t.id} value={t.id}>
                                     {t.name}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                )}
+
+                {/* KPI Evaluation Template Dropdown */}
+                {configurations.length > 0 && (
+                    <div className="kpi-filter-item">
+                        <label htmlFor="kpi-template-filter">
+                            <Sliders size={14} />
+                            <span>Template:</span>
+                        </label>
+                        <select
+                            id="kpi-template-filter"
+                            value={filters.configurationId || ''}
+                            onChange={(e) => onFilterChange({ configurationId: e.target.value || undefined })}
+                            aria-label="Filter by KPI evaluation template"
+                            data-testid="kpi-template-select"
+                        >
+                            <option value="">Default (Auto-Resolve)</option>
+                            {configurations.map((cfg) => (
+                                <option key={cfg.id} value={cfg.id}>
+                                    {cfg.title}
+                                    {cfg.targetRole ? ` (${cfg.targetRole})` : ''}
+                                    {cfg.version ? ` v${cfg.version}` : ''}
                                 </option>
                             ))}
                         </select>

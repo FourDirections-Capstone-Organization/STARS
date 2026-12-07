@@ -9,10 +9,10 @@
     width: 100%;
 }
 
-/* ─── Two-Column Dashboard Layout ─── */
+/* ─── Two-Column Dashboard Layout (Dynamic Full-Width Flow) ─── */
 .kpi-two-col-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     align-items: start;
     width: 100%;
@@ -561,10 +561,10 @@
     color: #dc2626;
 }
 
-/* ─── Metric Cards Grid (2x2 in Left Column) ─── */
+/* ─── Metric Cards Grid ─── */
 .kpi-metrics-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 10px;
 }
 

@@ -3016,7 +3016,7 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                                         <div className="card-header-layout">
                                             <div className="card-header-title">
                                                 <Users size={16} color="var(--info, #0284C7)" />
-                                                <h3>Recent Employees</h3>
+                                                <h3>Employee List</h3>
                                             </div>
                                             <button type="button" className="view-all-link" onClick={onViewAll}>View All →</button>
                                         </div>

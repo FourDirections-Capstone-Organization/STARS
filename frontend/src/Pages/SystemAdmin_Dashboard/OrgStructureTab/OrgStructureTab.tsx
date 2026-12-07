@@ -2673,7 +2673,7 @@ export default function OrgStructureTab({
         try {
             const [deptRes, posRes, empRes, teamRes] = await Promise.all([
                 api.get<DeptDTO[]>('/api/Department'),
-                api.get<PosDTO[]>('/api/job-positions'),
+                api.get<PosDTO[]>('/api/job-positions?pageSize=100'),
                 api.get<EmployeeDTO[]>('/api/user'),
                 api.get('/api/Team?pageNumber=1&pageSize=200').catch(() => ({ data: null })),
             ]);
@@ -2686,7 +2686,7 @@ export default function OrgStructureTab({
             const emps = fromResponse(empRes) as EmployeeDTO[] | null;
             const tms = fromResponse(teamRes) as TeamDTO[] | null;
             let nextDepts = Array.isArray(depts) && depts.length > 0 ? depts : (mock?.MOCK_ORG_DEPARTMENTS ?? depts ?? []);
-            let nextPos = Array.isArray(pos) && pos.length > 0 ? pos : (mock?.MOCK_ORG_POSITIONS ?? pos ?? []);
+            let nextPos = Array.isArray(pos) ? pos : (mock?.MOCK_ORG_POSITIONS ?? []);
             let nextEmps = Array.isArray(emps) && emps.length > 0 ? emps : (mock?.MOCK_ORG_EMPLOYEES ?? emps ?? []);
             let nextTeams = Array.isArray(tms) && tms.length > 0 ? tms : (mock?.MOCK_ORG_TEAMS ?? tms ?? []);
 
