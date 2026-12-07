@@ -943,9 +943,9 @@ export default function Login() {
                                 <div className="login-lockout-title">
                                     <Clock size={16} />
                                     <strong>Account temporarily locked</strong>
-                                    {lockout.tier !== null && (
-                                        <span className="login-lockout-tier" data-testid="login-lockout-tier">
-                                            Tier {lockout.tier}{lockout.durationMinutes ? ` — ${lockout.durationMinutes} min cooldown` : ''}
+                                    {lockout.durationMinutes !== null && (
+                                        <span className="login-lockout-duration" data-testid="login-lockout-duration">
+                                            {lockout.durationMinutes} min cooldown
                                         </span>
                                     )}
                                 </div>

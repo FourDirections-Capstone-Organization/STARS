@@ -76,7 +76,6 @@ interface AccountLockedState {
     code?: string;
     lockoutEndUtc?: string;
     retryAfterSeconds?: number;
-    lockoutTier?: number;
 }
 
 // ─── Main Component ────────────────────────────────────────────────────────────
@@ -93,7 +92,6 @@ export default function AccountLocked() {
     const hasLockoutTiming = state?.lockoutEndUtc != null || state?.retryAfterSeconds != null;
     const isTemporary = state?.code === AUTH_LOCKED_OUT || hasLockoutTiming || reason.toLowerCase().includes('temporarily locked');
     const meta = isTemporary ? TEMPORARY_META : getReasonMeta(reason);
-    const tier = typeof state?.lockoutTier === 'number' && state.lockoutTier > 0 ? state.lockoutTier : null;
 
     // Fixed once on arrival; the countdown then runs on the local clock (no polling).
     const [deadlineMs] = useState<number | null>(() =>
@@ -170,7 +168,7 @@ export default function AccountLocked() {
                     {isTemporary && deadlineMs !== null && !temporaryExpired && (
                         <div className="locked-countdown" data-testid="account-locked-countdown" role="timer" aria-live="polite">
                             <span className="locked-countdown-label">
-                                Try again in{tier !== null ? ` · Tier ${tier}` : ''}
+                                Try again in
                             </span>
                             <span className="locked-countdown-value">{formatCountdown(secondsLeft)}</span>
                         </div>
