@@ -258,7 +258,8 @@ sequenceDiagram
 ---
 
 ### Phase 5: Capstone-Frontend-Integration Alignment (Same-Origin Retry, Cross-Origin Guard & Dev Proxy)
-- [ ] **Step 5: Prevent Silent Cross-Origin Cookie Drop in Unified Portal (`LoginPage.tsx`, `LoginConfirmationPage.tsx`, `vite.config.ts`)**
+- [x] **Step 5: Prevent Silent Cross-Origin Cookie Drop in Unified Portal (`LoginPage.tsx`, `LoginConfirmationPage.tsx`, `vite.config.ts`)**
+  - **Result:** Added `fetchWithSameOriginRetry` (+ `isSameOriginProxy`, `isSameOriginChallenge`, `STARS_SAME_ORIGIN_PROXY`) to `mfaAuthFlow.ts`: the same-origin `/api/stars` login is retried once (400 ms) on 502/503/504 or a network error before any cross-origin fallback; aborts and cross-origin URLs are never retried. `PendingMfaChallenge.sameOriginProxy` is set from the issuing candidate. On `/login/confirm`, verifying with "Trust this device" on a cross-origin fallback challenge tries the same-origin proxy first (falling back to the issuing URL only if the proxy is unreachable) and shows a helper note. `vite.config.ts` `/api/stars` gained `cookieDomainRewrite: ''`. DMS/FOMS calls untouched. +7 tests (one existing URL-template assertion updated to the new `${base}` form). `npm test` 99/99 passed (was 92) · `npm run build` OK.
   - **Branch (Capstone-Frontend-Integration):** `step-4-portal-same-origin-retry-and-cookie-alignment` (from `feature/mfa-trusted-device-edge-fix`)
   - **Target Files:**
     - `[MODIFY] src/pages/LoginPage.tsx`:
