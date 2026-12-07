@@ -2177,6 +2177,7 @@ namespace Backend.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("ValidatorHash")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");

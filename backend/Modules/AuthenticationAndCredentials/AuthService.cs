@@ -37,6 +37,8 @@ public class AuthService : IAuthService
     private readonly Lazy<ITotpSecretProtector> _totpSecretProtector;
     private readonly LockoutSettings _lockoutSettings;
     private readonly ILoginLockoutCache? _loginLockoutCache;
+    private readonly TrustedDeviceSettings _trustedDeviceSettings;
+    private readonly ITrustedDeviceCache? _trustedDeviceCache;
     private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthService(
@@ -55,7 +57,9 @@ public class AuthService : IAuthService
         IOptions<MfaSettings>? mfaSettings = null,
         ITotpSecretProtector? totpSecretProtector = null,
         IOptions<LockoutSettings>? lockoutSettings = null,
-        ILoginLockoutCache? loginLockoutCache = null)
+        ILoginLockoutCache? loginLockoutCache = null,
+        IOptions<TrustedDeviceSettings>? trustedDeviceSettings = null,
+        ITrustedDeviceCache? trustedDeviceCache = null)
     {
         _db = db;
         _jwtSettings = jwtSettings.Value;
@@ -77,6 +81,8 @@ public class AuthService : IAuthService
             : new Lazy<ITotpSecretProtector>(() => new TotpSecretProtector(Options.Create(_mfaSettings), Options.Create(_jwtSettings)));
         _lockoutSettings = lockoutSettings?.Value ?? new LockoutSettings();
         _loginLockoutCache = loginLockoutCache;
+        _trustedDeviceSettings = trustedDeviceSettings?.Value ?? new TrustedDeviceSettings();
+        _trustedDeviceCache = trustedDeviceCache;
     }
 
     /// <summary>Temporary progressive login lockout; the controller maps it to 429 + Retry-After.</summary>
@@ -87,7 +93,8 @@ public class AuthService : IAuthService
     private int InactivityTimeoutInMinutes =>
         _sessionSettings.InactivityTimeoutInMinutes > 0 ? _sessionSettings.InactivityTimeoutInMinutes : 15;
 
-    public async Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(LoginDTO dto, string? ipAddress = null, string? userAgent = null)
+    public async Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(
+        LoginDTO dto, string? ipAddress = null, string? userAgent = null, string? trustedDeviceToken = null)
     {
         // Fast path: an active temporary lockout is rejected from memory, with no PostgreSQL query and
         // no PBKDF2 work, even when the password is correct (EC-03).
@@ -201,7 +208,19 @@ public class AuthService : IAuthService
                 return MfaLockedFailure<AuthResponseDTO>(user.MfaLockedUntil.Value, now);
             }
 
-            return await IssueMfaChallengeAsync(user, deviceInfo, ipAddress, location, now);
+            // Trusted device: evaluated only after the password, account status, login lockout and MFA
+            // lockout checks above, so the cookie can only ever replace the second factor (EC-07, EC-08).
+            var trustedDevice = await EvaluateTrustedDeviceAsync(user, trustedDeviceToken, deviceInfo, ipAddress, now);
+            if (trustedDevice.Device is not null)
+                return await CompleteTrustedDeviceLoginAsync(user, trustedDevice.Device, deviceInfo, ipAddress, location, fullName, now);
+
+            // Any revocation staged by the evaluation is saved together with the challenge
+            var challengeResult = await IssueMfaChallengeAsync(user, deviceInfo, ipAddress, location, now);
+            // On the rare failed save the revocation is already in the cache, so the next attempt clears the cookie
+            if (trustedDevice.ClearCookie && challengeResult.Data is not null)
+                challengeResult.Data.ClearTrustedDeviceCookie = true;
+
+            return challengeResult;
         }
 
         var (session, refreshToken) = AddUserSession(
@@ -492,7 +511,9 @@ public class AuthService : IAuthService
         user.ActiveSessionId = null;
         ClearLoginLockoutState(user);
         user.UpdatedAt = now;
-        await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "PasswordReset", now);
+        var revokedTrustedDevices = await RevokeAllSessionsAndPendingChallengesAsync(
+            user.Id, "PasswordReset", now, TrustedDeviceRevokedReasons.PasswordReset);
+        StageTrustedDevicesRevokedLog(user.Id, user.Id, null, revokedTrustedDevices, "a password reset", TrustedDeviceModule);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -592,7 +613,9 @@ public class AuthService : IAuthService
         user.ActiveSessionId = null;
         ClearLoginLockoutState(user);
         user.UpdatedAt = now;
-        await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "PasswordChanged", now);
+        var revokedTrustedDevices = await RevokeAllSessionsAndPendingChallengesAsync(
+            user.Id, "PasswordChanged", now, TrustedDeviceRevokedReasons.PasswordChanged);
+        StageTrustedDevicesRevokedLog(user.Id, user.Id, null, revokedTrustedDevices, "a password change", TrustedDeviceModule);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -1129,7 +1152,10 @@ public class AuthService : IAuthService
         user.ActiveSessionId = null;
         ClearLoginLockoutState(user);
         user.UpdatedAt = now;
-        await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "OnboardingCompleted", now);
+        // The temporary password is replaced, so any device trust earned with it ends too
+        var revokedTrustedDevices = await RevokeAllSessionsAndPendingChallengesAsync(
+            user.Id, "OnboardingCompleted", now, TrustedDeviceRevokedReasons.PasswordChanged);
+        StageTrustedDevicesRevokedLog(user.Id, user.Id, ipAddress, revokedTrustedDevices, "a password change", TrustedDeviceModule);
 
         var deviceInfo = DeviceInfoParser.Parse(userAgent);
         var refreshToken = GenerateRefreshToken();
@@ -1587,7 +1613,8 @@ public class AuthService : IAuthService
 
     /// <summary>Completes a challenge with an authenticator app code (RFC 6238) or an email OTP.</summary>
     public async Task<ApiResponseDTO<AuthResponseDTO>> VerifyMfaOtpAsync(
-        Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null, string method = MfaMethods.Email)
+        Guid challengeId, string challengeToken, string otpCode, string? ipAddress = null, string method = MfaMethods.Email,
+        bool rememberDevice = false)
     {
         if (challengeId == Guid.Empty || string.IsNullOrWhiteSpace(challengeToken))
             return ApiResponseDTO<AuthResponseDTO>.Failure(InvalidChallengeMessage, MfaCodeChallengeInvalid);
@@ -1727,6 +1754,12 @@ public class AuthService : IAuthService
             $"User {fullName} logged in from {challenge.DeviceName} ({factor} confirmed)",
             "Authentication");
 
+        // Opt-in "Trust this device": recorded only now, after a verified second factor (NIST SP 800-63B-4),
+        // and saved in the same SaveChanges as the session
+        var issuedDevice = _trustedDeviceSettings.Enabled && rememberDevice
+            ? await AddTrustedDeviceAsync(user, challenge, ipAddress ?? challenge.IpAddress, now)
+            : null;
+
         try
         {
             await _db.SaveChangesAsync();
@@ -1747,6 +1780,17 @@ public class AuthService : IAuthService
             normalizedMethod, user.EmployeeNumber, challenge.DeviceName);
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
+
+        if (issuedDevice is { } issued)
+        {
+            foreach (var evicted in issued.Evicted)
+                _trustedDeviceCache?.MarkRevoked(evicted.Selector, evicted.UserId, evicted.ExpiresAt);
+
+            CacheTrustedDevice(issued.Device);
+            response.TrustedDeviceExpiresAt = DateTime.SpecifyKind(issued.Device.ExpiresAt, DateTimeKind.Utc);
+            response.IssuedTrustedDeviceCookieValue = issued.CookieValue;
+        }
+
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
     }
 
@@ -2354,6 +2398,365 @@ public class AuthService : IAuthService
         _sessionStateCache?.BumpSessionsVersion(user.Id);
     }
 
+    // ---- Trusted devices ("Remember this device", TrustedDeviceSettings) ----
+    // Split-token cookie "{selector}.{validator}" (OWASP), SHA-256(validator) at rest compared in constant
+    // time, rotation on every use with reuse detection (IETF RFC 9700 §4.14.2), 30-day absolute lifetime,
+    // Browser + OS binding and a bounded number of devices per user (OWASP ASVS v4.0.3 §3.3).
+    // SEC-18: tokens and validator hashes never reach an audit entry or a log line.
+
+    public const string TrustedDeviceCodeNotFound = "TRUSTED_DEVICE_NOT_FOUND";
+
+    private const string TrustedDeviceModule = "Authentication";
+
+    /// <summary>
+    /// Outcome of checking a trusted-device cookie at sign-in: <see cref="Device"/> is set when the second
+    /// factor may be skipped; <see cref="ClearCookie"/> asks the controller to delete a dead cookie.
+    /// </summary>
+    private readonly record struct TrustedDeviceEvaluation(TrustedDevice? Device, bool ClearCookie)
+    {
+        /// <summary>No usable cookie, or another user's trust on a shared browser: leave it in place.</summary>
+        public static TrustedDeviceEvaluation Ignore => default;
+
+        /// <summary>Malformed, unknown, revoked, expired or compromised: delete the cookie.</summary>
+        public static TrustedDeviceEvaluation Reject => new(null, true);
+    }
+
+    private sealed record IssuedTrustedDevice(TrustedDevice Device, string CookieValue, IReadOnlyList<TrustedDevice> Evicted);
+
+    /// <summary>
+    /// Validates the cookie against the cache, then the database. Mismatches revoke the device and stage a
+    /// security alert; the caller's SaveChanges persists them. Never modifies anything for a valid device.
+    /// </summary>
+    private async Task<TrustedDeviceEvaluation> EvaluateTrustedDeviceAsync(
+        User user, string? trustedDeviceToken, ParsedDeviceInfo deviceInfo, string? ipAddress, DateTime now)
+    {
+        // No cookie: no cache lookup and no query
+        if (!_trustedDeviceSettings.Enabled || string.IsNullOrEmpty(trustedDeviceToken))
+            return TrustedDeviceEvaluation.Ignore;
+
+        // EC-16: malformed or tampered values are dropped before any cache or database work
+        if (!TrustedDeviceTokenHelper.TryParseCookieValue(trustedDeviceToken, out var selector, out var validator))
+            return TrustedDeviceEvaluation.Reject;
+
+        // EC-17: revoked, expired and other users' selectors are settled from memory, without PostgreSQL
+        if (_trustedDeviceCache is not null && _trustedDeviceCache.TryGet(selector, out var cached))
+        {
+            if (cached.UserId != user.Id)
+                return TrustedDeviceEvaluation.Ignore;
+
+            if (cached.IsRevoked || cached.ExpiresAt <= now)
+                return TrustedDeviceEvaluation.Reject;
+        }
+
+        var device = await _db.TrustedDevices.FirstOrDefaultAsync(d => d.Selector == selector);
+        if (device is null)
+        {
+            _trustedDeviceCache?.MarkRevoked(selector, user.Id);
+            return TrustedDeviceEvaluation.Reject;
+        }
+
+        // EC-05: another user's cookie on a shared browser is ignored and their trust is left intact
+        if (device.UserId != user.Id)
+        {
+            if (device.RevokedAt is null && device.ExpiresAt > now)
+                CacheTrustedDevice(device);
+            return TrustedDeviceEvaluation.Ignore;
+        }
+
+        if (device.RevokedAt.HasValue)
+        {
+            _trustedDeviceCache?.MarkRevoked(device.Selector, device.UserId, device.ExpiresAt);
+            return TrustedDeviceEvaluation.Reject;
+        }
+
+        // EC-04: the 30-day lifetime is absolute; use never extends it
+        if (device.ExpiresAt <= now)
+            return TrustedDeviceEvaluation.Reject;
+
+        // EC-03: a known selector with the wrong validator is a replayed (already rotated) or forged cookie
+        if (!TrustedDeviceTokenHelper.ValidatorMatches(validator, device.ValidatorHash))
+        {
+            RevokeCompromisedTrustedDevice(
+                device, TrustedDeviceRevokedReasons.TokenMismatch, "authn_trusted_device_mismatch",
+                "presented an invalid or previously used token", ipAddress, now);
+            return TrustedDeviceEvaluation.Reject;
+        }
+
+        // EC-06: the cookie was copied to another browser family or operating system
+        if (_trustedDeviceSettings.EnforceDeviceBinding && !MatchesDeviceBinding(device, deviceInfo))
+        {
+            RevokeCompromisedTrustedDevice(
+                device, TrustedDeviceRevokedReasons.DeviceMismatch, "authn_trusted_device_context_mismatch",
+                $"was presented from a different browser or operating system ({deviceInfo.Browser} on {deviceInfo.OperatingSystem})",
+                ipAddress, now);
+            return TrustedDeviceEvaluation.Reject;
+        }
+
+        return new TrustedDeviceEvaluation(device, false);
+    }
+
+    /// <summary>Browser family and OS must match the ones recorded at issuance (IP is audited, not bound).</summary>
+    private static bool MatchesDeviceBinding(TrustedDevice device, ParsedDeviceInfo deviceInfo) =>
+        string.Equals(device.Browser, Truncate(deviceInfo.Browser, 60, "Unknown Browser"), StringComparison.OrdinalIgnoreCase)
+        && string.Equals(device.OperatingSystem, Truncate(deviceInfo.OperatingSystem, 60, "Unknown OS"), StringComparison.OrdinalIgnoreCase);
+
+    private void RevokeCompromisedTrustedDevice(
+        TrustedDevice device, string reason, string alertCode, string detail, string? ipAddress, DateTime now)
+    {
+        TrustedDeviceRevocation.Revoke(device, _trustedDeviceCache, reason, now);
+
+        _auditLogService.StageLog(
+            device.UserId,
+            AuditActionType.BlockedAction,
+            "TrustedDevice",
+            device.Id,
+            ipAddress,
+            $"Security Alert ({alertCode}): Trusted device {device.DeviceName} {detail} from IP {DisplayIp(ipAddress)}. " +
+            "Device trust revoked; sign-in verification required.",
+            TrustedDeviceModule);
+
+        _logger.LogWarning(
+            "Trusted device {DeviceId} of user {UserId} revoked: {Reason}", device.Id, device.UserId, reason);
+    }
+
+    /// <summary>
+    /// EC-02: signs in without a second factor, rotating the validator (the absolute ExpiresAt is kept)
+    /// and creating the session in one SaveChanges.
+    /// </summary>
+    private async Task<ApiResponseDTO<AuthResponseDTO>> CompleteTrustedDeviceLoginAsync(
+        User user, TrustedDevice device, ParsedDeviceInfo deviceInfo, string? ipAddress, string location,
+        string fullName, DateTime now)
+    {
+        string? rotatedCookieValue = null;
+        if (_trustedDeviceSettings.RotateTokenOnUse)
+        {
+            var rotated = TrustedDeviceTokenHelper.GenerateRotatedValidator(device.Selector);
+            device.ValidatorHash = rotated.ValidatorHash;
+            rotatedCookieValue = rotated.CookieValue;
+        }
+
+        device.LastUsedAt = now;
+        if (!string.IsNullOrWhiteSpace(ipAddress))
+            device.IpAddress = Truncate(ipAddress, 64, string.Empty);
+        device.Location = Truncate(location, 160, "Approximate location unavailable");
+
+        var (session, refreshToken) = AddUserSession(
+            user, deviceInfo.DeviceName, deviceInfo.DeviceType, deviceInfo.Browser, deviceInfo.OperatingSystem,
+            ipAddress, location, now);
+
+        var accessToken = GenerateJwtToken(user, session.Id);
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Login,
+            "User",
+            user.Id,
+            ipAddress,
+            $"User {fullName} logged in from {deviceInfo.DeviceName} (trusted device — MFA bypassed)",
+            TrustedDeviceModule);
+
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // ValidatorHash is a concurrency token: a simultaneous sign-in with the same cookie already
+            // rotated it. Nothing is revoked; the browser keeps the winner's cookie.
+            _db.ChangeTracker.Clear();
+            return ApiResponseDTO<AuthResponseDTO>.Failure("Sign-in could not be completed. Please try again.");
+        }
+
+        CacheTrustedDevice(device);
+        WarmSessionCache(user, session.Id, now);
+
+        _logger.LogInformation(
+            "User logged in with a trusted device: {EmployeeNumber} ({DeviceName})", user.EmployeeNumber, deviceInfo.DeviceName);
+
+        var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
+        response.TrustedDeviceUsed = true;
+        response.TrustedDeviceExpiresAt = DateTime.SpecifyKind(device.ExpiresAt, DateTimeKind.Utc);
+        response.IssuedTrustedDeviceCookieValue = rotatedCookieValue;
+
+        return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
+    }
+
+    /// <summary>
+    /// Stages a new trusted device for the browser that completed <paramref name="challenge"/>. EC-14: at the
+    /// cap, the least recently used devices are revoked in the same save. The caller saves and, afterwards,
+    /// updates the cache for the device and the evicted ones.
+    /// </summary>
+    private async Task<IssuedTrustedDevice> AddTrustedDeviceAsync(User user, MfaChallenge challenge, string? ipAddress, DateTime now)
+    {
+        var maxDevices = _trustedDeviceSettings.EffectiveMaxDevicesPerUser;
+        var trustDays = _trustedDeviceSettings.EffectiveTrustDurationDays;
+
+        var active = await _db.TrustedDevices
+            .Where(d => d.UserId == user.Id && d.RevokedAt == null && d.ExpiresAt > now)
+            .OrderBy(d => d.LastUsedAt)
+            .ThenBy(d => d.CreatedAt)
+            .ToListAsync();
+
+        var evicted = active.Take(Math.Max(0, active.Count - maxDevices + 1)).ToList();
+        foreach (var old in evicted)
+        {
+            old.RevokedAt = now;
+            old.RevokedReason = TrustedDeviceRevokedReasons.DeviceLimitEvicted;
+        }
+
+        var token = TrustedDeviceTokenHelper.GenerateToken();
+        var device = new TrustedDevice
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            Selector = token.Selector,
+            ValidatorHash = token.ValidatorHash,
+            DeviceName = challenge.DeviceName,
+            DeviceType = challenge.DeviceType,
+            Browser = challenge.Browser,
+            OperatingSystem = challenge.OperatingSystem,
+            IpAddress = string.IsNullOrWhiteSpace(ipAddress) ? null : Truncate(ipAddress, 64, string.Empty),
+            Location = challenge.Location,
+            CreatedAt = now,
+            LastUsedAt = now,
+            ExpiresAt = now.AddDays(trustDays)
+        };
+        _db.TrustedDevices.Add(device);
+
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.Create,
+            "TrustedDevice",
+            device.Id,
+            ipAddress,
+            $"Trusted device added: {device.DeviceName} (valid for {trustDays} days)" +
+            (evicted.Count > 0
+                ? $"; {evicted.Count} least recently used trusted device(s) removed (limit {maxDevices})"
+                : string.Empty),
+            TrustedDeviceModule);
+
+        return new IssuedTrustedDevice(device, token.CookieValue, evicted);
+    }
+
+    private void CacheTrustedDevice(TrustedDevice device) =>
+        _trustedDeviceCache?.Set(new TrustedDeviceCacheEntry(
+            device.Id,
+            device.UserId,
+            device.Selector,
+            device.ValidatorHash,
+            device.Browser,
+            device.OperatingSystem,
+            DateTime.SpecifyKind(device.ExpiresAt, DateTimeKind.Utc)));
+
+    /// <summary>Stages one audit entry for a bulk revocation triggered by a security event (none when nothing was revoked).</summary>
+    private void StageTrustedDevicesRevokedLog(Guid? actorUserId, Guid userId, string? ipAddress, int count, string cause, string module)
+    {
+        if (count <= 0)
+            return;
+
+        _auditLogService.StageLog(
+            actorUserId,
+            AuditActionType.Update,
+            "TrustedDevice",
+            userId,
+            ipAddress,
+            $"{count} trusted device(s) revoked after {cause}; sign-in verification is required on those browsers",
+            module);
+    }
+
+    public async Task<ApiResponseDTO<TrustedDevicesListResponseDTO>> GetTrustedDevicesAsync(Guid userId, string? currentDeviceToken = null)
+    {
+        var now = DateTime.UtcNow;
+        var currentSelector = TrustedDeviceTokenHelper.TryParseCookieValue(currentDeviceToken, out var selector, out _)
+            ? selector
+            : null;
+
+        var devices = await _db.TrustedDevices
+            .AsNoTracking()
+            .Where(d => d.UserId == userId && d.RevokedAt == null && d.ExpiresAt > now)
+            .OrderByDescending(d => d.LastUsedAt)
+            .Select(d => new TrustedDeviceItemDTO
+            {
+                Id = d.Id,
+                DeviceName = d.DeviceName,
+                DeviceType = d.DeviceType,
+                Browser = d.Browser,
+                OperatingSystem = d.OperatingSystem,
+                IpAddress = d.IpAddress,
+                Location = d.Location,
+                CreatedAt = d.CreatedAt,
+                LastUsedAt = d.LastUsedAt,
+                ExpiresAt = d.ExpiresAt,
+                IsCurrentDevice = currentSelector != null && d.Selector == currentSelector
+            })
+            .ToListAsync();
+
+        return ApiResponseDTO<TrustedDevicesListResponseDTO>.Success(new TrustedDevicesListResponseDTO
+        {
+            Devices = devices,
+            MaxTrustedDevices = _trustedDeviceSettings.EffectiveMaxDevicesPerUser,
+            TrustDurationDays = _trustedDeviceSettings.EffectiveTrustDurationDays
+        });
+    }
+
+    public async Task<ApiResponseDTO<bool>> RevokeTrustedDeviceAsync(
+        Guid userId, Guid deviceId, string? ipAddress = null, string? currentDeviceToken = null)
+    {
+        var now = DateTime.UtcNow;
+        var device = await _db.TrustedDevices
+            .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId && d.RevokedAt == null);
+
+        if (device is null || device.ExpiresAt <= now)
+            return ApiResponseDTO<bool>.Failure("Trusted device not found or already removed.", TrustedDeviceCodeNotFound);
+
+        var isCurrentDevice = TrustedDeviceTokenHelper.TryParseCookieValue(currentDeviceToken, out var selector, out _)
+            && selector == device.Selector;
+
+        TrustedDeviceRevocation.Revoke(device, _trustedDeviceCache, TrustedDeviceRevokedReasons.UserRevoked, now);
+
+        _auditLogService.StageLog(
+            userId,
+            AuditActionType.Update,
+            "TrustedDevice",
+            device.Id,
+            ipAddress,
+            $"Trusted device removed: {device.DeviceName}",
+            TrustedDeviceModule);
+
+        await _db.SaveChangesAsync();
+        _sessionStateCache?.BumpSessionsVersion(userId);
+
+        return ApiResponseDTO<bool>.Success(isCurrentDevice,
+            "Trusted device removed. Signing in from it will require a verification code again.");
+    }
+
+    public async Task<ApiResponseDTO<int>> RevokeAllTrustedDevicesAsync(Guid userId, string? ipAddress = null)
+    {
+        var now = DateTime.UtcNow;
+        var revoked = await TrustedDeviceRevocation.RevokeAllActiveAsync(
+            _db, _trustedDeviceCache, userId, TrustedDeviceRevokedReasons.UserRevokedAll, now);
+
+        if (revoked > 0)
+        {
+            _auditLogService.StageLog(
+                userId,
+                AuditActionType.Update,
+                "TrustedDevice",
+                userId,
+                ipAddress,
+                $"All trusted devices removed ({revoked})",
+                TrustedDeviceModule);
+
+            await _db.SaveChangesAsync();
+            _sessionStateCache?.BumpSessionsVersion(userId);
+        }
+
+        return ApiResponseDTO<int>.Success(revoked,
+            revoked > 0
+                ? "All trusted devices removed. Every browser will require a verification code at the next sign-in."
+                : "You have no trusted devices.");
+    }
+
     // ---- Authenticator app (RFC 6238 TOTP) enrollment ----
     // OWASP MFA Cheat Sheet: re-authenticate with the current password before setup and disable, and
     // require a live code before a new factor is activated, so an abandoned setup never locks anyone out.
@@ -2596,6 +2999,11 @@ public class AuthService : IAuthService
             oldValue: "{\"IsTotpEnabled\":\"true\"}",
             newValue: "{\"IsTotpEnabled\":\"false\"}");
 
+        // EC-13: trust earned with the removed authenticator ends with it
+        var revokedTrustedDevices = await TrustedDeviceRevocation.RevokeAllActiveAsync(
+            _db, _trustedDeviceCache, user.Id, TrustedDeviceRevokedReasons.MfaMethodChanged, now);
+        StageTrustedDevicesRevokedLog(user.Id, user.Id, ipAddress, revokedTrustedDevices, "the authenticator app was disabled", TotpModule);
+
         await _db.SaveChangesAsync();
         await InvalidatePendingChallengeCacheAsync(user.Id);
 
@@ -2647,6 +3055,11 @@ public class AuthService : IAuthService
             "UserManagement",
             oldValue: "{\"IsTotpEnabled\":\"true\"}",
             newValue: "{\"IsTotpEnabled\":\"false\"}");
+
+        // EC-13: a lost or compromised phone also ends every browser's device trust
+        var revokedTrustedDevices = await TrustedDeviceRevocation.RevokeAllActiveAsync(
+            _db, _trustedDeviceCache, user.Id, TrustedDeviceRevokedReasons.AdminTotpReset, now);
+        StageTrustedDevicesRevokedLog(actorUserId, user.Id, ipAddress, revokedTrustedDevices, "a manager reset the authenticator app", "UserManagement");
 
         await _db.SaveChangesAsync();
 
@@ -2756,9 +3169,13 @@ public class AuthService : IAuthService
 
     /// <summary>
     /// SEC-17 / SEC-20: revokes every session, cancels pending MFA challenges and discards any
-    /// unconfirmed authenticator enrollment. The caller saves.
+    /// unconfirmed authenticator enrollment. With <paramref name="trustedDeviceRevokedReason"/> (password
+    /// change, reset, onboarding) every trusted device is revoked too; a plain sign-out passes null, so the
+    /// browser keeps its device trust (EC-09). The caller saves.
     /// </summary>
-    private async System.Threading.Tasks.Task RevokeAllSessionsAndPendingChallengesAsync(Guid userId, string reason, DateTime now)
+    /// <returns>The number of trusted devices revoked.</returns>
+    private async Task<int> RevokeAllSessionsAndPendingChallengesAsync(
+        Guid userId, string reason, DateTime now, string? trustedDeviceRevokedReason = null)
     {
         var user = await _db.Users.FindAsync(userId);
         if (user is not null)
@@ -2783,6 +3200,10 @@ public class AuthService : IAuthService
             challenge.Status = MfaChallengeStatus.Cancelled;
             _mfaChallengeCache?.Invalidate(challenge.Id);
         }
+
+        return trustedDeviceRevokedReason is null
+            ? 0
+            : await TrustedDeviceRevocation.RevokeAllActiveAsync(_db, _trustedDeviceCache, userId, trustedDeviceRevokedReason, now);
     }
 
     private async Task<string> ResolveLocationSafeAsync(string? ipAddress)
