@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -76,14 +77,15 @@ public class TrustedDeviceAuthTests : IDisposable
         RefreshTokenExpirationInDays = 7
     };
 
-    private AuthService CreateAuthService(TrustedDeviceSettings? settings = null, bool withTrustedCache = true)
+    private AuthService CreateAuthService(
+        TrustedDeviceSettings? settings = null, bool withTrustedCache = true, ILogger<AuthService>? logger = null)
     {
         return new AuthService(
             _db,
             Options.Create(Jwt()),
             Mock.Of<IEmailService>(),
             new AuditLogService(_db, NullLogger<AuditLogService>.Instance),
-            NullLogger<AuthService>.Instance,
+            logger ?? NullLogger<AuthService>.Instance,
             sessionStateCache: _sessionCache,
             mfaChallengeCache: _mfaCache,
             emailQueue: _queue,
@@ -296,12 +298,14 @@ public class TrustedDeviceAuthTests : IDisposable
     }
 
     // ── EC-03: replay of a rotated validator ─────────────────────────────────
+    // With the rotation grace window disabled any replay revokes at once; EC-E03 covers the replay after
+    // the default 60-second window has closed.
 
     [Fact]
     public async Task EC03_ReplayedPreRotationCookie_RevokesDevice_ClearsCookie_AndAlerts()
     {
         var user = await SeedUserAsync();
-        var auth = CreateAuthService();
+        var auth = CreateAuthService(new TrustedDeviceSettings { RotationGraceWindowSeconds = 0 });
         var original = await TrustBrowserAsync(auth);
         var rotated = (await LoginWithCookieAsync(auth, original)).Data!.IssuedTrustedDeviceCookieValue!;
 
@@ -787,7 +791,7 @@ public class TrustedDeviceAuthTests : IDisposable
     public async Task WorksWithoutCache_UsingTheDatabaseOnly()
     {
         await SeedUserAsync();
-        var auth = CreateAuthService(withTrustedCache: false);
+        var auth = CreateAuthService(new TrustedDeviceSettings { RotationGraceWindowSeconds = 0 }, withTrustedCache: false);
         var cookie = await TrustBrowserAsync(auth);
 
         var first = await LoginWithCookieAsync(auth, cookie);
@@ -823,7 +827,8 @@ public class TrustedDeviceAuthTests : IDisposable
     public async Task RawTokens_AndHashes_NeverReachJsonOrAuditLogs()
     {
         var user = await SeedUserAsync();
-        var auth = CreateAuthService();
+        var logger = new CapturingLogger<AuthService>();
+        var auth = CreateAuthService(new TrustedDeviceSettings { RotationGraceWindowSeconds = 0 }, logger: logger);
         var verify = await SignInWithMfaAsync(auth, rememberDevice: true);
         var cookie = verify.Data!.IssuedTrustedDeviceCookieValue!;
         var login = await LoginWithCookieAsync(auth, cookie);
@@ -844,6 +849,10 @@ public class TrustedDeviceAuthTests : IDisposable
         Assert.Contains(logs, l => l.Description.Contains("Trusted device added"));
         Assert.DoesNotContain(logs, l => secrets.Any(s =>
             l.Description.Contains(s) || (l.NewValue ?? "").Contains(s) || (l.OldValue ?? "").Contains(s)));
+
+        // EC-E14: the structured diagnostics carry reason codes only
+        Assert.Contains(logger.Messages, m => m.Contains(AuthService.TrustedDeviceDiagnosticReasons.TokenMismatch));
+        Assert.DoesNotContain(logger.Messages, m => secrets.Any(m.Contains));
     }
 
     // ── Controller cookie contract ───────────────────────────────────────────
@@ -882,7 +891,7 @@ public class TrustedDeviceAuthTests : IDisposable
     {
         var cookie = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), true))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), true, It.IsAny<string?>()))
             .ReturnsAsync(IssuedResult(cookie));
         var controller = CreateController(service.Object);
 
@@ -905,7 +914,7 @@ public class TrustedDeviceAuthTests : IDisposable
     {
         var cookie = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>()))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>()))
             .ReturnsAsync(IssuedResult(cookie));
         var controller = CreateController(service.Object, scheme: "http");
         controller.Request.Headers["X-Forwarded-Proto"] = "https";
@@ -921,7 +930,7 @@ public class TrustedDeviceAuthTests : IDisposable
     {
         var cookie = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>()))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>()))
             .ReturnsAsync(IssuedResult(cookie));
         var controller = CreateController(service.Object, scheme: "http");
 
@@ -937,14 +946,14 @@ public class TrustedDeviceAuthTests : IDisposable
     public async Task Controller_VerifyWithoutIssuedToken_SetsNoCookie()
     {
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), false))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), false, It.IsAny<string?>()))
             .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO { AccessToken = "a" }));
         var controller = CreateController(service.Object);
 
         await controller.VerifyMfa(new MfaVerifyRequestDTO());
 
         Assert.Equal(string.Empty, SetCookie(controller));
-        service.Verify(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), false), Times.Once);
+        service.Verify(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), false, It.IsAny<string?>()), Times.Once);
     }
 
     [Fact]
@@ -953,7 +962,7 @@ public class TrustedDeviceAuthTests : IDisposable
         var incoming = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
         var rotated = TrustedDeviceTokenHelper.GenerateRotatedValidator(SelectorOf(incoming)).CookieValue;
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), incoming))
+        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), incoming, It.IsAny<string?>(), It.IsAny<string?>()))
             .ReturnsAsync(IssuedResult(rotated, trustedUsed: true));
         var controller = CreateController(service.Object, cookieHeader: $"{TrustedDeviceSettings.CookieName}={incoming}");
 
@@ -967,13 +976,13 @@ public class TrustedDeviceAuthTests : IDisposable
     {
         var incoming = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
+        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
             .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO { RequiresMfa = true }));
         var controller = CreateController(service.Object, scheme: "http", cookieHeader: $"{TrustedDeviceSettings.DevelopmentCookieName}={incoming}");
 
         await controller.Login(new LoginDTO());
 
-        service.Verify(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), incoming), Times.Once);
+        service.Verify(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), incoming, It.IsAny<string?>(), It.IsAny<string?>()), Times.Once);
         Assert.Equal(string.Empty, SetCookie(controller));
     }
 
@@ -982,7 +991,7 @@ public class TrustedDeviceAuthTests : IDisposable
     {
         var incoming = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
+        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
             .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO { RequiresMfa = true, ClearTrustedDeviceCookie = true }));
         var controller = CreateController(service.Object, cookieHeader: $"{TrustedDeviceSettings.CookieName}={incoming}");
 
@@ -1049,5 +1058,379 @@ public class TrustedDeviceAuthTests : IDisposable
         Assert.IsType<UnauthorizedObjectResult>(await controller.GetTrustedDevices());
         Assert.IsType<UnauthorizedObjectResult>(await controller.RevokeTrustedDevice(Guid.NewGuid()));
         Assert.IsType<UnauthorizedObjectResult>(await controller.RevokeAllTrustedDevices());
+    }
+
+    // ══ Edge persistence fix: EC-E01 .. EC-E09, EC-E14 (docs/MFA_TRUSTED_DEVICE_EDGE_PERSISTENCE_FIX_PLAN.md) ══
+
+    private const string WindowsEdge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+    private const string LegacyWindowsEdge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36 Edge/18.19041";
+    private const string EdgeSecChUa = "\"Microsoft Edge\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"";
+    private const string WindowsPlatform = "\"Windows\"";
+
+    /// <summary>Moves the previous validator's grace window into the past, as if more than 60 s had elapsed.</summary>
+    private async Task CloseGraceWindowAsync(string cookie)
+    {
+        var device = await _db.TrustedDevices.SingleAsync(d => d.Selector == SelectorOf(cookie));
+        device.PreviousValidatorExpiresAt = DateTime.UtcNow.AddSeconds(-1);
+        await _db.SaveChangesAsync();
+    }
+
+    /// <summary>Password step without the cookie (it was not sent), then MFA while the browser still holds it.</summary>
+    private async Task<ApiResponseDTO<AuthResponseDTO>> RetrustWithExistingCookieAsync(AuthService auth, string existingCookie)
+    {
+        var login = await auth.LoginAsync(Credentials(), Ip, WindowsChrome, null);
+        Assert.True(login.Data!.RequiresMfa);
+        var id = login.Data.MfaChallengeId!.Value;
+        var token = login.Data.MfaChallengeToken!;
+        Assert.True((await auth.SendMfaEmailOtpAsync(id, token, Ip)).IsSuccess);
+        return await auth.VerifyMfaOtpAsync(id, token, _queue.LastOtp, Ip, MfaMethods.Email, rememberDevice: true, existingCookie);
+    }
+
+    [Fact]
+    public async Task ECE01_DroppedRotatedCookie_PreviousValidatorWithinGrace_IsAccepted_AndRotatesAgain()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var v1 = await TrustBrowserAsync(auth);
+        var v2 = (await LoginWithCookieAsync(auth, v1)).Data!.IssuedTrustedDeviceCookieValue!;
+        var afterFirst = await ReloadDeviceAsync(v1);
+        Assert.NotNull(afterFirst.PreviousValidatorHash);
+        Assert.InRange(afterFirst.PreviousValidatorExpiresAt!.Value, DateTime.UtcNow.AddSeconds(50), DateTime.UtcNow.AddSeconds(61));
+
+        // Edge never stored the Set-Cookie carrying v2 and signs in again with v1
+        var retry = await LoginWithCookieAsync(auth, v1);
+
+        AssertBypassed(retry);
+        var v3 = retry.Data!.IssuedTrustedDeviceCookieValue!;
+        Assert.NotEqual(v1, v3);
+        Assert.NotEqual(v2, v3);
+        var device = await ReloadDeviceAsync(v1);
+        Assert.Null(device.RevokedAt);
+        Assert.Equal(afterFirst.ValidatorHash, device.PreviousValidatorHash); // only the immediately preceding hash
+        Assert.False(await _db.AuditLogs.AnyAsync(l => l.UserId == user.Id && l.ActionType == AuditActionType.BlockedAction));
+
+        Assert.True(_trustedCache.TryGet(SelectorOf(v1), out var cached));
+        Assert.Equal(device.ValidatorHash, cached.ValidatorHash);
+        Assert.Equal(device.PreviousValidatorHash, cached.PreviousValidatorHash);
+        Assert.NotNull(cached.PreviousValidatorExpiresAt);
+
+        AssertBypassed(await LoginWithCookieAsync(auth, v3));
+    }
+
+    [Fact]
+    public async Task ECE02_TwoTabsWithTheSameCookie_BothStayTrusted()
+    {
+        await SeedUserAsync();
+        var auth = CreateAuthService();
+        var shared = await TrustBrowserAsync(auth);
+
+        var tabA = await LoginWithCookieAsync(auth, shared);
+        var tabB = await LoginWithCookieAsync(auth, shared);
+
+        AssertBypassed(tabA);
+        AssertBypassed(tabB);
+        // Tab A's cookie is now the previous validator and is still inside its own grace window
+        AssertBypassed(await LoginWithCookieAsync(auth, tabA.Data!.IssuedTrustedDeviceCookieValue));
+        Assert.Null((await ReloadDeviceAsync(shared)).RevokedAt);
+    }
+
+    [Fact]
+    public async Task ECE03_ReplayAfterGraceWindow_RevokesDevice_ClearsCookie_AndAlerts()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var v1 = await TrustBrowserAsync(auth);
+        var v2 = (await LoginWithCookieAsync(auth, v1)).Data!.IssuedTrustedDeviceCookieValue!;
+        await CloseGraceWindowAsync(v1);
+
+        AssertMfaRequired(await LoginWithCookieAsync(auth, v1), clearCookie: true);
+
+        var device = await ReloadDeviceAsync(v1);
+        Assert.Equal(TrustedDeviceRevokedReasons.TokenMismatch, device.RevokedReason);
+        Assert.True(await _db.AuditLogs.AnyAsync(l =>
+            l.UserId == user.Id && l.Description.Contains("authn_trusted_device_mismatch")));
+        AssertMfaRequired(await LoginWithCookieAsync(auth, v2), clearCookie: true);
+    }
+
+    [Fact]
+    public async Task ECE04_ForgedValidatorInsideGraceWindow_RevokesImmediately()
+    {
+        await SeedUserAsync();
+        var auth = CreateAuthService();
+        var v1 = await TrustBrowserAsync(auth);
+        await LoginWithCookieAsync(auth, v1); // opens a grace window for v1
+        var forged = TrustedDeviceTokenHelper.GenerateRotatedValidator(SelectorOf(v1)).CookieValue;
+
+        AssertMfaRequired(await LoginWithCookieAsync(auth, forged), clearCookie: true);
+
+        Assert.Equal(TrustedDeviceRevokedReasons.TokenMismatch, (await ReloadDeviceAsync(v1)).RevokedReason);
+        AssertMfaRequired(await LoginWithCookieAsync(auth, v1), clearCookie: true);
+    }
+
+    [Fact]
+    public async Task ECE05_PreviousValidatorInsideGraceFromAnotherOsOrEngine_RevokesForDeviceMismatch()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var v1 = await TrustBrowserAsync(auth);
+        await LoginWithCookieAsync(auth, v1);
+
+        AssertMfaRequired(await LoginWithCookieAsync(auth, v1, LinuxFirefox), clearCookie: true);
+
+        Assert.Equal(TrustedDeviceRevokedReasons.DeviceMismatch, (await ReloadDeviceAsync(v1)).RevokedReason);
+        Assert.True(await _db.AuditLogs.AnyAsync(l =>
+            l.UserId == user.Id && l.Description.Contains("authn_trusted_device_context_mismatch")));
+    }
+
+    [Fact]
+    public async Task GraceWindowDisabled_StoresNoPreviousValidator()
+    {
+        await SeedUserAsync();
+        var auth = CreateAuthService(new TrustedDeviceSettings { RotationGraceWindowSeconds = 0 });
+        var v1 = await TrustBrowserAsync(auth);
+
+        AssertBypassed(await LoginWithCookieAsync(auth, v1));
+
+        var device = await ReloadDeviceAsync(v1);
+        Assert.Null(device.PreviousValidatorHash);
+        Assert.Null(device.PreviousValidatorExpiresAt);
+    }
+
+    [Fact]
+    public async Task ECE06_EdgeWithReducedUserAgent_AndClientHints_StaysTrusted()
+    {
+        await SeedUserAsync();
+        var auth = CreateAuthService();
+        var cookie = await TrustBrowserAsync(auth, WindowsEdge);
+        var device = await ReloadDeviceAsync(cookie);
+        Assert.Equal("Edge", device.Browser);
+        Assert.Equal("Windows", device.OperatingSystem);
+
+        // Site-compat / reduced User-Agent without "Edg/"; the Client Hints still name Edge on Windows
+        var result = await auth.LoginAsync(Credentials(), Ip, WindowsChromeNewer, cookie, EdgeSecChUa, WindowsPlatform);
+
+        AssertBypassed(result);
+        Assert.Null((await ReloadDeviceAsync(cookie)).RevokedAt);
+    }
+
+    [Fact]
+    public async Task ECE06_ClientHintsAtMfa_RecordEdge_EvenWithReducedUserAgent()
+    {
+        await SeedUserAsync();
+        var auth = CreateAuthService();
+
+        var login = await auth.LoginAsync(Credentials(), Ip, WindowsChrome, null, EdgeSecChUa, WindowsPlatform);
+        var id = login.Data!.MfaChallengeId!.Value;
+        var token = login.Data.MfaChallengeToken!;
+        Assert.True((await auth.SendMfaEmailOtpAsync(id, token, Ip)).IsSuccess);
+        var verify = await auth.VerifyMfaOtpAsync(id, token, _queue.LastOtp, Ip, MfaMethods.Email, rememberDevice: true);
+
+        var cookie = verify.Data!.IssuedTrustedDeviceCookieValue!;
+        Assert.Equal("Edge", (await ReloadDeviceAsync(cookie)).Browser);
+        AssertBypassed(await auth.LoginAsync(Credentials(), Ip, WindowsEdge, cookie));
+    }
+
+    [Fact]
+    public async Task ECE07_LegacyEdgeUserAgentToken_MatchesEdgeBinding()
+    {
+        await SeedUserAsync();
+        var auth = CreateAuthService();
+        var cookie = await TrustBrowserAsync(auth, WindowsEdge);
+
+        AssertBypassed(await LoginWithCookieAsync(auth, cookie, LegacyWindowsEdge));
+    }
+
+    [Fact]
+    public async Task ECE09_SameBrowserRetrust_RenewsRowInPlace_WithoutEvictingOtherDevices()
+    {
+        var user = await SeedUserAsync();
+        var now = DateTime.UtcNow;
+        var others = Enumerable.Range(0, 4).Select(i =>
+        {
+            var token = TrustedDeviceTokenHelper.GenerateToken();
+            return new TrustedDevice
+            {
+                UserId = user.Id,
+                Selector = token.Selector,
+                ValidatorHash = token.ValidatorHash,
+                DeviceName = $"Other device {i}",
+                CreatedAt = now.AddDays(-10),
+                LastUsedAt = now.AddDays(-9 + i),
+                ExpiresAt = now.AddDays(20)
+            };
+        }).ToList();
+        _db.TrustedDevices.AddRange(others);
+        await _db.SaveChangesAsync();
+        var auth = CreateAuthService();
+        var cookie = await TrustBrowserAsync(auth);
+        var original = await ReloadDeviceAsync(cookie);
+        Assert.Equal(5, await ActiveDeviceCountAsync(user.Id));
+
+        var retrust = await RetrustWithExistingCookieAsync(auth, cookie);
+
+        Assert.True(retrust.IsSuccess, retrust.Message);
+        var renewedCookie = retrust.Data!.IssuedTrustedDeviceCookieValue!;
+        Assert.Equal(SelectorOf(cookie), SelectorOf(renewedCookie));
+        Assert.NotEqual(cookie, renewedCookie);
+        Assert.Equal(5, await ActiveDeviceCountAsync(user.Id));
+        Assert.Equal(5, await _db.TrustedDevices.CountAsync(d => d.UserId == user.Id));
+
+        var renewed = await ReloadDeviceAsync(cookie);
+        Assert.Equal(original.Id, renewed.Id);
+        Assert.NotEqual(original.ValidatorHash, renewed.ValidatorHash);
+        Assert.Null(renewed.PreviousValidatorHash);
+        Assert.True(renewed.ExpiresAt >= original.ExpiresAt);
+        Assert.True(await _db.AuditLogs.AnyAsync(l => l.Description.Contains("Trusted device renewed")));
+
+        AssertBypassed(await LoginWithCookieAsync(auth, renewedCookie));
+        AssertMfaRequired(await LoginWithCookieAsync(auth, cookie), clearCookie: true); // old validator, no grace
+    }
+
+    [Fact]
+    public async Task ECE09_RetrustWithForgedOrForeignCookie_AddsANewRow_AndLeavesTheOtherDeviceAlone()
+    {
+        var user = await SeedUserAsync();
+        await SeedUserAsync("TD-0002", "angela.reyes@speedex.test");
+        var auth = CreateAuthService();
+        var mine = await TrustBrowserAsync(auth);
+        var foreign = await TrustBrowserAsync(auth, LinuxFirefox, "TD-0002");
+        var forged = TrustedDeviceTokenHelper.GenerateRotatedValidator(SelectorOf(mine)).CookieValue;
+        var mineBefore = await ReloadDeviceAsync(mine);
+
+        var withForged = await RetrustWithExistingCookieAsync(auth, forged);
+        var withForeign = await RetrustWithExistingCookieAsync(auth, foreign);
+
+        Assert.NotEqual(SelectorOf(mine), SelectorOf(withForged.Data!.IssuedTrustedDeviceCookieValue!));
+        Assert.NotEqual(SelectorOf(foreign), SelectorOf(withForeign.Data!.IssuedTrustedDeviceCookieValue!));
+        Assert.Equal(3, await ActiveDeviceCountAsync(user.Id));
+        Assert.Equal(mineBefore.ValidatorHash, (await ReloadDeviceAsync(mine)).ValidatorHash);
+        AssertBypassed(await LoginWithCookieAsync(auth, foreign, LinuxFirefox, "TD-0002"));
+    }
+
+    [Fact]
+    public async Task ECE14_Diagnostics_LogReasonCodes_WithoutTokensOrHashes()
+    {
+        await SeedUserAsync();
+        var logger = new CapturingLogger<AuthService>();
+        var auth = CreateAuthService(logger: logger);
+        var v1 = await TrustBrowserAsync(auth);
+        var v2 = (await LoginWithCookieAsync(auth, v1)).Data!.IssuedTrustedDeviceCookieValue!;
+
+        await LoginWithCookieAsync(auth, null);
+        await LoginWithCookieAsync(auth, "garbage");
+        await LoginWithCookieAsync(auth, TrustedDeviceTokenHelper.GenerateToken().CookieValue);
+        var v3 = (await LoginWithCookieAsync(auth, v1)).Data!.IssuedTrustedDeviceCookieValue!;
+
+        Assert.Contains(logger.Messages, m => m.Contains(AuthService.TrustedDeviceDiagnosticReasons.NoCookie));
+        Assert.Contains(logger.Messages, m => m.Contains(AuthService.TrustedDeviceDiagnosticReasons.MalformedCookie));
+        Assert.Contains(logger.Messages, m => m.Contains(AuthService.TrustedDeviceDiagnosticReasons.NotFound));
+        Assert.Contains(logger.Messages, m => m.Contains(AuthService.TrustedDeviceDiagnosticReasons.GraceRetrySuccess));
+
+        var device = await ReloadDeviceAsync(v1);
+        var secrets = new[] { v1, v2, v3, v1[23..], v2[23..], v3[23..], SelectorOf(v1), device.ValidatorHash, device.PreviousValidatorHash! };
+        Assert.DoesNotContain(logger.Messages, m => secrets.Any(m.Contains));
+    }
+
+    // ── EC-E08: no-store / Vary headers and Client Hints forwarding ──────────
+
+    private static void AssertNoStoreHeaders(ControllerBase controller)
+    {
+        Assert.Equal("no-store, private", controller.Response.Headers.CacheControl.ToString());
+        Assert.Equal("no-cache", controller.Response.Headers.Pragma.ToString());
+        Assert.Contains("Cookie", controller.Response.Headers.Vary.ToString());
+    }
+
+    [Fact]
+    public async Task ECE08_LoginAndVerify_SendNoStoreHeaders_OnSuccessAndFailure()
+    {
+        var cookie = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
+        var service = new Mock<IAuthService>();
+        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .ReturnsAsync(IssuedResult(cookie, trustedUsed: true));
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "ok", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>()))
+            .ReturnsAsync(IssuedResult(cookie));
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), "bad", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Failure("wrong code", AuthService.MfaCodeInvalidCode));
+
+        var login = CreateController(service.Object);
+        Assert.IsType<OkObjectResult>(await login.Login(new LoginDTO()));
+        AssertNoStoreHeaders(login);
+        Assert.StartsWith($"{TrustedDeviceSettings.CookieName}={cookie}", SetCookie(login));
+
+        var verify = CreateController(service.Object);
+        Assert.IsType<OkObjectResult>(await verify.VerifyMfa(new MfaVerifyRequestDTO { ChallengeToken = "ok", RememberDevice = true }));
+        AssertNoStoreHeaders(verify);
+
+        var failed = CreateController(service.Object);
+        Assert.IsType<BadRequestObjectResult>(await failed.VerifyMfa(new MfaVerifyRequestDTO { ChallengeToken = "bad" }));
+        AssertNoStoreHeaders(failed);
+    }
+
+    [Fact]
+    public async Task ECE08_TrustedDeviceEndpoints_SendNoStoreHeaders()
+    {
+        var userId = Guid.NewGuid();
+        var service = new Mock<IAuthService>();
+        service.Setup(s => s.GetTrustedDevicesAsync(userId, It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<TrustedDevicesListResponseDTO>.Success(new TrustedDevicesListResponseDTO()));
+        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<bool>.Success(false));
+        service.Setup(s => s.RevokeAllTrustedDevicesAsync(userId, It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<int>.Success(0));
+
+        var list = CreateController(service.Object, userId: userId);
+        await list.GetTrustedDevices();
+        AssertNoStoreHeaders(list);
+
+        var revoke = CreateController(service.Object, userId: userId);
+        await revoke.RevokeTrustedDevice(Guid.NewGuid());
+        AssertNoStoreHeaders(revoke);
+
+        var revokeAll = CreateController(service.Object, userId: userId);
+        await revokeAll.RevokeAllTrustedDevices();
+        AssertNoStoreHeaders(revokeAll);
+    }
+
+    [Fact]
+    public async Task Controller_Login_ForwardsClientHints_AndVerifyForwardsExistingCookie()
+    {
+        var incoming = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
+        var service = new Mock<IAuthService>();
+        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO { RequiresMfa = true }));
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO { AccessToken = "a" }));
+        var cookieHeader = $"{TrustedDeviceSettings.CookieName}={incoming}";
+
+        var login = CreateController(service.Object, cookieHeader: cookieHeader);
+        login.Request.Headers["Sec-CH-UA"] = EdgeSecChUa;
+        login.Request.Headers["Sec-CH-UA-Platform"] = WindowsPlatform;
+        await login.Login(new LoginDTO());
+
+        var verify = CreateController(service.Object, cookieHeader: cookieHeader);
+        await verify.VerifyMfa(new MfaVerifyRequestDTO { RememberDevice = true });
+
+        service.Verify(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), incoming, EdgeSecChUa, WindowsPlatform), Times.Once);
+        service.Verify(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), true, incoming), Times.Once);
+    }
+
+    /// <summary>Collects formatted log messages so tests can assert reason codes and the absence of secrets.</summary>
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        private readonly List<string> _messages = new();
+
+        public IReadOnlyList<string> Messages
+        {
+            get { lock (_messages) return _messages.ToList(); }
+        }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (_messages) _messages.Add(formatter(state, exception));
+        }
     }
 }

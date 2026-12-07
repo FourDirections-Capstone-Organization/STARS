@@ -841,9 +841,9 @@ public class MfaTotpFlowTests : IDisposable
         var locked = ApiResponseDTO<MfaResendResponseDTO>.Failure("locked", AuthService.MfaCodeLocked);
         locked.RetryAfterSeconds = 600;
         service.Setup(s => s.SendMfaEmailOtpAsync(It.IsAny<Guid>(), "locked", It.IsAny<string?>())).ReturnsAsync(locked);
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), MfaMethods.Totp, It.IsAny<bool>()))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), MfaMethods.Totp, It.IsAny<bool>(), It.IsAny<string?>()))
             .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO()));
-        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), MfaMethods.Email, It.IsAny<bool>()))
+        service.Setup(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), MfaMethods.Email, It.IsAny<bool>(), It.IsAny<string?>()))
             .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Failure("not sent", AuthService.MfaCodeEmailNotSent));
 
         var cooldownController = CreateController(service.Object);

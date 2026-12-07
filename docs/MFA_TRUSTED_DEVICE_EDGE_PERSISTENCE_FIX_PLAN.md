@@ -206,7 +206,8 @@ sequenceDiagram
 ---
 
 ### Phase 3: Backend AuthService Grace Evaluation, Row Deduplication, Cookie Headers & Diagnostics
-- [ ] **Step 3: Wire Rotation Grace, Client Hints, Same-Browser Reuse, `no-store` Headers & Diagnostics**
+- [x] **Step 3: Wire Rotation Grace, Client Hints, Same-Browser Reuse, `no-store` Headers & Diagnostics**
+  - **Result:** Targeted filter 332/332 passed · full backend suite 1861/1861 passed (+15 new tests, 0 regressions). Same-browser renewal only applies when the presented cookie's validator matches (current, or previous within the grace window) for an active device of the same user; a forged or foreign selector falls back to a new row. `EC03` and `WorksWithoutCache_UsingTheDatabaseOnly` now run with `RotationGraceWindowSeconds = 0`; post-grace replay is covered by `ECE03`. Existing Moq setups for `LoginAsync` / `VerifyMfaOtpAsync` gained `It.IsAny` arguments for the new optional parameters (expression trees cannot omit optional arguments).
   - **Branch (STARS):** `step-2-backend-cookie-headers-dedup-and-diagnostics` (from `feature/mfa-trusted-device-edge-fix`)
   - **Target Files:**
     - `[MODIFY] backend/Modules/AuthenticationAndCredentials/IAuthService.cs`:
