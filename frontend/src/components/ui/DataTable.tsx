@@ -26,13 +26,6 @@ export interface DataTableAction {
     onClick: () => void;
 }
 
-export interface DropdownAction {
-    label: string;
-    icon?: React.ReactNode;
-    onClick: () => void;
-    variant?: 'danger' | 'success' | 'default';
-}
-
 export type DensityMode = 'compact' | 'regular' | 'relaxed';
 
 export interface FilterPreset {
