@@ -262,7 +262,7 @@ sequenceDiagram
 ---
 
 ### Phase 4: STARS Frontend Alignment (First-Party Proxy, Direct Login Opt-In & `<TrustedDevicesCard />`)
-- [ ] **Step 4: Update STARS `vercel.json` & Direct `login.tsx` for Trusted Device Cookie + Opt-In Checkbox**
+- [x] **Step 4: Update STARS `vercel.json` & Direct `login.tsx` for Trusted Device Cookie + Opt-In Checkbox**
   - **Branch (STARS):** `step-3-stars-frontend-trusted-device-login` (from `feature/mfa-trusted-device`)
   - **Target Files:**
     - `[MODIFY] frontend/vercel.json` — Add same-origin API rewrite `{ "source": "/api/(.*)", "destination": "https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net/api/$1" }` before the SPA catch-all so `__Host-stars_mfa_device` is a first-party cookie in production.
@@ -275,6 +275,10 @@ sequenceDiagram
     - `[MODIFY] frontend/src/test/ConcurrentSessionHandling.test.tsx` — Add tests verifying `rememberDevice` defaults to `false`, passes `rememberDevice: true` when checked, and passes `withCredentials: true`.
   - **Verification:**
     - `npm --prefix frontend test` (0 failures).
+  - **Result (2026-12-07):** Full STARS frontend suite **742 / 742** passed (+2 new in `ConcurrentSessionHandling.test.tsx`); `npm run build` clean. Implementation notes:
+    - `authCookieConfig` is `{ baseURL: '', withCredentials: true }`: the empty `baseURL` overrides the global Azure `axios.defaults.baseURL` so cookie-bearing `/api/Auth/login` and `/api/Auth/mfa/verify` calls go same-origin (Vercel rewrite in production, Vite proxy in dev). All other API calls are unchanged.
+    - The helper text sits outside the checkbox `<label>` and is linked with `aria-describedby`, so the `Verification Code` label query stays unambiguous.
+    - `rememberDevice` resets on cancel, terminal MFA errors and successful verify. Existing verify assertions gained `rememberDevice: false` and the cookie config.
 
 - [ ] **Step 5: Create Reusable `<TrustedDevicesCard />` & Mount in Profile Security Settings**
   - **Branch (STARS):** `step-4-stars-frontend-trusted-devices-card` (from `feature/mfa-trusted-device`)
