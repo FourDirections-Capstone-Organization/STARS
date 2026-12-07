@@ -19,6 +19,14 @@ public class ApiResponseDTO<T>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? RetryAfterSeconds { get; set; }
 
+    /// <summary>Login lockout: UTC time the temporary lockout ends (set on AUTH_LOCKED_OUT).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? LockoutEndUtc { get; set; }
+
+    /// <summary>Login lockout: escalation tier, 1 = 15 min, 2 = 30 min, 3+ = 60 min (set on AUTH_LOCKED_OUT).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LockoutTier { get; set; }
+
     public static ApiResponseDTO<T> Success(T? data, string message = "Success")
     {
         return new ApiResponseDTO<T>

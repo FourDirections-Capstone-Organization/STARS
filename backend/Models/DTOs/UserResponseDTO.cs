@@ -23,6 +23,10 @@ public class UserResponseDTO
     public int FailedLoginAttempts { get; set; }
     public DateTime? LockedOutAt { get; set; }
     public string? LockoutReason { get; set; }
+    public DateTime? LockoutEndUtc { get; set; }
+    public int LockoutTier { get; set; }
+    /// <summary>True while a progressive login lockout is still running.</summary>
+    public bool IsTemporarilyLocked => LockoutEndUtc.HasValue && LockoutEndUtc.Value > DateTime.UtcNow;
     public bool IsArchived { get; set; }
     public DateTime? ArchivedAt { get; set; }
     public string AccountStatus { get; set; } = string.Empty;
