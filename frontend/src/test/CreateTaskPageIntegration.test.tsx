@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import AIAssignmentView from '../pages/EmergingTechAI/AIAssignmentView';
+import AIAssignmentView from '../Pages/EmergingTechAI/AIAssignmentView';
 import FomsEndorsementPanel from '../components/FomsFinancialMetrics/FomsEndorsementPanel';
 import LiquidationCorrectionsView from '../components/LiquidationCorrections/LiquidationCorrectionsView';
 import ClientManagementView from '../components/ClientManagement/ClientManagementView';
