@@ -7,7 +7,7 @@ export interface DropdownAction {
     label: string;
     icon?: React.ReactNode;
     onClick: () => void;
-    variant?: 'danger' | 'success' | 'default';
+    variant?: 'danger' | 'success' | 'warning' | 'default';
     disabled?: boolean;
 }
 

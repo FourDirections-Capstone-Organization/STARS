@@ -330,6 +330,82 @@ public class EmailService : IEmailService
         await SendEmailAsync(toEmail, subject, body);
     }
 
+    public const string LoginLockoutAlertEmailSubject = "STARS Security Alert: Sign-In Temporarily Locked";
+
+    /// <summary>
+    /// Builds the out-of-band alert sent once per lockout tier. Holds only the time, attempt count,
+    /// cooldown, IP and device: never passwords or tokens (SEC-18).
+    /// </summary>
+    public (string Subject, string HtmlBody) BuildLoginLockoutAlertEmail(
+        string toName,
+        int failedAttempts,
+        int lockoutTier,
+        int lockoutDurationMinutes,
+        string deviceName,
+        string ipAddress,
+        DateTime occurredAtUtc)
+    {
+        var safeName = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(toName) ? "STARS User" : toName);
+        var safeDevice = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(deviceName) ? "Unknown Device" : deviceName);
+        var safeIp = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(ipAddress) ? "Unavailable" : ipAddress);
+        var safeTime = System.Net.WebUtility.HtmlEncode(
+            DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc).ToString("MMMM d, yyyy 'at' HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture));
+        var attempts = Math.Max(1, failedAttempts);
+        var tier = Math.Max(1, lockoutTier);
+        var minutes = Math.Max(1, lockoutDurationMinutes);
+        var minutesLabel = minutes == 1 ? "1 minute" : $"{minutes} minutes";
+
+        var body = $@"
+            <html>
+            <body style='margin: 0; padding: 0; background-color: #F8FAFC; font-family: Inter, Arial, sans-serif; line-height: 1.6; color: #0B1437;'>
+                <div style='max-width: 560px; margin: 0 auto; padding: 24px;'>
+                    <div style='background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 12px; overflow: hidden;'>
+                        <div style='background-color: #0B1437; padding: 18px 24px;'>
+                            <span style='font-family: Montserrat, Arial, sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF; letter-spacing: 0.5px;'>STARS</span>
+                            <span style='font-size: 12px; color: #F59E0B; margin-left: 8px; letter-spacing: 1px;'>SECURITY ALERT</span>
+                        </div>
+                        <div style='padding: 24px;'>
+                            <p style='margin-top: 0;'>Dear {safeName},</p>
+                            <p>We detected <strong>{attempts} consecutive failed sign-in attempts</strong> on your Speedex Task Allocation &amp; Review System (STARS) account. To protect it, sign-in has been <strong>temporarily locked for {minutesLabel}</strong>.</p>
+
+                            <div style='background-color: #F8FAFC; border: 1px solid #EEF2F6; border-radius: 8px; padding: 12px 16px; margin: 20px 0; font-size: 14px;'>
+                                <p style='margin: 0;'><strong>Time:</strong> {safeTime}</p>
+                                <p style='margin: 4px 0 0;'><strong>Lockout level:</strong> Tier {tier} ({minutesLabel} cooldown)</p>
+                                <p style='margin: 4px 0 0;'><strong>IP address:</strong> {safeIp}</p>
+                                <p style='margin: 4px 0 0;'><strong>Device:</strong> {safeDevice}</p>
+                            </div>
+
+                            <p style='margin-bottom: 8px;'><strong>If this was you</strong>, wait for the cooldown to end and sign in again, or use <em>Forgot Password</em> on the sign-in page to reset your password and unlock your account right away.</p>
+
+                            <div style='background-color: #FFF7ED; border-left: 4px solid #F59E0B; border-radius: 6px; padding: 12px 16px; font-size: 14px;'>
+                                <strong>If this was not you</strong>, someone may be trying to guess your password. Reset your password with <em>Forgot Password</em> and let your Manager know.
+                            </div>
+
+                            <p style='margin-bottom: 0;'>Speedex will never ask you for your password by phone, chat or email.</p>
+                        </div>
+                    </div>
+                    <p style='font-size: 12px; color: #64748B; text-align: center; margin-top: 16px;'>This is an automated message. Please do not reply to this email.</p>
+                </div>
+            </body>
+            </html>
+        ";
+        return (LoginLockoutAlertEmailSubject, body);
+    }
+
+    public async Task SendLoginLockoutAlertEmailAsync(
+        string toEmail,
+        string toName,
+        int failedAttempts,
+        int lockoutTier,
+        int lockoutDurationMinutes,
+        string deviceName,
+        string ipAddress,
+        DateTime occurredAtUtc)
+    {
+        var (subject, body) = BuildLoginLockoutAlertEmail(toName, failedAttempts, lockoutTier, lockoutDurationMinutes, deviceName, ipAddress, occurredAtUtc);
+        await SendEmailAsync(toEmail, subject, body);
+    }
+
     public Task<bool> SendRawEmailAsync(string toEmail, string subject, string htmlBody) =>
         SendEmailAsync(toEmail, subject, htmlBody);
 
