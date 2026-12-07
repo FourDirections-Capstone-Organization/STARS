@@ -326,7 +326,7 @@ sequenceDiagram
 ---
 
 ### Phase 6: Full Regression, Edge-Case Verification, Security Audit & Performance Benchmarks
-- [ ] **Step 7: Run Full Regression Suites, Edge-Case Matrix, Security Audit & Performance Benchmarks**
+- [x] **Step 7: Run Full Regression Suites, Edge-Case Matrix, Security Audit & Performance Benchmarks**
   - **Branch (STARS):** `step-7-regression-security-and-perf-verification` (from `feature/mfa-trusted-device`)
   - **Branch (Capstone-Frontend-Integration):** `step-8-portal-regression-verification` (from `feature/mfa-trusted-device`)
   - **Actions:**
@@ -346,6 +346,11 @@ sequenceDiagram
     5. **Security Verification:**
        - Verify zero raw trusted-device tokens or `ValidatorHash` values appear in `AuditLog` entries, logs (`SEC-18`), or JSON HTTP response bodies (`SEC-06`).
        - Verify `Set-Cookie` headers strictly enforce `HttpOnly`, `Secure` (HTTPS), `SameSite=Lax`, `Path=/`, and `__Host-` prefix on HTTPS.
+  - **Result (2026-12-07):** All green. Backend Release build 0 errors; backend suite **1,799 / 1,799** passed (+8 in `TrustedDevicePerformanceTests.cs`); STARS frontend **748 / 748** (78 files) and `npm run build` clean; Unified Portal **92 / 92** and `npm run build` clean. Implementation notes:
+    - Benchmarks (1,000 iterations): token generate + parse + hash + `FixedTimeEquals` p50 **6.7 µs** (p99 18.5 µs); cache-first rejection of revoked / expired / cross-user cookies p50 **2.6 µs** with the `DbContext` disposed (any query would throw); no-cookie evaluation mean **1.7 µs** against a strict-mock cache (0 lookups) and a disposed `DbContext` (0 queries). All far under the 0.5 ms budget.
+    - The cache-first path is measured by invoking the private `AuthService.EvaluateTrustedDeviceAsync` through reflection, because the surrounding `LoginAsync` must load the user and verify the password before any cookie is considered.
+    - Security verification is covered by the existing `TrustedDeviceAuthTests.cs`: `RawTokens_AndHashes_NeverReachJsonOrAuditLogs` (SEC-06 / SEC-18) and the controller tests asserting `__Host-` prefix, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`, and the plain-HTTP development cookie. No production code changed in this step.
+    - Capstone-Frontend-Integration needed no changes, so no `step-8-*` branch or commit was created there; its regression run was clean on `feature/mfa-trusted-device`.
 
 ---
 
