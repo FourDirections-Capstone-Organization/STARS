@@ -16,6 +16,7 @@ import {
     TeamOption,
     KpiConfigurationOption
 } from './types';
+import DateRangePicker from '../../../components/ui/DateRangePicker';
 
 interface KpiScopeControlsProps {
     filters: ScopeFilterState;
@@ -116,38 +117,22 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                     </button>
                 </div>
 
-                {/* Date Inputs */}
+                {/* Date Range Picker */}
                 <div className="kpi-date-inputs">
-                    <div className="kpi-date-field">
-                        <label htmlFor="kpi-start-date">From</label>
-                        <input
-                            id="kpi-start-date"
-                            type="date"
-                            value={filters.startDate}
-                            onChange={(e) =>
-                                onFilterChange({
-                                    startDate: e.target.value,
-                                    timeframe: 'custom'
-                                })
-                            }
-                            aria-label="Start date"
-                        />
-                    </div>
-                    <div className="kpi-date-field">
-                        <label htmlFor="kpi-end-date">To</label>
-                        <input
-                            id="kpi-end-date"
-                            type="date"
-                            value={filters.endDate}
-                            onChange={(e) =>
-                                onFilterChange({
-                                    endDate: e.target.value,
-                                    timeframe: 'custom'
-                                })
-                            }
-                            aria-label="End date"
-                        />
-                    </div>
+                    <DateRangePicker
+                        startDate={filters.startDate}
+                        endDate={filters.endDate}
+                        onChange={(start, end) =>
+                            onFilterChange({
+                                startDate: start,
+                                endDate: end,
+                                timeframe: 'custom'
+                            })
+                        }
+                        onClear={() => handleTimeframeChange('30d')}
+                        placeholder="Select date range…"
+                        ariaLabel="KPI evaluation date range"
+                    />
                 </div>
 
                 {/* Refresh Button */}

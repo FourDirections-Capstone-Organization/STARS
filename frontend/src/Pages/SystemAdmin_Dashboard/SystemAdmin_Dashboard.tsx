@@ -63,6 +63,7 @@ import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
 import SearchBar from '../../components/ui/SearchBar';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorBanner from '../../components/ui/ErrorBanner';
+import ExportDropdown from '../../components/ui/ExportDropdown';
 import StatusBadge from '../../components/ui/StatusBadge';
 import RoleBadge from '../../components/ui/RoleBadge';
 import Select from '../../components/ui/Select';
@@ -2553,23 +2554,16 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                     activeTab={dashboardMetricsMode}
                     onTabChange={key => setDashboardMetricsMode(key as 'workload' | 'foms')}
                 />
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <ActionButton
-                        icon={exportingPdf ? <Loader2 size={15} className="spin" /> : <FileText size={15} />}
-                        variant="secondary"
-                        onClick={handleExportDashboardPdf}
-                        disabled={exportingPdf}
-                    >
-                        {exportingPdf ? 'Exporting...' : 'Export PDF'}
-                    </ActionButton>
-                    <ActionButton
-                        icon={<FileSpreadsheet size={15} />}
-                        variant="secondary"
-                        onClick={handleExportDashboardExcel}
-                    >
-                        Export Excel
-                    </ActionButton>
-                </div>
+                <ExportDropdown
+                    label="Export"
+                    isExporting={exportingPdf}
+                    onExportPdf={handleExportDashboardPdf}
+                    onExportExcel={handleExportDashboardExcel}
+                    pdfTitle="Export PDF"
+                    pdfDesc="Formatted dashboard summary report"
+                    excelTitle="Export Excel"
+                    excelDesc="Workbook with dashboard metrics & logs"
+                />
             </div>
 
             <div ref={dashboardExportRef} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -4438,7 +4432,7 @@ export default function Dashboard() {
 
     useEffect(() => {
         if (activeTab === 'tasks' || activeTab === 'team' || activeTab === 'employees') {
-            fetchManagerTasks();
+            fetchManagerTasks(tmTasks.length > 0);
             fetchManagerTeamMembers();
         } else if (activeTab === 'reports') {
             if (tmTasks.length === 0) fetchManagerTasks();

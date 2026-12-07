@@ -5636,22 +5636,15 @@ const DateRangeEngineField: React.FC<{
                         )}
                     </select>
                 </div>
-                <div className="field" style={{ width: 135 }}>
-                    <label>Start Date</label>
-                    <input
-                        type="date"
-                        className="report-select"
-                        value={dateRangeStart}
-                        onChange={e => onChange(e.target.value, dateRangeEnd)}
-                    />
-                </div>
-                <div className="field" style={{ width: 135 }}>
-                    <label>End Date</label>
-                    <input
-                        type="date"
-                        className="report-select"
-                        value={dateRangeEnd}
-                        onChange={e => onChange(dateRangeStart, e.target.value)}
+                <div className="field" style={{ minWidth: 230 }}>
+                    <label>Date Range</label>
+                    <DateRangePicker
+                        startDate={dateRangeStart}
+                        endDate={dateRangeEnd}
+                        onChange={(start, end) => onChange(start, end)}
+                        onClear={() => handlePresetChange(currentPreset)}
+                        placeholder="Select date range…"
+                        ariaLabel="Report date range"
                     />
                 </div>
             </>
@@ -12011,7 +12004,7 @@ export default function OpsAdminDashboard() {
     }, [activeTab]);
 
     // Re-fetch tasks when page, page size, tab, view mode, or a dropdown filter changes
-    useEffect(() => { fetchTasks(); }, [taskPage, taskPageSize, taskTab, taskViewMode, taskFilterPrio, taskFilterStatus, taskFilterClassification, taskFilterAssignee]);
+    useEffect(() => { fetchTasks(tasks.length > 0); }, [taskPage, taskPageSize, taskTab, taskViewMode, taskFilterPrio, taskFilterStatus, taskFilterClassification, taskFilterAssignee]);
 
     // -- Auto-refresh dashboard data every 30 seconds (silent, no loading state) --
     useEffect(() => {

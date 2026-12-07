@@ -384,9 +384,10 @@ describe('EmployeeScorecardView Component', () => {
         );
 
         await waitFor(() => {
-            expect(screen.getByTestId('scorecard-export-pdf-btn')).toBeInTheDocument();
+            expect(screen.getByTestId('scorecard-export-trigger-btn')).toBeInTheDocument();
         });
 
+        fireEvent.click(screen.getByTestId('scorecard-export-trigger-btn'));
         const exportPdfBtn = screen.getByTestId('scorecard-export-pdf-btn');
         fireEvent.click(exportPdfBtn);
 
@@ -413,9 +414,10 @@ describe('EmployeeScorecardView Component', () => {
         );
 
         await waitFor(() => {
-            expect(screen.getByTestId('scorecard-export-excel-btn')).toBeInTheDocument();
+            expect(screen.getByTestId('scorecard-export-trigger-btn')).toBeInTheDocument();
         });
 
+        fireEvent.click(screen.getByTestId('scorecard-export-trigger-btn'));
         const exportExcelBtn = screen.getByTestId('scorecard-export-excel-btn');
         fireEvent.click(exportExcelBtn);
 

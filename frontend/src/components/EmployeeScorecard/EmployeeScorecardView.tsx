@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { useToast } from '../Toast/Toast';
 import StatusCard from '../StatusCard/StatusCard';
+import ExportDropdown from '../ui/ExportDropdown';
+import DateRangePicker from '../ui/DateRangePicker';
 import {
     EmployeeKpiEvaluationResultDTO,
     KpiMetricValueDTO,
@@ -248,37 +250,20 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
 
                 {/* Export Controls */}
                 <div className="scorecard-export-actions">
-                    <button
-                        type="button"
-                        className="scorecard-btn scorecard-btn-pdf"
-                        onClick={() => handleExport('pdf')}
-                        disabled={loading || exportingFormat !== null}
-                        title="Download scorecard as PDF"
-                        data-testid="scorecard-export-pdf-btn"
-                    >
-                        {exportingFormat === 'pdf' ? (
-                            <Loader2 size={15} className="scorecard-spin" />
-                        ) : (
-                            <FileText size={15} />
-                        )}
-                        <span>Export PDF</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        className="scorecard-btn scorecard-btn-excel"
-                        onClick={() => handleExport('excel')}
-                        disabled={loading || exportingFormat !== null}
-                        title="Download scorecard as Excel workbook"
-                        data-testid="scorecard-export-excel-btn"
-                    >
-                        {exportingFormat === 'excel' ? (
-                            <Loader2 size={15} className="scorecard-spin" />
-                        ) : (
-                            <FileSpreadsheet size={15} />
-                        )}
-                        <span>Export Excel</span>
-                    </button>
+                    <ExportDropdown
+                        label="Export"
+                        disabled={loading}
+                        isExporting={exportingFormat !== null}
+                        onExportPdf={() => handleExport('pdf')}
+                        onExportExcel={() => handleExport('excel')}
+                        pdfTitle="Export PDF"
+                        pdfDesc="Formatted scorecard report"
+                        excelTitle="Export Excel"
+                        excelDesc="Scorecard workbook for Excel"
+                        triggerTestId="scorecard-export-trigger-btn"
+                        pdfTestId="scorecard-export-pdf-btn"
+                        excelTestId="scorecard-export-excel-btn"
+                    />
                 </div>
             </div>
 
@@ -307,24 +292,18 @@ export const EmployeeScorecardView: React.FC<EmployeeScorecardViewProps> = ({
                 </div>
 
                 <div className="scorecard-date-inputs">
-                    <input
-                        type="date"
-                        value={startDate}
-                        onChange={(e) => {
+                    <DateRangePicker
+                        startDate={startDate}
+                        endDate={endDate}
+                        onChange={(start, end) => {
                             setTimeframe('custom');
-                            setStartDate(e.target.value);
+                            setStartDate(start);
+                            setEndDate(end);
                         }}
-                        aria-label="Start date"
-                    />
-                    <span className="date-sep">to</span>
-                    <input
-                        type="date"
-                        value={endDate}
-                        onChange={(e) => {
-                            setTimeframe('custom');
-                            setEndDate(e.target.value);
-                        }}
-                        aria-label="End date"
+                        onClear={() => handleTimeframeChange('30d')}
+                        placeholder="Select date range…"
+                        ariaLabel="Scorecard date range"
+                        align="right"
                     />
                     <button
                         type="button"

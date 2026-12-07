@@ -341,11 +341,11 @@
     gap: 5px;
     padding: 7px 14px;
     font-size: 0.8rem;
-    font-weight: 500;
+    font-weight: 600;
     border-radius: var(--btn-radius, var(--r-sm, 8px));
-    border: 1px solid var(--border);
-    background: var(--bg-card);
-    color: var(--text-primary);
+    border: 1px solid #cbd5e1;
+    background: #f1f5f9;
+    color: #1e293b;
     cursor: pointer;
     transition: 0.2s;
     font-family: inherit;
@@ -359,9 +359,36 @@
     border-radius: var(--btn-radius, 8px);
 }
 
+.fm-footer .btn-primary,
+.fm-footer .btn-teal {
+    background: var(--teal, #00A99D);
+    color: #ffffff;
+    border-color: var(--teal, #00A99D);
+}
+
+.fm-footer .btn-primary:hover:not(:disabled),
+.fm-footer .btn-teal:hover:not(:disabled) {
+    background: var(--teal-hover, #009189);
+    border-color: var(--teal-hover, #009189);
+}
+
+.fm-footer .btn-secondary,
+.fm-footer .btn-outline {
+    background: #f1f5f9;
+    color: #1e293b;
+    border-color: #cbd5e1;
+}
+
+.fm-footer .btn-secondary:hover:not(:disabled),
+.fm-footer .btn-outline:hover:not(:disabled) {
+    background: #e2e8f0;
+    border-color: #94a3b8;
+    color: #0f172a;
+}
+
 .fm-btn:hover:not(:disabled) {
-    background: var(--bg-main);
-    border-color: var(--border-hover);
+    background: #e2e8f0;
+    border-color: #94a3b8;
 }
 
 .fm-btn:disabled {
@@ -370,23 +397,25 @@
 }
 
 .fm-btn-primary {
-    background: var(--primary);
-    color: white;
-    border-color: var(--primary);
+    background: var(--teal, #00A99D);
+    color: #ffffff;
+    border-color: var(--teal, #00A99D);
 }
 
 .fm-btn-primary:hover:not(:disabled) {
-    opacity: 0.9;
-    background: var(--primary);
+    background: var(--teal-hover, #009189);
+    border-color: var(--teal-hover, #009189);
 }
 
 .fm-btn-cancel {
-    background: var(--bg-card);
-    color: var(--text-primary);
+    background: #f1f5f9;
+    color: #1e293b;
+    border-color: #cbd5e1;
 }
 
 .fm-btn-cancel:hover:not(:disabled) {
-    background: var(--bg-main);
+    background: #e2e8f0;
+    border-color: #94a3b8;
 }
 
 .fm-btn-warning {

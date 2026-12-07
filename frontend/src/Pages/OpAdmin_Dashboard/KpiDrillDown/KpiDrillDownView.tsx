@@ -19,6 +19,7 @@ import { KpiBreadcrumbs } from './KpiBreadcrumbs';
 import { KpiScopeControls } from './KpiScopeControls';
 import { KpiMetricCards } from './KpiMetricCards';
 import { KpiDrillDownTable } from './KpiDrillDownTable';
+import ExportDropdown from '../../../components/ui/ExportDropdown';
 import './KpiDrillDown.css';
 
 const KPI_SCOPE_CACHE_TTL_MS = 60_000;
@@ -466,36 +467,20 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                     </div>
                     <div className="kpi-header-actions-group">
                         {viewModeControls}
-                        <button
-                            type="button"
-                            className="kpi-export-btn kpi-export-pdf-btn"
-                            onClick={() => handleExportScope('pdf')}
-                            disabled={loading || isExporting !== null || !data}
-                            title="Export current scope KPI evaluation to PDF"
-                            data-testid="kpi-export-pdf-btn"
-                        >
-                            {isExporting === 'pdf' ? (
-                                <Loader2 size={14} className="kpi-spin" />
-                            ) : (
-                                <FileText size={14} />
-                            )}
-                            <span>Export PDF</span>
-                        </button>
-                        <button
-                            type="button"
-                            className="kpi-export-btn kpi-export-excel-btn"
-                            onClick={() => handleExportScope('excel')}
-                            disabled={loading || isExporting !== null || !data}
-                            title="Export current scope KPI evaluation to Excel"
-                            data-testid="kpi-export-excel-btn"
-                        >
-                            {isExporting === 'excel' ? (
-                                <Loader2 size={14} className="kpi-spin" />
-                            ) : (
-                                <FileSpreadsheet size={14} />
-                            )}
-                            <span>Export Excel</span>
-                        </button>
+                        <ExportDropdown
+                            label="Export"
+                            disabled={loading || !data}
+                            isExporting={isExporting !== null}
+                            onExportPdf={() => handleExportScope('pdf')}
+                            onExportExcel={() => handleExportScope('excel')}
+                            pdfTitle="Export PDF"
+                            pdfDesc="Formatted scope KPI evaluation report"
+                            excelTitle="Export Excel"
+                            excelDesc="Full KPI evaluation workbook"
+                            triggerTestId="kpi-export-trigger-btn"
+                            pdfTestId="kpi-export-pdf-btn"
+                            excelTestId="kpi-export-excel-btn"
+                        />
                         {onNavigateToConfig && (
                             <button
                                 type="button"
@@ -522,36 +507,20 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                     </div>
                     <div className="kpi-header-actions-group">
                         {viewModeControls}
-                        <button
-                            type="button"
-                            className="kpi-export-btn kpi-export-pdf-btn"
-                            onClick={() => handleExportScope('pdf')}
-                            disabled={loading || isExporting !== null || !data}
-                            title="Export current scope KPI evaluation to PDF"
-                            data-testid="kpi-export-pdf-btn"
-                        >
-                            {isExporting === 'pdf' ? (
-                                <Loader2 size={14} className="kpi-spin" />
-                            ) : (
-                                <FileText size={14} />
-                            )}
-                            <span>Export PDF</span>
-                        </button>
-                        <button
-                            type="button"
-                            className="kpi-export-btn kpi-export-excel-btn"
-                            onClick={() => handleExportScope('excel')}
-                            disabled={loading || isExporting !== null || !data}
-                            title="Export current scope KPI evaluation to Excel"
-                            data-testid="kpi-export-excel-btn"
-                        >
-                            {isExporting === 'excel' ? (
-                                <Loader2 size={14} className="kpi-spin" />
-                            ) : (
-                                <FileSpreadsheet size={14} />
-                            )}
-                            <span>Export Excel</span>
-                        </button>
+                        <ExportDropdown
+                            label="Export"
+                            disabled={loading || !data}
+                            isExporting={isExporting !== null}
+                            onExportPdf={() => handleExportScope('pdf')}
+                            onExportExcel={() => handleExportScope('excel')}
+                            pdfTitle="Export PDF"
+                            pdfDesc="Formatted scope KPI evaluation report"
+                            excelTitle="Export Excel"
+                            excelDesc="Full KPI evaluation workbook"
+                            triggerTestId="kpi-export-trigger-btn"
+                            pdfTestId="kpi-export-pdf-btn"
+                            excelTestId="kpi-export-excel-btn"
+                        />
                         {onNavigateToConfig && (
                             <button
                                 type="button"

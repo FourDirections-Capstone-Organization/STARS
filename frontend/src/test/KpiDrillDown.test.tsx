@@ -901,11 +901,11 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
             );
 
             await waitFor(() => {
-                expect(screen.getByTestId('kpi-export-pdf-btn')).toBeInTheDocument();
-                expect(screen.getByTestId('kpi-export-excel-btn')).toBeInTheDocument();
+                expect(screen.getByTestId('kpi-export-trigger-btn')).toBeInTheDocument();
             });
 
-            // Click Export PDF
+            // Open Export dropdown and click Export PDF
+            fireEvent.click(screen.getByTestId('kpi-export-trigger-btn'));
             fireEvent.click(screen.getByTestId('kpi-export-pdf-btn'));
 
             await waitFor(() => {
@@ -921,7 +921,8 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
                 );
             });
 
-            // Click Export Excel
+            // Re-open Export dropdown and click Export Excel
+            fireEvent.click(screen.getByTestId('kpi-export-trigger-btn'));
             fireEvent.click(screen.getByTestId('kpi-export-excel-btn'));
 
             await waitFor(() => {

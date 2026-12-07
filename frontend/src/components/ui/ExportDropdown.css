@@ -1,0 +1,128 @@
+.stars-export-wrapper {
+    position: relative;
+    display: inline-block;
+}
+
+.stars-export-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: var(--primary, #00A99D);
+    border: 1px solid var(--primary, #00A99D);
+    color: #ffffff;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    box-shadow: 0 1px 3px rgba(0, 169, 157, 0.2);
+    white-space: nowrap;
+}
+
+.stars-export-btn:hover:not(:disabled) {
+    background: #009388;
+    border-color: #009388;
+    box-shadow: 0 2px 6px rgba(0, 169, 157, 0.3);
+}
+
+.stars-export-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.stars-export-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 250px;
+    background: #ffffff;
+    border-radius: 10px;
+    border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+    padding: 6px;
+    z-index: 120;
+    animation: stars-export-menu-in 0.15s ease-out;
+}
+
+@keyframes stars-export-menu-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.stars-export-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: transparent;
+    border: none;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+
+.stars-export-item:hover:not(:disabled) {
+    background: #f8fafc;
+}
+
+.stars-export-item:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.stars-export-icon-box {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.stars-export-icon-box.pdf {
+    background: rgba(239, 68, 68, 0.1);
+    color: #dc2626;
+}
+
+.stars-export-icon-box.excel {
+    background: rgba(16, 185, 129, 0.1);
+    color: #059669;
+}
+
+.stars-export-text {
+    display: flex;
+    flex-direction: column;
+}
+
+.stars-export-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary, #0f172a);
+}
+
+.stars-export-desc {
+    font-size: 11px;
+    color: var(--sidebar-text, #64748b);
+    margin-top: 2px;
+}
+
+.stars-export-spin {
+    animation: stars-export-spin 1s linear infinite;
+}
+
+@keyframes stars-export-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}

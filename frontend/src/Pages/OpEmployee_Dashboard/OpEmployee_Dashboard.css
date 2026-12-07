@@ -1794,8 +1794,22 @@ body {
 
 .profile-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
     gap: 18px;
+    align-items: stretch;
+}
+
+.profile-grid > .card,
+.profile-grid > div {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+.profile-grid > .card {
+    height: 100%;
+    margin-top: 0;
 }
 
 /* ─── Info Fields ────────────────────────────────────────────────────────── */

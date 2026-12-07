@@ -55,34 +55,55 @@ export function classifyNotification(item: NotificationRecord): NotificationClas
     const msg = (item.message || '').toLowerCase();
     const typeStr = String(item.notificationType || item.type || '').toLowerCase();
 
-    if (title.includes('overdue') || msg.includes('overdue') || typeStr.includes('overdue')) {
-        return 'Task Overdues';
+    // 1. Prioritize explicit backend NotificationType / enum values first so task titles/messages
+    //    mentioning "overdue" (e.g. "Overdue Invoice Follow-up assigned") are not misclassified.
+    if (typeStr.includes('pushback') || typeStr.includes('awaitingreview') || typeStr.includes('review')) {
+        return 'Reviews & Push Backs';
     }
-    if (title.includes('deadline') || msg.includes('deadline') || title.includes('approaching') || typeStr.includes('deadlinewarning')) {
+    if (typeStr.includes('taskassigned') || typeStr.includes('template')) {
+        return 'Task Assignments';
+    }
+    if (typeStr.includes('taskcompleted')) {
+        return 'Task Completions';
+    }
+    if (typeStr.includes('deadlinewarning')) {
         return 'Deadline Warnings';
     }
+    if (typeStr.includes('taskupdated') || typeStr.includes('taskcancelled') || typeStr.includes('resumed') || typeStr.includes('onhold')) {
+        return 'Task Updates';
+    }
+    if (typeStr.includes('taskoverdue') || typeStr === 'overdue') {
+        return 'Task Overdues';
+    }
+
+    // 2. Fallback to title/message keyword matching for generic/untyped notifications
     if (
         title.includes('push back') || title.includes('rework') || title.includes('revision') || title.includes('review') ||
-        typeStr.includes('pushback') || typeStr.includes('awaitingreview')
+        msg.includes('push back') || msg.includes('rework') || msg.includes('awaiting review')
     ) {
         return 'Reviews & Push Backs';
     }
-    if (title.includes('assigned') || title.includes('assignment') || typeStr.includes('taskassigned') || typeStr.includes('template')) {
+    if (title.includes('assigned') || title.includes('assignment')) {
         return 'Task Assignments';
     }
     if (
         title.includes('completed') || title.includes('marked done') ||
         title.includes('settled') || title.includes('payment settled') ||
-        msg.includes('settled in full') || typeStr.includes('taskcompleted')
+        msg.includes('settled in full')
     ) {
         return 'Task Completions';
     }
+    if (title.includes('deadline') || msg.includes('deadline') || title.includes('approaching')) {
+        return 'Deadline Warnings';
+    }
     if (
         title.includes('update') || title.includes('status') || title.includes('resumed') || title.includes('hold') ||
-        title.includes('cancelled') || title.includes('canceled') || title.includes('cancellation') ||
-        typeStr.includes('taskupdated') || typeStr.includes('taskcancelled') || typeStr.includes('resumed') || typeStr.includes('onhold')
+        title.includes('cancelled') || title.includes('canceled') || title.includes('cancellation')
     ) {
         return 'Task Updates';
+    }
+    if (title.includes('overdue') || msg.includes('overdue')) {
+        return 'Task Overdues';
     }
     return 'General Notices';
 }
@@ -179,7 +200,10 @@ export const NotificationsTab: React.FC<NotificationsTabProps> = ({
             let rawType = n.type || n.notificationType || 'Notice';
             if (typeof n.id === 'string' && n.id.startsWith('review-')) rawType = 'TaskAwaitingReview';
             else if (typeof n.id === 'string' && n.id.startsWith('overdue-')) rawType = 'TaskOverdue';
-            else if (n.type === 'alert') rawType = 'TaskOverdue';
+            else if (n.type === 'alert') {
+                const text = `${n.title || ''} ${n.message || ''}`.toLowerCase();
+                rawType = text.includes('overdue') ? 'TaskOverdue' : 'Notice';
+            }
             else if (n.type === 'info') rawType = 'TaskUpdated';
             else if (n.type === 'success') rawType = 'TaskCompleted';
 

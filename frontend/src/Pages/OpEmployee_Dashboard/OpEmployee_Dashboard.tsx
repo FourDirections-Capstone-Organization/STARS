@@ -1776,7 +1776,7 @@ const EmployeeKanbanBoard: React.FC<EmployeeKanbanBoardProps> = ({ tasks, onView
     const columns: { key: 'todo' | 'in-progress' | 'done'; title: string; count: number; items: Task[]; icon: React.ReactNode; hint: string }[] = [
         {
             key: 'todo',
-            title: 'To Do',
+            title: 'Pending Tasks',
             count: todoTasks.length,
             items: todoTasks,
             icon: <Clock size={15} style={{ color: 'var(--primary)' }} />,
@@ -3421,8 +3421,8 @@ export default function EmployeeDashboard() {
         activityLogSearch || activityLogType || activityLogDateFrom || activityLogDateTo
     );
 
-    const fetchActivityLogs = useCallback(async (page: number) => {
-        setActivityLogLoading(true);
+    const fetchActivityLogs = useCallback(async (page: number, silent = false) => {
+        if (!silent) setActivityLogLoading(true);
         try {
             const params: any = {
                 pageNumber: hasActiveActivityLogFilter ? 1 : page,
@@ -3444,7 +3444,7 @@ export default function EmployeeDashboard() {
             setActivityLogs([]);
             setActivityLogTotalRecords(0);
         } finally {
-            setActivityLogLoading(false);
+            if (!silent) setActivityLogLoading(false);
         }
     }, [hasActiveActivityLogFilter]);
 
@@ -3485,7 +3485,7 @@ export default function EmployeeDashboard() {
         await performLogout();
     };
 
-    const fetchTasks = async () => {
+    const fetchTasks = async (silent = false) => {
         const localMock = getLocalMockEmployeeDashboard();
         if (localMock?.LOCAL_MOCK_EMPLOYEE_DASHBOARD_TASKS) {
             setTasks(localMock.LOCAL_MOCK_EMPLOYEE_DASHBOARD_TASKS);
@@ -3493,7 +3493,7 @@ export default function EmployeeDashboard() {
             setTasksLoading(false);
             return;
         }
-        setTasksLoading(true);
+        if (!silent) setTasksLoading(true);
         setTasksError('');
         try {
             const res = await api.get('/api/Task?pageNumber=1&pageSize=200');
@@ -3501,9 +3501,9 @@ export default function EmployeeDashboard() {
             const rawList: TaskResponseDTO[] = Array.isArray(json) ? json : (Array.isArray(json?.data?.items) ? json.data.items : (Array.isArray(json?.data) ? json.data : []));
             setTasks(rawList.map(dtoToTask));
         } catch {
-            setTasks([]);
+            if (!silent) setTasks([]);
         } finally {
-            setTasksLoading(false);
+            if (!silent) setTasksLoading(false);
         }
     };
 
@@ -3575,7 +3575,7 @@ export default function EmployeeDashboard() {
     useEffect(() => {
         if (activeTab !== 'activity_logs') return;
         const interval = setInterval(() => {
-            fetchActivityLogs(activityLogPage);
+            fetchActivityLogs(activityLogPage, true);
         }, 15000);
         return () => clearInterval(interval);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3584,7 +3584,7 @@ export default function EmployeeDashboard() {
     useEffect(() => {
         const interval = setInterval(() => {
             fetchHeaderNotifications();
-            fetchTasks();
+            fetchTasks(true);
         }, 30000);
         return () => clearInterval(interval);
         // eslint-disable-next-line react-hooks/exhaustive-deps

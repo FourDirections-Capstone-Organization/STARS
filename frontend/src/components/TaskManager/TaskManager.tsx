@@ -274,7 +274,7 @@ export const TMKanbanBoard: React.FC<TMKanbanBoardProps> = ({ tasks, onView, onE
     const columns: { key: 'todo' | 'in-progress' | 'review' | 'done'; title: string; count: number; items: TMTask[]; icon: React.ReactNode }[] = [
         {
             key: 'todo',
-            title: 'To Do / Backlog',
+            title: 'Pending Tasks',
             count: todoTasks.length,
             items: todoTasks,
             icon: <ClipboardList size={14} style={{ color: '#3b82f6' }} />,
@@ -762,17 +762,30 @@ export default function TaskManager({
         return ['Cancelled'];
     }, [tab]);
 
+    const isDoneStatus = (s?: string) => {
+        const l = (s || '').toLowerCase();
+        return l === 'done' || l === 'completed';
+    };
+    const isCancelledStatus = (s?: string) => {
+        const l = (s || '').toLowerCase();
+        return l === 'cancelled' || l === 'canceled';
+    };
+    const isOnHoldStatus = (s?: string) => {
+        const l = (s || '').toLowerCase();
+        return l === 'on hold' || l === 'onhold';
+    };
+
     const tabTasks = useMemo(() => {
-        if (tab === 'active') return tasks.filter(t => t.status !== 'Done' && (t.status as string) !== 'Completed' && t.status !== 'Cancelled' && (t.status as string) !== 'Canceled' && t.status !== 'On hold' && (t.status as string) !== 'OnHold' && !t.isArchived && !t.isDeleted);
-        if (tab === 'on_hold') return tasks.filter(t => (t.status === 'On hold' || (t.status as string) === 'OnHold') && !t.isArchived && !t.isDeleted);
-        if (tab === 'completed') return tasks.filter(t => (t.status === 'Done' || (t.status as string) === 'Completed') && !t.isArchived && !t.isDeleted);
-        return tasks.filter(t => t.isArchived || t.isDeleted || t.status === 'Cancelled' || (t.status as string) === 'Canceled');
+        if (tab === 'active') return tasks.filter(t => !isDoneStatus(t.status) && !isCancelledStatus(t.status) && !isOnHoldStatus(t.status) && !t.isArchived && !t.isDeleted);
+        if (tab === 'on_hold') return tasks.filter(t => isOnHoldStatus(t.status) && !t.isArchived && !t.isDeleted);
+        if (tab === 'completed') return tasks.filter(t => isDoneStatus(t.status) && !t.isArchived && !t.isDeleted);
+        return tasks.filter(t => t.isArchived || t.isDeleted || isCancelledStatus(t.status));
     }, [tasks, tab]);
 
     const boardTabTasks = useMemo(
         () => tasks.filter(t =>
-            t.status !== 'Cancelled' && (t.status as string) !== 'Canceled' &&
-            t.status !== 'On hold' && (t.status as string) !== 'OnHold' &&
+            !isCancelledStatus(t.status) &&
+            !isOnHoldStatus(t.status) &&
             !t.isArchived && !t.isDeleted
         ),
         [tasks]
@@ -803,7 +816,7 @@ export default function TaskManager({
             } else if (fsLower === 'in review' || fsLower === 'pending admin review') {
                 list = list.filter(t => t.status === 'In review' || (t.status as string) === 'Pending Admin Review');
             } else if (fsLower === 'on hold' || fsLower === 'onhold') {
-                list = list.filter(t => t.status === 'On hold' || (t.status as string) === 'On Hold');
+                list = list.filter(t => isOnHoldStatus(t.status));
             } else {
                 list = list.filter(t => t.status.toLowerCase() === fsLower);
             }
@@ -900,10 +913,10 @@ export default function TaskManager({
                     {/* ── Tabs ── */}
                     <div className="table-card-tabs">
                         {[
-                            { key: 'active', label: 'Active', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#3b82f6', display: 'inline-block' }} />, badge: summary?.active ?? tasks.filter(t => t.status !== 'Done' && (t.status as string) !== 'Completed' && t.status !== 'Cancelled' && (t.status as string) !== 'Canceled' && t.status !== 'On hold' && (t.status as string) !== 'OnHold' && !t.isArchived && !t.isDeleted).length },
-                            { key: 'on_hold', label: 'On Hold', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />, badge: summary?.onHold ?? tasks.filter(t => (t.status === 'On hold' || (t.status as string) === 'OnHold') && !t.isArchived && !t.isDeleted).length },
-                            { key: 'completed', label: 'Completed', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block' }} />, badge: summary?.completed ?? tasks.filter(t => (t.status === 'Done' || (t.status as string) === 'Completed') && !t.isArchived && !t.isDeleted).length },
-                            { key: 'bin', label: 'Bin', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#94a3b8', display: 'inline-block' }} />, badge: summary?.cancelled ?? tasks.filter(t => t.isArchived || t.isDeleted || t.status === 'Cancelled' || (t.status as string) === 'Canceled').length },
+                            { key: 'active', label: 'Active', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#3b82f6', display: 'inline-block' }} />, badge: tab === 'active' ? tabTasks.length : (summary?.active ?? tasks.filter(t => !isDoneStatus(t.status) && !isCancelledStatus(t.status) && !isOnHoldStatus(t.status) && !t.isArchived && !t.isDeleted).length) },
+                            { key: 'on_hold', label: 'On Hold', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />, badge: tab === 'on_hold' ? tabTasks.length : (summary?.onHold ?? tasks.filter(t => isOnHoldStatus(t.status) && !t.isArchived && !t.isDeleted).length) },
+                            { key: 'completed', label: 'Completed', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block' }} />, badge: tab === 'completed' ? tabTasks.length : (summary?.completed ?? tasks.filter(t => isDoneStatus(t.status) && !t.isArchived && !t.isDeleted).length) },
+                            { key: 'bin', label: 'Bin', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#94a3b8', display: 'inline-block' }} />, badge: tab === 'bin' ? tabTasks.length : (summary?.cancelled ?? tasks.filter(t => t.isArchived || t.isDeleted || isCancelledStatus(t.status)).length) },
                         ].map(({ key, label, icon, badge }) => (
                             <button key={key} onClick={() => handleTabChange(key)} className={`table-card-tab-btn${tab === key ? ' active' : ''}`}>
                                 {icon}<span>{label}</span>
@@ -1024,10 +1037,10 @@ export default function TaskManager({
                 <DataTable
                     className="tm-records-table"
                     tabs={[
-                        { key: 'active', label: 'Active', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#3b82f6', display: 'inline-block' }} />, badge: summary?.active ?? tasks.filter(t => t.status !== 'Done' && t.status !== 'Cancelled' && t.status !== 'On hold' && !t.isArchived && !t.isDeleted).length },
-                        { key: 'on_hold', label: 'On Hold', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />, badge: summary?.onHold ?? tasks.filter(t => t.status === 'On hold' && !t.isArchived && !t.isDeleted).length },
-                        { key: 'completed', label: 'Completed', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block' }} />, badge: summary?.completed ?? tasks.filter(t => t.status === 'Done' && !t.isArchived && !t.isDeleted).length },
-                        { key: 'bin', label: 'Bin', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#94a3b8', display: 'inline-block' }} />, badge: summary?.cancelled ?? tasks.filter(t => t.isArchived || t.isDeleted || t.status === 'Cancelled').length },
+                        { key: 'active', label: 'Active', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#3b82f6', display: 'inline-block' }} />, badge: tab === 'active' ? tabTasks.length : (summary?.active ?? tasks.filter(t => !isDoneStatus(t.status) && !isCancelledStatus(t.status) && !isOnHoldStatus(t.status) && !t.isArchived && !t.isDeleted).length) },
+                        { key: 'on_hold', label: 'On Hold', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />, badge: tab === 'on_hold' ? tabTasks.length : (summary?.onHold ?? tasks.filter(t => isOnHoldStatus(t.status) && !t.isArchived && !t.isDeleted).length) },
+                        { key: 'completed', label: 'Completed', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block' }} />, badge: tab === 'completed' ? tabTasks.length : (summary?.completed ?? tasks.filter(t => isDoneStatus(t.status) && !t.isArchived && !t.isDeleted).length) },
+                        { key: 'bin', label: 'Bin', icon: <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#94a3b8', display: 'inline-block' }} />, badge: tab === 'bin' ? tabTasks.length : (summary?.cancelled ?? tasks.filter(t => t.isArchived || t.isDeleted || isCancelledStatus(t.status)).length) },
                     ]}
                     activeTab={tab}
                     onTabChange={handleTabChange}
