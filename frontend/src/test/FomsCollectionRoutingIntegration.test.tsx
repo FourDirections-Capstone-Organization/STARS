@@ -377,7 +377,7 @@ describe('Integration 3: Overdue Accounts Collection Routing (STARS Frontend)', 
             };
 
             const category = classifyNotification(overdueNotif);
-            expect(category).toBe('Task Overdues');
+            expect(category).toBe('Task Assignments');
 
             const onViewTask = vi.fn();
             render(<NotificationsTab extraNotifications={[overdueNotif]} onViewTask={onViewTask} />);

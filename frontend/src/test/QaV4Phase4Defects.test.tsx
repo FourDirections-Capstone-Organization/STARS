@@ -144,7 +144,8 @@ describe('QA V4 Phase 4 — STARS frontend defects (#80, #82)', () => {
 
         // total=45, pageSize 20 → 3 pages (no totalPages in payload → derived from total)
         await waitFor(() => {
-            expect(screen.getByText(/Page 1 of 3 \(45 total\)/)).toBeInTheDocument();
+            expect(screen.getByText(/Showing 1 to 20 of 45 payments/)).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Payments page 3' })).toBeInTheDocument();
         });
     });
 });

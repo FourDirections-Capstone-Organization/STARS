@@ -66,7 +66,7 @@ describe('Task Board Tab Restriction', () => {
         fireEvent.click(boardToggleBtn);
 
         // Board columns are displayed
-        expect(screen.getByText('To Do / Backlog')).toBeInTheDocument();
+        expect(screen.getByText('Pending Tasks')).toBeInTheDocument();
         expect(screen.getAllByText('In Progress').length).toBeGreaterThanOrEqual(1);
         expect(screen.getByText('In Review')).toBeInTheDocument();
         expect(screen.getByText('Done / Completed')).toBeInTheDocument();

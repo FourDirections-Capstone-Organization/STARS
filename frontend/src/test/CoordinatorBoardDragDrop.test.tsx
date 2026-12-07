@@ -104,7 +104,7 @@ describe('Coordinator Board Drag-and-Drop (FE-1)', () => {
         const task = makeTask('t-prog-2', 'Task In Progress 2', 'In progress');
         renderBoard([task]);
 
-        const todoCol = getColumnContainer('To Do / Backlog');
+        const todoCol = getColumnContainer('Pending Tasks');
         const dt = createDataTransfer('t-prog-2');
         fireEvent.drop(todoCol, { dataTransfer: dt });
 
