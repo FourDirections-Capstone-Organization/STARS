@@ -29,7 +29,8 @@ public class AuthController : ControllerBase
     {
         var ipAddress = GetIpAddress();
         var userAgent = Request.Headers.UserAgent.ToString();
-        var result = await _authService.LoginAsync(dto, ipAddress, userAgent);
+        var result = await _authService.LoginAsync(dto, ipAddress, userAgent, ReadTrustedDeviceCookie());
+        ApplyTrustedDeviceCookie(result.Data);
 
         // RFC 6585 §4: a temporary login lockout is 429 + Retry-After, like an MFA lockout
         if (IsMfaLocked(result) || IsAuthLockedOut(result))
@@ -43,9 +44,13 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("MfaVerifyRateLimit")]
     public async Task<IActionResult> VerifyMfa([FromBody] MfaVerifyRequestDTO dto)
     {
-        var result = await _authService.VerifyMfaOtpAsync(dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress(), dto.Method);
+        var result = await _authService.VerifyMfaOtpAsync(
+            dto.ChallengeId, dto.ChallengeToken, dto.Code, GetIpAddress(), dto.Method, dto.RememberDevice);
         if (result.IsSuccess)
+        {
+            ApplyTrustedDeviceCookie(result.Data);
             return Ok(result);
+        }
 
         return IsMfaLocked(result) ? MfaLocked(result) : BadRequest(result);
     }
@@ -376,6 +381,130 @@ public class AuthController : ControllerBase
         var currentSessionId = GetSessionIdFromClaims();
         var result = await _authService.RevokeOtherSessionsAsync(userId.Value, currentSessionId);
         return Ok(result);
+    }
+
+    // ---- Trusted devices ("Remember this device") ----
+
+    [Authorize]
+    [HttpGet("trusted-devices")]
+    public async Task<IActionResult> GetTrustedDevices()
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.GetTrustedDevicesAsync(userId.Value, ReadTrustedDeviceCookie());
+        return Ok(result);
+    }
+
+    [Authorize]
+    [HttpDelete("trusted-devices/{deviceId:guid}")]
+    public async Task<IActionResult> RevokeTrustedDevice(Guid deviceId)
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.RevokeTrustedDeviceAsync(userId.Value, deviceId, GetIpAddress(), ReadTrustedDeviceCookie());
+        if (!result.IsSuccess)
+            return NotFound(result);
+
+        // Data is true when the removed device is this browser
+        if (result.Data)
+            ClearTrustedDeviceCookie();
+
+        return Ok(result);
+    }
+
+    [Authorize]
+    [HttpPost("trusted-devices/revoke-all")]
+    public async Task<IActionResult> RevokeAllTrustedDevices()
+    {
+        var userId = GetUserIdFromClaims();
+        if (!userId.HasValue)
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
+
+        var result = await _authService.RevokeAllTrustedDevicesAsync(userId.Value, GetIpAddress());
+        ClearTrustedDeviceCookie();
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// HTTPS directly or behind a TLS-terminating proxy (Azure App Service, Vercel rewrites). A forged
+    /// X-Forwarded-Proto on plain HTTP only yields a Secure cookie the browser refuses to store.
+    /// </summary>
+    private bool IsHttpsRequest() =>
+        Request.IsHttps
+        || string.Equals(
+            Request.Headers["X-Forwarded-Proto"].FirstOrDefault()?.Split(',')[0].Trim(),
+            "https",
+            StringComparison.OrdinalIgnoreCase);
+
+    private string? ReadTrustedDeviceCookie() =>
+        Request.Cookies.TryGetValue(TrustedDeviceSettings.CookieName, out var value) && !string.IsNullOrEmpty(value)
+            ? value
+            : Request.Cookies.TryGetValue(TrustedDeviceSettings.DevelopmentCookieName, out var devValue) && !string.IsNullOrEmpty(devValue)
+                ? devValue
+                : null;
+
+    /// <summary>
+    /// RFC 6265bis / OWASP: HttpOnly (no script access), Secure on HTTPS, SameSite=Lax (the frontends reach
+    /// the API through same-origin proxies), Path=/ and no Domain. On HTTPS the __Host- prefix pins the cookie
+    /// to this exact host; plain-HTTP local development uses the unprefixed name.
+    /// </summary>
+    private (string Name, CookieOptions Options) BuildTrustedDeviceCookie(DateTimeOffset? expires)
+    {
+        var isHttps = IsHttpsRequest();
+        var options = new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = isHttps,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            IsEssential = true,
+            Expires = expires
+        };
+        if (expires.HasValue)
+            options.MaxAge = expires.Value - DateTimeOffset.UtcNow;
+
+        return (isHttps ? TrustedDeviceSettings.CookieName : TrustedDeviceSettings.DevelopmentCookieName, options);
+    }
+
+    private void SetTrustedDeviceCookie(string value, DateTime expiresAtUtc)
+    {
+        var (name, options) = BuildTrustedDeviceCookie(new DateTimeOffset(DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc)));
+        Response.Cookies.Append(name, value, options);
+    }
+
+    private void ClearTrustedDeviceCookie()
+    {
+        // Only delete a cookie the browser actually sent, so ordinary responses carry no Set-Cookie
+        foreach (var name in new[] { TrustedDeviceSettings.CookieName, TrustedDeviceSettings.DevelopmentCookieName })
+        {
+            if (!Request.Cookies.ContainsKey(name))
+                continue;
+
+            var secure = name == TrustedDeviceSettings.CookieName || IsHttpsRequest();
+            Response.Cookies.Delete(name, new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = secure,
+                SameSite = SameSiteMode.Lax,
+                Path = "/"
+            });
+        }
+    }
+
+    /// <summary>Writes a newly issued or rotated token, or deletes a dead one. The raw value never enters the JSON body (SEC-06).</summary>
+    private void ApplyTrustedDeviceCookie(AuthResponseDTO? data)
+    {
+        if (data is null)
+            return;
+
+        if (!string.IsNullOrEmpty(data.IssuedTrustedDeviceCookieValue) && data.TrustedDeviceExpiresAt.HasValue)
+            SetTrustedDeviceCookie(data.IssuedTrustedDeviceCookieValue, data.TrustedDeviceExpiresAt.Value);
+        else if (data.ClearTrustedDeviceCookie)
+            ClearTrustedDeviceCookie();
     }
 
     private Guid? GetUserIdFromClaims()
