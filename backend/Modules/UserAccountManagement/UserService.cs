@@ -28,6 +28,7 @@ public class UserService : IUserService
     private readonly Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? _mfaChallengeCache;
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
     private readonly Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? _loginLockoutCache;
+    private readonly Backend.Modules.AuthenticationAndCredentials.ITrustedDeviceCache? _trustedDeviceCache;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _resendCredentialsCooldowns = new();
 
     public UserService(
@@ -42,7 +43,8 @@ public class UserService : IUserService
         Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null,
         IEmailBackgroundQueue? emailBackgroundQueue = null,
         Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? mfaChallengeCache = null,
-        Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? loginLockoutCache = null)
+        Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? loginLockoutCache = null,
+        Backend.Modules.AuthenticationAndCredentials.ITrustedDeviceCache? trustedDeviceCache = null)
     {
         _db = db;
         _emailService = emailService;
@@ -59,6 +61,7 @@ public class UserService : IUserService
         _emailBackgroundQueue = emailBackgroundQueue;
         _mfaChallengeCache = mfaChallengeCache;
         _loginLockoutCache = loginLockoutCache;
+        _trustedDeviceCache = trustedDeviceCache;
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto, string? frontendBaseUrl = null)
@@ -1540,5 +1543,9 @@ public class UserService : IUserService
             challenge.Status = MfaChallengeStatus.Cancelled;
             _mfaChallengeCache?.Invalidate(challenge.Id);
         }
+
+        // EC-12: a deactivated or archived account keeps no trusted browser
+        await Backend.Modules.AuthenticationAndCredentials.TrustedDeviceRevocation.RevokeAllActiveAsync(
+            _db, _trustedDeviceCache, userId, TrustedDeviceRevokedReasons.AccountDeactivated, now);
     }
 }
