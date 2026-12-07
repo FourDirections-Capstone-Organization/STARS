@@ -20,6 +20,8 @@ namespace Backend.Tests.AuthenticationAndCredentials;
 
 public class OnboardingAndOrphanApprovalTests
 {
+    private readonly CapturingEmailQueue _emailQueue = new();
+
     private static AppDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -28,10 +30,9 @@ public class OnboardingAndOrphanApprovalTests
         return new AppDbContext(options);
     }
 
-    private static (AuthService Service, MemorySessionStateCache SessionCache, MemoryLoginApprovalCache ApprovalCache) CreateAuthService(
+    private (AuthService Service, MemorySessionStateCache SessionCache) CreateAuthService(
         AppDbContext db,
-        IMemoryCache memoryCache,
-        ILoginApprovalCache? customApprovalCache = null)
+        IMemoryCache memoryCache)
     {
         var jwtSettings = Options.Create(new JwtSettings
         {
@@ -42,7 +43,6 @@ public class OnboardingAndOrphanApprovalTests
             RefreshTokenExpirationInDays = 7
         });
         var sessionCache = new MemorySessionStateCache(memoryCache);
-        var approvalCache = customApprovalCache ?? new MemoryLoginApprovalCache(memoryCache);
         var auditMock = new Mock<IAuditLogService>();
         var emailMock = new Mock<IEmailService>();
 
@@ -53,9 +53,9 @@ public class OnboardingAndOrphanApprovalTests
             auditMock.Object,
             NullLogger<AuthService>.Instance,
             sessionStateCache: sessionCache,
-            loginApprovalCache: approvalCache);
+            emailQueue: _emailQueue);
 
-        return (service, sessionCache, (approvalCache as MemoryLoginApprovalCache) ?? new MemoryLoginApprovalCache(memoryCache));
+        return (service, sessionCache);
     }
 
     private static User CreateUser(bool isPasswordChanged = true, string password = "TempPassword123!")
@@ -89,10 +89,11 @@ public class OnboardingAndOrphanApprovalTests
         await db.SaveChangesAsync();
 
         using var memoryCache = new MemoryCache(new MemoryCacheOptions());
-        var (authService, sessionCache, _) = CreateAuthService(db, memoryCache);
+        var (authService, sessionCache) = CreateAuthService(db, memoryCache);
 
         // Initial login with temporary password creates temporary session
-        var initialLogin = await authService.LoginAsync(
+        var initialLogin = await authService.LoginAndVerifyAsync(
+            _emailQueue,
             new LoginDTO { Identifier = user.EmployeeNumber, Password = "TempPassword123!" },
             "127.0.0.1",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36");
@@ -149,142 +150,5 @@ public class OnboardingAndOrphanApprovalTests
 
         await middleware.InvokeAsync(httpContext, db);
         Assert.Equal(200, httpContext.Response.StatusCode);
-    }
-
-    [Fact]
-    public async System.Threading.Tasks.Task LoginAsync_SameDeviceOrphanedSessionWithoutRecentPoll_IsReplacedWithoutApproval()
-    {
-        await using var db = CreateDbContext();
-        var user = CreateUser();
-        var userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36";
-        var deviceInfo = DeviceInfoParser.Parse(userAgent);
-        var now = DateTime.UtcNow;
-
-        var orphanedSession = new UserSession
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            RefreshTokenHash = "hash1",
-            RefreshTokenExpiry = now.AddDays(7),
-            DeviceName = deviceInfo.DeviceName,
-            DeviceType = deviceInfo.DeviceType,
-            Browser = deviceInfo.Browser,
-            OperatingSystem = deviceInfo.OperatingSystem,
-            IpAddress = "127.0.0.1",
-            CreatedAt = now.AddSeconds(-45),
-            LastActivityAt = now.AddSeconds(-45)
-        };
-        db.Users.Add(user);
-        db.UserSessions.Add(orphanedSession);
-        await db.SaveChangesAsync();
-
-        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
-        var (authService, _, _) = CreateAuthService(db, memoryCache);
-
-        var loginResult = await authService.LoginAsync(
-            new LoginDTO { Identifier = user.EmployeeNumber, Password = "TempPassword123!" },
-            "127.0.0.1",
-            userAgent);
-
-        Assert.True(loginResult.IsSuccess);
-        Assert.False(loginResult.Data!.RequiresApproval);
-        Assert.False(string.IsNullOrWhiteSpace(loginResult.Data.AccessToken));
-
-        var reloadedOrphan = await db.UserSessions.FindAsync(orphanedSession.Id);
-        Assert.NotNull(reloadedOrphan!.RevokedAt);
-        Assert.Equal("OrphanedSessionReplaced", reloadedOrphan.RevokedReason);
-    }
-
-    private sealed class WarmedUpLoginApprovalCache : ILoginApprovalCache
-    {
-        private readonly MemoryLoginApprovalCache _inner;
-        public WarmedUpLoginApprovalCache(IMemoryCache cache, DateTime startedAtUtc)
-        {
-            _inner = new MemoryLoginApprovalCache(cache);
-            CacheStartedAtUtc = startedAtUtc;
-        }
-        public DateTime CacheStartedAtUtc { get; }
-        public IReadOnlyList<PendingLoginApprovalDTO>? GetPendingForUser(Guid userId) => _inner.GetPendingForUser(userId);
-        public void SetPendingForUser(Guid userId, IReadOnlyList<PendingLoginApprovalDTO> pending) => _inner.SetPendingForUser(userId, pending);
-        public void AddPendingForUser(Guid userId, PendingLoginApprovalDTO item) => _inner.AddPendingForUser(userId, item);
-        public void RemovePendingForUser(Guid userId, Guid requestId) => _inner.RemovePendingForUser(userId, requestId);
-        public void InvalidatePendingForUser(Guid userId) => _inner.InvalidatePendingForUser(userId);
-        public LoginApprovalCacheSnapshot? GetRequestStatus(Guid requestId) => _inner.GetRequestStatus(requestId);
-        public void SetRequestStatus(LoginApprovalCacheSnapshot snapshot) => _inner.SetRequestStatus(snapshot);
-        public void InvalidateRequestStatus(Guid requestId) => _inner.InvalidateRequestStatus(requestId);
-        public void RecordApproverPoll(Guid userId, Guid sessionId, DateTime utcNow) => _inner.RecordApproverPoll(userId, sessionId, utcNow);
-        public DateTime? GetLastApproverPollUtc(Guid sessionId) => _inner.GetLastApproverPollUtc(sessionId);
-    }
-
-    [Fact]
-    public async System.Threading.Tasks.Task LoginAsync_NeverOpenedStarsOrphanedSession_IsReplacedWithoutApproval()
-    {
-        await using var db = CreateDbContext();
-        var user = CreateUser();
-        var now = DateTime.UtcNow;
-
-        var neverOpenedSession = new UserSession
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            RefreshTokenHash = "hash-dms-only",
-            RefreshTokenExpiry = now.AddDays(7),
-            DeviceName = "Other Device",
-            DeviceType = "Desktop",
-            Browser = "Edge",
-            OperatingSystem = "Windows",
-            IpAddress = "10.0.0.5",
-            CreatedAt = now.AddSeconds(-60),
-            LastActivityAt = now.AddSeconds(-60)
-        };
-        db.Users.Add(user);
-        db.UserSessions.Add(neverOpenedSession);
-        await db.SaveChangesAsync();
-
-        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
-        var warmedCache = new WarmedUpLoginApprovalCache(memoryCache, now.AddMinutes(-5));
-        var (authService, _, _) = CreateAuthService(db, memoryCache, warmedCache);
-
-        var loginResult = await authService.LoginAsync(
-            new LoginDTO { Identifier = user.EmployeeNumber, Password = "TempPassword123!" },
-            "127.0.0.1",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36");
-
-        Assert.True(loginResult.IsSuccess);
-        Assert.False(loginResult.Data!.RequiresApproval);
-
-        var reloadedOrphan = await db.UserSessions.FindAsync(neverOpenedSession.Id);
-        Assert.NotNull(reloadedOrphan!.RevokedAt);
-        Assert.Equal("OrphanedSessionReplaced", reloadedOrphan.RevokedReason);
-    }
-
-    [Fact]
-    public async System.Threading.Tasks.Task LoginAsync_WhenDevice1PollsApprovals_Device2StillRequiresApproval()
-    {
-        await using var db = CreateDbContext();
-        var user = CreateUser();
-        db.Users.Add(user);
-        await db.SaveChangesAsync();
-
-        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
-        var (authService, _, _) = CreateAuthService(db, memoryCache);
-
-        // Device 1 logs in and actively polls pending-login-approvals
-        var d1 = await authService.LoginAsync(
-            new LoginDTO { Identifier = user.EmployeeNumber, Password = "TempPassword123!" },
-            "10.0.0.1",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36");
-        Assert.True(d1.IsSuccess);
-        await authService.GetPendingLoginApprovalsAsync(user.Id, d1.Data!.SessionId);
-
-        // Device 2 logs in from a different device/IP -> must still require approval
-        var d2 = await authService.LoginAsync(
-            new LoginDTO { Identifier = user.EmployeeNumber, Password = "TempPassword123!" },
-            "10.0.0.2",
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1");
-
-        Assert.True(d2.IsSuccess);
-        Assert.True(d2.Data!.RequiresApproval);
-        Assert.NotNull(d2.Data.ApprovalRequestId);
     }
 }

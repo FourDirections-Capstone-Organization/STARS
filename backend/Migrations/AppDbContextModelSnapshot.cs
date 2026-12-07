@@ -1011,24 +1011,24 @@ namespace Backend.Migrations
                     b.ToTable("KpiItems");
                 });
 
-            modelBuilder.Entity("Backend.Models.LoginApprovalRequest", b =>
+            modelBuilder.Entity("Backend.Models.MfaChallenge", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("ApprovalTokenHash")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)");
-
-                    b.Property<Guid?>("ApprovedSessionId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Browser")
                         .IsRequired()
                         .HasMaxLength(60)
                         .HasColumnType("character varying(60)");
+
+                    b.Property<string>("ChallengeTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1043,12 +1043,18 @@ namespace Backend.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<DateTime?>("EmailOtpSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("IpAddress")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("LastSentAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Location")
                         .IsRequired()
@@ -1060,13 +1066,19 @@ namespace Backend.Migrations
                         .HasMaxLength(60)
                         .HasColumnType("character varying(60)");
 
-                    b.Property<DateTime?>("RespondedAt")
+                    b.Property<string>("OtpCodeHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime>("ResendAvailableAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid?>("RespondedBySessionId")
-                        .HasColumnType("uuid");
+                    b.Property<int>("ResendCount")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -1074,12 +1086,19 @@ namespace Backend.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("VerifiedMethod")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("VerifiedSessionId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "Status", "ExpiresAt")
-                        .HasDatabaseName("IX_LoginApprovalRequests_UserId_Status_ExpiresAt");
+                        .HasDatabaseName("IX_MfaChallenges_UserId_Status_ExpiresAt");
 
-                    b.ToTable("LoginApprovalRequests");
+                    b.ToTable("MfaChallenges");
                 });
 
             modelBuilder.Entity("Backend.Models.Notification", b =>
@@ -2098,6 +2117,90 @@ namespace Backend.Migrations
                     b.ToTable("TeamMembers");
                 });
 
+            modelBuilder.Entity("Backend.Models.TrustedDevice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Browser")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeviceName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("DeviceType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IpAddress")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("LastUsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("OperatingSystem")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<DateTime?>("PreviousValidatorExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PreviousValidatorHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RevokedReason")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("Selector")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ValidatorHash")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Selector")
+                        .IsUnique()
+                        .HasDatabaseName("IX_TrustedDevices_Selector");
+
+                    b.HasIndex("UserId", "RevokedAt", "ExpiresAt")
+                        .HasDatabaseName("IX_TrustedDevices_UserId_RevokedAt_ExpiresAt");
+
+                    b.ToTable("TrustedDevices");
+                });
+
             modelBuilder.Entity("Backend.Models.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2189,10 +2292,16 @@ namespace Backend.Migrations
                     b.Property<bool>("IsPasswordChanged")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsTotpEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid?>("JobPositionId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTime?>("LastActivityAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("LastFailedLoginAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("LastName")
@@ -2203,9 +2312,21 @@ namespace Backend.Migrations
                     b.Property<DateTime?>("LockedOutAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("LockoutEndUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("LockoutReason")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<int>("LockoutTier")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MfaConsecutiveFailedAttempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("MfaLockedUntil")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("MiddleName")
                         .HasColumnType("text");
@@ -2239,6 +2360,20 @@ namespace Backend.Migrations
                     b.Property<string>("TermsVersionAccepted")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("TotpEnrolledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("TotpLastUsedTimeStep")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TotpPendingSecretEncrypted")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("TotpSecretEncrypted")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2586,7 +2721,7 @@ namespace Backend.Migrations
                     b.Navigation("KpiConfiguration");
                 });
 
-            modelBuilder.Entity("Backend.Models.LoginApprovalRequest", b =>
+            modelBuilder.Entity("Backend.Models.MfaChallenge", b =>
                 {
                     b.HasOne("Backend.Models.User", "User")
                         .WithMany()
@@ -2908,6 +3043,17 @@ namespace Backend.Migrations
                         .IsRequired();
 
                     b.Navigation("Team");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Backend.Models.TrustedDevice", b =>
+                {
+                    b.HasOne("Backend.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("User");
                 });

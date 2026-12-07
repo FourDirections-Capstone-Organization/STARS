@@ -11,7 +11,8 @@ public class AppDbContext : DbContext
     public DbSet<JobPosition> JobPositions => Set<JobPosition>();
     public DbSet<User> Users => Set<User>();
     public DbSet<UserSession> UserSessions => Set<UserSession>();
-    public DbSet<LoginApprovalRequest> LoginApprovalRequests => Set<LoginApprovalRequest>();
+    public DbSet<MfaChallenge> MfaChallenges => Set<MfaChallenge>();
+    public DbSet<TrustedDevice> TrustedDevices => Set<TrustedDevice>();
     public DbSet<Models.Task> Tasks => Set<Models.Task>();
     public DbSet<TaskAssignment> TaskAssignments => Set<TaskAssignment>();
     public DbSet<Team> Teams => Set<Team>();
@@ -794,12 +795,17 @@ public class AppDbContext : DbContext
                 .HasDatabaseName("IX_UserSessions_RefreshTokenHash");
         });
 
-        // LoginApprovalRequest Configuration
-        modelBuilder.Entity<LoginApprovalRequest>(entity =>
+        // MfaChallenge Configuration (email OTP MFA)
+        modelBuilder.Entity<MfaChallenge>(entity =>
         {
             entity.HasKey(e => e.Id);
-            entity.Property(e => e.ApprovalTokenHash).IsRequired().HasMaxLength(128);
-            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.ChallengeTokenHash).IsRequired().HasMaxLength(128);
+            // NOT NULL, but empty until an email code is sent (authenticator-app logins never send one)
+            entity.Property(e => e.OtpCodeHash).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.VerifiedMethod).HasMaxLength(20);
+            // Concurrency token: consuming a code runs UPDATE ... WHERE "Status" = 'Pending',
+            // so a replayed or concurrent verification can never create a second session.
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20).IsConcurrencyToken();
             entity.Property(e => e.DeviceName).IsRequired().HasMaxLength(120);
             entity.Property(e => e.DeviceType).IsRequired().HasMaxLength(30);
             entity.Property(e => e.Browser).HasMaxLength(60);
@@ -807,13 +813,44 @@ public class AppDbContext : DbContext
             entity.Property(e => e.IpAddress).HasMaxLength(64);
             entity.Property(e => e.Location).HasMaxLength(160);
 
-            entity.HasOne(r => r.User)
+            entity.HasOne(c => c.User)
                 .WithMany()
-                .HasForeignKey(r => r.UserId)
+                .HasForeignKey(c => c.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasIndex(e => new { e.UserId, e.Status, e.ExpiresAt })
-                .HasDatabaseName("IX_LoginApprovalRequests_UserId_Status_ExpiresAt");
+                .HasDatabaseName("IX_MfaChallenges_UserId_Status_ExpiresAt");
+        });
+
+        // TrustedDevice Configuration ("Remember this device" after a verified MFA ceremony)
+        modelBuilder.Entity<TrustedDevice>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Selector).IsRequired().HasMaxLength(64);
+            // Concurrency token: two sign-ins rotating the same validator at once cannot both succeed
+            entity.Property(e => e.ValidatorHash).IsRequired().HasMaxLength(128).IsConcurrencyToken();
+            // Rotation grace window: the one validator hash replaced at the last rotation
+            entity.Property(e => e.PreviousValidatorHash).HasMaxLength(128);
+            entity.Property(e => e.DeviceName).IsRequired().HasMaxLength(120);
+            entity.Property(e => e.DeviceType).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Browser).HasMaxLength(60);
+            entity.Property(e => e.OperatingSystem).HasMaxLength(60);
+            entity.Property(e => e.IpAddress).HasMaxLength(64);
+            entity.Property(e => e.Location).HasMaxLength(160);
+            entity.Property(e => e.RevokedReason).HasMaxLength(60);
+
+            entity.HasOne(d => d.User)
+                .WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // O(1) cookie lookup on a cache miss
+            entity.HasIndex(e => e.Selector)
+                .IsUnique()
+                .HasDatabaseName("IX_TrustedDevices_Selector");
+            // Active-device listing, cap enforcement and bulk revocation
+            entity.HasIndex(e => new { e.UserId, e.RevokedAt, e.ExpiresAt })
+                .HasDatabaseName("IX_TrustedDevices_UserId_RevokedAt_ExpiresAt");
         });
     }
 }

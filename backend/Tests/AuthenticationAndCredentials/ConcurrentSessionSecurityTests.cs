@@ -74,7 +74,7 @@ public class ConcurrentSessionSecurityTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task LoginAsync_ConcurrentLogin_RequestsApprovalWithoutKickingDevice1_AndAllowsBothAfterApprove()
+    public async System.Threading.Tasks.Task LoginAsync_ConcurrentLogin_CreatesSeparateSessionWithoutKickingDevice1()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -111,9 +111,9 @@ public class ConcurrentSessionSecurityTests
 
         using var memoryCache = new MemoryCache(new MemoryCacheOptions());
         var sessionCache = new MemorySessionStateCache(memoryCache);
-        var approvalCache = new MemoryLoginApprovalCache(memoryCache);
         var auditMock = new Mock<IAuditLogService>();
         var emailMock = new Mock<IEmailService>();
+        var emailQueue = new CapturingEmailQueue();
 
         var authService = new AuthService(
             db,
@@ -122,15 +122,16 @@ public class ConcurrentSessionSecurityTests
             auditMock.Object,
             NullLogger<AuthService>.Instance,
             sessionStateCache: sessionCache,
-            loginApprovalCache: approvalCache);
+            emailQueue: emailQueue);
 
         // 1. PC Login (Device 1) -> creates active UserSession immediately
-        var pcLogin = await authService.LoginAsync(
+        var pcLogin = await authService.LoginAndVerifyAsync(
+            emailQueue,
             new LoginDTO { Identifier = "concuser", Password = "Password123!" },
             "10.0.0.1",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36");
         Assert.True(pcLogin.IsSuccess);
-        Assert.False(pcLogin.Data!.RequiresApproval);
+        Assert.False(string.IsNullOrEmpty(pcLogin.Data!.AccessToken));
         var pcSessionId = pcLogin.Data.SessionId;
         Assert.NotNull(pcSessionId);
 
@@ -139,38 +140,21 @@ public class ConcurrentSessionSecurityTests
         var pcSidClaim = pcJwt.Claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Sid)?.Value;
         Assert.Equal(pcSessionId.Value.ToString(), pcSidClaim);
 
-        // 2. Mobile Login (Device 2) -> requires approval, does NOT kick Device 1
-        var mobileAttempt = await authService.LoginAsync(
+        // 2. Mobile Login (Device 2) -> gets its own session, does NOT kick Device 1
+        var mobileLogin = await authService.LoginAndVerifyAsync(
+            emailQueue,
             new LoginDTO { Identifier = "concuser", Password = "Password123!" },
             "10.0.0.2",
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1");
-        Assert.True(mobileAttempt.IsSuccess);
-        Assert.True(mobileAttempt.Data!.RequiresApproval);
-        Assert.NotNull(mobileAttempt.Data.ApprovalRequestId);
-        Assert.False(string.IsNullOrEmpty(mobileAttempt.Data.ApprovalToken));
-        Assert.Equal(string.Empty, mobileAttempt.Data.AccessToken);
-
-        // Device 1's refresh token is STILL valid
-        var pcRefresh = await authService.RefreshTokenAsync(pcLogin.Data.RefreshToken);
-        Assert.True(pcRefresh.IsSuccess);
-
-        // 3. Device 1 approves Device 2 -> Device 2 redeems tokens
-        var approveResult = await authService.RespondToLoginApprovalAsync(
-            user.Id,
-            mobileAttempt.Data.ApprovalRequestId!.Value,
-            approve: true,
-            responderSessionId: pcSessionId);
-        Assert.True(approveResult.IsSuccess);
-
-        var statusResult = await authService.CheckLoginApprovalStatusAsync(
-            mobileAttempt.Data.ApprovalRequestId.Value,
-            mobileAttempt.Data.ApprovalToken!);
-        Assert.True(statusResult.IsSuccess);
-        Assert.Equal("Approved", statusResult.Data!.Status);
-        Assert.NotNull(statusResult.Data.Auth);
-        var mobileSessionId = statusResult.Data.Auth!.SessionId;
+        Assert.True(mobileLogin.IsSuccess);
+        Assert.False(string.IsNullOrEmpty(mobileLogin.Data!.AccessToken));
+        var mobileSessionId = mobileLogin.Data.SessionId;
         Assert.NotNull(mobileSessionId);
         Assert.NotEqual(pcSessionId, mobileSessionId);
+
+        // 3. Device 1's refresh token is STILL valid
+        var pcRefresh = await authService.RefreshTokenAsync(pcLogin.Data.RefreshToken);
+        Assert.True(pcRefresh.IsSuccess);
 
         // 4. Both sessions are active concurrently
         var sessionsList = await authService.GetSessionsAsync(user.Id, pcSessionId);
@@ -180,8 +164,8 @@ public class ConcurrentSessionSecurityTests
         // 5. Single-session logout revokes only PC session while Mobile stays active
         var logoutPc = await authService.LogoutAsync(user.Id, pcSessionId);
         Assert.True(logoutPc.IsSuccess);
-        Assert.NotNull(sessionCache.Get(user.Id));
-        var mobileRefreshAfterPcLogout = await authService.RefreshTokenAsync(statusResult.Data.Auth.RefreshToken);
+        Assert.False(sessionCache.Get(user.Id)?.ActiveSessions?.ContainsKey(pcSessionId.Value) ?? false);
+        var mobileRefreshAfterPcLogout = await authService.RefreshTokenAsync(mobileLogin.Data.RefreshToken);
         Assert.True(mobileRefreshAfterPcLogout.IsSuccess);
 
         // 6. Full logout (or revoking last session) clears ActiveSessionId and invalidates cache
@@ -192,7 +176,7 @@ public class ConcurrentSessionSecurityTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task SessionTimeoutMiddleware_RejectsSupersededSid_AndAllowsMatchingSid()
+    public async System.Threading.Tasks.Task SessionTimeoutMiddleware_LegacyFallback_NeverSupersedesOtherDeviceSid()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -229,7 +213,7 @@ public class ConcurrentSessionSecurityTests
             _ => { nextCalled = true; return System.Threading.Tasks.Task.CompletedTask; },
             new SessionSettings { InactivityTimeoutInMinutes = 30 });
 
-        // 1. PC token with old sid -> 401 SESSION_SUPERSEDED
+        // 1. Another device's sid -> allowed (signing in elsewhere never supersedes this session)
         var pcContext = new DefaultHttpContext
         {
             RequestServices = services,
@@ -243,12 +227,9 @@ public class ConcurrentSessionSecurityTests
         }, "TestAuth"));
 
         await middleware.InvokeAsync(pcContext, db);
-        Assert.False(nextCalled);
-        Assert.Equal(401, pcContext.Response.StatusCode);
-
-        pcContext.Response.Body.Seek(0, SeekOrigin.Begin);
-        var pcBody = await JsonDocument.ParseAsync(pcContext.Response.Body);
-        Assert.Equal("SESSION_SUPERSEDED", pcBody.RootElement.GetProperty("code").GetString());
+        Assert.True(nextCalled);
+        Assert.NotEqual(401, pcContext.Response.StatusCode);
+        nextCalled = false;
 
         // 2. Mobile token with current sid -> 200 OK (and hits cache)
         var mobileContext = new DefaultHttpContext

@@ -27,6 +27,7 @@ import {
     ChevronDown,
     ChevronUp,
     Lock,
+    LockOpen,
     Eye,
     EyeOff,
     Clock,
@@ -56,6 +57,8 @@ import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Toolti
 import './SystemAdmin_Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../../components/Toast/Toast';
+import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
+import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
 import SearchBar from '../../components/ui/SearchBar';
 import EmptyState from '../../components/ui/EmptyState';
@@ -78,7 +81,7 @@ import GlobalHeader from '../../components/GlobalHeader/GlobalHeader';
 import Sidebar from '../../components/Sidebar/Sidebar';
 import StatusCard from '../../components/StatusCard/StatusCard';
 import ActionButton from '../../components/ActionButton/ActionButton';
-import DataTable, { ActionsDropdown } from '../../components/ui/DataTable';
+import DataTable, { ActionsDropdown, DropdownAction } from '../../components/ui/DataTable';
 import DateRangePicker from '../../components/ui/DateRangePicker';
 import SubTabNav from '../../components/ui/SubTabNav';
 import OrgStructureTab from './OrgStructureTab/OrgStructureTab';
@@ -220,7 +223,7 @@ interface ActivityLog {
     newValue?: string | null;
 }
 
-interface RecentEmployee {
+export interface RecentEmployee {
     id?: string;
     isEmailVerified?: boolean;
     employeeNumber: string;
@@ -245,6 +248,10 @@ interface RecentEmployee {
     fomsRole?: string;
     employmentStatus?: string;
     hireDate?: string;
+    /** Temporary login lockout end (ISO, UTC); null/absent when not locked. */
+    lockoutEndUtc?: string | null;
+    lockoutTier?: number;
+    isTemporarilyLocked?: boolean;
     attachments?: Array<{
         employeeAttachmentId: string;
         fileName: string;
@@ -255,6 +262,52 @@ interface RecentEmployee {
 }
 
 
+
+// ─── Temporary login lockout (Manager early unlock) ────────────────────────────
+
+function parseUtcMs(value: string): number {
+    // The API sends UTC; tolerate a missing zone designator so it is never read as local time.
+    const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+    return new Date(hasZone ? value : `${value}Z`).getTime();
+}
+
+/** Seconds left on an employee's temporary login lockout, or 0 when not locked. */
+export function getTemporaryLockoutSecondsLeft(emp: Pick<RecentEmployee, 'lockoutEndUtc'>, now: number = Date.now()): number {
+    if (!emp.lockoutEndUtc) return 0;
+    const endMs = parseUtcMs(emp.lockoutEndUtc);
+    return Number.isFinite(endMs) && endMs > now ? Math.ceil((endMs - now) / 1000) : 0;
+}
+
+/** PATCH /api/User/{id}/unlock (Manager only); resolves the user id from the employee number when missing. */
+export async function unlockEmployeeAccount(emp: Pick<RecentEmployee, 'id' | 'employeeNumber'>): Promise<void> {
+    let userId = emp.id;
+    if (!userId) {
+        const lookupRes = await api.get(`/api/User/employee-number/${encodeURIComponent(emp.employeeNumber)}`);
+        userId = lookupRes.data?.data?.id ?? lookupRes.data?.id;
+    }
+    if (!userId) throw new Error('Employee not found.');
+    const res = await api.patch(`/api/User/${userId}/unlock`);
+    if (res?.data?.isSuccess === false) {
+        throw new Error(res.data.message || 'Failed to unlock the account.');
+    }
+}
+
+function TemporaryLockBadge({ secondsLeft }: { secondsLeft: number }) {
+    const minutesLeft = Math.max(1, Math.ceil(secondsLeft / 60));
+    return (
+        <span
+            data-testid="temporary-lock-badge"
+            title="Temporary login lockout after repeated failed sign-in attempts. It expires on its own."
+            style={{
+                display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999,
+                fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
+                color: 'var(--status-pending, #d97706)', background: 'var(--status-pending-bg, rgba(217, 119, 6, 0.1))',
+            }}
+        >
+            <Lock size={11} /> Temporarily Locked ({minutesLeft}m left)
+        </span>
+    );
+}
 
 // ─── ConfirmModal state shape ─────────────────────────────────────────────────
 
@@ -3137,6 +3190,8 @@ interface ManageEmployeesTabProps {
     onEditEmployee: (emp: RecentEmployee) => void;
     onArchiveEmployee: (emp: RecentEmployee) => void;
     onViewEmployee: (emp: RecentEmployee) => void;
+    /** Manager early unlock of a temporary login lockout; the action shows only on locked rows. */
+    onUnlockEmployee?: (emp: RecentEmployee) => void;
     rolesList?: string[];
     onNavigateToTeams?: () => void;
     performanceReviewContent?: React.ReactNode;
@@ -3149,6 +3204,7 @@ export function ManageEmployeesTab({
     employees, loading, onSelectEmployee, onAddEmployee,
     empPage, empTotalPages, onEmpPageChange,
     onEditEmployee, onArchiveEmployee, onViewEmployee,
+    onUnlockEmployee,
     rolesList = SYSTEM_ROLES,
     onNavigateToTeams,
     performanceReviewContent,
@@ -3168,6 +3224,28 @@ export function ManageEmployeesTab({
 
     const displayEmployees = employees;
     const displayLoading = loading;
+
+    // Re-render every 30 s while a row is temporarily locked so "Xm left" stays current and the badge
+    // disappears at expiry (local clock only, no polling).
+    const hasTemporaryLocks = displayEmployees.some(e => getTemporaryLockoutSecondsLeft(e) > 0);
+    const [lockNow, setLockNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!hasTemporaryLocks) return;
+        setLockNow(Date.now());
+        const timer = setInterval(() => setLockNow(Date.now()), 30_000);
+        return () => clearInterval(timer);
+    }, [hasTemporaryLocks]);
+
+    const buildRowActions = (emp: RecentEmployee, lockSecondsLeft: number): DropdownAction[] => [
+        { label: 'View Details', icon: <Eye size={12} />, onClick: () => onViewEmployee(emp) },
+        ...(onUnlockEmployee && lockSecondsLeft > 0 ? [
+            { label: 'Unlock Account', icon: <LockOpen size={12} />, onClick: () => onUnlockEmployee(emp), variant: 'success' as const },
+        ] : []),
+        ...(emp.accountStatus !== 'Archived' ? [
+            { label: 'Edit', icon: <Pencil size={12} />, onClick: () => onEditEmployee(emp) },
+            { label: 'Archive', icon: <Archive size={12} />, onClick: () => onArchiveEmployee(emp), variant: 'warning' as const },
+        ] : []),
+    ];
     const displayPage = empPage;
     const displayTotalPages = empTotalPages;
 
@@ -3256,6 +3334,7 @@ export function ManageEmployeesTab({
                     >
                         {displayEmployees.map(emp => {
                             const name = getEmployeeDisplayName(emp) || 'Unknown';
+                            const lockSecondsLeft = getTemporaryLockoutSecondsLeft(emp, lockNow);
                             return (
                                 <tr key={emp.employeeNumber} onClick={() => onSelectEmployee(emp)} style={{ cursor: 'pointer' }}>
                                     <td>
@@ -3270,15 +3349,14 @@ export function ManageEmployeesTab({
                                     <td style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{emp.employeeNumber}</td>
                                     <td style={{ fontSize: 13 }}>{emp.role ? toDisplayRole(emp.role) : <span className="no-role">—</span>}</td>
                                     <td style={{ fontSize: 13 }}>{emp.contactNumber}</td>
-                                    <td><StatusBadge status={emp.accountStatus || 'Active'} /></td>
+                                    <td>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                            <StatusBadge status={emp.accountStatus || 'Active'} />
+                                            {lockSecondsLeft > 0 && <TemporaryLockBadge secondsLeft={lockSecondsLeft} />}
+                                        </div>
+                                    </td>
                                     <td onClick={e => e.stopPropagation()}>
-                                        <ActionsDropdown actions={[
-                                            { label: 'View Details', icon: <Eye size={12} />, onClick: () => onViewEmployee(emp) },
-                                            ...(emp.accountStatus !== 'Archived' ? [
-                                                { label: 'Edit', icon: <Pencil size={12} />, onClick: () => onEditEmployee(emp) },
-                                                { label: 'Archive', icon: <Archive size={12} />, onClick: () => onArchiveEmployee(emp), variant: 'warning' as const },
-                                            ] : []),
-                                        ]} />
+                                        <ActionsDropdown actions={buildRowActions(emp, lockSecondsLeft)} />
                                     </td>
                                 </tr>
                             );
@@ -3338,6 +3416,7 @@ export function ManageEmployeesTab({
                             <div className="manage-emp-cards-grid">
                                 {displayEmployees.map(emp => {
                                     const name = getEmployeeDisplayName(emp) || 'Unknown';
+                                    const lockSecondsLeft = getTemporaryLockoutSecondsLeft(emp, lockNow);
                                     return (
                                         <div
                                             key={emp.employeeNumber}
@@ -3371,21 +3450,14 @@ export function ManageEmployeesTab({
                                                     </span>
                                                 </div>
                                                 <div onClick={e => e.stopPropagation()}>
-                                                    <ActionsDropdown
-                                                        actions={[
-                                                            { label: 'View Details', icon: <Eye size={12} />, onClick: () => onViewEmployee(emp) },
-                                                            ...(emp.accountStatus !== 'Archived' ? [
-                                                                { label: 'Edit', icon: <Pencil size={12} />, onClick: () => onEditEmployee(emp) },
-                                                                { label: 'Archive', icon: <Archive size={12} />, onClick: () => onArchiveEmployee(emp), variant: 'warning' as const },
-                                                            ] : []),
-                                                        ]}
-                                                    />
+                                                    <ActionsDropdown actions={buildRowActions(emp, lockSecondsLeft)} />
                                                 </div>
                                             </div>
 
                                             <div className="manage-emp-card-badges">
                                                 <RoleBadge role={emp.role ? toDisplayRole(emp.role) : undefined} size="sm" />
                                                 <StatusBadge status={emp.accountStatus || 'Active'} size="sm" />
+                                                {lockSecondsLeft > 0 && <TemporaryLockBadge secondsLeft={lockSecondsLeft} />}
                                             </div>
 
                                             <div className="manage-emp-card-info">
@@ -3789,6 +3861,8 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                                 </div>
                             </div>
                         )}
+                        <AuthenticatorSetupCard />
+                        <TrustedDevicesCard />
                     </div>
 
                     {/* ── Account Overview ── */}
@@ -5499,6 +5573,9 @@ export default function Dashboard() {
                     fomsRole: e.fomsRole,
                     employmentStatus: e.employmentStatus ?? 'Regular',
                     hireDate: e.hireDate ?? null,
+                    lockoutEndUtc: e.lockoutEndUtc ?? null,
+                    lockoutTier: e.lockoutTier ?? 0,
+                    isTemporarilyLocked: Boolean(e.isTemporarilyLocked),
                     attachments: e.attachments ?? [],
                 })).filter((e: RecentEmployee) => {
                     if (e.accountStatus === 'Deleted' || e.employeeNumber === currentEmployeeId) return false;
@@ -5585,6 +5662,19 @@ export default function Dashboard() {
         } else {
             setEmployees(prev => prev.map(e => e.employeeNumber === updated.employeeNumber ? updated : e));
             setRecentEmployees(prev => prev.map(e => e.employeeNumber === updated.employeeNumber ? updated : e));
+        }
+    };
+
+    const handleUnlockEmployee = async (emp: RecentEmployee) => {
+        const name = getEmployeeDisplayName(emp) || emp.employeeNumber;
+        try {
+            await unlockEmployeeAccount(emp);
+            // Clear the row immediately, then refresh the page of results in the background.
+            handleEmployeeUpdated({ ...emp, lockoutEndUtc: null, lockoutTier: 0, isTemporarilyLocked: false });
+            success(`${name}'s account has been unlocked.`);
+            fetchEmployees(empPageRef.current, empFiltersRef.current, true);
+        } catch (err: any) {
+            error(err?.response?.data?.message || err?.response?.data?.Message || err?.message || 'Failed to unlock the account.');
         }
     };
 
@@ -5722,6 +5812,7 @@ export default function Dashboard() {
                             onEditEmployee={emp => { setEmpModalEditMode(true); setSelectedEmployee(emp); }}
                             onArchiveEmployee={emp => setarchiveConfirmEmp(emp)}
                             onViewEmployee={emp => { setSelectedPanelEmployee(emp); setDetailPanelInitialSection('overview'); }}
+                            onUnlockEmployee={emp => { void handleUnlockEmployee(emp); }}
                             initialSubTab={empSubTab}
                             performanceReviewContent={<PerformanceReviewTab departments={departments} onNavigateToTab={handleNavChange} />}
                             teamContent={<RoleManagementTab singleSection="teams" />}

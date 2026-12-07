@@ -63,6 +63,28 @@ public class User
     public DateTime? LockedOutAt { get; set; }
     [MaxLength(100)]
     public string? LockoutReason { get; set; }
+
+    // Progressive login lockout (LockoutSettings): 5 failures per tier, 15 / 30 / 60 min cooldowns.
+    // A temporary lockout never deactivates the account; it expires on its own at LockoutEndUtc.
+    public DateTime? LockoutEndUtc { get; set; }
+    public int LockoutTier { get; set; } = 0;
+    public DateTime? LastFailedLoginAt { get; set; }
+
+    // Email OTP MFA (NIST SP 800-63B-4 §3.1.3.2). Only a successful OTP verification or a
+    // Manager reactivation resets the counter; issuing or resending a code never does.
+    public int MfaConsecutiveFailedAttempts { get; set; } = 0;
+    public DateTime? MfaLockedUntil { get; set; }
+
+    // Authenticator app MFA (RFC 6238 TOTP). Secrets are AES-256-GCM ciphertext bound to this
+    // user's id (SEC-06); the pending secret only becomes active after a live code is confirmed.
+    public bool IsTotpEnabled { get; set; } = false;
+    [MaxLength(256)]
+    public string? TotpSecretEncrypted { get; set; }
+    [MaxLength(256)]
+    public string? TotpPendingSecretEncrypted { get; set; }
+    public DateTime? TotpEnrolledAt { get; set; }
+    /// <summary>Last accepted RFC 6238 time step; codes for this or earlier steps are replays (§5.2).</summary>
+    public long? TotpLastUsedTimeStep { get; set; }
     public bool IsArchived { get; set; } = false;
     public DateTime? ArchivedAt { get; set; }
     public bool IsEmailVerified { get; set; } = false;

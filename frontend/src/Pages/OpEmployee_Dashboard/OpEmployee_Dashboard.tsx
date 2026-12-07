@@ -52,6 +52,8 @@ import { formatDeadlineWithRemaining, getDeadlineDiffDays } from '../../utils/da
 import './OpEmployee_Dashboard.css';
 import { usePreventBackNav } from '../../components/Auth/usePreventBackNav';
 import { useToast } from '../../components/Toast/Toast';
+import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
+import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import GlobalHeader, { NotificationItem } from '../../components/GlobalHeader/GlobalHeader';
 import Sidebar from '../../components/Sidebar/Sidebar';
 import StatusCard from '../../components/StatusCard/StatusCard';
@@ -2550,6 +2552,8 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                             </div>
                         )}
                     </div>
+                    <AuthenticatorSetupCard />
+                    <TrustedDevicesCard />
                 </div>
             </div>
 

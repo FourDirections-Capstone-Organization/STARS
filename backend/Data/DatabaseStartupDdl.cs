@@ -454,10 +454,14 @@ public static class DatabaseStartupDdl
         CREATE INDEX IF NOT EXISTS ""IX_UserSessions_UserId_RevokedAt"" ON ""UserSessions"" (""UserId"", ""RevokedAt"");
         CREATE INDEX IF NOT EXISTS ""IX_UserSessions_RefreshTokenHash"" ON ""UserSessions"" (""RefreshTokenHash"");
 
-        CREATE TABLE IF NOT EXISTS ""LoginApprovalRequests"" (
+        -- Email OTP MFA (20261206120100_ReplaceLoginApprovalWithMfaOtp): replaces device login approval
+        DROP TABLE IF EXISTS ""LoginApprovalRequests"";
+
+        CREATE TABLE IF NOT EXISTS ""MfaChallenges"" (
             ""Id"" uuid NOT NULL PRIMARY KEY,
             ""UserId"" uuid NOT NULL REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
-            ""ApprovalTokenHash"" character varying(128) NOT NULL,
+            ""ChallengeTokenHash"" character varying(128) NOT NULL,
+            ""OtpCodeHash"" character varying(128) NOT NULL,
             ""Status"" character varying(20) NOT NULL,
             ""DeviceName"" character varying(120) NOT NULL,
             ""DeviceType"" character varying(30) NOT NULL,
@@ -467,11 +471,25 @@ public static class DatabaseStartupDdl
             ""Location"" character varying(160) NOT NULL,
             ""CreatedAt"" timestamp with time zone NOT NULL,
             ""ExpiresAt"" timestamp with time zone NOT NULL,
-            ""RespondedAt"" timestamp with time zone NULL,
-            ""RespondedBySessionId"" uuid NULL,
-            ""ApprovedSessionId"" uuid NULL
+            ""ConsumedAt"" timestamp with time zone NULL,
+            ""ResendCount"" integer NOT NULL DEFAULT 0,
+            ""LastSentAt"" timestamp with time zone NOT NULL,
+            ""ResendAvailableAt"" timestamp with time zone NOT NULL,
+            ""VerifiedSessionId"" uuid NULL
         );
-        CREATE INDEX IF NOT EXISTS ""IX_LoginApprovalRequests_UserId_Status_ExpiresAt"" ON ""LoginApprovalRequests"" (""UserId"", ""Status"", ""ExpiresAt"");
+        CREATE INDEX IF NOT EXISTS ""IX_MfaChallenges_UserId_Status_ExpiresAt"" ON ""MfaChallenges"" (""UserId"", ""Status"", ""ExpiresAt"");
+
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""MfaConsecutiveFailedAttempts"" integer NOT NULL DEFAULT 0;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""MfaLockedUntil"" timestamp with time zone NULL;
+
+        -- Authenticator app MFA (20261206143413_AddTotpAuthenticatorMfa): RFC 6238 TOTP + deferred email dispatch
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""IsTotpEnabled"" boolean NOT NULL DEFAULT FALSE;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpSecretEncrypted"" character varying(256) NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpPendingSecretEncrypted"" character varying(256) NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpEnrolledAt"" timestamp with time zone NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TotpLastUsedTimeStep"" bigint NULL;
+        ALTER TABLE ""MfaChallenges"" ADD COLUMN IF NOT EXISTS ""EmailOtpSentAt"" timestamp with time zone NULL;
+        ALTER TABLE ""MfaChallenges"" ADD COLUMN IF NOT EXISTS ""VerifiedMethod"" character varying(20) NULL;
 
         -- Liquidation Structured Details & Priority (20261203095610_AddLiquidationStructuredDetailsAndPriority)
         ALTER TABLE ""TaskFomsLiquidationDetails"" ADD COLUMN IF NOT EXISTS ""VoucherReference"" character varying(100) NULL;
@@ -488,6 +506,38 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FailedLoginAttempts"" integer NOT NULL DEFAULT 0;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockedOutAt"" timestamp with time zone NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutReason"" character varying(100) NULL;
+
+        -- Progressive login lockout (20261207090000_AddIncrementalLoginLockoutFields): 15 / 30 / 60 min tiers
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutEndUtc"" timestamp with time zone NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutTier"" integer NOT NULL DEFAULT 0;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LastFailedLoginAt"" timestamp with time zone NULL;
+
+        -- MFA trusted devices (20261207120000_AddTrustedDevices): split-token ""Remember this device""
+        CREATE TABLE IF NOT EXISTS ""TrustedDevices"" (
+            ""Id"" uuid NOT NULL CONSTRAINT ""PK_TrustedDevices"" PRIMARY KEY,
+            ""UserId"" uuid NOT NULL CONSTRAINT ""FK_TrustedDevices_Users_UserId"" REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
+            ""Selector"" character varying(64) NOT NULL,
+            ""ValidatorHash"" character varying(128) NOT NULL,
+            ""PreviousValidatorHash"" character varying(128) NULL,
+            ""PreviousValidatorExpiresAt"" timestamp with time zone NULL,
+            ""DeviceName"" character varying(120) NOT NULL,
+            ""DeviceType"" character varying(30) NOT NULL,
+            ""Browser"" character varying(60) NOT NULL,
+            ""OperatingSystem"" character varying(60) NOT NULL,
+            ""IpAddress"" character varying(64) NULL,
+            ""Location"" character varying(160) NOT NULL,
+            ""CreatedAt"" timestamp with time zone NOT NULL,
+            ""LastUsedAt"" timestamp with time zone NOT NULL,
+            ""ExpiresAt"" timestamp with time zone NOT NULL,
+            ""RevokedAt"" timestamp with time zone NULL,
+            ""RevokedReason"" character varying(60) NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ""IX_TrustedDevices_Selector"" ON ""TrustedDevices"" (""Selector"");
+        CREATE INDEX IF NOT EXISTS ""IX_TrustedDevices_UserId_RevokedAt_ExpiresAt"" ON ""TrustedDevices"" (""UserId"", ""RevokedAt"", ""ExpiresAt"");
+
+        -- Trusted device rotation grace window (20261207180000_AddTrustedDeviceRotationGrace)
+        ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorHash"" character varying(128) NULL;
+        ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorExpiresAt"" timestamp with time zone NULL;
 
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 

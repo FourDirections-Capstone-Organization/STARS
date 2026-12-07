@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Backend.Models.Enums;
 
 namespace Backend.Models.DTOs;
@@ -24,10 +25,44 @@ public class AuthResponseDTO
     public DateTime RefreshTokenExpiresAt { get; set; }
     public string AllowedSystems { get; set; } = "STARS";
 
-    // Multi-Session & Device Login Approval (backward-compatible optional fields)
-    public bool RequiresApproval { get; set; }
-    public Guid? ApprovalRequestId { get; set; }
-    public string? ApprovalToken { get; set; }
-    public DateTime? ApprovalExpiresAt { get; set; }
     public Guid? SessionId { get; set; }
-}
+
+    // Email OTP MFA challenge (set only when the password step succeeded and a code was sent;
+    // AccessToken and RefreshToken are empty until POST /api/Auth/mfa/verify succeeds)
+    public bool RequiresMfa { get; set; }
+    public Guid? MfaChallengeId { get; set; }
+    public string? MfaChallengeToken { get; set; }
+    public string? MaskedEmail { get; set; }
+    public DateTime? MfaExpiresAt { get; set; }
+    public int? RemainingSeconds { get; set; }
+    public int? ResendCooldownSeconds { get; set; }
+
+    /// <summary>
+    /// Second factors the user may choose from: ["totp", "email"] or ["email"]. Returned only after the
+    /// password step succeeded, so it never enables pre-auth enumeration (SEC-09).
+    /// </summary>
+    public List<string>? AvailableMfaMethods { get; set; }
+
+    /// <summary>Whether an email code has already been dispatched for this challenge.</summary>
+    public bool EmailCodeSent { get; set; }
+
+    // Trusted device ("Remember this device")
+
+    /// <summary>True when the second factor was skipped because the request carried a valid trusted-device cookie.</summary>
+    public bool TrustedDeviceUsed { get; set; }
+
+    /// <summary>Absolute (non-sliding) end of the device's trust; omitted unless a trusted device was issued or used.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? TrustedDeviceExpiresAt { get; set; }
+
+    /// <summary>
+    /// Raw "{selector}.{validator}" for AuthController to write into the HttpOnly cookie. Never serialized
+    /// into a response body (SEC-06) and never logged (SEC-18).
+    /// </summary>
+    [JsonIgnore]
+    public string? IssuedTrustedDeviceCookieValue { get; set; }
+
+    /// <summary>Tells AuthController to delete a revoked, expired or tampered trusted-device cookie. Never serialized.</summary>
+    [JsonIgnore]
+    public bool ClearTrustedDeviceCookie { get; set; }
+}

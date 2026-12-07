@@ -29,11 +29,10 @@ public class SessionTimeoutMiddleware
             return;
         }
 
-        // Skip for certain endpoints (login, refresh, approval status, and as such)
+        // Skip for certain endpoints (login, MFA challenge, refresh, and as such)
         var path = context.Request.Path.Value?.ToLower() ?? "";
         if (path.StartsWith("/api/auth/login") ||
-            path.StartsWith("/api/auth/login-approval/status") ||
-            path.StartsWith("/api/auth/login-approval/cancel") ||
+            path.StartsWith("/api/auth/mfa/") ||
             path.StartsWith("/api/auth/refresh") ||
             path.StartsWith("/api/auth/logout") ||
             path.StartsWith("/api/auth/forgot-password") ||
@@ -58,7 +57,6 @@ public class SessionTimeoutMiddleware
         var inactivityCutoff = now.AddMinutes(-_sessionSettings.InactivityTimeoutInMinutes);
         var isPassivePoll =
             string.Equals(context.Request.Headers["X-Passive-Poll"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/auth/pending-login-approvals") ||
             (path.StartsWith("/api/auth/sessions") && context.Request.Query.ContainsKey("sinceVersion"));
 
         if (sessionState is null)
@@ -220,21 +218,8 @@ public class SessionTimeoutMiddleware
             return;
         }
 
-        // Legacy single-session fallback (when JWT has no sid claim or no UserSessions exist)
-        if (!string.IsNullOrEmpty(sidClaim) && sessionState.ActiveSessionId.HasValue)
-        {
-            if (!Guid.TryParse(sidClaim, out var tokenSid) || tokenSid != sessionState.ActiveSessionId.Value)
-            {
-                context.Response.StatusCode = 401;
-                await context.Response.WriteAsJsonAsync(new
-                {
-                    message = "Your session has been ended because your account was signed in on another device. Please log in again.",
-                    code = "SESSION_SUPERSEDED"
-                });
-                return;
-            }
-        }
-
+        // Legacy fallback (no sid claim or no UserSessions rows): inactivity check only.
+        // A sign-in on another device never ends this session, so there is no "superseded" rejection.
         var inactiveMinutes = (now - sessionState.LastActivityAt!.Value).TotalMinutes;
 
         // Check if session timed out due to inactivity

@@ -183,7 +183,7 @@ describe('ConcurrentSessionHandling', () => {
                 status: 401,
                 data: {
                     code: 'SESSION_SUPERSEDED',
-                    message: 'Your account was signed in on another device.',
+                    message: 'Your session has ended.',
                 },
             },
         });
@@ -196,8 +196,8 @@ describe('ConcurrentSessionHandling', () => {
         });
 
         expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
-        expect(screen.getByText('Signed In on Another Device')).toBeInTheDocument();
-        expect(screen.getByText('Your account was signed in on another device.')).toBeInTheDocument();
+        expect(screen.getByText('Session Ended')).toBeInTheDocument();
+        expect(screen.getByText('Your session has ended.')).toBeInTheDocument();
         expect(screen.getByTestId('session-superseded-countdown')).toHaveTextContent(
             `${SESSION_SUPERSEDED_COUNTDOWN_SECONDS}s`
         );
@@ -300,364 +300,561 @@ describe('ConcurrentSessionHandling', () => {
         expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
     });
 
-    it('Device 1 SessionTimeoutWatcher displays LoginApprovalModal on pending approval and calls approve/deny endpoints', async () => {
-        const pendingItem = {
-            requestId: 'req-123',
-            deviceName: 'Chrome on Android',
-            deviceType: 'Mobile',
-            browser: 'Chrome',
-            operatingSystem: 'Android 14',
-            ipAddress: '203.0.113.42',
-            location: 'Manila, Philippines',
-            createdAt: new Date().toISOString(),
-            expiresAt: new Date(Date.now() + 90_000).toISOString(),
-        };
-
-        const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({
-            data: { isSuccess: true, data: [pendingItem] },
-        });
-        const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
-            data: { isSuccess: true },
-        });
+    it('SessionTimeoutWatcher makes 0 calls to /api/Auth/pending-login-approvals and renders no approval modal', async () => {
+        const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+        const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
 
         render(<SessionTimeoutWatcher />);
 
         await act(async () => {
-            await vi.advanceTimersByTimeAsync(5000);
+            await vi.advanceTimersByTimeAsync(60_000);
         });
 
-        expect(getSpy).toHaveBeenCalledWith('/api/Auth/pending-login-approvals', {
-            headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' },
-        });
-        expect(screen.getByTestId('login-approval-modal')).toBeInTheDocument();
-        expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
-        expect(screen.getByText('Chrome on Android')).toBeInTheDocument();
-        expect(screen.getByText('Manila, Philippines')).toBeInTheDocument();
-
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: /Approve Login/i }));
-            await Promise.resolve();
-        });
-
-        expect(postSpy).toHaveBeenCalledWith(
-            '/api/Auth/login-approval/req-123/approve',
-            {},
-            { headers: { 'X-Heartbeat': 'true' } }
-        );
+        const calledUrls = [...getSpy.mock.calls, ...postSpy.mock.calls].map((call) => String(call[0]));
+        expect(calledUrls.some((url) => url.includes('pending-login-approvals'))).toBe(false);
+        expect(calledUrls.some((url) => url.includes('login-approval'))).toBe(false);
         expect(screen.queryByTestId('login-approval-modal')).not.toBeInTheDocument();
-
-        // Now test Deny flow
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(5000);
-        });
-        expect(screen.getByTestId('login-approval-modal')).toBeInTheDocument();
-
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: /Deny/i }));
-            await Promise.resolve();
-        });
-
-        expect(postSpy).toHaveBeenCalledWith(
-            '/api/Auth/login-approval/req-123/deny',
-            {},
-            { headers: { 'X-Heartbeat': 'true' } }
-        );
+        expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
     }, 15000);
 
-    it('Device 2 Login shows waiting-for-approval screen and completes login when Approved', async () => {
-        localStorage.clear();
-        const postSpy = vi
-            .spyOn(api, 'post')
-            .mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        requiresApproval: true,
-                        approvalRequestId: 'req-456',
-                        approvalToken: 'tok-789',
-                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
-                    },
-                },
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        status: 'Approved',
-                        auth: {
-                            accessToken: 'new-jwt-token',
-                            refreshToken: 'new-refresh-token',
-                            employeeNumber: '0001',
-                            role: 'Manager',
-                            isPasswordChanged: true,
-                            hasAcceptedTerms: true,
-                            termsVersionAccepted: 'v1.0',
-                            fullName: 'Juan Dela Cruz',
-                        },
-                    },
-                },
-            });
-
-        vi.spyOn(api, 'get').mockResolvedValueOnce({
-            data: {
-                isSuccess: true,
-                data: {
-                    id: 'user-1',
-                    firstName: 'Juan',
-                    lastName: 'Dela Cruz',
-                },
+    it('SessionTimeoutWatcher still shows the Session Expired countdown modal on heartbeat 401 SESSION_TIMEOUT', async () => {
+        vi.spyOn(axios, 'get').mockRejectedValueOnce({
+            response: {
+                status: 401,
+                data: { code: 'SESSION_TIMEOUT', message: 'Session expired due to inactivity.' },
             },
         });
 
-        render(
-            <MemoryRouter>
-                <Login />
-            </MemoryRouter>
-        );
-
-        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
-        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
-            target: { value: 'Secret123!' },
-        });
-
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
-            await Promise.resolve();
-        });
-
-        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
-        expect(screen.getByText(/Waiting for Confirmation/i)).toBeInTheDocument();
-
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(2500);
-            await Promise.resolve();
-        });
-
-        expect(postSpy).toHaveBeenCalledWith('/api/Auth/login-approval/status', {
-            requestId: 'req-456',
-            approvalToken: 'tok-789',
-        });
-        expect(localStorage.getItem('authToken')).toBe('new-jwt-token');
-        expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
-    }, 15000);
-
-    it('Device 2 Login shows error message when approval request is Denied', async () => {
-        localStorage.clear();
-        vi.spyOn(api, 'post')
-            .mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        requiresApproval: true,
-                        approvalRequestId: 'req-999',
-                        approvalToken: 'tok-999',
-                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
-                    },
-                },
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        status: 'Denied',
-                        message: 'Login request was denied on your active device.',
-                    },
-                },
-            });
-
-        render(
-            <MemoryRouter>
-                <Login />
-            </MemoryRouter>
-        );
-
-        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
-        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
-            target: { value: 'Secret123!' },
-        });
-
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
-            await Promise.resolve();
-        });
-
-        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
-
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(2500);
-            await Promise.resolve();
-        });
-
-        expect(screen.queryByTestId('waiting-for-approval-view')).not.toBeInTheDocument();
-        expect(screen.getByRole('alert')).toHaveTextContent('Login request was denied on your active device.');
-    }, 15000);
-
-    it('Device 2 Login Cancel & Back to Login calls POST /api/Auth/login-approval/cancel and returns to login form', async () => {
-        localStorage.clear();
-        const postSpy = vi.spyOn(api, 'post')
-            .mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        requiresApproval: true,
-                        approvalRequestId: 'req-cancel-1',
-                        approvalToken: 'tok-cancel-1',
-                        remainingSeconds: 120,
-                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
-                    },
-                },
-            })
-            .mockResolvedValueOnce({ data: { isSuccess: true, data: true } });
-
-        render(
-            <MemoryRouter>
-                <Login />
-            </MemoryRouter>
-        );
-
-        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
-        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
-            target: { value: 'Secret123!' },
-        });
-
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
-            await Promise.resolve();
-        });
-
-        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
-
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: /Cancel & Back to Login/i }));
-            await Promise.resolve();
-        });
-
-        expect(postSpy).toHaveBeenCalledWith('/api/Auth/login-approval/cancel', {
-            requestId: 'req-cancel-1',
-            approvalToken: 'tok-cancel-1',
-        });
-        expect(screen.queryByTestId('waiting-for-approval-view')).not.toBeInTheDocument();
-    }, 15000);
-
-    it('Device 2 Login returns to login form when status poll returns Cancelled', async () => {
-        localStorage.clear();
-        vi.spyOn(api, 'post')
-            .mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        requiresApproval: true,
-                        approvalRequestId: 'req-cancel-2',
-                        approvalToken: 'tok-cancel-2',
-                        remainingSeconds: 120,
-                        approvalExpiresAt: new Date(Date.now() + 120_000).toISOString(),
-                    },
-                },
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    isSuccess: true,
-                    data: {
-                        status: 'Cancelled',
-                        message: 'Login approval request was cancelled.',
-                    },
-                },
-            });
-
-        render(
-            <MemoryRouter>
-                <Login />
-            </MemoryRouter>
-        );
-
-        fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
-        fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
-            target: { value: 'Secret123!' },
-        });
-
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: /LOGIN/i }));
-            await Promise.resolve();
-        });
-
-        expect(screen.getByTestId('waiting-for-approval-view')).toBeInTheDocument();
-
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(2000);
-            await Promise.resolve();
-        });
-
-        expect(screen.queryByTestId('waiting-for-approval-view')).not.toBeInTheDocument();
-        expect(screen.getByRole('alert')).toHaveTextContent('Login approval request was cancelled.');
-    }, 15000);
-
-    it('SessionTimeoutWatcher sends X-Passive-Poll: true, auto-dismisses modal when poll returns [], and handles 401 SESSION_TIMEOUT', async () => {
-        let approvalPollCount = 0;
-        const getSpy = vi.spyOn(axios, 'get').mockImplementation((url: string) => {
-            if (url === '/api/Auth/ping') {
-                return Promise.resolve({ data: {} });
-            }
-            if (url === '/api/Auth/pending-login-approvals') {
-                approvalPollCount += 1;
-                if (approvalPollCount === 1) {
-                    return Promise.resolve({
-                        data: [
-                            {
-                                requestId: 'req-watch-1',
-                                deviceName: 'Chrome on macOS',
-                                deviceType: 'Desktop',
-                                browser: 'Chrome',
-                                operatingSystem: 'macOS',
-                                location: 'Manila, PH',
-                                createdAt: new Date().toISOString(),
-                                expiresAt: new Date(Date.now() + 120_000).toISOString(),
-                                remainingSeconds: 120,
-                            },
-                        ],
-                    });
-                }
-                if (approvalPollCount === 2) {
-                    return Promise.resolve({ data: [] });
-                }
-                return Promise.reject({
-                    response: {
-                        status: 401,
-                        data: { code: 'SESSION_TIMEOUT', message: 'Session expired due to inactivity.' },
-                    },
-                });
-            }
-            return Promise.resolve({ data: {} });
-        });
-
         render(<SessionTimeoutWatcher />);
 
         await act(async () => {
-            await vi.advanceTimersByTimeAsync(5000);
-            await Promise.resolve();
-        });
-
-        expect(getSpy).toHaveBeenCalledWith('/api/Auth/pending-login-approvals', {
-            headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' },
-        });
-        expect(screen.getByTestId('login-approval-modal')).toBeInTheDocument();
-
-        // Adaptive 2s poll returns [] -> modal auto-dismisses
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(2000);
-            await Promise.resolve();
-        });
-
-        expect(screen.queryByTestId('login-approval-modal')).not.toBeInTheDocument();
-
-        // Next 5s poll returns 401 SESSION_TIMEOUT -> Session Expired modal
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(5000);
+            window.dispatchEvent(new Event('click'));
             await Promise.resolve();
         });
 
         expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
         expect(screen.getByText('Session Expired')).toBeInTheDocument();
+        expect(screen.getByTestId('session-superseded-countdown')).toHaveTextContent(
+            `${SESSION_SUPERSEDED_COUNTDOWN_SECONDS}s`
+        );
     }, 15000);
+
+    describe('Direct STARS login: email OTP MFA', () => {
+        // Email code already dispatched (emailCodeSent) -> straight to the email OTP view.
+        const mfaLoginResponse = {
+            data: {
+                isSuccess: true,
+                data: {
+                    requiresMfa: true,
+                    mfaChallengeId: 'chal-123',
+                    mfaChallengeToken: 'chal-token-xyz',
+                    maskedEmail: 'j***n@speedex.com',
+                    availableMfaMethods: ['totp', 'email'],
+                    emailCodeSent: true,
+                    mfaExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+                    remainingSeconds: 300,
+                    resendCooldownSeconds: 60,
+                    accessToken: '',
+                    refreshToken: '',
+                },
+            },
+        };
+
+        const authPayload = {
+            accessToken: 'mfa-jwt-token',
+            refreshToken: 'mfa-refresh-token',
+            employeeNumber: '0001',
+            role: 'Manager',
+            isPasswordChanged: true,
+            hasAcceptedTerms: true,
+            termsVersionAccepted: 'v1.0',
+            fullName: 'Juan Dela Cruz',
+        };
+
+        function apiError(status: number, body: Record<string, unknown>, headers: Record<string, string> = {}) {
+            return { response: { status, data: { isSuccess: false, ...body }, headers } };
+        }
+
+        async function submitPassword() {
+            render(
+                <MemoryRouter>
+                    <Login />
+                </MemoryRouter>
+            );
+            fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+            fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+                target: { value: 'Secret123!' },
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /^LOGIN$/i }));
+                await Promise.resolve();
+            });
+        }
+
+        async function enterCode(code: string) {
+            fireEvent.change(screen.getByLabelText(/Verification Code/i), { target: { value: code } });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Verify & Sign In/i }));
+                await Promise.resolve();
+            });
+        }
+
+        beforeEach(() => {
+            localStorage.clear();
+        });
+
+        it('requiresMfa shows the OTP view; a valid code calls /mfa/verify and completes login', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: authPayload } } as any);
+            vi.spyOn(api, 'get').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { id: 'user-1', firstName: 'Juan', lastName: 'Dela Cruz' } },
+            } as any);
+
+            await submitPassword();
+
+            expect(screen.getByTestId('mfa-otp-view')).toBeInTheDocument();
+            expect(screen.getByTestId('mfa-masked-email')).toHaveTextContent('j***n@speedex.com');
+            expect(screen.getByTestId('mfa-otp-countdown')).toHaveTextContent('05:00');
+            // Session is not issued before OTP verification
+            expect(localStorage.getItem('authToken')).toBeNull();
+            // Password step must not leave the password in the form state
+            expect(screen.queryByLabelText(/Password/i, { selector: 'input' })).not.toBeInTheDocument();
+
+            // Non-digits are stripped and input is capped at 6 digits
+            fireEvent.change(screen.getByLabelText(/Verification Code/i), { target: { value: '12a34-5678' } });
+            expect(screen.getByLabelText(/Verification Code/i)).toHaveValue('123456');
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Verify & Sign In/i }));
+                await Promise.resolve();
+            });
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/verify', {
+                challengeId: 'chal-123',
+                challengeToken: 'chal-token-xyz',
+                code: '123456',
+                method: 'email',
+                rememberDevice: false,
+            }, { baseURL: '', withCredentials: true });
+            expect(localStorage.getItem('authToken')).toBe('mfa-jwt-token');
+            expect(localStorage.getItem('refreshToken')).toBe('mfa-refresh-token');
+            expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
+        }, 15000);
+
+        it('trust-this-device checkbox is unchecked by default, carries cookies on login, and sends rememberDevice: true when checked', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: authPayload } } as any);
+            vi.spyOn(api, 'get').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { id: 'user-1', firstName: 'Juan', lastName: 'Dela Cruz' } },
+            } as any);
+
+            await submitPassword();
+
+            expect(postSpy.mock.calls[0][0]).toBe('/api/Auth/login');
+            expect(postSpy.mock.calls[0][2]).toEqual({ baseURL: '', withCredentials: true });
+
+            const checkbox = screen.getByTestId('mfa-remember-device') as HTMLInputElement;
+            expect(checkbox.checked).toBe(false);
+            expect(screen.getByText('Trust this device for 30 days')).toBeInTheDocument();
+            fireEvent.click(checkbox);
+            expect(checkbox.checked).toBe(true);
+
+            await enterCode('123456');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/verify', {
+                challengeId: 'chal-123',
+                challengeToken: 'chal-token-xyz',
+                code: '123456',
+                method: 'email',
+                rememberDevice: true,
+            }, { baseURL: '', withCredentials: true });
+        }, 15000);
+
+        it('trust-this-device choice resets after cancelling back to login', async () => {
+            vi.spyOn(api, 'post').mockResolvedValue(mfaLoginResponse as any);
+
+            await submitPassword();
+            fireEvent.click(screen.getByTestId('mfa-remember-device'));
+            expect((screen.getByTestId('mfa-remember-device') as HTMLInputElement).checked).toBe(true);
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Cancel & Back to Login/i }));
+                await Promise.resolve();
+            });
+            fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+            fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+                target: { value: 'Secret123!' },
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /^LOGIN$/i }));
+                await Promise.resolve();
+            });
+
+            expect((screen.getByTestId('mfa-remember-device') as HTMLInputElement).checked).toBe(false);
+        }, 15000);
+
+        it('an incomplete requiresMfa response shows an error and never routes to onboarding', async () => {
+            vi.spyOn(api, 'post').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { requiresMfa: true, isPasswordChanged: false, accessToken: '' } },
+            } as any);
+
+            await submitPassword();
+
+            expect(screen.queryByTestId('mfa-otp-view')).not.toBeInTheDocument();
+            expect(screen.getByText(/Unable to start verification/i)).toBeInTheDocument();
+            expect(mockNavigate).not.toHaveBeenCalled();
+            expect(localStorage.getItem('authToken')).toBeNull();
+        }, 15000);
+
+        it('MFA_INVALID_CODE keeps the OTP view, clears the input and shows remaining attempts', async () => {
+            vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockRejectedValueOnce(apiError(400, {
+                    code: 'MFA_INVALID_CODE',
+                    message: 'Invalid verification code.',
+                    remainingAttempts: 3,
+                }));
+
+            await submitPassword();
+            await enterCode('000000');
+
+            expect(screen.getByTestId('mfa-otp-view')).toBeInTheDocument();
+            expect(screen.getByRole('alert')).toHaveTextContent('Invalid verification code. 3 attempts remaining.');
+            expect(screen.getByLabelText(/Verification Code/i)).toHaveValue('');
+            expect(localStorage.getItem('authToken')).toBeNull();
+        }, 15000);
+
+        it('MFA_LOCKED (429) leaves the OTP view and returns to the login form with the lockout message', async () => {
+            vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockRejectedValueOnce(apiError(429, {
+                    code: 'MFA_LOCKED',
+                    message: 'Too many invalid verification codes. Please try again in 15 minute(s).',
+                    retryAfterSeconds: 900,
+                }, { 'retry-after': '900' }));
+
+            await submitPassword();
+            await enterCode('999999');
+
+            expect(screen.queryByTestId('mfa-otp-view')).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: /^LOGIN$/i })).toBeInTheDocument();
+            expect(screen.getByRole('alert')).toHaveTextContent('Please try again in 15 minute(s).');
+            expect(mockNavigate).not.toHaveBeenCalled();
+        }, 15000);
+
+        it('Resend Code is gated by the 60s cooldown, then calls /mfa/resend and restarts the countdown', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockResolvedValueOnce({
+                    data: {
+                        isSuccess: true,
+                        data: {
+                            expiresAt: new Date(Date.now() + 360_000).toISOString(),
+                            remainingSeconds: 300,
+                            resendCooldownSeconds: 60,
+                            resendsRemaining: 2,
+                        },
+                    },
+                } as any);
+
+            await submitPassword();
+
+            const resendBtn = () => screen.getByRole('button', { name: /Resend/i });
+            expect(resendBtn()).toBeDisabled();
+            expect(resendBtn()).toHaveTextContent('Resend in 60s');
+
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(60_000);
+            });
+
+            expect(resendBtn()).toBeEnabled();
+            expect(screen.getByTestId('mfa-otp-countdown')).toHaveTextContent('04:00');
+
+            await act(async () => {
+                fireEvent.click(resendBtn());
+                await Promise.resolve();
+            });
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/resend', {
+                challengeId: 'chal-123',
+                challengeToken: 'chal-token-xyz',
+            });
+            expect(screen.getByTestId('mfa-otp-countdown')).toHaveTextContent('05:00');
+            expect(resendBtn()).toBeDisabled();
+            expect(screen.getByRole('alert')).toHaveTextContent('A new verification code was sent to j***n@speedex.com.');
+        }, 15000);
+
+        it('MFA_MAX_RESENDS_REACHED disables further resends', async () => {
+            vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockRejectedValueOnce(apiError(400, {
+                    code: 'MFA_MAX_RESENDS_REACHED',
+                    message: 'You have reached the maximum number of code resends. Please sign in again.',
+                }));
+
+            await submitPassword();
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(60_000);
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Resend/i }));
+                await Promise.resolve();
+            });
+
+            expect(screen.getByRole('button', { name: /No Resends Left/i })).toBeDisabled();
+            expect(screen.getByRole('alert')).toHaveTextContent('maximum number of code resends');
+        }, 15000);
+
+        it('an expired code disables Verify and prompts for a new code', async () => {
+            vi.spyOn(api, 'post').mockResolvedValueOnce(mfaLoginResponse as any);
+
+            await submitPassword();
+            fireEvent.change(screen.getByLabelText(/Verification Code/i), { target: { value: '123456' } });
+            expect(screen.getByRole('button', { name: /Verify & Sign In/i })).toBeEnabled();
+
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(300_000);
+            });
+
+            expect(screen.getByTestId('mfa-otp-countdown')).toHaveTextContent('Code expired. Request a new code.');
+            expect(screen.getByRole('button', { name: /Verify & Sign In/i })).toBeDisabled();
+            expect(screen.getByRole('button', { name: /Resend/i })).toBeEnabled();
+        }, 15000);
+
+        it('Cancel & Back to Login calls /mfa/cancel and returns to the login form', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(mfaLoginResponse as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: true } } as any);
+
+            await submitPassword();
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Cancel & Back to Login/i }));
+                await Promise.resolve();
+            });
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/cancel', {
+                challengeId: 'chal-123',
+                challengeToken: 'chal-token-xyz',
+            });
+            expect(screen.queryByTestId('mfa-otp-view')).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: /^LOGIN$/i })).toBeInTheDocument();
+            const calledUrls = postSpy.mock.calls.map((call) => String(call[0]));
+            expect(calledUrls.some((url) => url.includes('login-approval'))).toBe(false);
+        }, 15000);
+    });
+
+    describe('Direct STARS login: method chooser (deferred email dispatch + authenticator app)', () => {
+        const deferredResponse = (methods: string[]) => ({
+            data: {
+                isSuccess: true,
+                data: {
+                    requiresMfa: true,
+                    mfaChallengeId: 'chal-456',
+                    mfaChallengeToken: 'chal-token-abc',
+                    maskedEmail: 'j***n@speedex.com',
+                    availableMfaMethods: methods,
+                    emailCodeSent: false,
+                    mfaExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+                    remainingSeconds: 300,
+                    accessToken: '',
+                    refreshToken: '',
+                },
+            },
+        });
+
+        const sendEmailResponse = {
+            data: {
+                isSuccess: true,
+                data: {
+                    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+                    remainingSeconds: 300,
+                    resendCooldownSeconds: 60,
+                    resendsRemaining: 3,
+                },
+            },
+        };
+
+        const authPayload = {
+            accessToken: 'chooser-jwt',
+            refreshToken: 'chooser-refresh',
+            employeeNumber: '0001',
+            role: 'Manager',
+            isPasswordChanged: true,
+            hasAcceptedTerms: true,
+            termsVersionAccepted: 'v1.0',
+            fullName: 'Juan Dela Cruz',
+        };
+
+        async function submitPassword() {
+            render(
+                <MemoryRouter>
+                    <Login />
+                </MemoryRouter>
+            );
+            fireEvent.change(screen.getByLabelText(/Employee ID/i), { target: { value: '0001' } });
+            fireEvent.change(screen.getByLabelText(/Password/i, { selector: 'input' }), {
+                target: { value: 'Secret123!' },
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /^LOGIN$/i }));
+                await Promise.resolve();
+            });
+        }
+
+        async function click(testId: string) {
+            await act(async () => {
+                fireEvent.click(screen.getByTestId(testId));
+                await Promise.resolve();
+            });
+        }
+
+        async function verifyWith(code: string) {
+            fireEvent.change(screen.getByLabelText(/Verification Code/i), { target: { value: code } });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: /Verify & Sign In/i }));
+                await Promise.resolve();
+            });
+        }
+
+        beforeEach(() => {
+            localStorage.clear();
+        });
+
+        it('shows the chooser first and sends no email until Email is picked', async () => {
+            const postSpy = vi.spyOn(api, 'post').mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any);
+
+            await submitPassword();
+
+            expect(screen.getByTestId('mfa-method-chooser')).toBeInTheDocument();
+            expect(screen.getByText('Choose Verification Method')).toBeInTheDocument();
+            expect(screen.getByTestId('mfa-method-totp')).toBeEnabled();
+            expect(screen.getByTestId('mfa-masked-email')).toHaveTextContent('j***n@speedex.com');
+            expect(screen.queryByTestId('mfa-otp-view')).not.toBeInTheDocument();
+            expect(postSpy.mock.calls.map((c) => String(c[0]))).toEqual(['/api/Auth/login']);
+        }, 15000);
+
+        it('disables the Authenticator App option when it is not enrolled', async () => {
+            vi.spyOn(api, 'post').mockResolvedValueOnce(deferredResponse(['email']) as any);
+
+            await submitPassword();
+
+            expect(screen.queryByTestId('mfa-method-totp')).not.toBeInTheDocument();
+            expect(screen.getByTestId('mfa-method-totp-disabled')).toHaveTextContent('Not set up');
+            expect(screen.getByTestId('mfa-method-email')).toBeEnabled();
+        }, 15000);
+
+        it('Authenticator App path verifies with method "totp" and makes zero send-email calls', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: authPayload } } as any);
+            vi.spyOn(api, 'get').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { id: 'user-1', firstName: 'Juan', lastName: 'Dela Cruz' } },
+            } as any);
+
+            await submitPassword();
+            await click('mfa-method-totp');
+
+            expect(screen.getByTestId('mfa-otp-view')).toBeInTheDocument();
+            expect(screen.getByTestId('mfa-totp-notice')).toHaveTextContent('authenticator app');
+            expect(screen.queryByRole('button', { name: /Resend/i })).not.toBeInTheDocument();
+
+            await verifyWith('654321');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/verify', {
+                challengeId: 'chal-456',
+                challengeToken: 'chal-token-abc',
+                code: '654321',
+                method: 'totp',
+                rememberDevice: false,
+            }, { baseURL: '', withCredentials: true });
+            expect(postSpy.mock.calls.some((c) => String(c[0]).includes('send-email'))).toBe(false);
+            expect(localStorage.getItem('authToken')).toBe('chooser-jwt');
+            expect(mockNavigate).toHaveBeenCalledWith('/manager-dashboard', { replace: true });
+        }, 15000);
+
+        it('Email path calls /mfa/send-email on demand, then verifies with method "email"', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['email']) as any)
+                .mockResolvedValueOnce(sendEmailResponse as any)
+                .mockResolvedValueOnce({ data: { isSuccess: true, data: authPayload } } as any);
+            vi.spyOn(api, 'get').mockResolvedValueOnce({
+                data: { isSuccess: true, data: { id: 'user-1', firstName: 'Juan', lastName: 'Dela Cruz' } },
+            } as any);
+
+            await submitPassword();
+            await click('mfa-method-email');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/send-email', {
+                challengeId: 'chal-456',
+                challengeToken: 'chal-token-abc',
+            });
+            expect(screen.getByTestId('mfa-otp-view')).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: /Resend in 60s/i })).toBeDisabled();
+
+            await verifyWith('123456');
+
+            expect(postSpy).toHaveBeenCalledWith('/api/Auth/mfa/verify', {
+                challengeId: 'chal-456',
+                challengeToken: 'chal-token-abc',
+                code: '123456',
+                method: 'email',
+                rememberDevice: false,
+            }, { baseURL: '', withCredentials: true });
+            expect(localStorage.getItem('authToken')).toBe('chooser-jwt');
+        }, 15000);
+
+        it('switching methods keeps one challenge and sends the email only once', async () => {
+            const postSpy = vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any)
+                .mockResolvedValueOnce(sendEmailResponse as any);
+
+            await submitPassword();
+            await click('mfa-method-totp');
+            await click('mfa-switch-method');
+            expect(screen.getByTestId('mfa-method-chooser')).toBeInTheDocument();
+
+            await click('mfa-method-email');
+            expect(screen.getByRole('button', { name: /Resend in 60s/i })).toBeInTheDocument();
+
+            await click('mfa-switch-method');
+            await click('mfa-method-email'); // already dispatched: must not call send-email again
+            await click('mfa-switch-method');
+            await click('mfa-method-totp');
+
+            const sendCalls = postSpy.mock.calls.filter((c) => String(c[0]).includes('send-email'));
+            expect(sendCalls).toHaveLength(1);
+            expect(screen.getByTestId('mfa-totp-notice')).toBeInTheDocument();
+        }, 15000);
+
+        it('MFA_TOTP_ALREADY_USED keeps the authenticator view with the server message', async () => {
+            vi.spyOn(api, 'post')
+                .mockResolvedValueOnce(deferredResponse(['totp', 'email']) as any)
+                .mockRejectedValueOnce({
+                    response: {
+                        status: 400,
+                        headers: {},
+                        data: {
+                            isSuccess: false,
+                            code: 'MFA_TOTP_ALREADY_USED',
+                            message: 'This code was already used. Wait for the next code.',
+                        },
+                    },
+                });
+
+            await submitPassword();
+            await click('mfa-method-totp');
+            await verifyWith('111111');
+
+            expect(screen.getByTestId('mfa-totp-notice')).toBeInTheDocument();
+            expect(screen.getByRole('alert')).toHaveTextContent('already used');
+            expect(screen.getByLabelText(/Verification Code/i)).toHaveValue('');
+        }, 15000);
+    });
+
+
 
     it('useSessionTimeout skips refreshToken when idle past INACTIVITY_TIMEOUT and does not fire timers when logged out', async () => {
         const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });

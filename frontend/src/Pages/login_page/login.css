@@ -1016,95 +1016,348 @@ APPLICANT SECTION DIVIDER
 }
 
 /* ─────────────────────────────────────────
-   WAITING FOR DEVICE APPROVAL VIEW
+   EMAIL OTP VERIFICATION VIEW (MFA)
 ───────────────────────────────────────── */
-.approval-waiting-view {
+.mfa-otp-view {
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 18px;
 }
 
-.approval-waiting-spinner-box {
+.mfa-otp-notice {
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    padding: 24px 16px;
-    border-radius: var(--radius-md, 12px);
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm, 8px);
     background: var(--s1, #f7f9ff);
     border: 1px solid var(--border, #e2e8f0);
-    text-align: center;
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: var(--ts, #374151);
 }
 
-.approval-waiting-ring {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
-    color: var(--teal, #00a99d);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.approval-waiting-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.86rem;
-    font-weight: 600;
-    color: var(--tp, #0f172a);
-}
-
-.approval-waiting-status svg {
+.mfa-otp-notice svg {
     color: var(--teal, #00a99d);
     flex-shrink: 0;
+    margin-top: 1px;
 }
 
-.approval-waiting-timer {
+.mfa-otp-notice strong {
+    color: var(--tp, #0f172a);
+    word-break: break-all;
+}
+
+.mfa-trust-device {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--ts, #374151);
+}
+
+.mfa-trust-device input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 1px 0 0;
+    flex-shrink: 0;
+    accent-color: var(--teal, #00a99d);
+    cursor: pointer;
+}
+
+.mfa-trust-device-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mfa-trust-device-text label {
+    cursor: pointer;
+    color: var(--tp, #0f172a);
+    font-weight: 600;
+}
+
+.mfa-trust-device-text span {
+    color: var(--ts, #6b7280);
+    font-size: 0.78rem;
+}
+
+.mfa-otp-input {
+    width: 100%;
+    height: 56px;
+    padding: 0 16px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius-sm, 8px);
+    background: var(--bg-main, #ffffff);
+    color: var(--text-primary, #0f172a);
+    font-family: var(--fm, monospace);
+    font-size: 1.6rem;
+    font-weight: 700;
+    letter-spacing: 0.6em;
+    text-align: center;
+    text-indent: 0.6em;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mfa-otp-input::placeholder {
+    color: var(--border-h, #cbd5e1);
+}
+
+.mfa-otp-input:focus {
+    border-color: var(--primary, #00a99d);
+    box-shadow: 0 0 0 3px var(--teal-bg, rgba(0, 169, 157, 0.12));
+}
+
+.mfa-otp-input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.mfa-otp-timer {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 10px 14px;
     border-radius: var(--radius-sm, 8px);
-    background: var(--warn-bg, rgba(217, 119, 6, 0.1));
-    border: 1px solid var(--warn-r, rgba(217, 119, 6, 0.2));
+    background: var(--teal-bg, rgba(0, 169, 157, 0.08));
+    border: 1px solid var(--teal-r, rgba(0, 169, 157, 0.2));
     font-size: 0.82rem;
+    color: var(--teal-dark, #007a72);
+}
+
+.mfa-otp-timer.is-expired {
+    background: var(--warn-bg, rgba(217, 119, 6, 0.1));
+    border-color: var(--warn-r, rgba(217, 119, 6, 0.2));
     color: var(--warn, #d97706);
 }
 
-.approval-waiting-timer-label {
+.mfa-otp-timer-label {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-weight: 500;
 }
 
-.approval-waiting-timer-seconds {
+.mfa-otp-timer-value {
     font-family: var(--fm, monospace);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
 
-.approval-cancel-btn {
+.mfa-otp-secondary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.mfa-otp-secondary-btn {
+    flex: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    width: 100%;
-    padding: 11px 16px;
+    padding: 11px 12px;
     border-radius: var(--radius-sm, 8px);
     border: 1px solid var(--border, #e2e8f0);
     background: var(--s0, #ffffff);
     color: var(--ts, #374151);
-    font-size: 0.86rem;
+    font-family: inherit;
+    font-size: 0.82rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
-.approval-cancel-btn:hover {
+.mfa-otp-secondary-btn:hover:not(:disabled) {
     background: var(--s1, #f7f9ff);
     border-color: var(--border-h, #cbd5e1);
 }
-
+
+.mfa-otp-secondary-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+@media (max-width: 420px) {
+    .mfa-otp-secondary {
+        flex-direction: column;
+    }
+
+    .mfa-otp-input {
+        letter-spacing: 0.45em;
+        text-indent: 0.45em;
+    }
+}
+
+/* Method chooser (authenticator app vs. email code) */
+.mfa-method-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.mfa-method-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 14px 16px;
+    border-radius: var(--radius-sm, 8px);
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--s0, #ffffff);
+    color: var(--ts, #374151);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mfa-method-card:hover:not(:disabled):not(.is-disabled) {
+    border-color: var(--primary, #00a99d);
+    background: var(--s1, #f7f9ff);
+}
+
+.mfa-method-card:focus-visible {
+    outline: none;
+    border-color: var(--primary, #00a99d);
+    box-shadow: 0 0 0 3px var(--teal-bg, rgba(0, 169, 157, 0.12));
+}
+
+.mfa-method-card:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.mfa-method-card.is-disabled {
+    background: var(--s1, #f7f9ff);
+    cursor: not-allowed;
+    opacity: 0.7;
+}
+
+.mfa-method-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
+    color: var(--teal-dark, #007a72);
+}
+
+.mfa-method-card.is-disabled .mfa-method-icon {
+    background: var(--border, #e2e8f0);
+    color: var(--ts, #64748b);
+}
+
+.mfa-method-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+.mfa-method-text strong {
+    color: var(--tp, #0f172a);
+    font-size: 0.9rem;
+}
+
+.mfa-method-text b {
+    color: var(--tp, #0f172a);
+    word-break: break-all;
+}
+
+.mfa-method-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--teal-bg, rgba(0, 169, 157, 0.12));
+    color: var(--teal-dark, #007a72);
+    font-size: 0.68rem;
+    font-style: normal;
+    font-weight: 700;
+    vertical-align: middle;
+}
+
+.mfa-method-chevron {
+    flex-shrink: 0;
+    color: var(--ts, #94a3b8);
+}
+
+/* ─────────────────────────────────────────
+   TEMPORARY LOGIN LOCKOUT BANNER
+───────────────────────────────────────── */
+.login-lockout-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--status-failed-bg);
+    border: 1px solid rgba(220, 38, 38, 0.2);
+    color: var(--status-failed);
+    font-size: 0.82rem;
+    line-height: 1.4;
+}
+
+.login-lockout-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.login-lockout-duration {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(220, 38, 38, 0.12);
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+.login-lockout-text {
+    margin: 0;
+}
+
+.login-lockout-timer {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.login-lockout-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.login-lockout-reset {
+    font-weight: 600;
+    color: var(--primary);
+    text-decoration: none;
+}
+
+.login-lockout-reset:hover {
+    text-decoration: underline;
+}
+
+.login-lockout-dismiss {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    text-decoration: underline;
+}

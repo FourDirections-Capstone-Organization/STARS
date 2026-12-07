@@ -25,8 +25,10 @@ public class UserService : IUserService
     private readonly string _frontendUrl;
     private readonly ILogger<UserService> _logger;
     private readonly Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? _sessionStateCache;
-    private readonly Backend.Modules.AuthenticationAndCredentials.ILoginApprovalCache? _loginApprovalCache;
+    private readonly Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? _mfaChallengeCache;
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
+    private readonly Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? _loginLockoutCache;
+    private readonly Backend.Modules.AuthenticationAndCredentials.ITrustedDeviceCache? _trustedDeviceCache;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _resendCredentialsCooldowns = new();
 
     public UserService(
@@ -40,7 +42,9 @@ public class UserService : IUserService
         ILogger<UserService> logger,
         Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null,
         IEmailBackgroundQueue? emailBackgroundQueue = null,
-        Backend.Modules.AuthenticationAndCredentials.ILoginApprovalCache? loginApprovalCache = null)
+        Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? mfaChallengeCache = null,
+        Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? loginLockoutCache = null,
+        Backend.Modules.AuthenticationAndCredentials.ITrustedDeviceCache? trustedDeviceCache = null)
     {
         _db = db;
         _emailService = emailService;
@@ -55,7 +59,9 @@ public class UserService : IUserService
         _logger = logger;
         _sessionStateCache = sessionStateCache;
         _emailBackgroundQueue = emailBackgroundQueue;
-        _loginApprovalCache = loginApprovalCache;
+        _mfaChallengeCache = mfaChallengeCache;
+        _loginLockoutCache = loginLockoutCache;
+        _trustedDeviceCache = trustedDeviceCache;
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto, string? frontendBaseUrl = null)
@@ -702,7 +708,7 @@ public class UserService : IUserService
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
         user.UpdatedAt = now;
-        await RevokeUserSessionsAndPendingApprovalsAsync(user.Id, "AccountDeactivated", now);
+        await RevokeUserSessionsAndPendingChallengesAsync(user.Id, "AccountDeactivated", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -756,13 +762,16 @@ public class UserService : IUserService
         // Reactivate
         user.IsDeactivated = false;
         user.IsActive = true;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        // Clears both a legacy 3-attempt auto-lockout and any temporary progressive lockout
+        ClearLoginLockoutState(user);
+        // A Manager unlock also clears any email OTP MFA lockout
+        user.MfaConsecutiveFailedAttempts = 0;
+        user.MfaLockedUntil = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _loginLockoutCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
@@ -799,7 +808,63 @@ public class UserService : IUserService
             newValue: "{\"IsDeactivated\":\"false\",\"IsActive\":\"true\"}");
 
         return ApiResponseDTO<bool>.Success(true, "User activated successfully");
+    }
 
+    /// <summary>
+    /// Manager early unlock (PCI DSS v4.0 Req 8.3.4): ends a temporary login lockout and any MFA lockout
+    /// at once. It does not reactivate a deactivated account; ActivateAsync does that, with companion sync.
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> UnlockAsync(Guid id, Guid? requestUserId = null)
+    {
+        var user = await _db.Users.FindAsync(id);
+
+        if (user is null)
+            return ApiResponseDTO<bool>.Failure("User not found");
+
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("Cannot unlock an archived user");
+
+        if (user.IsDeactivated)
+            return ApiResponseDTO<bool>.Failure("User is deactivated. Activate the account to restore access.");
+
+        var oldLockoutTier = user.LockoutTier;
+        var oldLockoutEndUtc = user.LockoutEndUtc;
+
+        ClearLoginLockoutState(user);
+        user.MfaConsecutiveFailedAttempts = 0;
+        user.MfaLockedUntil = null;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
+
+        _auditLogService.StageLog(
+            requestUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            null,
+            $"Login lockout cleared for {fullName} ({user.EmployeeNumber}) by Manager early unlock",
+            "UserManagement",
+            oldValue: $"{{\"LockoutTier\":\"{oldLockoutTier}\",\"LockoutEndUtc\":\"{oldLockoutEndUtc?.ToString("O")}\"}}",
+            newValue: "{\"LockoutTier\":\"0\",\"LockoutEndUtc\":\"\"}");
+
+        await _db.SaveChangesAsync();
+        // After the save, so a concurrent login cannot re-warm the cache from the old row
+        _loginLockoutCache?.Invalidate(user.Id);
+
+        _logger.LogInformation("User login lockout cleared: {EmployeeNumber}", user.EmployeeNumber);
+
+        return ApiResponseDTO<bool>.Success(true, "User account unlocked successfully.");
+    }
+
+    private static void ClearLoginLockoutState(User user)
+    {
+        user.FailedLoginAttempts = 0;
+        user.LockoutTier = 0;
+        user.LockedOutAt = null;
+        user.LockoutEndUtc = null;
+        user.LockoutReason = null;
+        user.LastFailedLoginAt = null;
     }
 
     public async Task<ApiResponseDTO<bool>> ArchiveAsync(Guid id, Guid? requestUserId = null)
@@ -827,7 +892,7 @@ public class UserService : IUserService
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
         user.UpdatedAt = now;
-        await RevokeUserSessionsAndPendingApprovalsAsync(user.Id, "AccountDeactivated", now);
+        await RevokeUserSessionsAndPendingChallengesAsync(user.Id, "AccountDeactivated", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
@@ -887,13 +952,12 @@ public class UserService : IUserService
         user.IsPasswordChanged = false;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        ClearLoginLockoutState(user);
         user.UpdatedAt = now;
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _loginLockoutCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
         if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
@@ -1189,6 +1253,8 @@ public class UserService : IUserService
         public int FailedLoginAttempts { get; init; }
         public DateTime? LockedOutAt { get; init; }
         public string? LockoutReason { get; init; }
+        public DateTime? LockoutEndUtc { get; init; }
+        public int LockoutTier { get; init; }
         public bool IsArchived { get; init; }
         public DateTime? ArchivedAt { get; init; }
         public bool IsEmailVerified { get; init; }
@@ -1226,6 +1292,8 @@ public class UserService : IUserService
             FailedLoginAttempts = u.FailedLoginAttempts,
             LockedOutAt = u.LockedOutAt,
             LockoutReason = u.LockoutReason,
+            LockoutEndUtc = u.LockoutEndUtc,
+            LockoutTier = u.LockoutTier,
             IsArchived = u.IsArchived,
             ArchivedAt = u.ArchivedAt,
             IsEmailVerified = u.IsEmailVerified,
@@ -1264,6 +1332,8 @@ public class UserService : IUserService
             FailedLoginAttempts = u.FailedLoginAttempts,
             LockedOutAt = u.LockedOutAt,
             LockoutReason = u.LockoutReason,
+            LockoutEndUtc = u.LockoutEndUtc,
+            LockoutTier = u.LockoutTier,
             IsArchived = u.IsArchived,
             ArchivedAt = u.ArchivedAt,
             AccountStatus = u.IsArchived
@@ -1312,6 +1382,8 @@ public class UserService : IUserService
             FailedLoginAttempts = user.FailedLoginAttempts,
             LockedOutAt = user.LockedOutAt,
             LockoutReason = user.LockoutReason,
+            LockoutEndUtc = user.LockoutEndUtc,
+            LockoutTier = user.LockoutTier,
             IsArchived = user.IsArchived,
             ArchivedAt = user.ArchivedAt,
             AccountStatus = user.IsArchived
@@ -1445,8 +1517,13 @@ public class UserService : IUserService
         _logger.LogInformation("Test accounts seeding completed");
     }
 
-    private async System.Threading.Tasks.Task RevokeUserSessionsAndPendingApprovalsAsync(Guid userId, string reason, DateTime now)
+    private async System.Threading.Tasks.Task RevokeUserSessionsAndPendingChallengesAsync(Guid userId, string reason, DateTime now)
     {
+        // SEC-20: an unconfirmed authenticator enrollment never survives deactivation or archiving
+        var user = await _db.Users.FindAsync(userId);
+        if (user is not null)
+            user.TotpPendingSecretEncrypted = null;
+
         var activeSessions = await _db.UserSessions
             .Where(s => s.UserId == userId && s.RevokedAt == null)
             .ToListAsync();
@@ -1457,17 +1534,18 @@ public class UserService : IUserService
             session.RevokedReason = reason;
         }
 
-        var pendingApprovals = await _db.LoginApprovalRequests
-            .Where(r => r.UserId == userId && (r.Status == "Pending" || r.Status == "Approved"))
+        var pendingChallenges = await _db.MfaChallenges
+            .Where(c => c.UserId == userId && c.Status == MfaChallengeStatus.Pending)
             .ToListAsync();
 
-        foreach (var req in pendingApprovals)
+        foreach (var challenge in pendingChallenges)
         {
-            req.Status = "Denied";
-            req.RespondedAt = now;
-            _loginApprovalCache?.InvalidateRequestStatus(req.Id);
+            challenge.Status = MfaChallengeStatus.Cancelled;
+            _mfaChallengeCache?.Invalidate(challenge.Id);
         }
 
-        _loginApprovalCache?.InvalidatePendingForUser(userId);
+        // EC-12: a deactivated or archived account keeps no trusted browser
+        await Backend.Modules.AuthenticationAndCredentials.TrustedDeviceRevocation.RevokeAllActiveAsync(
+            _db, _trustedDeviceCache, userId, TrustedDeviceRevokedReasons.AccountDeactivated, now);
     }
 }
