@@ -144,10 +144,34 @@ import { isDeviceLoggedIn, notifySessionSuperseded } from './components/Auth/ses
 import { appNavigate } from './components/Auth/useAppNavigate'
 import OnboardingPage from './Pages/onboarding_page/onboarding_page'
 import TermsAndConditions, { CURRENT_TERMS_VERSION } from './Pages/terms_and_conditions/TermsAndConditions'
-import { bootstrapIncomingAuth, clearAuthStorage, getCentralLoginUrl, getTabAuthItem, setTabAuthItem } from './components/Auth/authRedirect'
+import { bootstrapIncomingAuth, captureRedirectUriFromQuery, clearAuthStorage, getCentralLoginUrl, getDashboardRoute, getTabAuthItem, setTabAuthItem } from './components/Auth/authRedirect'
 
 // Bootstrap any SSO auth params returned when entering STARS from Speedex Central Portal
-bootstrapIncomingAuth();
+const bootstrappedAuth = bootstrapIncomingAuth();
+if (
+    typeof window !== 'undefined' &&
+    bootstrappedAuth.authenticated &&
+    bootstrappedAuth.targetRoute &&
+    bootstrappedAuth.targetRoute !== '/' &&
+    window.location.pathname === '/'
+) {
+    window.history.replaceState(null, '', bootstrappedAuth.targetRoute);
+}
+
+function RootRoute() {
+    const redirectParam = captureRedirectUriFromQuery();
+    if (!redirectParam) {
+        const token = getTabAuthItem('authToken');
+        const role = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
+        if (token && role) {
+            const target = getDashboardRoute(role);
+            if (target && target !== '/') {
+                return <Navigate to={target} replace />;
+            }
+        }
+    }
+    return <LoginPage />;
+}
 
 function PasswordChangedGuard() {
     const hasToken = !!getTabAuthItem('authToken');
@@ -182,7 +206,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 <SessionTimeoutWatcher />
                 <Routes>
                     {/* Public routes */}
-                    <Route path="/" element={<LoginPage />} />
+                    <Route path="/" element={<RootRoute />} />
                     <Route path="/forgotpassword_page" element={<ForgotPasswordPage />} />
                     <Route path="/reset-password" element={<ResetPasswordPage />} />
                     <Route path="/account_locked" element={<AccountLocked />} />
