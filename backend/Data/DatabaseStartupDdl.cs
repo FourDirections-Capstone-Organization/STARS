@@ -518,6 +518,8 @@ public static class DatabaseStartupDdl
             ""UserId"" uuid NOT NULL CONSTRAINT ""FK_TrustedDevices_Users_UserId"" REFERENCES ""Users"" (""Id"") ON DELETE CASCADE,
             ""Selector"" character varying(64) NOT NULL,
             ""ValidatorHash"" character varying(128) NOT NULL,
+            ""PreviousValidatorHash"" character varying(128) NULL,
+            ""PreviousValidatorExpiresAt"" timestamp with time zone NULL,
             ""DeviceName"" character varying(120) NOT NULL,
             ""DeviceType"" character varying(30) NOT NULL,
             ""Browser"" character varying(60) NOT NULL,
@@ -532,6 +534,10 @@ public static class DatabaseStartupDdl
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ""IX_TrustedDevices_Selector"" ON ""TrustedDevices"" (""Selector"");
         CREATE INDEX IF NOT EXISTS ""IX_TrustedDevices_UserId_RevokedAt_ExpiresAt"" ON ""TrustedDevices"" (""UserId"", ""RevokedAt"", ""ExpiresAt"");
+
+        -- Trusted device rotation grace window (20261207180000_AddTrustedDeviceRotationGrace)
+        ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorHash"" character varying(128) NULL;
+        ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorExpiresAt"" timestamp with time zone NULL;
 
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 

@@ -27,6 +27,15 @@ public class TrustedDevice
     [MaxLength(128)]
     public string ValidatorHash { get; set; } = string.Empty;
 
+    /// <summary>
+    /// SHA-256 of the validator that <see cref="ValidatorHash"/> replaced at the last rotation. Only this one
+    /// generation is kept, and only until <see cref="PreviousValidatorExpiresAt"/> (rotation grace window).
+    /// </summary>
+    [MaxLength(128)]
+    public string? PreviousValidatorHash { get; set; }
+
+    public DateTime? PreviousValidatorExpiresAt { get; set; }
+
     [Required]
     [MaxLength(120)]
     public string DeviceName { get; set; } = "Unknown Device";

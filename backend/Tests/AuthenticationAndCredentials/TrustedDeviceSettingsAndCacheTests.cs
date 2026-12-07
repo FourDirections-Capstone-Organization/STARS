@@ -33,6 +33,21 @@ public class TrustedDeviceSettingsAndCacheTests
         Assert.Equal(5, settings.EffectiveMaxDevicesPerUser);
         Assert.True(settings.EnforceDeviceBinding);
         Assert.True(settings.RotateTokenOnUse);
+        Assert.Equal(60, settings.EffectiveRotationGraceWindowSeconds);
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(int.MinValue, 0)]
+    [InlineData(0, 0)] // grace window disabled
+    [InlineData(3, 3)]
+    [InlineData(60, 60)]
+    [InlineData(300, 300)]
+    [InlineData(301, 300)] // RFC 9700 §4.14.2: replay detection must stay short-lived
+    [InlineData(int.MaxValue, 300)]
+    public void TrustedDeviceSettings_RotationGraceWindow_IsClampedTo0Through300Seconds(int configured, int expected)
+    {
+        Assert.Equal(expected, new TrustedDeviceSettings { RotationGraceWindowSeconds = configured }.EffectiveRotationGraceWindowSeconds);
     }
 
     [Theory]
@@ -69,7 +84,8 @@ public class TrustedDeviceSettingsAndCacheTests
                 ["TrustedDeviceSettings:TrustDurationDays"] = "45",
                 ["TrustedDeviceSettings:MaxDevicesPerUser"] = "3",
                 ["TrustedDeviceSettings:EnforceDeviceBinding"] = "false",
-                ["TrustedDeviceSettings:RotateTokenOnUse"] = "false"
+                ["TrustedDeviceSettings:RotateTokenOnUse"] = "false",
+                ["TrustedDeviceSettings:RotationGraceWindowSeconds"] = "900"
             })
             .Build();
 
@@ -80,6 +96,8 @@ public class TrustedDeviceSettingsAndCacheTests
         Assert.Equal(3, settings.EffectiveMaxDevicesPerUser);
         Assert.False(settings.EnforceDeviceBinding);
         Assert.False(settings.RotateTokenOnUse);
+        Assert.Equal(900, settings.RotationGraceWindowSeconds);
+        Assert.Equal(300, settings.EffectiveRotationGraceWindowSeconds);
     }
 
     [Fact]
@@ -96,6 +114,7 @@ public class TrustedDeviceSettingsAndCacheTests
         Assert.Equal(5, settings.MaxDevicesPerUser);
         Assert.True(settings.EnforceDeviceBinding);
         Assert.True(settings.RotateTokenOnUse);
+        Assert.Equal(60, settings.RotationGraceWindowSeconds);
     }
 
     [Fact]
@@ -227,6 +246,150 @@ public class TrustedDeviceSettingsAndCacheTests
         Assert.False(TrustedDeviceTokenHelper.ValidatorMatches(token.Validator, token.ValidatorHash[..^2]));
     }
 
+    // ---------------- DeviceInfoParser + User-Agent Client Hints ----------------
+
+    private const string ChromeWindowsUa =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+    private const string EdgeWindowsUa = ChromeWindowsUa + " Edg/126.0.0.0";
+    private const string EdgeSecChUa = "\"Microsoft Edge\";v=\"126\", \"Chromium\";v=\"126\", \"Not/A)Brand\";v=\"8\"";
+
+    [Fact]
+    public void DeviceInfoParser_EdgeClientHints_WinOverReducedUserAgentWithoutEdgToken()
+    {
+        // EC-E06: Edge reduced/compat UA drops "Edg/", Sec-CH-UA still names the brand
+        var parsed = DeviceInfoParser.Parse(ChromeWindowsUa, EdgeSecChUa, "\"Windows\"");
+
+        Assert.Equal("Edge", parsed.Browser);
+        Assert.Equal("Windows", parsed.OperatingSystem);
+        Assert.Equal("Desktop", parsed.DeviceType);
+        Assert.Equal("Edge on Windows", parsed.DeviceName);
+    }
+
+    [Fact]
+    public void DeviceInfoParser_EdgeWithAndWithoutClientHints_ParsesIdenticallyForDeviceBinding()
+    {
+        var withHints = DeviceInfoParser.Parse(ChromeWindowsUa, EdgeSecChUa, "\"Windows\"");
+        var legacyOnly = DeviceInfoParser.Parse(EdgeWindowsUa);
+
+        Assert.Equal(legacyOnly, withHints);
+    }
+
+    [Fact]
+    public void DeviceInfoParser_LegacyEdgeToken_ParsesAsEdge()
+    {
+        // EC-E07: EdgeHTML-era "Edge/" token without Client Hints
+        var parsed = DeviceInfoParser.Parse(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36 Edge/18.19041",
+            null,
+            null);
+
+        Assert.Equal("Edge", parsed.Browser);
+        Assert.Equal("Edge on Windows", parsed.DeviceName);
+    }
+
+    [Theory]
+    [InlineData("\"Opera\";v=\"111\", \"Chromium\";v=\"125\", \"Not.A/Brand\";v=\"24\"", "Opera")]
+    [InlineData("\"Opera GX\";v=\"111\", \"Chromium\";v=\"125\"", "Opera")]
+    [InlineData("\"Google Chrome\";v=\"126\", \"Chromium\";v=\"126\", \"Not/A)Brand\";v=\"8\"", "Chrome")]
+    [InlineData("\"Brave\";v=\"126\", \"Chromium\";v=\"126\", \"Not/A)Brand\";v=\"8\"", "Chrome")]
+    [InlineData("\"Samsung Internet\";v=\"25\", \"Chromium\";v=\"121\"", "Samsung Internet")]
+    public void DeviceInfoParser_ClientHintBrands_MapToStableBrowserFamilies(string secChUa, string expectedBrowser)
+    {
+        Assert.Equal(expectedBrowser, DeviceInfoParser.Parse(ChromeWindowsUa, secChUa, "\"Windows\"").Browser);
+    }
+
+    [Theory]
+    [InlineData("\"Chromium\";v=\"126\", \"Not/A)Brand\";v=\"8\"")] // generic Chromium only
+    [InlineData("\"Not_A Brand\";v=\"8\"")] // GREASE only
+    [InlineData("")]
+    [InlineData(null)]
+    public void DeviceInfoParser_UnspecificOrMissingBrand_FallsBackToUserAgent(string? secChUa)
+    {
+        Assert.Equal("Edge", DeviceInfoParser.Parse(EdgeWindowsUa, secChUa, null).Browser);
+        Assert.Equal("Chrome", DeviceInfoParser.Parse(ChromeWindowsUa, secChUa, null).Browser);
+    }
+
+    [Theory]
+    [InlineData("\"Windows\"", "Windows", "Desktop", "Edge on Windows")]
+    [InlineData("\"macOS\"", "macOS", "Desktop", "Edge on macOS")]
+    [InlineData("\"Linux\"", "Linux", "Desktop", "Edge on Linux")]
+    [InlineData("\"Chrome OS\"", "ChromeOS", "Desktop", "Edge on Chromebook")]
+    [InlineData("\"Chromium OS\"", "ChromeOS", "Desktop", "Edge on Chromebook")]
+    [InlineData("\"Android\"", "Android", "Mobile", "Edge on Android")]
+    [InlineData("Windows", "Windows", "Desktop", "Edge on Windows")] // unquoted value tolerated
+    public void DeviceInfoParser_ClientHintPlatform_MapsToUserAgentOsLabels(
+        string platform, string expectedOs, string expectedType, string expectedName)
+    {
+        var parsed = DeviceInfoParser.Parse(null, EdgeSecChUa, platform);
+
+        Assert.Equal(expectedOs, parsed.OperatingSystem);
+        Assert.Equal(expectedType, parsed.DeviceType);
+        Assert.Equal(expectedName, parsed.DeviceName);
+    }
+
+    [Theory]
+    [InlineData("\"Unknown\"")]
+    [InlineData("\"\"")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void DeviceInfoParser_UnknownPlatformHint_FallsBackToUserAgentOs(string? platform)
+    {
+        var parsed = DeviceInfoParser.Parse(ChromeWindowsUa, EdgeSecChUa, platform);
+
+        Assert.Equal("Windows", parsed.OperatingSystem);
+        Assert.Equal("Edge on Windows", parsed.DeviceName);
+    }
+
+    [Fact]
+    public void DeviceInfoParser_AndroidTabletUserAgent_KeepsTabletWhenPlatformHintAgrees()
+    {
+        var parsed = DeviceInfoParser.Parse(
+            "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "\"Google Chrome\";v=\"126\", \"Chromium\";v=\"126\"",
+            "\"Android\"");
+
+        Assert.Equal("Android", parsed.OperatingSystem);
+        Assert.Equal("Tablet", parsed.DeviceType);
+        Assert.Equal("Chrome on Android Tablet", parsed.DeviceName);
+    }
+
+    [Theory]
+    [InlineData("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:127.0) Gecko/20100101 Firefox/127.0")]
+    [InlineData("Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:127.0) Gecko/20100101 Firefox/127.0")]
+    [InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1")]
+    [InlineData(ChromeWindowsUa)]
+    [InlineData(null)]
+    [InlineData("")]
+    public void DeviceInfoParser_WithoutClientHints_MatchesLegacyOverload(string? userAgent)
+    {
+        // Firefox/Zen and Safari send no Client Hints: parsing must be unchanged for them
+        Assert.Equal(DeviceInfoParser.Parse(userAgent), DeviceInfoParser.Parse(userAgent, null, null));
+    }
+
+    [Fact]
+    public void DeviceInfoParser_ClientHintsWithoutUserAgent_StillIdentifyDevice()
+    {
+        var parsed = DeviceInfoParser.Parse(null, EdgeSecChUa, null);
+
+        Assert.Equal("Edge", parsed.Browser);
+        Assert.Equal("Unknown OS", parsed.OperatingSystem);
+        Assert.Equal("Edge Device", parsed.DeviceName);
+    }
+
+    [Fact]
+    public void DeviceInfoParser_CrossEngineAndCrossOs_StayDistinguishable()
+    {
+        // EC-06 binding must still tell a stolen cookie apart from the trusted browser
+        var trusted = DeviceInfoParser.Parse(ChromeWindowsUa, EdgeSecChUa, "\"Windows\"");
+        var linuxFirefox = DeviceInfoParser.Parse("Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0", null, null);
+        var macEdge = DeviceInfoParser.Parse(null, EdgeSecChUa, "\"macOS\"");
+
+        Assert.NotEqual(trusted.Browser, linuxFirefox.Browser);
+        Assert.NotEqual(trusted.OperatingSystem, linuxFirefox.OperatingSystem);
+        Assert.Equal(trusted.Browser, macEdge.Browser);
+        Assert.NotEqual(trusted.OperatingSystem, macEdge.OperatingSystem);
+    }
+
     // ---------------- MemoryTrustedDeviceCache ----------------
 
     private static TrustedDeviceCacheEntry NewEntry(Guid userId, DateTime? expiresAt = null)
@@ -311,6 +474,56 @@ public class TrustedDeviceSettingsAndCacheTests
         Assert.True(cached.IsRevoked);
         Assert.Equal(entry.ExpiresAt, cached.ExpiresAt);
         Assert.Equal(entry.DeviceId, cached.DeviceId);
+    }
+
+    [Fact]
+    public void Cache_Entry_GraceFields_DefaultToNullForExistingConstructors()
+    {
+        var entry = NewEntry(Guid.NewGuid());
+
+        Assert.Null(entry.PreviousValidatorHash);
+        Assert.Null(entry.PreviousValidatorExpiresAt);
+    }
+
+    [Fact]
+    public void Cache_Entry_GraceFields_RoundTripThroughCache()
+    {
+        using var memCache = new MemoryCache(new MemoryCacheOptions());
+        var cache = new MemoryTrustedDeviceCache(memCache);
+        var previous = TrustedDeviceTokenHelper.GenerateToken();
+        var graceEndsAt = DateTime.UtcNow.AddSeconds(60);
+        var entry = NewEntry(Guid.NewGuid()) with
+        {
+            PreviousValidatorHash = previous.ValidatorHash,
+            PreviousValidatorExpiresAt = graceEndsAt
+        };
+
+        cache.Set(entry);
+
+        Assert.True(cache.TryGet(entry.Selector, out var cached));
+        Assert.Equal(previous.ValidatorHash, cached.PreviousValidatorHash);
+        Assert.Equal(graceEndsAt, cached.PreviousValidatorExpiresAt);
+        Assert.True(TrustedDeviceTokenHelper.ValidatorMatches(previous.Validator, cached.PreviousValidatorHash!));
+    }
+
+    [Fact]
+    public void Cache_MarkRevoked_KeepsGraceFieldsButFlagsEntry()
+    {
+        using var memCache = new MemoryCache(new MemoryCacheOptions());
+        var cache = new MemoryTrustedDeviceCache(memCache);
+        var userId = Guid.NewGuid();
+        var entry = NewEntry(userId) with
+        {
+            PreviousValidatorHash = TrustedDeviceTokenHelper.GenerateToken().ValidatorHash,
+            PreviousValidatorExpiresAt = DateTime.UtcNow.AddSeconds(60)
+        };
+        cache.Set(entry);
+
+        cache.MarkRevoked(entry.Selector, userId);
+
+        Assert.True(cache.TryGet(entry.Selector, out var cached));
+        Assert.True(cached.IsRevoked);
+        Assert.Equal(entry.PreviousValidatorHash, cached.PreviousValidatorHash);
     }
 
     [Fact]
@@ -506,6 +719,7 @@ public class TrustedDeviceSettingsAndCacheTests
     [Theory]
     [InlineData(nameof(TrustedDevice.Selector), 64, false)]
     [InlineData(nameof(TrustedDevice.ValidatorHash), 128, false)]
+    [InlineData(nameof(TrustedDevice.PreviousValidatorHash), 128, true)]
     [InlineData(nameof(TrustedDevice.DeviceName), 120, false)]
     [InlineData(nameof(TrustedDevice.DeviceType), 30, false)]
     [InlineData(nameof(TrustedDevice.Browser), 60, false)]
@@ -553,6 +767,52 @@ public class TrustedDeviceSettingsAndCacheTests
         Assert.Null(stored.RevokedAt);
         Assert.Null(stored.RevokedReason);
         Assert.True(TrustedDeviceTokenHelper.ValidatorMatches(token.Validator, stored.ValidatorHash));
+    }
+
+    [Fact]
+    public void Schema_TrustedDevices_GraceColumnsAreNullableAndNotConcurrencyTokens()
+    {
+        using var db = CreateNpgsqlModelContext();
+        var entity = db.Model.FindEntityType(typeof(TrustedDevice))!;
+
+        var previousHash = entity.FindProperty(nameof(TrustedDevice.PreviousValidatorHash))!;
+        var previousExpiresAt = entity.FindProperty(nameof(TrustedDevice.PreviousValidatorExpiresAt))!;
+
+        Assert.True(previousHash.IsNullable);
+        Assert.False(previousHash.IsConcurrencyToken);
+        Assert.True(previousExpiresAt.IsNullable);
+        Assert.Equal("timestamp with time zone", previousExpiresAt.GetColumnType());
+        // The current validator stays the only optimistic-concurrency guard on rotation
+        Assert.True(entity.FindProperty(nameof(TrustedDevice.ValidatorHash))!.IsConcurrencyToken);
+    }
+
+    [Fact]
+    public async Task Schema_TrustedDevices_PersistsRotationGraceFields()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"TrustedDeviceGrace_{Guid.NewGuid()}")
+            .Options;
+        await using var db = new AppDbContext(options);
+        var token = TrustedDeviceTokenHelper.GenerateToken();
+        var previous = TrustedDeviceTokenHelper.GenerateToken();
+        var now = DateTime.UtcNow;
+
+        db.TrustedDevices.Add(new TrustedDevice
+        {
+            UserId = Guid.NewGuid(),
+            Selector = token.Selector,
+            ValidatorHash = token.ValidatorHash,
+            PreviousValidatorHash = previous.ValidatorHash,
+            PreviousValidatorExpiresAt = now.AddSeconds(60),
+            ExpiresAt = now.AddDays(30)
+        });
+        await db.SaveChangesAsync();
+
+        var stored = await db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == token.Selector);
+        Assert.Equal(previous.ValidatorHash, stored.PreviousValidatorHash);
+        Assert.Equal(now.AddSeconds(60), stored.PreviousValidatorExpiresAt);
+        Assert.Null(new TrustedDevice().PreviousValidatorHash);
+        Assert.Null(new TrustedDevice().PreviousValidatorExpiresAt);
     }
 
     // ---------------- Helpers ----------------
