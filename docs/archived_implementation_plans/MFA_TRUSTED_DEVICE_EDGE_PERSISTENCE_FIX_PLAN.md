@@ -1,6 +1,6 @@
 # Implementation Plan: MFA Trusted Device Persistence & Edge Reliability Refactoring
 
-**Status:** PLANNED (awaiting user approval — do not code yet)  
+**Status:** COMPLETED  
 **Problem Statement:** On **Microsoft Edge** (and potentially other Chromium browsers), even when **"Trust this device for 30 days"** is enabled on the browser/tab, signing out and signing back in intermittently forgets, expires, or revokes the trusted device and forces the MFA method selection screen (**Authenticator App** vs **Email Verification Code**). On **Firefox / Zen**, the trusted device persists reliably unless cookies are explicitly cleared.  
 **Target Architecture:** Rotation Grace Window (`PreviousValidatorHash` + `PreviousValidatorExpiresAt`, 60s same-device window) + Client-Hints-Aware Device Binding (`Sec-CH-UA` / `Sec-CH-UA-Platform` + `User-Agent`) + Strict `Cache-Control: no-store, private` / `Vary: Cookie` Auth Headers + Same-Origin Proxy Retry & Protection in Unified Portal + Same-Browser Row Deduplication + Zero-Token-Leak Diagnostics (`SEC-18`) + Aligned `<TrustedDevicesCard />` UX  
 **Scope:** Fullstack across **STARS** (`backend/**`, `backend/Tests/**`, `frontend/src/**`, `frontend/vite.config.ts`, `docs/**`) and **Capstone-Frontend-Integration** (`src/pages/LoginPage.tsx`, `src/pages/LoginConfirmationPage.tsx`, `src/utils/mfaAuthFlow.ts`, `vite.config.ts`, `tests/**`)
@@ -321,7 +321,7 @@ sequenceDiagram
 ---
 
 ### Phase 7: Archival, Comprehensive Report & Pull Requests
-- [ ] **Step 7: Archive Plan, Write Comprehensive Report & Open PRs via `gh` (Both Repos)**
+- [x] **Step 7: Archive Plan, Write Comprehensive Report & Open PRs via `gh` (Both Repos)**
   - **Actions:**
     1. Ensure all steps above are checked `[x]` with exact verification metrics.
     2. Move/archive this plan to `docs/archived_implementation_plans/MFA_TRUSTED_DEVICE_EDGE_PERSISTENCE_FIX_PLAN.md`.
