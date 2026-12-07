@@ -283,7 +283,8 @@ sequenceDiagram
 ---
 
 ### Phase 6: Full Regression, Edge-Case Verification & Performance Benchmarks
-- [ ] **Step 6: Run Fullstack Regression Suites, Edge-Case Verification & Performance Tests**
+- [x] **Step 6: Run Fullstack Regression Suites, Edge-Case Verification & Performance Tests**
+  - **Result:** Added 2 benchmarks to `TrustedDevicePerformanceTests` (Client-Hints parse p50 0.40 us vs 50 us budget; grace-window double validator check p50 2.8 us vs 500 us budget). Existing benchmarks re-verified: token crypto p50 4.9 us, cache-first rejection p50 2.6-2.7 us with 0 DB queries. Backend `dotnet build` Release 0 errors · `dotnet test` 1863/1863 passed · `has-pending-model-changes`: none · STARS frontend 749/749 passed (78 files) + build OK · Portal `npm test` 99/99 passed + build OK. Edge cases: EC-E01..E09 and E14 covered by backend `ECE*` tests, EC-E10/E11 by Portal tests, EC-E12 by the `TrustedDevicesCard` test, EC-E13 by the unchanged EC01..EC17 suites (all green).
   - **Branch (STARS):** `step-5-regression-edge-case-and-perf-verification` (from `feature/mfa-trusted-device-edge-fix`)
   - **Target Files:**
     - `[MODIFY] backend/Tests/AuthenticationAndCredentials/TrustedDevicePerformanceTests.cs`:
