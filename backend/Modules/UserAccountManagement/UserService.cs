@@ -27,6 +27,7 @@ public class UserService : IUserService
     private readonly Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? _sessionStateCache;
     private readonly Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? _mfaChallengeCache;
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
+    private readonly Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? _loginLockoutCache;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _resendCredentialsCooldowns = new();
 
     public UserService(
@@ -40,7 +41,8 @@ public class UserService : IUserService
         ILogger<UserService> logger,
         Backend.Modules.AuthenticationAndCredentials.ISessionStateCache? sessionStateCache = null,
         IEmailBackgroundQueue? emailBackgroundQueue = null,
-        Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? mfaChallengeCache = null)
+        Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? mfaChallengeCache = null,
+        Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? loginLockoutCache = null)
     {
         _db = db;
         _emailService = emailService;
@@ -56,6 +58,7 @@ public class UserService : IUserService
         _sessionStateCache = sessionStateCache;
         _emailBackgroundQueue = emailBackgroundQueue;
         _mfaChallengeCache = mfaChallengeCache;
+        _loginLockoutCache = loginLockoutCache;
     }
 
     public async Task<ApiResponseDTO<UserResponseDTO>> RegisterAsync(RegisterUserDTO dto, string? frontendBaseUrl = null)
@@ -756,9 +759,8 @@ public class UserService : IUserService
         // Reactivate
         user.IsDeactivated = false;
         user.IsActive = true;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        // Clears both a legacy 3-attempt auto-lockout and any temporary progressive lockout
+        ClearLoginLockoutState(user);
         // A Manager unlock also clears any email OTP MFA lockout
         user.MfaConsecutiveFailedAttempts = 0;
         user.MfaLockedUntil = null;
@@ -766,6 +768,7 @@ public class UserService : IUserService
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _loginLockoutCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
@@ -802,7 +805,63 @@ public class UserService : IUserService
             newValue: "{\"IsDeactivated\":\"false\",\"IsActive\":\"true\"}");
 
         return ApiResponseDTO<bool>.Success(true, "User activated successfully");
+    }
 
+    /// <summary>
+    /// Manager early unlock (PCI DSS v4.0 Req 8.3.4): ends a temporary login lockout and any MFA lockout
+    /// at once. It does not reactivate a deactivated account; ActivateAsync does that, with companion sync.
+    /// </summary>
+    public async Task<ApiResponseDTO<bool>> UnlockAsync(Guid id, Guid? requestUserId = null)
+    {
+        var user = await _db.Users.FindAsync(id);
+
+        if (user is null)
+            return ApiResponseDTO<bool>.Failure("User not found");
+
+        if (user.IsArchived)
+            return ApiResponseDTO<bool>.Failure("Cannot unlock an archived user");
+
+        if (user.IsDeactivated)
+            return ApiResponseDTO<bool>.Failure("User is deactivated. Activate the account to restore access.");
+
+        var oldLockoutTier = user.LockoutTier;
+        var oldLockoutEndUtc = user.LockoutEndUtc;
+
+        ClearLoginLockoutState(user);
+        user.MfaConsecutiveFailedAttempts = 0;
+        user.MfaLockedUntil = null;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
+
+        _auditLogService.StageLog(
+            requestUserId,
+            AuditActionType.Update,
+            "User",
+            user.Id,
+            null,
+            $"Login lockout cleared for {fullName} ({user.EmployeeNumber}) by Manager early unlock",
+            "UserManagement",
+            oldValue: $"{{\"LockoutTier\":\"{oldLockoutTier}\",\"LockoutEndUtc\":\"{oldLockoutEndUtc?.ToString("O")}\"}}",
+            newValue: "{\"LockoutTier\":\"0\",\"LockoutEndUtc\":\"\"}");
+
+        await _db.SaveChangesAsync();
+        // After the save, so a concurrent login cannot re-warm the cache from the old row
+        _loginLockoutCache?.Invalidate(user.Id);
+
+        _logger.LogInformation("User login lockout cleared: {EmployeeNumber}", user.EmployeeNumber);
+
+        return ApiResponseDTO<bool>.Success(true, "User account unlocked successfully.");
+    }
+
+    private static void ClearLoginLockoutState(User user)
+    {
+        user.FailedLoginAttempts = 0;
+        user.LockoutTier = 0;
+        user.LockedOutAt = null;
+        user.LockoutEndUtc = null;
+        user.LockoutReason = null;
+        user.LastFailedLoginAt = null;
     }
 
     public async Task<ApiResponseDTO<bool>> ArchiveAsync(Guid id, Guid? requestUserId = null)
@@ -890,13 +949,12 @@ public class UserService : IUserService
         user.IsPasswordChanged = false;
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        ClearLoginLockoutState(user);
         user.UpdatedAt = now;
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
+        _loginLockoutCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
         if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
@@ -1192,6 +1250,8 @@ public class UserService : IUserService
         public int FailedLoginAttempts { get; init; }
         public DateTime? LockedOutAt { get; init; }
         public string? LockoutReason { get; init; }
+        public DateTime? LockoutEndUtc { get; init; }
+        public int LockoutTier { get; init; }
         public bool IsArchived { get; init; }
         public DateTime? ArchivedAt { get; init; }
         public bool IsEmailVerified { get; init; }
@@ -1229,6 +1289,8 @@ public class UserService : IUserService
             FailedLoginAttempts = u.FailedLoginAttempts,
             LockedOutAt = u.LockedOutAt,
             LockoutReason = u.LockoutReason,
+            LockoutEndUtc = u.LockoutEndUtc,
+            LockoutTier = u.LockoutTier,
             IsArchived = u.IsArchived,
             ArchivedAt = u.ArchivedAt,
             IsEmailVerified = u.IsEmailVerified,
@@ -1267,6 +1329,8 @@ public class UserService : IUserService
             FailedLoginAttempts = u.FailedLoginAttempts,
             LockedOutAt = u.LockedOutAt,
             LockoutReason = u.LockoutReason,
+            LockoutEndUtc = u.LockoutEndUtc,
+            LockoutTier = u.LockoutTier,
             IsArchived = u.IsArchived,
             ArchivedAt = u.ArchivedAt,
             AccountStatus = u.IsArchived
@@ -1315,6 +1379,8 @@ public class UserService : IUserService
             FailedLoginAttempts = user.FailedLoginAttempts,
             LockedOutAt = user.LockedOutAt,
             LockoutReason = user.LockoutReason,
+            LockoutEndUtc = user.LockoutEndUtc,
+            LockoutTier = user.LockoutTier,
             IsArchived = user.IsArchived,
             ArchivedAt = user.ArchivedAt,
             AccountStatus = user.IsArchived

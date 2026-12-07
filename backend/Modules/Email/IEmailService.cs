@@ -10,4 +10,5 @@ public interface IEmailService
     Task SendTaskNotificationEmailAsync(string toEmail, string toName, string title, string message);
     Task SendOverdueEscalationEmailAsync(string toEmail, string toName, string taskTitle, DateTime deadline);
     Task SendMfaOtpEmailAsync(string toEmail, string toName, string otpCode, int expiresInMinutes, string deviceName, string location);
+    Task SendLoginLockoutAlertEmailAsync(string toEmail, string toName, int failedAttempts, int lockoutTier, int lockoutDurationMinutes, string deviceName, string ipAddress, DateTime occurredAtUtc);
 }

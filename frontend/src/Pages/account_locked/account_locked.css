@@ -392,3 +392,33 @@
         font-size: 0.74rem;
     }
 }
+
+/* ─────────────────────────────────────────
+   TEMPORARY LOCKOUT COUNTDOWN
+───────────────────────────────────────── */
+.locked-countdown {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: var(--radius-sm);
+    background: var(--status-failed-bg);
+    border: 1px solid rgba(220, 38, 38, 0.2);
+    color: var(--status-failed);
+}
+
+.locked-countdown-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.locked-countdown-value {
+    font-size: 1.4rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.locked-reset-link {
+    text-decoration: none;
+}

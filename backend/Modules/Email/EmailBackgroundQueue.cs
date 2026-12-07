@@ -8,7 +8,8 @@ public enum EmailJobKind
     EmailVerification = 1,
     WelcomeCredentials = 2,
     RawHtml = 3,
-    MfaOtpCode = 4
+    MfaOtpCode = 4,
+    LoginLockoutSecurityAlert = 5
 }
 
 public sealed record EmailQueueItem
@@ -25,6 +26,13 @@ public sealed record EmailQueueItem
     public int ExpiresInMinutes { get; init; }
     public string? DeviceName { get; init; }
     public string? Location { get; init; }
+
+    // Login lockout security alert context (LoginLockoutSecurityAlert only; DeviceName is shared)
+    public int FailedAttempts { get; init; }
+    public int LockoutTier { get; init; }
+    public int LockoutDurationMinutes { get; init; }
+    public string? IpAddress { get; init; }
+    public DateTime OccurredAtUtc { get; init; }
 
     // Preserved 4-arg constructor for existing TaskNotification callers & tests
     public EmailQueueItem(string toEmail, string toName, string title, string message)
@@ -60,6 +68,26 @@ public sealed record EmailQueueItem
             ExpiresInMinutes = expiresInMinutes,
             DeviceName = deviceName,
             Location = location
+        };
+
+    public static EmailQueueItem CreateLoginLockoutAlert(
+        string toEmail,
+        string toName,
+        int failedAttempts,
+        int lockoutTier,
+        int lockoutDurationMinutes,
+        string deviceName,
+        string ipAddress,
+        DateTime occurredAtUtc) =>
+        new(toEmail, toName, EmailService.LoginLockoutAlertEmailSubject, string.Empty)
+        {
+            Kind = EmailJobKind.LoginLockoutSecurityAlert,
+            FailedAttempts = failedAttempts,
+            LockoutTier = lockoutTier,
+            LockoutDurationMinutes = lockoutDurationMinutes,
+            DeviceName = deviceName,
+            IpAddress = ipAddress,
+            OccurredAtUtc = occurredAtUtc
         };
 
     /// <summary>

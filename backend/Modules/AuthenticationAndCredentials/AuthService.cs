@@ -35,6 +35,8 @@ public class AuthService : IAuthService
     private readonly IEmailBackgroundQueue? _emailQueue;
     private readonly MfaSettings _mfaSettings;
     private readonly Lazy<ITotpSecretProtector> _totpSecretProtector;
+    private readonly LockoutSettings _lockoutSettings;
+    private readonly ILoginLockoutCache? _loginLockoutCache;
     private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthService(
@@ -51,7 +53,9 @@ public class AuthService : IAuthService
         IOptions<SessionSettings>? sessionSettings = null,
         IEmailBackgroundQueue? emailQueue = null,
         IOptions<MfaSettings>? mfaSettings = null,
-        ITotpSecretProtector? totpSecretProtector = null)
+        ITotpSecretProtector? totpSecretProtector = null,
+        IOptions<LockoutSettings>? lockoutSettings = null,
+        ILoginLockoutCache? loginLockoutCache = null)
     {
         _db = db;
         _jwtSettings = jwtSettings.Value;
@@ -71,15 +75,34 @@ public class AuthService : IAuthService
         _totpSecretProtector = totpSecretProtector is not null
             ? new Lazy<ITotpSecretProtector>(totpSecretProtector)
             : new Lazy<ITotpSecretProtector>(() => new TotpSecretProtector(Options.Create(_mfaSettings), Options.Create(_jwtSettings)));
+        _lockoutSettings = lockoutSettings?.Value ?? new LockoutSettings();
+        _loginLockoutCache = loginLockoutCache;
     }
 
-    private const int MaxFailedLoginAttempts = 3;
+    /// <summary>Temporary progressive login lockout; the controller maps it to 429 + Retry-After.</summary>
+    public const string AuthCodeLockedOut = "AUTH_LOCKED_OUT";
+    public const string AuthCodeInvalidCredentials = "STARS_INVALID_CREDENTIALS";
+    private const string FailedLoginLockoutReason = "FailedLoginAttempts";
 
     private int InactivityTimeoutInMinutes =>
         _sessionSettings.InactivityTimeoutInMinutes > 0 ? _sessionSettings.InactivityTimeoutInMinutes : 15;
 
     public async Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(LoginDTO dto, string? ipAddress = null, string? userAgent = null)
-    {     
+    {
+        // Fast path: an active temporary lockout is rejected from memory, with no PostgreSQL query and
+        // no PBKDF2 work, even when the password is correct (EC-03).
+        if (_loginLockoutCache is not null
+            && _loginLockoutCache.TryGet(dto.Identifier, out var cachedLockout))
+        {
+            var cachedNow = DateTime.UtcNow;
+            if (cachedLockout.LockoutEndUtc > cachedNow)
+            {
+                await RecordBlockedLoginAttemptAsync(
+                    cachedLockout.UserId, cachedLockout.LockoutTier, ipAddress, userAgent);
+                return BuildLoginLockedFailure(cachedLockout.LockoutEndUtc, cachedLockout.LockoutTier, cachedNow);
+            }
+        }
+
         var user = await FindUserByIdentifier(dto.Identifier);
 
         if (user is null)
@@ -91,7 +114,10 @@ public class AuthService : IAuthService
 
         if (user.IsDeactivated)
         {
-            if (string.Equals(user.LockoutReason, "FailedLoginAttempts", StringComparison.OrdinalIgnoreCase))
+            // Legacy rows permanently deactivated by the former 3-attempt rule (EC-12). Temporary lockouts
+            // always set LockoutEndUtc, so a later manual deactivation of such a user is not mistaken for one.
+            if (string.Equals(user.LockoutReason, FailedLoginLockoutReason, StringComparison.OrdinalIgnoreCase)
+                && !user.LockoutEndUtc.HasValue)
             {
                 var hasStarsAccess = (user.AllowedSystems ?? "STARS")
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -101,12 +127,11 @@ public class AuthService : IAuthService
                 {
                     user.IsDeactivated = false;
                     user.IsActive = true;
-                    user.FailedLoginAttempts = 0;
-                    user.LockedOutAt = null;
-                    user.LockoutReason = null;
+                    ClearLoginLockoutState(user);
                     user.UpdatedAt = DateTime.UtcNow;
                     await _db.SaveChangesAsync();
                     _sessionStateCache?.Invalidate(user.Id);
+                    _loginLockoutCache?.Invalidate(user.Id);
                 }
                 else
                 {
@@ -138,57 +163,23 @@ public class AuthService : IAuthService
             return ApiResponseDTO<AuthResponseDTO>.Failure("This account does not have access permissions for any Speedex system.");
         }
 
+        // Temporary lockout still active in the database (cache miss, e.g. after a restart):
+        // re-warm the cache and reject before PBKDF2, without writing to the database.
+        var lockoutCheckAt = DateTime.UtcNow;
+        if (user.LockoutEndUtc.HasValue && user.LockoutEndUtc.Value > lockoutCheckAt)
+        {
+            var activeTier = Math.Max(1, user.LockoutTier);
+            _loginLockoutCache?.Set(user, user.LockoutEndUtc.Value, activeTier);
+            await RecordBlockedLoginAttemptAsync(user.Id, activeTier, ipAddress, userAgent);
+            return BuildLoginLockedFailure(user.LockoutEndUtc.Value, activeTier, lockoutCheckAt);
+        }
+
         // Verify password using PBKDF2 (PasswordHasher)
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.Password, deferSave: true))
         {
-            if (user.Role == UserRole.Manager && allowedSystems.Contains("STARS"))
-            {
-                return ApiResponseDTO<AuthResponseDTO>.Failure(
-                    "Invalid credentials",
-                    "STARS_INVALID_CREDENTIALS");
-            }
-
-            var failedAt = DateTime.UtcNow;
-            user.FailedLoginAttempts++;
-            user.UpdatedAt = failedAt;
-
-            if (user.FailedLoginAttempts >= MaxFailedLoginAttempts)
-            {
-                user.IsDeactivated = true;
-                user.IsActive = false;
-                user.LockedOutAt = failedAt;
-                user.LockoutReason = "FailedLoginAttempts";
-                user.RefreshToken = null;
-                user.RefreshTokenExpiry = null;
-                user.LastActivityAt = null;
-                user.ActiveSessionId = null;
-
-                await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "AccountLockedOut", failedAt);
-
-                _auditLogService.StageLog(
-                    user.Id,
-                    AuditActionType.Update,
-                    "User",
-                    user.Id,
-                    ipAddress,
-                    $"Account locked after {MaxFailedLoginAttempts} consecutive failed login attempts",
-                    "Authentication");
-
-                await _db.SaveChangesAsync();
-                _sessionStateCache?.Invalidate(user.Id);
-                _sessionStateCache?.BumpSessionsVersion(user.Id);
-
-                await SyncCompanionLockoutStatusAsync(user);
-
-                return ApiResponseDTO<AuthResponseDTO>.Failure(
-                    "Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.");
-            }
-
-            await _db.SaveChangesAsync();
-            var remainingAttempts = MaxFailedLoginAttempts - user.FailedLoginAttempts;
-            return ApiResponseDTO<AuthResponseDTO>.Failure(
-                $"Invalid credentials. {remainingAttempts} attempt(s) remaining.",
-                "STARS_INVALID_CREDENTIALS");
+            // Every role, Managers included, gets the same temporary lockout. It never deactivates the
+            // account and expires on its own, so it cannot strand an administrator.
+            return await RegisterFailedLoginAsync(user, ipAddress, userAgent);
         }
 
         var now = DateTime.UtcNow;
@@ -196,10 +187,9 @@ public class AuthService : IAuthService
         var location = await ResolveLocationSafeAsync(ipAddress);
         var fullName = GetFullName(user);
 
-        // Password step succeeded: clear the password failure counter (never the MFA counter)
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        // Password step succeeded: clear the password lockout state (never the MFA counter). Reaching
+        // this point means no lockout is active, so no live cache entry exists to invalidate.
+        ClearLoginLockoutState(user);
 
         // STARS accounts must complete MFA (authenticator app or email OTP) before any session is issued.
         // DMS-only / FOMS-only legacy accounts keep the direct path (EC-11).
@@ -239,6 +229,179 @@ public class AuthService : IAuthService
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
     }
+
+    // ---- Progressive login lockout (LockoutSettings: 5 attempts per tier, 15 / 30 / 60 minute cap) ----
+
+    /// <summary>
+    /// Counts one wrong password. Attempts 1..N-1 return the remaining count; the Nth starts a temporary,
+    /// self-expiring lockout of the next tier. The account stays active, sessions on other devices are
+    /// kept and DMS/FOMS are not touched, so wrong guesses by someone else cannot become a denial of service.
+    /// </summary>
+    private async Task<ApiResponseDTO<AuthResponseDTO>> RegisterFailedLoginAsync(User user, string? ipAddress, string? userAgent)
+    {
+        var failedAt = DateTime.UtcNow;
+        var attemptsPerTier = _lockoutSettings.EffectiveAttemptsPerTier;
+
+        // After a clean window the tier decays, so an old lockout does not escalate an unrelated typo (EC-08)
+        if (user.LastFailedLoginAt.HasValue
+            && failedAt - user.LastFailedLoginAt.Value >= TimeSpan.FromHours(_lockoutSettings.EffectiveTierResetWindowHours))
+        {
+            user.LockoutTier = 0;
+            user.FailedLoginAttempts = 0;
+        }
+
+        user.FailedLoginAttempts++;
+        user.LastFailedLoginAt = failedAt;
+        user.UpdatedAt = failedAt;
+
+        if (user.FailedLoginAttempts < attemptsPerTier)
+        {
+            await _db.SaveChangesAsync();
+            var remainingAttempts = attemptsPerTier - user.FailedLoginAttempts;
+            var failure = ApiResponseDTO<AuthResponseDTO>.Failure(
+                $"Invalid credentials. {remainingAttempts} attempt(s) remaining.",
+                AuthCodeInvalidCredentials);
+            failure.RemainingAttempts = remainingAttempts;
+            return failure;
+        }
+
+        // The stored tier stops at the ceiling tier; its duration is the 60 minute cap (EC-06)
+        user.LockoutTier = Math.Min(user.LockoutTier + 1, _lockoutSettings.EffectiveTierDurationsMinutes.Count);
+        var durationMinutes = _lockoutSettings.GetLockoutDurationMinutes(user.LockoutTier);
+        var lockoutEndUtc = failedAt.AddMinutes(durationMinutes);
+        user.FailedLoginAttempts = 0;
+        user.LockedOutAt = failedAt;
+        user.LockoutEndUtc = lockoutEndUtc;
+        user.LockoutReason = FailedLoginLockoutReason;
+
+        var deviceName = DeviceInfoParser.Parse(userAgent).DeviceName;
+        var sendAlert = !string.IsNullOrWhiteSpace(user.Email);
+
+        // SEC-18: user id, IP, device, tier and duration only; never the attempted password
+        _auditLogService.StageLog(
+            user.Id,
+            AuditActionType.BlockedAction,
+            "User",
+            user.Id,
+            ipAddress,
+            $"Security Alert (authn_login_lock): Persistent failed login attempts reached ceiling ({attemptsPerTier}/{attemptsPerTier}). " +
+            $"Account temporarily locked for {durationMinutes} minutes (Tier {user.LockoutTier}) from IP {DisplayIp(ipAddress)} ({deviceName})." +
+            (sendAlert ? " Security alert email queued." : string.Empty),
+            "Authentication");
+
+        await _db.SaveChangesAsync();
+        _loginLockoutCache?.Set(user, lockoutEndUtc, user.LockoutTier);
+
+        // One alert per tier trigger: attempts 1..N-1 and blocked retries never email (anti mail-bombing)
+        if (sendAlert)
+            await QueueLoginLockoutAlertAsync(user, attemptsPerTier, durationMinutes, deviceName, ipAddress, failedAt);
+
+        _logger.LogWarning(
+            "Login temporarily locked for user {UserId}: tier {LockoutTier}, {DurationMinutes} minutes",
+            user.Id, user.LockoutTier, durationMinutes);
+
+        return BuildLoginLockedFailure(lockoutEndUtc, user.LockoutTier, failedAt);
+    }
+
+    /// <summary>
+    /// Counts a login attempt rejected by an active lockout. Writes one authn_login_persistent_retry audit
+    /// entry per lockout window, when the count reaches the threshold, so retries are visible without a
+    /// database write per request.
+    /// </summary>
+    private async System.Threading.Tasks.Task RecordBlockedLoginAttemptAsync(
+        Guid userId, int lockoutTier, string? ipAddress, string? userAgent)
+    {
+        if (_loginLockoutCache is null
+            || !_loginLockoutCache.RecordBlockedAttemptAndShouldLogPersistentRetry(
+                userId, _lockoutSettings.EffectivePersistentRetryLogThreshold))
+            return;
+
+        var deviceName = DeviceInfoParser.Parse(userAgent).DeviceName;
+        try
+        {
+            await _auditLogService.LogAsync(
+                userId,
+                AuditActionType.BlockedAction,
+                "User",
+                userId,
+                ipAddress,
+                $"Security Alert (authn_login_persistent_retry): Persistent login attempts continued during active Tier {lockoutTier} lockout " +
+                $"from IP {DisplayIp(ipAddress)} ({deviceName})",
+                "Authentication");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write persistent login retry audit entry for user {UserId}", userId);
+        }
+    }
+
+    private async System.Threading.Tasks.Task QueueLoginLockoutAlertAsync(
+        User user, int failedAttempts, int durationMinutes, string deviceName, string? ipAddress, DateTime occurredAtUtc)
+    {
+        var fullName = GetFullName(user);
+        var ip = DisplayIp(ipAddress);
+
+        if (_emailQueue != null)
+        {
+            try
+            {
+                await _emailQueue.EnqueueAsync(EmailQueueItem.CreateLoginLockoutAlert(
+                    user.Email, fullName, failedAttempts, user.LockoutTier, durationMinutes, deviceName, ip, occurredAtUtc));
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to queue login lockout alert for user {UserId}; sending directly", user.Id);
+            }
+        }
+
+        // No queue (legacy wiring): send in the background so the login response never waits on SMTP
+        var toEmail = user.Email;
+        var userId = user.Id;
+        var lockoutTier = user.LockoutTier;
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                await _emailService.SendLoginLockoutAlertEmailAsync(
+                    toEmail, fullName, failedAttempts, lockoutTier, durationMinutes, deviceName, ip, occurredAtUtc);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send login lockout alert for user {UserId}", userId);
+            }
+        });
+    }
+
+    private ApiResponseDTO<AuthResponseDTO> BuildLoginLockedFailure(DateTime lockoutEndUtc, int lockoutTier, DateTime now)
+    {
+        var retryAfterSeconds = Math.Max(1, (int)Math.Ceiling((lockoutEndUtc - now).TotalSeconds));
+        var tier = Math.Max(1, lockoutTier);
+        var durationMinutes = _lockoutSettings.GetLockoutDurationMinutes(tier);
+
+        var failure = ApiResponseDTO<AuthResponseDTO>.Failure(
+            $"Too many failed login attempts. Your account is temporarily locked for {durationMinutes} minutes (Tier {tier}). " +
+            $"Please try again in {retryAfterSeconds / 60}m {retryAfterSeconds % 60}s or use Forgot Password.",
+            AuthCodeLockedOut);
+        failure.RetryAfterSeconds = retryAfterSeconds;
+        failure.LockoutEndUtc = DateTime.SpecifyKind(lockoutEndUtc, DateTimeKind.Utc);
+        failure.LockoutTier = tier;
+        return failure;
+    }
+
+    /// <summary>Resets every login lockout field. Callers invalidate ILoginLockoutCache after saving.</summary>
+    private static void ClearLoginLockoutState(User user)
+    {
+        user.FailedLoginAttempts = 0;
+        user.LockoutTier = 0;
+        user.LockedOutAt = null;
+        user.LockoutEndUtc = null;
+        user.LockoutReason = null;
+        user.LastFailedLoginAt = null;
+    }
+
+    private static string DisplayIp(string? ipAddress) =>
+        string.IsNullOrWhiteSpace(ipAddress) ? "unknown" : ipAddress;
 
     public async Task<ApiResponseDTO<bool>> ForgotPasswordAsync(ForgotPasswordDTO dto, string resetUrl)
     {
@@ -327,15 +490,14 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        ClearLoginLockoutState(user);
         user.UpdatedAt = now;
         await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "PasswordReset", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
         _sessionStateCache?.BumpSessionsVersion(user.Id);
+        _loginLockoutCache?.Invalidate(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -428,15 +590,14 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        ClearLoginLockoutState(user);
         user.UpdatedAt = now;
         await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "PasswordChanged", now);
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
         _sessionStateCache?.BumpSessionsVersion(user.Id);
+        _loginLockoutCache?.Invalidate(user.Id);
 
         var fullName = GetFullName(user);
 
@@ -581,14 +742,13 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        ClearLoginLockoutState(user);
         user.UpdatedAt = now;
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
         _sessionStateCache?.BumpSessionsVersion(user.Id);
+        _loginLockoutCache?.Invalidate(user.Id);
 
         return ApiResponseDTO<bool>.Success(true, "Logged out successfully");
     }
@@ -967,9 +1127,7 @@ public class AuthService : IAuthService
         user.RefreshTokenExpiry = null;
         user.LastActivityAt = null;
         user.ActiveSessionId = null;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        ClearLoginLockoutState(user);
         user.UpdatedAt = now;
         await RevokeAllSessionsAndPendingChallengesAsync(user.Id, "OnboardingCompleted", now);
 
@@ -1003,6 +1161,7 @@ public class AuthService : IAuthService
         var accessToken = GenerateJwtToken(user, session.Id);
 
         await _db.SaveChangesAsync();
+        _loginLockoutCache?.Invalidate(user.Id);
 
         var activeMap = new Dictionary<Guid, DateTime> { [session.Id] = now };
         _sessionStateCache?.Set(
@@ -2181,9 +2340,7 @@ public class AuthService : IAuthService
         user.RefreshToken = refreshTokenHash;
         user.RefreshTokenExpiry = refreshExpiry;
         user.LastActivityAt = now;
-        user.FailedLoginAttempts = 0;
-        user.LockedOutAt = null;
-        user.LockoutReason = null;
+        ClearLoginLockoutState(user);
 
         return (session, refreshToken);
     }
@@ -2646,80 +2803,6 @@ public class AuthService : IAuthService
             return "Approximate location unavailable";
 
         return "Local Network";
-    }
-
-    private async System.Threading.Tasks.Task SyncCompanionLockoutStatusAsync(User user)
-    {
-        var allowedSystems = (user.AllowedSystems ?? "STARS")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        var syncDms = allowedSystems.Contains("DMS", StringComparer.OrdinalIgnoreCase)
-            && _dmsService != null && _dmsService.IsConfigured;
-        var syncFoms = allowedSystems.Contains("FOMS", StringComparer.OrdinalIgnoreCase)
-            && _fomsService != null && _fomsService.IsConfigured;
-
-        if (!syncDms && !syncFoms)
-            return;
-
-        var fullName = GetFullName(user);
-        var dmsRole = string.IsNullOrWhiteSpace(user.DmsRole) ? "Encoder" : user.DmsRole;
-        var fomsRole = string.IsNullOrWhiteSpace(user.FomsRole) ? "Accountant" : user.FomsRole;
-        var syncTasks = new List<System.Threading.Tasks.Task>(2);
-
-        if (syncDms)
-        {
-            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
-            {
-                try
-                {
-                    await _dmsService!.ProvisionEmployeeAsync(
-                        user.EmployeeNumber,
-                        fullName,
-                        dmsRole,
-                        null,
-                        null,
-                        null,
-                        status: "Locked");
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "DMS lockout deactivation sync failed for {EmployeeNumber}", user.EmployeeNumber);
-                }
-            }));
-        }
-
-        if (syncFoms)
-        {
-            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
-            {
-                try
-                {
-                    await _fomsService!.ProvisionUserAsync(
-                        user.EmployeeNumber,
-                        user.EmployeeNumber,
-                        fullName,
-                        user.Email,
-                        null,
-                        fomsRole,
-                        user.ContactNumber,
-                        status: "Inactive");
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "FOMS lockout deactivation sync failed for {EmployeeNumber}", user.EmployeeNumber);
-                }
-            }));
-        }
-
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            await System.Threading.Tasks.Task.WhenAny(System.Threading.Tasks.Task.WhenAll(syncTasks), System.Threading.Tasks.Task.Delay(Timeout.Infinite, cts.Token));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Companion lockout sync timed out or failed for {EmployeeNumber}", user.EmployeeNumber);
-        }
     }
 
     private static bool ConstantTimeEquals(string a, string b)

@@ -2217,6 +2217,9 @@ namespace Backend.Migrations
                     b.Property<DateTime?>("LastActivityAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("LastFailedLoginAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("LastName")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -2225,9 +2228,15 @@ namespace Backend.Migrations
                     b.Property<DateTime?>("LockedOutAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("LockoutEndUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("LockoutReason")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<int>("LockoutTier")
+                        .HasColumnType("integer");
 
                     b.Property<int>("MfaConsecutiveFailedAttempts")
                         .HasColumnType("integer");

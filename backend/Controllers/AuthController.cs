@@ -30,7 +30,9 @@ public class AuthController : ControllerBase
         var ipAddress = GetIpAddress();
         var userAgent = Request.Headers.UserAgent.ToString();
         var result = await _authService.LoginAsync(dto, ipAddress, userAgent);
-        if (IsMfaLocked(result))
+
+        // RFC 6585 §4: a temporary login lockout is 429 + Retry-After, like an MFA lockout
+        if (IsMfaLocked(result) || IsAuthLockedOut(result))
             return MfaLocked(result);
 
         return Ok(result);
@@ -165,6 +167,10 @@ public class AuthController : ControllerBase
     private static bool IsMfaLocked<T>(ApiResponseDTO<T> result) =>
         !result.IsSuccess && result.Code == AuthService.MfaCodeLocked;
 
+    private static bool IsAuthLockedOut<T>(ApiResponseDTO<T> result) =>
+        !result.IsSuccess && result.Code == AuthService.AuthCodeLockedOut;
+
+    /// <summary>429 Too Many Requests with Retry-After, for MFA lockouts and temporary login lockouts.</summary>
     private IActionResult MfaLocked<T>(ApiResponseDTO<T> result)
     {
         Response.Headers["Retry-After"] = (result.RetryAfterSeconds ?? 60).ToString();
