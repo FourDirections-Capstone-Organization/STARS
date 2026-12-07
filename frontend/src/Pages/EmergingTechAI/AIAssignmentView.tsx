@@ -13,6 +13,11 @@ import StatusBadge from '../../components/ui/StatusBadge';
 import { aiService, SlaRiskResponseDTO, SuitabilityResponseDTO } from '../../services/aiService';
 import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { AI_ANALYTICS_ENABLED } from '../../config/features';
+import {
+    useAiTextSuggestion,
+    AiTextSuggestButton,
+    AiTextSuggestPreview,
+} from '../../components/AiTextSuggestControl/AiTextSuggestControl';
 
 const getLocalMockEmployees = (): AvailableEmployee[] => {
     if (!import.meta.env.DEV) return [];
@@ -228,6 +233,22 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
 
     // ── DMS Delivery Integration State ──
     const [enableDelivery, setEnableDelivery] = useState(false);
+
+    const priorityNumber = form.priority === 'Low' ? 0 : form.priority === 'Medium' ? 1 : form.priority === 'High' ? 2 : form.priority === 'Urgent' ? 3 : undefined;
+    const aiDescSuggest = useAiTextSuggestion({
+        mode: 'description',
+        sourceText: form.taskTitle,
+        classification: form.classification,
+        priority: priorityNumber,
+        isDelivery: enableDelivery,
+    });
+    const aiTitleSuggest = useAiTextSuggestion({
+        mode: 'title',
+        sourceText: form.taskDescription,
+        classification: form.classification,
+        priority: priorityNumber,
+        isDelivery: enableDelivery,
+    });
     const [deliveryForm, setDeliveryForm] = useState({
         recipientName: '',
         recipientContact: '',
@@ -1721,13 +1742,25 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                         <div className="ai-form-grid">
                             {/* Title */}
                             <div className="ai-field ai-field-full">
-                                <label>Task Title <span className="ai-required">*</span></label>
+                                <div className="ai-suggest-label-row">
+                                    <label style={{ marginBottom: 0 }}>Task Title <span className="ai-required">*</span></label>
+                                    <AiTextSuggestButton mode="title" state={aiTitleSuggest} />
+                                </div>
                                 <input
                                     value={form.taskTitle}
                                     onChange={setFormField('taskTitle')}
                                     placeholder="e.g. Audit Q3 Inventory and Reconcile Logs"
                                     className={errors.taskTitle ? 'ai-input-error' : ''}
                                     maxLength={150}
+                                />
+                                <AiTextSuggestPreview
+                                    mode="title"
+                                    state={aiTitleSuggest}
+                                    onApply={val => {
+                                        setForm(prev => ({ ...prev, taskTitle: val }));
+                                        setFormError('');
+                                        setErrors(prev => ({ ...prev, taskTitle: validateField('taskTitle', val) }));
+                                    }}
                                 />
                                 <div className="ai-field-bottom">
                                     <FieldErr name="taskTitle" />
@@ -1740,7 +1773,10 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
 
                             {/* Description */}
                             <div className="ai-field ai-field-full">
-                                <label>Description <span className="ai-required">*</span></label>
+                                <div className="ai-suggest-label-row">
+                                    <label style={{ marginBottom: 0 }}>Description <span className="ai-required">*</span></label>
+                                    <AiTextSuggestButton mode="description" state={aiDescSuggest} />
+                                </div>
                                 <textarea
                                     value={form.taskDescription}
                                     onChange={setFormField('taskDescription')}
@@ -1748,6 +1784,15 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({ onBack, onTaskCreat
                                     rows={3}
                                     className={errors.taskDescription ? 'ai-input-error' : ''}
                                     maxLength={2000}
+                                />
+                                <AiTextSuggestPreview
+                                    mode="description"
+                                    state={aiDescSuggest}
+                                    onApply={val => {
+                                        setForm(prev => ({ ...prev, taskDescription: val }));
+                                        setFormError('');
+                                        setErrors(prev => ({ ...prev, taskDescription: validateField('taskDescription', val) }));
+                                    }}
                                 />
                                 <div className="ai-field-bottom">
                                     <FieldErr name="taskDescription" />

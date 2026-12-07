@@ -66,6 +66,25 @@ export interface SlaRiskExplanationDTO {
     featureContributions: FactorContributionDTO[];
 }
 
+export type TaskTextSuggestionMode = 'description' | 'title';
+
+export interface TaskTextSuggestionRequest {
+    mode: TaskTextSuggestionMode;
+    title?: string;
+    description?: string;
+    classification?: number;
+    priority?: number;
+    departmentName?: string;
+    isDelivery?: boolean;
+    regenerate?: boolean;
+}
+
+export interface TaskTextSuggestionResponse {
+    mode: TaskTextSuggestionMode;
+    suggestion: string;
+    fromCache: boolean;
+}
+
 // ─── AI Service ───
 
 export const aiService = {
@@ -99,4 +118,8 @@ export const aiService = {
     /** Get SLA risk explanation with feature contributions */
     getSlaRiskExplanation: (taskId: string) =>
         api.get<SlaRiskExplanationDTO>(`/api/tasks/${taskId}/sla-risk/explain`),
+
+    /** Recommend a Task Description from Task Title or a Task Title from Task Description */
+    suggestTaskText: (payload: TaskTextSuggestionRequest) =>
+        api.post<ApiResponse<TaskTextSuggestionResponse>>('/api/Task/ai-suggest', payload),
 };

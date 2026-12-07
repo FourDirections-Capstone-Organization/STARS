@@ -6,6 +6,7 @@ using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Models.Enums;
 using Backend.Modules.TaskManagement;
+using Backend.Modules.TaskManagement.Groq;
 using Backend.Modules.RoleBasedAccessControl;
 
 namespace Backend.Controllers;
@@ -18,12 +19,31 @@ public class TaskController : ControllerBase
     private readonly ITaskService _taskService;
     private readonly ITaskWorkflowService _workflowService;
     private readonly AppDbContext _db;
+    private readonly IGroqTaskSuggestionService _taskSuggestionService;
 
-    public TaskController(ITaskService taskService, ITaskWorkflowService workflowService, AppDbContext db)
+    public TaskController(
+        ITaskService taskService,
+        ITaskWorkflowService workflowService,
+        AppDbContext db,
+        IGroqTaskSuggestionService taskSuggestionService)
     {
         _taskService = taskService;
         _workflowService = workflowService;
         _db = db;
+        _taskSuggestionService = taskSuggestionService;
+    }
+
+    [HttpPost("ai-suggest")]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
+    public async Task<IActionResult> SuggestTaskText(
+        [FromBody] TaskTextSuggestionRequestDTO dto,
+        CancellationToken cancellationToken)
+    {
+        var result = await _taskSuggestionService.SuggestTaskTextAsync(dto, cancellationToken);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
+        return Ok(result);
     }
 
     [HttpPost]

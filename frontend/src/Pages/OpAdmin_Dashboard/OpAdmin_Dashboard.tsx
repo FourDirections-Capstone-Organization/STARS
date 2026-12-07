@@ -67,6 +67,11 @@ import { useToast } from '../../components/Toast/Toast';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
 import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
+import {
+    useAiTextSuggestion,
+    AiTextSuggestButton,
+    AiTextSuggestPreview,
+} from '../../components/AiTextSuggestControl/AiTextSuggestControl';
 import { formatDeadlineWithRemaining, formatDateOnly, parseLocalDate } from '../../utils/dateUtils';
 
 import { usePreventBackNav } from '../../components/Auth/usePreventBackNav';
@@ -981,6 +986,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     });
 
     const [enableDelivery, setEnableDelivery] = useState(!!(initial as any)?.deliveryDetails);
+
+    const opPriorityNum = form.priority === 'Low' ? 0 : form.priority === 'Medium' ? 1 : form.priority === 'High' ? 2 : form.priority === 'Urgent' ? 3 : undefined;
+    const aiDescSuggest = useAiTextSuggestion({
+        mode: 'description',
+        sourceText: form.taskTitle,
+        priority: opPriorityNum,
+        isDelivery: enableDelivery,
+    });
+    const aiTitleSuggest = useAiTextSuggestion({
+        mode: 'title',
+        sourceText: form.taskDescription,
+        priority: opPriorityNum,
+        isDelivery: enableDelivery,
+    });
     const [deliveryForm, setDeliveryForm] = useState({
         recipientName: (initial as any)?.deliveryDetails?.recipientName ?? '',
         recipientContact: (initial as any)?.deliveryDetails?.recipientContact ?? '',
@@ -1548,7 +1567,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
                                 {/* -- Task Title -- */}
                                 <div className="field">
-                                    <label>Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <div className="ai-suggest-label-row">
+                                        <label style={{ marginBottom: 0 }}>Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <AiTextSuggestButton mode="title" state={aiTitleSuggest} />
+                                    </div>
                                     <input
                                         value={form.taskTitle}
                                         onChange={set('taskTitle')}
@@ -1556,6 +1578,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                         className={errors.taskTitle ? 'input-error' : ''}
                                         maxLength={150}
                                         style={{ outline: 'none' }}
+                                    />
+                                    <AiTextSuggestPreview
+                                        mode="title"
+                                        state={aiTitleSuggest}
+                                        onApply={val => {
+                                            setForm(p => ({ ...p, taskTitle: val }));
+                                            setErrors(p => ({ ...p, taskTitle: validateField('taskTitle', val) }));
+                                        }}
                                     />
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <FieldErr name="taskTitle" />
@@ -1576,7 +1606,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
                                 {/* -- Description -- */}
                                 <div className="field">
-                                    <label>Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <div className="ai-suggest-label-row">
+                                        <label style={{ marginBottom: 0 }}>Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <AiTextSuggestButton mode="description" state={aiDescSuggest} />
+                                    </div>
                                     <textarea
                                         value={form.taskDescription}
                                         onChange={set('taskDescription')}
@@ -1584,6 +1617,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                         rows={3}
                                         className={errors.taskDescription ? 'input-error' : ''}
                                         maxLength={2000}
+                                    />
+                                    <AiTextSuggestPreview
+                                        mode="description"
+                                        state={aiDescSuggest}
+                                        onApply={val => {
+                                            setForm(p => ({ ...p, taskDescription: val }));
+                                            setErrors(p => ({ ...p, taskDescription: validateField('taskDescription', val) }));
+                                        }}
                                     />
                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                         <FieldErr name="taskDescription" />

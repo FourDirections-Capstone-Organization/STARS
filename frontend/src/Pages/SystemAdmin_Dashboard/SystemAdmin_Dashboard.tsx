@@ -60,6 +60,11 @@ import { useToast } from '../../components/Toast/Toast';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
 import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
+import {
+    useAiTextSuggestion,
+    AiTextSuggestButton,
+    AiTextSuggestPreview,
+} from '../../components/AiTextSuggestControl/AiTextSuggestControl';
 import SearchBar from '../../components/ui/SearchBar';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorBanner from '../../components/ui/ErrorBanner';
@@ -4139,6 +4144,23 @@ export default function Dashboard() {
     const [newTaskForm, setNewTaskForm] = useState({ title: '', description: '', priority: '', deadline: '', classification: '', isConfidential: false, assignmentScope: 'SingleEmployee', assignedDepartmentId: '', assignedTo: '', assignedUserIds: [] as string[], supportingEvidenceUrl: '' });
     const [newTaskErrors, setNewTaskErrors] = useState<Record<string, string>>({});
     const [newEnableDelivery, setNewEnableDelivery] = useState(false);
+
+    const newTaskPriorityNum = newTaskForm.priority === 'Low' ? 0 : newTaskForm.priority === 'Medium' ? 1 : newTaskForm.priority === 'High' ? 2 : newTaskForm.priority === 'Urgent' ? 3 : undefined;
+    const newTaskClassificationNum = newTaskForm.classification === 'SpecialTask' ? 1 : newTaskForm.classification === 'RoutineDailyTask' ? 0 : undefined;
+    const aiNewTaskDescSuggest = useAiTextSuggestion({
+        mode: 'description',
+        sourceText: newTaskForm.title,
+        classification: newTaskClassificationNum,
+        priority: newTaskPriorityNum,
+        isDelivery: newEnableDelivery,
+    });
+    const aiNewTaskTitleSuggest = useAiTextSuggestion({
+        mode: 'title',
+        sourceText: newTaskForm.description,
+        classification: newTaskClassificationNum,
+        priority: newTaskPriorityNum,
+        isDelivery: newEnableDelivery,
+    });
     const [newDeliveryForm, setNewDeliveryForm] = useState<{
         recipientName: string;
         recipientContact: string;
@@ -6503,13 +6525,24 @@ export default function Dashboard() {
                             <div className="fm-section fm-section-card">
                                 <h5 className="fm-section-title">Task Information</h5>
                                 <div className="fm-field">
-                                    <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <div className="ai-suggest-label-row">
+                                        <label className="fm-label" style={{ marginBottom: 0 }}>Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <AiTextSuggestButton mode="title" state={aiNewTaskTitleSuggest} />
+                                    </div>
                                     <input
                                         className="fm-input"
                                         value={newTaskForm.title}
                                         onChange={e => setNewTaskForm(p => ({ ...p, title: e.target.value }))}
                                         maxLength={150}
                                         placeholder="Enter task title"
+                                    />
+                                    <AiTextSuggestPreview
+                                        mode="title"
+                                        state={aiNewTaskTitleSuggest}
+                                        onApply={val => {
+                                            setNewTaskForm(p => ({ ...p, title: val }));
+                                            setNewTaskErrors(p => ({ ...p, title: '' }));
+                                        }}
                                     />
                                     {newTaskErrors.title && (
                                         <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
@@ -6529,7 +6562,10 @@ export default function Dashboard() {
                                     })()}
                                 </div>
                                 <div className="fm-field">
-                                    <label className="fm-label">Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                    <div className="ai-suggest-label-row">
+                                        <label className="fm-label" style={{ marginBottom: 0 }}>Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <AiTextSuggestButton mode="description" state={aiNewTaskDescSuggest} />
+                                    </div>
                                     <textarea
                                         className="fm-input"
                                         rows={4}
@@ -6537,6 +6573,14 @@ export default function Dashboard() {
                                         onChange={e => setNewTaskForm(p => ({ ...p, description: e.target.value }))}
                                         maxLength={2000}
                                         placeholder="Describe the task…"
+                                    />
+                                    <AiTextSuggestPreview
+                                        mode="description"
+                                        state={aiNewTaskDescSuggest}
+                                        onApply={val => {
+                                            setNewTaskForm(p => ({ ...p, description: val }));
+                                            setNewTaskErrors(p => ({ ...p, description: '' }));
+                                        }}
                                     />
                                     {newTaskErrors.description && (
                                         <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
@@ -6550,616 +6594,663 @@ export default function Dashboard() {
                                 <h5 className="fm-section-title">Schedule &amp; Priority</h5>
                                 <div className="fm-field-grid">
                                     <div className="fm-field">
-                                        <label className="fm-label">Priority <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                        <select
-                                            className="fm-select"
-                                            value={newTaskForm.priority}
-                                            onChange={e => {
-                                                const val = e.target.value;
-                                                const range = getPriorityDeadlineRange(val);
-                                                let newDl = newTaskForm.deadline;
-                                                if (val === 'Urgent') {
-                                                    newDl = range.min;
-                                                } else if (range.max && newTaskForm.deadline && new Date(newTaskForm.deadline) > new Date(range.max)) {
-                                                    newDl = range.max;
-                                                } else if (!newTaskForm.deadline && val) {
-                                                    newDl = range.max || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16);
-                                                }
-                                                setNewTaskForm(p => ({ ...p, priority: val, deadline: newDl }));
-                                            }}
-                                        >
-                                            <option value="">Select priority</option>
-                                            <option value="Low">🟢 Low</option>
-                                            <option value="Medium">🟡 Medium</option>
-                                            <option value="High">🟠 High</option>
-                                            <option value="Urgent">🔴 Urgent</option>
-                                        </select>
-                                        {newTaskErrors.priority && (
+                                        <label className="fm-label">Task Title <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <input
+                                            className="fm-input"
+                                            value={newTaskForm.title}
+                                            onChange={e => setNewTaskForm(p => ({ ...p, title: e.target.value }))}
+                                            maxLength={150}
+                                            placeholder="Enter task title"
+                                        />
+                                        {newTaskErrors.title && (
                                             <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                <AlertCircle size={11} />{newTaskErrors.priority}
+                                                <AlertCircle size={11} />{newTaskErrors.title}
                                             </span>
                                         )}
-                                        {!newTaskErrors.priority && newTaskForm.priority === 'Urgent' && (
-                                            <span style={{ fontSize: 11, color: '#7c1d1d', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                <Lock size={11} /> Urgent — deadline auto-set to 24h from creation (SLA enforced)
-                                            </span>
-                                        )}
-                                    </div>
-                                    <div className="fm-field">
-                                        {(() => {
-                                            const range = getPriorityDeadlineRange(newTaskForm.priority);
-                                            const quickPicks = getQuickPickOptions(newTaskForm.priority);
-                                            return (
-                                                <>
-                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                        <label className="fm-label" style={{ marginBottom: 0 }}>
-                                                            Deadline <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span>
-                                                            {newTaskForm.priority === 'Urgent' && (
-                                                                <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c1d1d', background: '#fef2f2', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
-                                                                    <Lock size={10} /> SLA LOCKED
-                                                                </span>
-                                                            )}
-                                                            {newEnableDelivery && (
-                                                                <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
-                                                                    <Lock size={10} /> DMS PRE-SET DEADLINE
-                                                                </span>
-                                                            )}
-                                                        </label>
-                                                        {!newEnableDelivery && range.maxLabel && (
-                                                            <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--primary, #0284c7)', background: 'rgba(2,132,199,0.08)', padding: '1px 6px', borderRadius: 4 }}>
-                                                                Max: {range.maxLabel}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <input
-                                                        type="datetime-local"
-                                                        className="fm-input"
-                                                        value={newTaskForm.deadline}
-                                                        onChange={e => setNewTaskForm(p => ({ ...p, deadline: e.target.value }))}
-                                                        disabled={newTaskForm.priority === 'Urgent' || newEnableDelivery}
-                                                        min={newEnableDelivery ? undefined : range.min}
-                                                        max={newEnableDelivery ? undefined : range.max}
-                                                        style={(newTaskForm.priority === 'Urgent' || newEnableDelivery) ? { background: '#f1f5f9', cursor: 'not-allowed', opacity: 0.8, marginTop: 4 } : { marginTop: 4 }}
-                                                    />
-                                                    {newEnableDelivery && newTaskForm.deadline && (
-                                                        <div>
-                                                            <span style={{ fontSize: 11, color: '#0369a1', marginTop: 3, display: 'block' }}>
-                                                                Deadline is synchronized and pre-set from DMS.
-                                                            </span>
-                                                            <div className="dms-deadline-dateonly-display" data-testid="dms-dateonly-display" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#0369a1' }}>
-                                                                <Calendar size={13} />
-                                                                <span>DMS Delivery Deadline: {formatDateOnly(newTaskForm.deadline)}</span>
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                    {quickPicks.length > 0 && newTaskForm.priority !== 'Urgent' && !newEnableDelivery && (
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                                                            <span style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>Quick Pick:</span>
-                                                            {quickPicks.map(qp => (
-                                                                <button
-                                                                    key={qp.label}
-                                                                    type="button"
-                                                                    onClick={() => setNewTaskForm(p => ({ ...p, deadline: qp.value }))}
-                                                                    style={{
-                                                                        fontSize: 10,
-                                                                        fontWeight: 600,
-                                                                        padding: '2px 6px',
-                                                                        borderRadius: 4,
-                                                                        border: '1px solid var(--border, #e2e8f0)',
-                                                                        background: newTaskForm.deadline === qp.value ? 'var(--primary, #0284c7)' : 'var(--bg-surface, #fff)',
-                                                                        color: newTaskForm.deadline === qp.value ? '#fff' : 'var(--text-secondary, #64748b)',
-                                                                        cursor: 'pointer'
-                                                                    }}
-                                                                >
-                                                                    {qp.label}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                    {newTaskErrors.deadline && (
-                                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                            <AlertCircle size={11} />{newTaskErrors.deadline}
-                                                        </span>
-                                                    )}
-                                                </>
-                                            );
+                                        {!newTaskErrors.title && newTaskForm.title.trim().length >= 3 && (() => {
+                                            const preview = resolveIncrementalTitlePreview(newTaskForm.title, (tmTasks || []).map(taskItem => taskItem.name || ''));
+                                            if (preview && preview !== newTaskForm.title.trim()) {
+                                                return (
+                                                    <span style={{ fontSize: 11, color: '#0284c7', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                        <Info size={11} /> Existing title found: will create as &quot;<strong>{preview}</strong>&quot;
+                                                    </span>
+                                                );
+                                            }
+                                            return null;
                                         })()}
                                     </div>
-                                </div>
-                            </div>
-
-                            {!newEnableDelivery && attachmentAndVisibility}
-                            {newEnableDelivery && (
-                                <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={newEnableDelivery}
-                                            onChange={e => {
-                                                const checked = e.target.checked;
-                                                setNewEnableDelivery(checked);
-                                                if (checked && !newDeliveryForm.packageDescription) {
-                                                    setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
-                                                }
-                                            }}
+                                    <div className="fm-field">
+                                        <label className="fm-label">Description <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <textarea
+                                            className="fm-input"
+                                            rows={4}
+                                            value={newTaskForm.description}
+                                            onChange={e => setNewTaskForm(p => ({ ...p, description: e.target.value }))}
+                                            maxLength={2000}
+                                            placeholder="Describe the task…"
                                         />
-                                        <Truck size={15} color="var(--primary, #0284c7)" />
-                                        <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
-                                    </label>
-                                    <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
-                                        Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
-                                    </p>
+                                        {newTaskErrors.description && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{newTaskErrors.description}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
 
-                                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Recipient Full Name <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={newDeliveryForm.recipientName}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientName: e.target.value }))}
-                                                    placeholder="e.g. Engr. Roberto Cruz"
-                                                    style={{ fontSize: 12 }}
-                                                />
-                                                {newTaskErrors.recipientName && (
-                                                    <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientName}</span>
-                                                )}
-                                            </div>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Recipient Contact Number <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={newDeliveryForm.recipientContact}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientContact: e.target.value }))}
-                                                    placeholder="e.g. 09171234567"
-                                                    style={{ fontSize: 12 }}
-                                                />
-                                                {newTaskErrors.recipientContact && (
-                                                    <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientContact}</span>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Area / City</label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={newDeliveryForm.area}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, area: e.target.value }))}
-                                                    placeholder="e.g. Taguig, Makati"
-                                                    style={{ fontSize: 12 }}
-                                                />
-                                            </div>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Sender / Pickup Address</label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={newDeliveryForm.senderAddress}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, senderAddress: e.target.value }))}
-                                                    placeholder="e.g. STARS Operations Office"
-                                                    style={{ fontSize: 12 }}
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Delivery Destination Address <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                            <textarea
-                                                className="fm-input"
-                                                rows={2}
-                                                value={newDeliveryForm.deliveryAddress}
-                                                onChange={e => setNewDeliveryForm(prev => ({ ...prev, deliveryAddress: e.target.value }))}
-                                                placeholder="e.g. Tower 2, High Street South, Bonifacio Global City, Taguig"
-                                                style={{ fontSize: 12 }}
-                                            />
-                                            {newTaskErrors.deliveryAddress && (
-                                                <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.deliveryAddress}</span>
+                                <div className="fm-section fm-section-card">
+                                    <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                    <div className="fm-field-grid">
+                                        <div className="fm-field">
+                                            <label className="fm-label">Priority <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                            <select
+                                                className="fm-select"
+                                                value={newTaskForm.priority}
+                                                onChange={e => {
+                                                    const val = e.target.value;
+                                                    const range = getPriorityDeadlineRange(val);
+                                                    let newDl = newTaskForm.deadline;
+                                                    if (val === 'Urgent') {
+                                                        newDl = range.min;
+                                                    } else if (range.max && newTaskForm.deadline && new Date(newTaskForm.deadline) > new Date(range.max)) {
+                                                        newDl = range.max;
+                                                    } else if (!newTaskForm.deadline && val) {
+                                                        newDl = range.max || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16);
+                                                    }
+                                                    setNewTaskForm(p => ({ ...p, priority: val, deadline: newDl }));
+                                                }}
+                                            >
+                                                <option value="">Select priority</option>
+                                                <option value="Low">🟢 Low</option>
+                                                <option value="Medium">🟡 Medium</option>
+                                                <option value="High">🟠 High</option>
+                                                <option value="Urgent">🔴 Urgent</option>
+                                            </select>
+                                            {newTaskErrors.priority && (
+                                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                    <AlertCircle size={11} />{newTaskErrors.priority}
+                                                </span>
+                                            )}
+                                            {!newTaskErrors.priority && newTaskForm.priority === 'Urgent' && (
+                                                <span style={{ fontSize: 11, color: '#7c1d1d', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                    <Lock size={11} /> Urgent — deadline auto-set to 24h from creation (SLA enforced)
+                                                </span>
                                             )}
                                         </div>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Package Description</label>
-                                            <input
-                                                className="fm-input"
-                                                value={newDeliveryForm.packageDescription}
-                                                onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageDescription: e.target.value }))}
-                                                placeholder="e.g. Confidential Project Dossier"
-                                                style={{ fontSize: 12 }}
-                                            />
-                                        </div>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                    <label className="fm-label" style={{ fontSize: 11 }}>Courier Employee ID (Optional)</label>
-                                                    {newDeliveryForm.courierEmployeeId && (() => {
-                                                        const courierId = newDeliveryForm.courierEmployeeId.trim().toLowerCase();
-                                                        const emp = employees.find(e =>
-                                                            (e.employeeNumber && e.employeeNumber.toLowerCase() === courierId) ||
-                                                            (e.id && e.id.toLowerCase() === courierId)
-                                                        );
-                                                        const driverName = (newDeliveryForm as any).courierFullName || emp?.employeeName;
-                                                        const driverDisplay = formatDriverDisplay(driverName, newDeliveryForm.courierEmployeeId, undefined, { layout: 'id-first' });
-                                                        return (
-                                                            <span style={{ fontSize: 10, color: '#0369a1', fontWeight: 600 }} data-testid="dms-paired-driver-label">
-                                                                {driverDisplay.displayText}
-                                                            </span>
-                                                        );
-                                                    })()}
-                                                </div>
-                                                <input
-                                                    className="fm-input"
-                                                    value={newDeliveryForm.courierEmployeeId}
-                                                    onChange={e => {
-                                                        const val = e.target.value;
-                                                        const matched = employees.find(emp =>
-                                                            (emp.employeeNumber && emp.employeeNumber.toLowerCase() === val.trim().toLowerCase()) ||
-                                                            (emp.id && emp.id.toLowerCase() === val.trim().toLowerCase())
-                                                        );
-                                                        setNewDeliveryForm(prev => {
-                                                            const next = { ...prev, courierEmployeeId: val };
-                                                            if (matched && !prev.courierFullName) {
-                                                                next.courierFullName = matched.employeeName;
-                                                            }
-                                                            return next;
-                                                        });
-                                                        if (matched) {
-                                                            setNewTaskForm(prev => ({ ...prev, assignedTo: matched.id }));
-                                                            setNewTaskErrors(prev => ({ ...prev, assignedTo: '' }));
-                                                        }
-                                                    }}
-                                                    placeholder="e.g. DRV-001"
-                                                    style={{ fontSize: 12 }}
-                                                    data-testid="pre-delivery-courier-id-input"
-                                                />
-                                            </div>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Courier Name (Optional)</label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={(newDeliveryForm as any).courierFullName || ''}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, courierFullName: e.target.value }))}
-                                                    placeholder="e.g. Ricardo Bautista"
-                                                    style={{ fontSize: 12 }}
-                                                    data-testid="pre-delivery-courier-name-input"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Item Count</label>
-                                                <input
-                                                    type="number"
-                                                    min="1"
-                                                    className="fm-input"
-                                                    value={(newDeliveryForm as any).itemCount ?? ''}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, itemCount: e.target.value ? parseInt(e.target.value, 10) : undefined } as any))}
-                                                    placeholder="e.g. 3"
-                                                    style={{ fontSize: 12 }}
-                                                    data-testid="delivery-form-item-count"
-                                                />
-                                            </div>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Weight</label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={(newDeliveryForm as any).weight || ''}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, weight: e.target.value } as any))}
-                                                    placeholder="e.g. 2.5 kg"
-                                                    style={{ fontSize: 12 }}
-                                                    data-testid="delivery-form-weight"
-                                                />
-                                            </div>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Package Type</label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={(newDeliveryForm as any).packageType || ''}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageType: e.target.value } as any))}
-                                                    placeholder="e.g. Box, Parcel"
-                                                    style={{ fontSize: 12 }}
-                                                    data-testid="delivery-form-package-type"
-                                                />
-                                            </div>
-                                            <div className="fm-field" style={{ margin: 0 }}>
-                                                <label className="fm-label" style={{ fontSize: 11 }}>Task Type</label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={(newDeliveryForm as any).taskType || ''}
-                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, taskType: e.target.value } as any))}
-                                                    placeholder="e.g. Standard Delivery"
-                                                    style={{ fontSize: 12 }}
-                                                    data-testid="delivery-form-task-type"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="fm-field" style={{ margin: 0 }}>
-                                            <label className="fm-label" style={{ fontSize: 11 }}>Special Instructions (Optional notes for DMS)</label>
-                                            <input
-                                                className="fm-input"
-                                                value={newDeliveryForm.specialInstructions}
-                                                onChange={e => setNewDeliveryForm(prev => ({ ...prev, specialInstructions: e.target.value }))}
-                                                placeholder="e.g. Fragile documents, call recipient upon arrival"
-                                                style={{ fontSize: 12 }}
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                        <div className="fm-col">
-                            <div className="fm-section fm-section-card">
-                                <h5 className="fm-section-title">Assignment Scope</h5>
-                                <div className="fm-field">
-                                    <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                                        {['SingleEmployee', 'Department'].map(scope => (
-                                            <label key={scope} onClick={() => setNewTaskForm(p => ({
-                                                ...p, assignmentScope: scope, assignedDepartmentId: '',
-                                                assignedTo: '', assignedUserIds: [],
-                                            }))}
-                                                style={{
-                                                    flex: 1, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
-                                                    fontSize: 12, fontWeight: 600, border: `2px solid ${newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--border)'}`,
-                                                    background: newTaskForm.assignmentScope === scope ? 'rgba(67,24,255,0.06)' : '#fff',
-                                                    color: newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--text-secondary)',
-                                                }}
-                                            >
-                                                <input type="radio" name="scope" value={scope}
-                                                    checked={newTaskForm.assignmentScope === scope}
-                                                    onChange={() => { }} style={{ display: 'none' }} />
-                                                {scope === 'SingleEmployee' ? 'Single' : 'Department'}
-                                            </label>
-                                        ))}
-                                    </div>
-                                    {newTaskErrors.assignmentScope && (
-                                        <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                            <AlertCircle size={11} />{newTaskErrors.assignmentScope}
-                                        </span>
-                                    )}
-                                </div>
-                                {newTaskForm.assignmentScope === 'Department' && (
-                                    <div className="fm-field">
-                                        <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                        <select className="fm-input"
-                                            value={newTaskForm.assignedDepartmentId}
-                                            onChange={e => setNewTaskForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
-                                        >
-                                            <option value="">Select department</option>
-                                            {departments.map(d => (
-                                                <option key={d.id} value={d.id}>{d.name}</option>
-                                            ))}
-                                        </select>
-                                        {newTaskErrors.assignedDepartmentId && (
-                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                <AlertCircle size={11} />{newTaskErrors.assignedDepartmentId}
-                                            </span>
-                                        )}
-                                    </div>
-                                )}
-
-                                {newTaskForm.assignmentScope === 'SingleEmployee' && (
-                                    <div className="fm-field" style={{ marginTop: 10 }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                                            <label className="fm-label" style={{ margin: 0 }}>Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
-                                            <button
-                                                type="button"
-                                                className="evaluate-suitability-btn"
-                                                onClick={handleNewTaskEvaluateSuitability}
-                                                disabled={newTaskEvaluatingSuitability}
-                                                title="Evaluate employee suitability with AI"
-                                                style={{
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: 5,
-                                                    padding: '3px 9px',
-                                                    fontSize: 11,
-                                                    fontWeight: 600,
-                                                    color: '#ffffff',
-                                                    background: 'var(--primary, #0284c7)',
-                                                    border: 'none',
-                                                    borderRadius: 5,
-                                                    cursor: newTaskEvaluatingSuitability ? 'not-allowed' : 'pointer',
-                                                }}
-                                            >
-                                                {newTaskEvaluatingSuitability ? (
+                                        <div className="fm-field">
+                                            {(() => {
+                                                const range = getPriorityDeadlineRange(newTaskForm.priority);
+                                                const quickPicks = getQuickPickOptions(newTaskForm.priority);
+                                                return (
                                                     <>
-                                                        <Loader2 size={12} className="spin" />
-                                                        <span>Evaluating...</span>
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <Zap size={12} />
-                                                        <span>Evaluate Suitability</span>
-                                                    </>
-                                                )}
-                                            </button>
-                                        </div>
-                                        {newTaskRecommendation && (
-                                            <div className="emp-picker-rec-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                    <Lightbulb size={12} />
-                                                    <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{newTaskRecommendation.employeeName}</strong> {newTaskRecommendation.rank ? `(Rank #${newTaskRecommendation.rank})` : ''} — {newTaskRecommendation.reason}</span>
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setNewTaskForm(p => ({ ...p, assignedTo: newTaskRecommendation.accountId }))}
-                                                    style={{
-                                                        background: 'none',
-                                                        border: '1px solid currentColor',
-                                                        borderRadius: 4,
-                                                        padding: '2px 8px',
-                                                        fontSize: 11,
-                                                        fontWeight: 600,
-                                                        cursor: 'pointer',
-                                                        color: 'inherit',
-                                                        flexShrink: 0,
-                                                    }}
-                                                >
-                                                    Assign
-                                                </button>
-                                            </div>
-                                        )}
-
-                                        {/* Cascading Filters for New Task Single Employee */}
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                                            <div>
-                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                                    Filter by Department
-                                                </label>
-                                                <select
-                                                    className="fm-select"
-                                                    style={{ fontSize: 12, padding: '5px 8px' }}
-                                                    value={newTaskFilterDeptId}
-                                                    onChange={e => {
-                                                        const dId = e.target.value;
-                                                        setNewTaskFilterDeptId(dId);
-                                                        setNewTaskFilterTeamId('');
-                                                        if (newTaskForm.assignedTo) {
-                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
-                                                            if (dId && emp && emp.departmentId !== dId) {
-                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
-                                                            }
-                                                        }
-                                                    }}
-                                                >
-                                                    <option value="">All Departments ({departments.length})</option>
-                                                    {departments.map(d => (
-                                                        <option key={d.id} value={d.id}>{d.name}</option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
-                                                    Filter by Team
-                                                </label>
-                                                <select
-                                                    className="fm-select"
-                                                    style={{ fontSize: 12, padding: '5px 8px' }}
-                                                    value={newTaskFilterTeamId}
-                                                    onChange={e => {
-                                                        const tId = e.target.value;
-                                                        setNewTaskFilterTeamId(tId);
-                                                        if (newTaskForm.assignedTo && tId) {
-                                                            const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
-                                                            const teamObj = managerTeams.find(t => t.id === tId);
-                                                            if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
-                                                                setNewTaskForm(p => ({ ...p, assignedTo: '' }));
-                                                            }
-                                                        }
-                                                    }}
-                                                >
-                                                    <option value="">All Teams</option>
-                                                    {managerTeams
-                                                        .filter(t => !newTaskFilterDeptId || t.departmentId === newTaskFilterDeptId)
-                                                        .map(t => (
-                                                            <option key={t.id} value={t.id}>{t.name}</option>
-                                                        ))}
-                                                </select>
-                                            </div>
-                                        </div>
-
-                                        <input type="text" className="emp-picker-search" placeholder="Search employees…" value={newTaskSingleSearch}
-                                            onChange={e => setNewTaskSingleSearch(e.target.value)} />
-                                        {(() => {
-                                            const filtered = newTaskEligibleEmployees.filter(e => {
-                                                if (newTaskFilterDeptId && e.departmentId !== newTaskFilterDeptId) return false;
-                                                if (newTaskFilterTeamId) {
-                                                    const teamObj = managerTeams.find(t => t.id === newTaskFilterTeamId);
-                                                    const matchTeam = e.teamId === newTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
-                                                    if (!matchTeam) return false;
-                                                }
-                                                if (newTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(newTaskSingleSearch.toLowerCase())) return false;
-                                                return true;
-                                            }).sort((a, b) => {
-                                                const recId = newTaskRecommendation?.accountId;
-                                                if (recId) {
-                                                    if (a.accountId === recId && b.accountId !== recId) return -1;
-                                                    if (b.accountId === recId && a.accountId !== recId) return 1;
-                                                }
-                                                const aiA = newTaskSuitabilityRanks[a.accountId];
-                                                const aiB = newTaskSuitabilityRanks[b.accountId];
-                                                if (!aiA && !aiB) return 0;
-                                                if (!aiA) return 1;
-                                                if (!aiB) return -1;
-                                                if (aiA.rank !== undefined && aiB.rank !== undefined && aiA.rank !== aiB.rank) {
-                                                    return aiA.rank - aiB.rank;
-                                                }
-                                                return (aiB.score ?? 0) - (aiA.score ?? 0);
-                                            });
-
-                                            return filtered.length > 0 ? (
-                                                <div className="emp-picker-list">
-                                                    {filtered.map(e => {
-                                                        const isSelected = newTaskForm.assignedTo === e.accountId;
-                                                        const disabled = !e.isAvailable;
-                                                        const recInfo = newTaskSuitabilityRanks[e.accountId];
-                                                        const isRecommended = newTaskRecommendation?.accountId === e.accountId;
-                                                        const status = e.availabilityStatus || 'Unknown';
-                                                        const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
-                                                        return (
-                                                            <div key={e.accountId}
-                                                                className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
-                                                                onClick={() => { if (disabled) return; setNewTaskForm(p => ({ ...p, assignedTo: e.accountId })); }}
-                                                            >
-                                                                <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
-                                                                <div className="emp-picker-info">
-                                                                    <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
-                                                                    <div className="emp-picker-meta">
-                                                                        <span className={`emp-picker-dot ${statusDot}`} />
-                                                                        <span>{status}</span>
-                                                                        <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
-                                                                        {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
-                                                                    </div>
-                                                                    {recInfo?.rationale && (
-                                                                        <div className="emp-picker-rationale" style={{ fontSize: 10, color: 'var(--teal-dark, #007A72)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                                            <Lightbulb size={10} />
-                                                                            <span>{recInfo.rationale}</span>
-                                                                        </div>
-                                                                    )}
+                                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                            <label className="fm-label" style={{ marginBottom: 0 }}>
+                                                                Deadline <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span>
+                                                                {newTaskForm.priority === 'Urgent' && (
+                                                                    <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c1d1d', background: '#fef2f2', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
+                                                                        <Lock size={10} /> SLA LOCKED
+                                                                    </span>
+                                                                )}
+                                                                {newEnableDelivery && (
+                                                                    <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
+                                                                        <Lock size={10} /> DMS PRE-SET DEADLINE
+                                                                    </span>
+                                                                )}
+                                                            </label>
+                                                            {!newEnableDelivery && range.maxLabel && (
+                                                                <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--primary, #0284c7)', background: 'rgba(2,132,199,0.08)', padding: '1px 6px', borderRadius: 4 }}>
+                                                                    Max: {range.maxLabel}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <input
+                                                            type="datetime-local"
+                                                            className="fm-input"
+                                                            value={newTaskForm.deadline}
+                                                            onChange={e => setNewTaskForm(p => ({ ...p, deadline: e.target.value }))}
+                                                            disabled={newTaskForm.priority === 'Urgent' || newEnableDelivery}
+                                                            min={newEnableDelivery ? undefined : range.min}
+                                                            max={newEnableDelivery ? undefined : range.max}
+                                                            style={(newTaskForm.priority === 'Urgent' || newEnableDelivery) ? { background: '#f1f5f9', cursor: 'not-allowed', opacity: 0.8, marginTop: 4 } : { marginTop: 4 }}
+                                                        />
+                                                        {newEnableDelivery && newTaskForm.deadline && (
+                                                            <div>
+                                                                <span style={{ fontSize: 11, color: '#0369a1', marginTop: 3, display: 'block' }}>
+                                                                    Deadline is synchronized and pre-set from DMS.
+                                                                </span>
+                                                                <div className="dms-deadline-dateonly-display" data-testid="dms-dateonly-display" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#0369a1' }}>
+                                                                    <Calendar size={13} />
+                                                                    <span>DMS Delivery Deadline: {formatDateOnly(newTaskForm.deadline)}</span>
                                                                 </div>
-                                                                {recInfo?.rank && <span className="emp-picker-tag" style={{ background: 'rgba(0, 169, 157, 0.12)', color: 'var(--teal, #00A99D)', fontWeight: 700 }}>#{recInfo.rank}</span>}
-                                                                {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
-                                                                {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
                                                             </div>
-                                                        );
-                                                    })}
+                                                        )}
+                                                        {quickPicks.length > 0 && newTaskForm.priority !== 'Urgent' && !newEnableDelivery && (
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                                                                <span style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>Quick Pick:</span>
+                                                                {quickPicks.map(qp => (
+                                                                    <button
+                                                                        key={qp.label}
+                                                                        type="button"
+                                                                        onClick={() => setNewTaskForm(p => ({ ...p, deadline: qp.value }))}
+                                                                        style={{
+                                                                            fontSize: 10,
+                                                                            fontWeight: 600,
+                                                                            padding: '2px 6px',
+                                                                            borderRadius: 4,
+                                                                            border: '1px solid var(--border, #e2e8f0)',
+                                                                            background: newTaskForm.deadline === qp.value ? 'var(--primary, #0284c7)' : 'var(--bg-surface, #fff)',
+                                                                            color: newTaskForm.deadline === qp.value ? '#fff' : 'var(--text-secondary, #64748b)',
+                                                                            cursor: 'pointer'
+                                                                        }}
+                                                                    >
+                                                                        {qp.label}
+                                                                    </button>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                        {newTaskErrors.deadline && (
+                                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                                <AlertCircle size={11} />{newTaskErrors.deadline}
+                                                            </span>
+                                                        )}
+                                                    </>
+                                                );
+                                            })()}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {!newEnableDelivery && attachmentAndVisibility}
+                                {newEnableDelivery && (
+                                    <div className="fm-section" style={{ border: '1.5px solid var(--primary, #0284c7)', borderRadius: 8, padding: 12, background: 'rgba(2, 132, 199, 0.03)' }}>
+                                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={newEnableDelivery}
+                                                onChange={e => {
+                                                    const checked = e.target.checked;
+                                                    setNewEnableDelivery(checked);
+                                                    if (checked && !newDeliveryForm.packageDescription) {
+                                                        setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
+                                                    }
+                                                }}
+                                            />
+                                            <Truck size={15} color="var(--primary, #0284c7)" />
+                                            <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
+                                        </label>
+                                        <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                            Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
+                                        </p>
+
+                                        <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Recipient Full Name <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={newDeliveryForm.recipientName}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientName: e.target.value }))}
+                                                        placeholder="e.g. Engr. Roberto Cruz"
+                                                        style={{ fontSize: 12 }}
+                                                    />
+                                                    {newTaskErrors.recipientName && (
+                                                        <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientName}</span>
+                                                    )}
                                                 </div>
-                                            ) : (
-                                                <div className="emp-picker-empty">No eligible employees found matching filters.</div>
-                                            );
-                                        })()}
-                                        {newTaskErrors.assignedTo && (
-                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                                <AlertCircle size={11} />{newTaskErrors.assignedTo}
-                                            </span>
-                                        )}
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Recipient Contact Number <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={newDeliveryForm.recipientContact}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, recipientContact: e.target.value }))}
+                                                        placeholder="e.g. 09171234567"
+                                                        style={{ fontSize: 12 }}
+                                                    />
+                                                    {newTaskErrors.recipientContact && (
+                                                        <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.recipientContact}</span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Area / City</label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={newDeliveryForm.area}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, area: e.target.value }))}
+                                                        placeholder="e.g. Taguig, Makati"
+                                                        style={{ fontSize: 12 }}
+                                                    />
+                                                </div>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Sender / Pickup Address</label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={newDeliveryForm.senderAddress}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, senderAddress: e.target.value }))}
+                                                        placeholder="e.g. STARS Operations Office"
+                                                        style={{ fontSize: 12 }}
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Delivery Destination Address <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                                <textarea
+                                                    className="fm-input"
+                                                    rows={2}
+                                                    value={newDeliveryForm.deliveryAddress}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, deliveryAddress: e.target.value }))}
+                                                    placeholder="e.g. Tower 2, High Street South, Bonifacio Global City, Taguig"
+                                                    style={{ fontSize: 12 }}
+                                                />
+                                                {newTaskErrors.deliveryAddress && (
+                                                    <span style={{ fontSize: 10, color: '#ee5d50', marginTop: 2, display: 'block' }}>{newTaskErrors.deliveryAddress}</span>
+                                                )}
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Package Description</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={newDeliveryForm.packageDescription}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageDescription: e.target.value }))}
+                                                    placeholder="e.g. Confidential Project Dossier"
+                                                    style={{ fontSize: 12 }}
+                                                />
+                                            </div>
+                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                        <label className="fm-label" style={{ fontSize: 11 }}>Courier Employee ID (Optional)</label>
+                                                        {newDeliveryForm.courierEmployeeId && (() => {
+                                                            const courierId = newDeliveryForm.courierEmployeeId.trim().toLowerCase();
+                                                            const emp = employees.find(e =>
+                                                                (e.employeeNumber && e.employeeNumber.toLowerCase() === courierId) ||
+                                                                (e.id && e.id.toLowerCase() === courierId)
+                                                            );
+                                                            const driverName = (newDeliveryForm as any).courierFullName || emp?.employeeName;
+                                                            const driverDisplay = formatDriverDisplay(driverName, newDeliveryForm.courierEmployeeId, undefined, { layout: 'id-first' });
+                                                            return (
+                                                                <span style={{ fontSize: 10, color: '#0369a1', fontWeight: 600 }} data-testid="dms-paired-driver-label">
+                                                                    {driverDisplay.displayText}
+                                                                </span>
+                                                            );
+                                                        })()}
+                                                    </div>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={newDeliveryForm.courierEmployeeId}
+                                                        onChange={e => {
+                                                            const val = e.target.value;
+                                                            const matched = employees.find(emp =>
+                                                                (emp.employeeNumber && emp.employeeNumber.toLowerCase() === val.trim().toLowerCase()) ||
+                                                                (emp.id && emp.id.toLowerCase() === val.trim().toLowerCase())
+                                                            );
+                                                            setNewDeliveryForm(prev => {
+                                                                const next = { ...prev, courierEmployeeId: val };
+                                                                if (matched && !prev.courierFullName) {
+                                                                    next.courierFullName = matched.employeeName;
+                                                                }
+                                                                return next;
+                                                            });
+                                                            if (matched) {
+                                                                setNewTaskForm(prev => ({ ...prev, assignedTo: matched.id }));
+                                                                setNewTaskErrors(prev => ({ ...prev, assignedTo: '' }));
+                                                            }
+                                                        }}
+                                                        placeholder="e.g. DRV-001"
+                                                        style={{ fontSize: 12 }}
+                                                        data-testid="pre-delivery-courier-id-input"
+                                                    />
+                                                </div>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Courier Name (Optional)</label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={(newDeliveryForm as any).courierFullName || ''}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, courierFullName: e.target.value }))}
+                                                        placeholder="e.g. Ricardo Bautista"
+                                                        style={{ fontSize: 12 }}
+                                                        data-testid="pre-delivery-courier-name-input"
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Item Count</label>
+                                                    <input
+                                                        type="number"
+                                                        min="1"
+                                                        className="fm-input"
+                                                        value={(newDeliveryForm as any).itemCount ?? ''}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, itemCount: e.target.value ? parseInt(e.target.value, 10) : undefined } as any))}
+                                                        placeholder="e.g. 3"
+                                                        style={{ fontSize: 12 }}
+                                                        data-testid="delivery-form-item-count"
+                                                    />
+                                                </div>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Weight</label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={(newDeliveryForm as any).weight || ''}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, weight: e.target.value } as any))}
+                                                        placeholder="e.g. 2.5 kg"
+                                                        style={{ fontSize: 12 }}
+                                                        data-testid="delivery-form-weight"
+                                                    />
+                                                </div>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Package Type</label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={(newDeliveryForm as any).packageType || ''}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, packageType: e.target.value } as any))}
+                                                        placeholder="e.g. Box, Parcel"
+                                                        style={{ fontSize: 12 }}
+                                                        data-testid="delivery-form-package-type"
+                                                    />
+                                                </div>
+                                                <div className="fm-field" style={{ margin: 0 }}>
+                                                    <label className="fm-label" style={{ fontSize: 11 }}>Task Type</label>
+                                                    <input
+                                                        className="fm-input"
+                                                        value={(newDeliveryForm as any).taskType || ''}
+                                                        onChange={e => setNewDeliveryForm(prev => ({ ...prev, taskType: e.target.value } as any))}
+                                                        placeholder="e.g. Standard Delivery"
+                                                        style={{ fontSize: 12 }}
+                                                        data-testid="delivery-form-task-type"
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div className="fm-field" style={{ margin: 0 }}>
+                                                <label className="fm-label" style={{ fontSize: 11 }}>Special Instructions (Optional notes for DMS)</label>
+                                                <input
+                                                    className="fm-input"
+                                                    value={newDeliveryForm.specialInstructions}
+                                                    onChange={e => setNewDeliveryForm(prev => ({ ...prev, specialInstructions: e.target.value }))}
+                                                    placeholder="e.g. Fragile documents, call recipient upon arrival"
+                                                    style={{ fontSize: 12 }}
+                                                />
+                                            </div>
+                                        </div>
                                     </div>
                                 )}
                             </div>
+                            <div className="fm-col">
+                                <div className="fm-section fm-section-card">
+                                    <h5 className="fm-section-title">Assignment Scope</h5>
+                                    <div className="fm-field">
+                                        <label className="fm-label">Scope <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                        <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                                            {['SingleEmployee', 'Department'].map(scope => (
+                                                <label key={scope} onClick={() => setNewTaskForm(p => ({
+                                                    ...p, assignmentScope: scope, assignedDepartmentId: '',
+                                                    assignedTo: '', assignedUserIds: [],
+                                                }))}
+                                                    style={{
+                                                        flex: 1, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', textAlign: 'center',
+                                                        fontSize: 12, fontWeight: 600, border: `2px solid ${newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--border)'}`,
+                                                        background: newTaskForm.assignmentScope === scope ? 'rgba(67,24,255,0.06)' : '#fff',
+                                                        color: newTaskForm.assignmentScope === scope ? 'var(--primary)' : 'var(--text-secondary)',
+                                                    }}
+                                                >
+                                                    <input type="radio" name="scope" value={scope}
+                                                        checked={newTaskForm.assignmentScope === scope}
+                                                        onChange={() => { }} style={{ display: 'none' }} />
+                                                    {scope === 'SingleEmployee' ? 'Single' : 'Department'}
+                                                </label>
+                                            ))}
+                                        </div>
+                                        {newTaskErrors.assignmentScope && (
+                                            <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                <AlertCircle size={11} />{newTaskErrors.assignmentScope}
+                                            </span>
+                                        )}
+                                    </div>
+                                    {newTaskForm.assignmentScope === 'Department' && (
+                                        <div className="fm-field">
+                                            <label className="fm-label">Target Department <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                            <select className="fm-input"
+                                                value={newTaskForm.assignedDepartmentId}
+                                                onChange={e => setNewTaskForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
+                                            >
+                                                <option value="">Select department</option>
+                                                {departments.map(d => (
+                                                    <option key={d.id} value={d.id}>{d.name}</option>
+                                                ))}
+                                            </select>
+                                            {newTaskErrors.assignedDepartmentId && (
+                                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                    <AlertCircle size={11} />{newTaskErrors.assignedDepartmentId}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
 
-                            {newEnableDelivery ? attachmentAndVisibility : (
-                                <div className="fm-section" style={{ border: '1px solid var(--border, #e2e8f0)', borderRadius: 8, padding: 12, background: 'var(--bg-input, #f8fafc)' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={newEnableDelivery}
-                                            onChange={e => {
-                                                const checked = e.target.checked;
-                                                setNewEnableDelivery(checked);
-                                                if (checked && !newDeliveryForm.packageDescription) {
-                                                    setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
-                                                }
-                                            }}
-                                        />
-                                        <Truck size={15} color="var(--primary, #0284c7)" />
-                                        <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
-                                    </label>
-                                    <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
-                                        Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
-                                    </p>
+                                    {newTaskForm.assignmentScope === 'SingleEmployee' && (
+                                        <div className="fm-field" style={{ marginTop: 10 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                                                <label className="fm-label" style={{ margin: 0 }}>Assign To <span style={{ color: 'var(--status-failed, #ee5d50)' }}>*</span></label>
+                                                <button
+                                                    type="button"
+                                                    className="evaluate-suitability-btn"
+                                                    onClick={handleNewTaskEvaluateSuitability}
+                                                    disabled={newTaskEvaluatingSuitability}
+                                                    title="Evaluate employee suitability with AI"
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: 5,
+                                                        padding: '3px 9px',
+                                                        fontSize: 11,
+                                                        fontWeight: 600,
+                                                        color: '#ffffff',
+                                                        background: 'var(--primary, #0284c7)',
+                                                        border: 'none',
+                                                        borderRadius: 5,
+                                                        cursor: newTaskEvaluatingSuitability ? 'not-allowed' : 'pointer',
+                                                    }}
+                                                >
+                                                    {newTaskEvaluatingSuitability ? (
+                                                        <>
+                                                            <Loader2 size={12} className="spin" />
+                                                            <span>Evaluating...</span>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Zap size={12} />
+                                                            <span>Evaluate Suitability</span>
+                                                        </>
+                                                    )}
+                                                </button>
+                                            </div>
+                                            {newTaskRecommendation && (
+                                                <div className="emp-picker-rec-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', background: 'linear-gradient(135deg, rgba(0,169,157,0.06), rgba(0,169,157,0.02))', border: '1px solid rgba(0,169,157,0.15)', borderRadius: 6, marginBottom: 8, fontSize: 12 }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                        <Lightbulb size={12} />
+                                                        <span>Recommended: <strong style={{ color: 'var(--primary)' }}>{newTaskRecommendation.employeeName}</strong> {newTaskRecommendation.rank ? `(Rank #${newTaskRecommendation.rank})` : ''} — {newTaskRecommendation.reason}</span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setNewTaskForm(p => ({ ...p, assignedTo: newTaskRecommendation.accountId }))}
+                                                        style={{
+                                                            background: 'none',
+                                                            border: '1px solid currentColor',
+                                                            borderRadius: 4,
+                                                            padding: '2px 8px',
+                                                            fontSize: 11,
+                                                            fontWeight: 600,
+                                                            cursor: 'pointer',
+                                                            color: 'inherit',
+                                                            flexShrink: 0,
+                                                        }}
+                                                    >
+                                                        Assign
+                                                    </button>
+                                                </div>
+                                            )}
+
+                                            {/* Cascading Filters for New Task Single Employee */}
+                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                                                <div>
+                                                    <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                        Filter by Department
+                                                    </label>
+                                                    <select
+                                                        className="fm-select"
+                                                        style={{ fontSize: 12, padding: '5px 8px' }}
+                                                        value={newTaskFilterDeptId}
+                                                        onChange={e => {
+                                                            const dId = e.target.value;
+                                                            setNewTaskFilterDeptId(dId);
+                                                            setNewTaskFilterTeamId('');
+                                                            if (newTaskForm.assignedTo) {
+                                                                const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
+                                                                if (dId && emp && emp.departmentId !== dId) {
+                                                                    setNewTaskForm(p => ({ ...p, assignedTo: '' }));
+                                                                }
+                                                            }
+                                                        }}
+                                                    >
+                                                        <option value="">All Departments ({departments.length})</option>
+                                                        {departments.map(d => (
+                                                            <option key={d.id} value={d.id}>{d.name}</option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: 2 }}>
+                                                        Filter by Team
+                                                    </label>
+                                                    <select
+                                                        className="fm-select"
+                                                        style={{ fontSize: 12, padding: '5px 8px' }}
+                                                        value={newTaskFilterTeamId}
+                                                        onChange={e => {
+                                                            const tId = e.target.value;
+                                                            setNewTaskFilterTeamId(tId);
+                                                            if (newTaskForm.assignedTo && tId) {
+                                                                const emp = newTaskEligibleEmployees.find(x => x.accountId === newTaskForm.assignedTo);
+                                                                const teamObj = managerTeams.find(t => t.id === tId);
+                                                                if (emp && emp.teamId !== tId && !teamObj?.memberIds?.includes(emp.accountId) && !teamObj?.memberNames?.some(n => n.toLowerCase() === emp.employeeName.toLowerCase())) {
+                                                                    setNewTaskForm(p => ({ ...p, assignedTo: '' }));
+                                                                }
+                                                            }
+                                                        }}
+                                                    >
+                                                        <option value="">All Teams</option>
+                                                        {managerTeams
+                                                            .filter(t => !newTaskFilterDeptId || t.departmentId === newTaskFilterDeptId)
+                                                            .map(t => (
+                                                                <option key={t.id} value={t.id}>{t.name}</option>
+                                                            ))}
+                                                    </select>
+                                                </div>
+                                            </div>
+
+                                            <input type="text" className="emp-picker-search" placeholder="Search employees…" value={newTaskSingleSearch}
+                                                onChange={e => setNewTaskSingleSearch(e.target.value)} />
+                                            {(() => {
+                                                const filtered = newTaskEligibleEmployees.filter(e => {
+                                                    if (newTaskFilterDeptId && e.departmentId !== newTaskFilterDeptId) return false;
+                                                    if (newTaskFilterTeamId) {
+                                                        const teamObj = managerTeams.find(t => t.id === newTaskFilterTeamId);
+                                                        const matchTeam = e.teamId === newTaskFilterTeamId || teamObj?.memberIds?.includes(e.accountId) || teamObj?.memberNames?.some(n => n.toLowerCase() === e.employeeName.toLowerCase());
+                                                        if (!matchTeam) return false;
+                                                    }
+                                                    if (newTaskSingleSearch && !(e.employeeName || '').toLowerCase().includes(newTaskSingleSearch.toLowerCase())) return false;
+                                                    return true;
+                                                }).sort((a, b) => {
+                                                    const recId = newTaskRecommendation?.accountId;
+                                                    if (recId) {
+                                                        if (a.accountId === recId && b.accountId !== recId) return -1;
+                                                        if (b.accountId === recId && a.accountId !== recId) return 1;
+                                                    }
+                                                    const aiA = newTaskSuitabilityRanks[a.accountId];
+                                                    const aiB = newTaskSuitabilityRanks[b.accountId];
+                                                    if (!aiA && !aiB) return 0;
+                                                    if (!aiA) return 1;
+                                                    if (!aiB) return -1;
+                                                    if (aiA.rank !== undefined && aiB.rank !== undefined && aiA.rank !== aiB.rank) {
+                                                        return aiA.rank - aiB.rank;
+                                                    }
+                                                    return (aiB.score ?? 0) - (aiA.score ?? 0);
+                                                });
+
+                                                return filtered.length > 0 ? (
+                                                    <div className="emp-picker-list">
+                                                        {filtered.map(e => {
+                                                            const isSelected = newTaskForm.assignedTo === e.accountId;
+                                                            const disabled = !e.isAvailable;
+                                                            const recInfo = newTaskSuitabilityRanks[e.accountId];
+                                                            const isRecommended = newTaskRecommendation?.accountId === e.accountId;
+                                                            const status = e.availabilityStatus || 'Unknown';
+                                                            const statusDot = e.isAvailable ? 'active' : status === 'Offline' ? 'offline' : 'leave';
+                                                            return (
+                                                                <div key={e.accountId}
+                                                                    className={`emp-picker-row${isSelected ? ' selected' : ''}${isRecommended && !isSelected ? ' recommended' : ''}${disabled ? ' disabled' : ''}`}
+                                                                    onClick={() => { if (disabled) return; setNewTaskForm(p => ({ ...p, assignedTo: e.accountId })); }}
+                                                                >
+                                                                    <input type="radio" name="newTaskAssignee" className="emp-picker-radio" checked={isSelected} disabled={disabled} onChange={() => { }} />
+                                                                    <div className="emp-picker-info">
+                                                                        <span className="emp-picker-name">{e.employeeName || `ID: ${e.accountId || '?'}`}</span>
+                                                                        <div className="emp-picker-meta">
+                                                                            <span className={`emp-picker-dot ${statusDot}`} />
+                                                                            <span>{status}</span>
+                                                                            <span>{typeof e.workload === 'number' ? e.workload : 0} tasks</span>
+                                                                            {e.department && <span style={{ opacity: 0.8 }}>• {e.department}</span>}
+                                                                        </div>
+                                                                        {recInfo?.rationale && (
+                                                                            <div className="emp-picker-rationale" style={{ fontSize: 10, color: 'var(--teal-dark, #007A72)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                                                                <Lightbulb size={10} />
+                                                                                <span>{recInfo.rationale}</span>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                    {recInfo?.rank && <span className="emp-picker-tag" style={{ background: 'rgba(0, 169, 157, 0.12)', color: 'var(--teal, #00A99D)', fontWeight: 700 }}>#{recInfo.rank}</span>}
+                                                                    {isRecommended && <span className="emp-picker-tag best">Best pick</span>}
+                                                                    {isSelected && <span className="emp-picker-tag selected-tag"><CheckCircle2 size={11} /> Selected</span>}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                ) : (
+                                                    <div className="emp-picker-empty">No eligible employees found matching filters.</div>
+                                                );
+                                            })()}
+                                            {newTaskErrors.assignedTo && (
+                                                <span style={{ fontSize: 11, color: 'var(--status-failed, #ee5d50)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                                    <AlertCircle size={11} />{newTaskErrors.assignedTo}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
-                            )}
+
+                                {newEnableDelivery ? attachmentAndVisibility : (
+                                    <div className="fm-section" style={{ border: '1px solid var(--border, #e2e8f0)', borderRadius: 8, padding: 12, background: 'var(--bg-input, #f8fafc)' }}>
+                                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', margin: 0 }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={newEnableDelivery}
+                                                onChange={e => {
+                                                    const checked = e.target.checked;
+                                                    setNewEnableDelivery(checked);
+                                                    if (checked && !newDeliveryForm.packageDescription) {
+                                                        setNewDeliveryForm(prev => ({ ...prev, packageDescription: newTaskForm.title }));
+                                                    }
+                                                }}
+                                            />
+                                            <Truck size={15} color="var(--primary, #0284c7)" />
+                                            <span>Require Delivery via DMS (Auto-Generate Waybill)</span>
+                                        </label>
+                                        <p style={{ margin: '3px 0 0 24px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                            Attach recipient drop-off address and parcel details for automatic DMS dispatch upon completion.
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
                         </div>
-                    </div>
-                </FormModal>
+                    </FormModal>
                 );
             })()}
 

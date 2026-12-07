@@ -352,6 +352,7 @@ builder.Services.AddHttpClient(GroqSuitabilityService.HttpClientName, c =>
     c.Timeout = TimeSpan.FromSeconds(30);
 });
 builder.Services.AddScoped<IGroqSuitabilityService, GroqSuitabilityService>();
+builder.Services.AddScoped<IGroqTaskSuggestionService, GroqTaskSuggestionService>();
 
 
 // Hosted Services

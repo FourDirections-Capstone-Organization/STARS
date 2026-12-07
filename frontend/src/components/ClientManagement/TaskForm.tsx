@@ -2,6 +2,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { AlertCircle, Calendar, FileText, CheckCircle2, Loader2, Building2, PlusCircle } from 'lucide-react';
 import api from '../../api';
 import { FomsClientAccount, TaskFormProps } from './types';
+import {
+    useAiTextSuggestion,
+    AiTextSuggestButton,
+    AiTextSuggestPreview,
+} from '../AiTextSuggestControl/AiTextSuggestControl';
 import './ClientManagement.css';
 
 export const TaskForm: React.FC<TaskFormProps> = ({
@@ -20,6 +25,20 @@ export const TaskForm: React.FC<TaskFormProps> = ({
     const [dueAt, setDueAt] = useState<string>('');
     const [localSubmitting, setLocalSubmitting] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
+
+    const priorityNum = priority === 'Low' ? 0 : priority === 'Medium' ? 1 : priority === 'High' ? 2 : priority === 'Urgent' ? 3 : undefined;
+    const aiDescSuggest = useAiTextSuggestion({
+        mode: 'description',
+        sourceText: title,
+        priority: priorityNum,
+        departmentName: 'Finance & Client Management',
+    });
+    const aiTitleSuggest = useAiTextSuggestion({
+        mode: 'title',
+        sourceText: description,
+        priority: priorityNum,
+        departmentName: 'Finance & Client Management',
+    });
 
     // Fetch clients if not provided
     useEffect(() => {
@@ -219,9 +238,12 @@ export const TaskForm: React.FC<TaskFormProps> = ({
 
                 {/* Task Title */}
                 <div className="form-group">
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.35rem' }}>
-                        Task Title <span style={{ color: '#ef4444' }}>*</span>
-                    </label>
+                    <div className="ai-suggest-label-row">
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: 0 }}>
+                            Task Title <span style={{ color: '#ef4444' }}>*</span>
+                        </label>
+                        <AiTextSuggestButton mode="title" state={aiTitleSuggest} disabled={isBusy} />
+                    </div>
                     <input
                         type="text"
                         data-testid="task-title-input"
@@ -240,13 +262,22 @@ export const TaskForm: React.FC<TaskFormProps> = ({
                             boxSizing: 'border-box',
                         }}
                     />
+                    <AiTextSuggestPreview
+                        mode="title"
+                        state={aiTitleSuggest}
+                        disabled={isBusy}
+                        onApply={val => setTitle(val)}
+                    />
                 </div>
 
                 {/* Description */}
                 <div className="form-group">
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.35rem' }}>
-                        Operational Instructions / Description
-                    </label>
+                    <div className="ai-suggest-label-row">
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: 0 }}>
+                            Operational Instructions / Description
+                        </label>
+                        <AiTextSuggestButton mode="description" state={aiDescSuggest} disabled={isBusy} />
+                    </div>
                     <textarea
                         rows={3}
                         value={description}
@@ -263,6 +294,12 @@ export const TaskForm: React.FC<TaskFormProps> = ({
                             boxSizing: 'border-box',
                             resize: 'vertical',
                         }}
+                    />
+                    <AiTextSuggestPreview
+                        mode="description"
+                        state={aiDescSuggest}
+                        disabled={isBusy}
+                        onApply={val => setDescription(val)}
                     />
                 </div>
             </div>
