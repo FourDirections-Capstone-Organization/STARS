@@ -12,6 +12,8 @@ public interface IUserService
     Task<ApiResponseDTO<UserResponseDTO>> UpdateAsync(Guid id, UpdateUserDTO dto, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> DeactivateAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ActivateAsync(Guid id, Guid? requestUserId = null);
+    /// <summary>Manager early unlock: clears a temporary login lockout and any MFA lockout.</summary>
+    Task<ApiResponseDTO<bool>> UnlockAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ArchiveAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ResendLoginCredentialsAsync(Guid userId, Guid? requestUserId = null);
     // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
