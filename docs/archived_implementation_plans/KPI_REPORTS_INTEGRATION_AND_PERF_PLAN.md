@@ -1,6 +1,6 @@
 # Implementation Plan: Configured & Custom KPI Integration in Reports and Performance Optimization
 
-**Status:** Pending Approval (Do Not Code Yet)  
+**Status:** Completed & Verified  
 **Problem Statement:** In STARS, Managers can create role-based KPI configurations and custom KPI formulas under **KPI Configuration** (`KpiConfigurationTab`), **but those configured KPIs and custom formulas cannot be reliably selected or used in Reports** (`Reports → KPI Tracking` and its PDF/Excel exports). Specifically, selecting a KPI configuration in the default Company-level Reports view is silently dropped by the backend engine; Coordinators get `403 Forbidden` (plus false-positive `AccessDenied` audit logs) and never see the template selector; role-scoped KPI templates conflict with the default `"All Roles"` filter and omit the `Dispatcher` role; same-day effective KPIs and tasks are excluded by midnight `endDate` truncation; version labels, custom formula badges, dynamic trend tabs, and scope exports ignore configured/custom KPIs.  
 **Target Architecture:** Full-Scope `configurationId` Propagation & Role-Aligned Resolution + Inclusive End-of-Day Normalization + `CoordinatorAndAbove` Cached Read-Only Template Catalog (`GET /api/kpi/templates`, 0 DB queries on hit) + Bounded AST Memoization in `SafeFormulaParser` + Dynamic Custom-Metric Cards, Trend Tabs, Role-Template Sync, and Formula-Aware Scope Exports.  
 **Scope:** Fullstack STARS (`backend/**`, `backend/Tests/**`, `frontend/src/**`, `docs/**`). Zero new NuGet or npm packages. Zero database schema changes required.
@@ -201,7 +201,7 @@ flowchart LR
 
 ### Phase 4 — Verification (Unit, Edge-Case, Regression, Performance), Archival, Report & PR
 *(Branch: `step-3-regression-edge-case-and-perf-verification` from `feature/kpi-reports-integration-and-perf`)*
-- [ ] **4.1** **Backend Unit, Edge-Case & Performance Tests (`backend/Tests/Analytics/`):**
+- [x] **4.1** **Backend Unit, Edge-Case & Performance Tests (`backend/Tests/Analytics/`):**
   - Verify all edge cases:
     - `EC-01`: Selecting a custom-formula KPI configuration at **Company** scope applies it to Company metrics, `ConfigurationId`/`ConfigurationTitle`/`ConfigurationVersion`, and Department rows.
     - `EC-02`: Selecting a role-scoped KPI configuration with `roleFilter == null` auto-scopes employees to that `TargetRole` (FR-058 strict role isolation).
@@ -213,15 +213,15 @@ flowchart LR
     - `EC-08`: Cache invalidation — creating/updating/deleting a KPI configuration immediately invalidates `KpiConfigurationCache.ReportTemplatesKey` and `ActiveConfigurationsKey`.
   - Add performance benchmark test in `KpiPerformanceOptimizationTests.cs`:
     - Verify `SafeFormulaParser` AST memoization handles `1,000` custom-formula evaluations within strict latency threshold (`< 50 ms`) and `GET /api/kpi/templates` hits `IMemoryCache` with `0` DB queries on repeat calls.
-- [ ] **4.2** **Frontend Unit, Alignment & Edge-Case Tests (`frontend/src/test/KpiDrillDown.test.tsx`, `KpiConfiguration.test.tsx`):**
+- [x] **4.2** **Frontend Unit, Alignment & Edge-Case Tests (`frontend/src/test/KpiDrillDown.test.tsx`, `KpiConfiguration.test.tsx`):**
   - Verify `EC-09`: Selecting a custom-formula KPI template in `KpiDrillDownView` syncs `role` filter, passes `configurationId` to `/api/kpi/scope`, renders custom formula badge/expression on `KpiMetricCards`, renders dynamic custom-metric trend tabs, and passes `configurationId` on both Scope and Employee exports.
   - Verify `EC-10`: `Dispatcher` role option is selectable in `KpiScopeControls`; Coordinators receive templates from `/api/kpi/templates` (zero calls to `/api/kpi/configurations`); saving in `KpiConfigurationTab` invalidates both scope and template caches.
-- [ ] **4.3** **Full Regression Suite & Builds:**
+- [x] **4.3** **Full Regression Suite & Builds:**
   - `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`
   - `npm --prefix frontend test -- --run`
   - `npm --prefix frontend run build`
   - Merge `step-3-...` into `feature/kpi-reports-integration-and-perf`.
-- [ ] **4.4** **Archival, Report & Pull Request:**
+- [x] **4.4** **Archival, Report & Pull Request:**
   - Mark all steps `[x]` and move this plan to `docs/archived_implementation_plans/KPI_REPORTS_INTEGRATION_AND_PERF_PLAN.md`.
   - Create `docs/reports/KPI_REPORTS_INTEGRATION_AND_PERF_REPORT.md` with modified/created files, architecture summary, edge-case matrix, regression test counts, and performance benchmark results.
   - Push `feature/kpi-reports-integration-and-perf` to `origin` and open a PR to `main` via `gh pr create` (with zero AI attribution).
