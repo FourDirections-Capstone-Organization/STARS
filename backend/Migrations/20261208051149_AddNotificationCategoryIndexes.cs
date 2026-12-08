@@ -10,17 +10,19 @@ namespace Backend.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.CreateIndex(
-                name: "IX_Notifications_RecipientId_CreatedAt",
-                table: "Notifications",
-                columns: new[] { "RecipientId", "CreatedAt" },
-                descending: new[] { false, true });
+            // IF NOT EXISTS: DatabaseStartupDdl creates IX_Notifications_RecipientId_CreatedAt before
+            // migrations run, so a plain CREATE INDEX failed and rolled back this whole migration (backfill included).
+            migrationBuilder.Sql(
+                """
+                CREATE INDEX IF NOT EXISTS "IX_Notifications_RecipientId_CreatedAt"
+                ON "Notifications" ("RecipientId", "CreatedAt" DESC);
+                """);
 
-            migrationBuilder.CreateIndex(
-                name: "IX_Notifications_RecipientId_Type_CreatedAt",
-                table: "Notifications",
-                columns: new[] { "RecipientId", "Type", "CreatedAt" },
-                descending: new[] { false, false, true });
+            migrationBuilder.Sql(
+                """
+                CREATE INDEX IF NOT EXISTS "IX_Notifications_RecipientId_Type_CreatedAt"
+                ON "Notifications" ("RecipientId", "Type", "CreatedAt" DESC);
+                """);
 
             // Idempotent backfill of rows written before PushBack (4) and Announcement (10) were emitted:
             // rework notices were stored as TaskUpdated (1), announcements as TaskAssigned (0) with no task.
