@@ -1,6 +1,6 @@
 # Implementation Plan: Session Revocation Automatic Logout & Countdown Optimization
 
-**Status:** IN PROGRESS (Phases 1–3 complete; Phases 4–5 pending)  
+**Status:** COMPLETED (Phases 1–5 complete)  
 **Problem Statement:** In STARS' **Sessions** tab (`SessionsTab.tsx`), clicking **Revoke** (or **Revoke All Other Sessions**) on another signed-in device revokes the session record on the backend, **but the revoked device is not automatically logged out**. Instead, the revoked device remains on its current screen indefinitely until the user triggers an API request, moves the mouse after the 60-second activity-ping throttle, or waits up to 5 minutes for the token-refresh heartbeat — and in several paths (e.g., `POST /api/Auth/refresh-token` or last-session revocation), the countdown warning modal (`SessionTimeoutWatcher.tsx`) is bypassed entirely.  
 **Target Architecture:** Cache-First Zero-DB Passive Session Liveness Check (`GET /api/Auth/ping` + `X-Passive-Poll: true`, `204 No Content`, `Cache-Control: no-store, private`) + Per-User/Session Rate-Limit Partition + Consistent `SESSION_REVOKED` Error Contract Across Middleware & Refresh Endpoint + Visibility/Focus-Aware Adaptive Frontend Liveness Watcher + Aligned Countdown Modal & `SessionsTab` UX  
 **Scope:** Fullstack STARS (`backend/**`, `backend/Tests/**`, `frontend/src/**`, `docs/**`). Zero new NuGet or npm packages.
@@ -240,7 +240,8 @@ sequenceDiagram
 ---
 
 ### Phase 4: Full Regression, Edge-Case & Performance Verification
-- [ ] **Step 4: Run Fullstack Regression Suites, Edge-Case Matrix & Performance Verification**
+- [x] **Step 4: Run Fullstack Regression Suites, Edge-Case Matrix & Performance Verification**
+  - **Result:** Release build clean (0 errors); backend **1,889/1,889**; frontend **81 files / 773/773** (Node 22); production build clean. EC-01..EC-12 each map to an automated test (see report). Passive cache-hit benchmark passes the `< 0.5 ms` assertion with the `DbContext` disposed (0 DB queries). No code changes were needed, so the step branch carried no commits.
   - **Branch:** `step-3-regression-edge-case-and-perf-verification` (from `feature/session-revocation-auto-logout`)
   - **Edge-Case Verification Matrix:**
     - `EC-01`: Device A clicks **Revoke** on Device B while Device B is idle on Dashboard → Device B shows `"Session Revoked"` modal with `10s` countdown within `<= 5s` and auto-logs out at `0s`.
@@ -269,7 +270,7 @@ sequenceDiagram
 ---
 
 ### Phase 5: Plan Archival, Comprehensive Report & Production PR
-- [ ] **Step 5: Archive Plan, Write Report & Open Clean PR to `origin/main`**
+- [x] **Step 5: Archive Plan, Write Report & Open Clean PR to `origin/main`**
   - **Actions:**
     1. Mark all completed steps `[x]` in this plan and update **Status** to `COMPLETED`.
     2. Move/archive this plan to `docs/archived_implementation_plans/SESSION_REVOCATION_AUTO_LOGOUT_PLAN.md`.
