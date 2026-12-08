@@ -2675,12 +2675,15 @@ export default function OrgStructureTab({
     const [isMappingMode, setIsMappingMode] = useState(false);
     const [loading, setLoading] = useState(true);
 
-    const SUB_TABS: { key: SubTab; label: string }[] = [
-        { key: 'org-chart', label: 'Org Chart' },
-        { key: 'departments', label: 'Departments' },
-        { key: 'positions', label: 'Job Positions' },
-        { key: 'transfers', label: 'Transfers' },
-    ];
+    const isCoordinatorView = Boolean(coordinatorScope);
+    const SUB_TABS: { key: SubTab; label: string }[] = isCoordinatorView
+        ? [{ key: 'org-chart', label: 'Org Chart' }]
+        : [
+            { key: 'org-chart', label: 'Org Chart' },
+            { key: 'departments', label: 'Departments' },
+            { key: 'positions', label: 'Job Positions' },
+            { key: 'transfers', label: 'Transfers' },
+        ];
 
     const fetchAll = async () => {
         setLoading(true);
@@ -2868,7 +2871,7 @@ export default function OrgStructureTab({
                     />
                 )
             )}
-            {subTab === 'departments' && (
+            {!isCoordinatorView && subTab === 'departments' && (
                 <DepartmentsView
                     departments={departments}
                     employees={employees}
@@ -2876,8 +2879,8 @@ export default function OrgStructureTab({
                     onRefresh={fetchAll}
                 />
             )}
-            {subTab === 'positions' && <PositionsView positions={positions} departments={departments} employees={employees} onRefresh={fetchAll} />}
-            {subTab === 'transfers' && <TransfersView employees={employees} departments={departments} positions={positions} onRefresh={fetchAll} />}
+            {!isCoordinatorView && subTab === 'positions' && <PositionsView positions={positions} departments={departments} employees={employees} onRefresh={fetchAll} />}
+            {!isCoordinatorView && subTab === 'transfers' && <TransfersView employees={employees} departments={departments} positions={positions} onRefresh={fetchAll} />}
         </div>
     );
 }
