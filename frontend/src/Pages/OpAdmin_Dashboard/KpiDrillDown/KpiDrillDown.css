@@ -1453,6 +1453,8 @@
 
 .kpi-trend-tabs {
     display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
     align-items: center;
     background: var(--bg-main, #f8fafc);
     border: 1px solid var(--border, #e2e8f0);
@@ -1471,11 +1473,67 @@
     color: var(--text-secondary, #64748b);
     cursor: pointer;
     transition: all 0.15s ease;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .kpi-trend-tab-btn.active {
     background: var(--teal, #00A99D);
     color: #ffffff;
+}
+
+.kpi-trend-tab-custom {
+    margin-left: 3px;
+    font-style: italic;
+    font-weight: 700;
+    opacity: 0.8;
+}
+
+/* ─── Configured / Custom KPI indicators ─── */
+.kpi-custom-formula-badge {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    margin-left: 4px;
+    padding: 1px 6px;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+    color: #6d28d9;
+    background: rgba(124, 58, 237, 0.1);
+    border: 1px solid rgba(124, 58, 237, 0.25);
+    border-radius: 9999px;
+}
+
+.kpi-custom-formula-preview {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--text-secondary, #475569);
+    background: var(--bg-main, #f8fafc);
+    border: 1px dashed var(--border, #e2e8f0);
+    border-radius: 5px;
+}
+
+.kpi-template-active-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--teal, #00A99D);
+    background: var(--teal-bg, rgba(0, 169, 157, 0.08));
+    border-radius: 9999px;
 }
 
 .kpi-trend-chart-box {

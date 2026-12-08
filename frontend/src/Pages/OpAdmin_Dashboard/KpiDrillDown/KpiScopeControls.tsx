@@ -18,6 +18,31 @@ import {
 } from './types';
 import DateRangePicker from '../../../components/ui/DateRangePicker';
 
+/** The five canonical KPI target roles (FR-058), aligned with `KPI_ROLES` in KPI Configuration. */
+export const KPI_REPORT_ROLES = ['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier'] as const;
+
+const sameRole = (a?: string, b?: string) =>
+    (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+
+/**
+ * A template is compatible with a role filter when either side is unscoped
+ * ("All Roles" filter, or a template without a TargetRole) or both name the same role.
+ */
+export const isTemplateCompatibleWithRole = (template: KpiConfigurationOption, role?: string) =>
+    !role || !template.targetRole || sameRole(template.targetRole, role);
+
+export const templateHasCustomFormula = (template: KpiConfigurationOption) =>
+    (template.metrics ?? []).some((m) => m.isCustomFormula && Boolean(m.customFormula));
+
+export const formatTemplateLabel = (template: KpiConfigurationOption) => {
+    const parts = [template.title];
+    if (template.targetRole) parts.push(template.targetRole);
+    if (template.departmentName) parts.push(template.departmentName);
+    if (template.versionNumber) parts.push(`v${template.versionNumber}`);
+    if (templateHasCustomFormula(template)) parts.push('ƒ Custom');
+    return parts.join(' · ');
+};
+
 interface KpiScopeControlsProps {
     filters: ScopeFilterState;
     searchQuery: string;
@@ -30,6 +55,8 @@ interface KpiScopeControlsProps {
     onRefresh: () => void;
     onDepartmentSelect?: (deptId: string) => void;
     onTeamSelect?: (teamId: string) => void;
+    /** Applies a template selection (incl. role/department alignment). Falls back to onFilterChange. */
+    onTemplateSelect?: (configurationId?: string) => void;
 }
 
 export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
@@ -43,8 +70,35 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
     onSearchChange,
     onRefresh,
     onDepartmentSelect,
-    onTeamSelect
+    onTeamSelect,
+    onTemplateSelect
 }) => {
+    const selectedTemplate = configurations.find((c) => c.id === filters.configurationId);
+    const matchingTemplates = configurations.filter((c) => isTemplateCompatibleWithRole(c, filters.role));
+    const otherTemplates = configurations.filter((c) => !isTemplateCompatibleWithRole(c, filters.role));
+
+    // Changing the role clears a selected template scoped to a different role, so the
+    // backend never silently drops it (FR-058 strict role isolation).
+    const handleRoleChange = (role: string) => {
+        const conflicts = selectedTemplate !== undefined && !isTemplateCompatibleWithRole(selectedTemplate, role);
+        onFilterChange(conflicts ? { role, configurationId: undefined } : { role });
+    };
+
+    // Selecting a role-scoped template aligns the role filter to its TargetRole.
+    const handleTemplateChange = (value: string) => {
+        const configurationId = value || undefined;
+        if (onTemplateSelect) {
+            onTemplateSelect(configurationId);
+            return;
+        }
+        const template = configurations.find((c) => c.id === configurationId);
+        onFilterChange(
+            template?.targetRole
+                ? { configurationId, role: template.targetRole }
+                : { configurationId }
+        );
+    };
+
     const handleTimeframeChange = (preset: TimeframePreset) => {
         const today = new Date();
         const formatDate = (d: Date) => d.toISOString().split('T')[0];
@@ -159,14 +213,15 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                     <select
                         id="kpi-role-filter"
                         value={filters.role}
-                        onChange={(e) => onFilterChange({ role: e.target.value })}
+                        onChange={(e) => handleRoleChange(e.target.value)}
                         aria-label="Filter by role"
                     >
                         <option value="">All Roles</option>
-                        <option value="Courier">Courier</option>
-                        <option value="Encoder">Encoder</option>
-                        <option value="Coordinator">Coordinator</option>
-                        <option value="Manager">Manager</option>
+                        {KPI_REPORT_ROLES.map((role) => (
+                            <option key={role} value={role}>
+                                {role}
+                            </option>
+                        ))}
                     </select>
                 </div>
 
@@ -226,19 +281,51 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                         <select
                             id="kpi-template-filter"
                             value={filters.configurationId || ''}
-                            onChange={(e) => onFilterChange({ configurationId: e.target.value || undefined })}
+                            onChange={(e) => handleTemplateChange(e.target.value)}
                             aria-label="Filter by KPI evaluation template"
                             data-testid="kpi-template-select"
                         >
                             <option value="">Default (Auto-Resolve)</option>
-                            {configurations.map((cfg) => (
-                                <option key={cfg.id} value={cfg.id}>
-                                    {cfg.title}
-                                    {cfg.targetRole ? ` (${cfg.targetRole})` : ''}
-                                    {cfg.version ? ` v${cfg.version}` : ''}
-                                </option>
-                            ))}
+                            {filters.role && otherTemplates.length > 0 ? (
+                                <>
+                                    {matchingTemplates.length > 0 && (
+                                        <optgroup label={`Matching ${filters.role}`}>
+                                            {matchingTemplates.map((cfg) => (
+                                                <option key={cfg.id} value={cfg.id}>
+                                                    {formatTemplateLabel(cfg)}
+                                                </option>
+                                            ))}
+                                        </optgroup>
+                                    )}
+                                    <optgroup label="Other Roles (switches role filter)">
+                                        {otherTemplates.map((cfg) => (
+                                            <option key={cfg.id} value={cfg.id}>
+                                                {formatTemplateLabel(cfg)}
+                                            </option>
+                                        ))}
+                                    </optgroup>
+                                </>
+                            ) : (
+                                configurations.map((cfg) => (
+                                    <option key={cfg.id} value={cfg.id}>
+                                        {formatTemplateLabel(cfg)}
+                                    </option>
+                                ))
+                            )}
                         </select>
+                        {selectedTemplate && (
+                            <span
+                                className="kpi-template-active-chip"
+                                data-testid="kpi-template-active-chip"
+                                title={`Applied KPI template: ${formatTemplateLabel(selectedTemplate)}`}
+                            >
+                                Applied{selectedTemplate.versionNumber ? ` v${selectedTemplate.versionNumber}` : ''}
+                                {selectedTemplate.targetRole ? ` · ${selectedTemplate.targetRole}` : ''}
+                                {templateHasCustomFormula(selectedTemplate) && (
+                                    <span className="kpi-custom-formula-badge">Custom</span>
+                                )}
+                            </span>
+                        )}
                     </div>
                 )}
 

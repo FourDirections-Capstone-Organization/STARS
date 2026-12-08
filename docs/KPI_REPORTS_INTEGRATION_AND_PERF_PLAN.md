@@ -184,20 +184,20 @@ flowchart LR
 
 ### Phase 3 — Frontend: Reports KPI Template Integration, Role Sync, Custom Formula UI & Export Wiring
 *(Branch: `step-2-frontend-kpi-reports-template-sync-and-ui` from `feature/kpi-reports-integration-and-perf`)*
-- [ ] **3.1** **Update Types & Cache Synchronization (`KpiDrillDown/types.ts`, `KpiDrillDownView.tsx`, `KpiConfigurationTab.tsx`):**
+- [x] **3.1** **Update Types & Cache Synchronization (`KpiDrillDown/types.ts`, `KpiDrillDownView.tsx`, `KpiConfigurationTab.tsx`):**
   - Extend `KpiConfigurationOption` with `versionNumber?: number`, `departmentId?: string`, `effectiveStartDate?: string`, `metrics?: Array<{ metricCode: string; name: string; unit: string; weight: number; isCustomFormula?: boolean; customFormula?: string }>`.
   - Add `configurationVersion?: number` to `KpiHierarchyScopeResultDTO`.
   - In `KpiDrillDownView.tsx`: switch template fetch from `/api/kpi/configurations` to `GET /api/kpi/templates`, add a 60s module-level cache with `clearKpiTemplatesCache()`, and call `clearKpiTemplatesCache()` alongside `clearKpiScopeCache()` in `KpiConfigurationTab.tsx` after every create/update/delete.
-- [ ] **3.2** **Role-Template Sync & `Dispatcher` Support (`KpiScopeControls.tsx`, `KpiDrillDownView.tsx`):**
+- [x] **3.2** **Role-Template Sync & `Dispatcher` Support (`KpiScopeControls.tsx`, `KpiDrillDownView.tsx`):**
   - Add `Dispatcher` to the Role dropdown in `KpiScopeControls.tsx` (matching all 5 canonical `KPI_ROLES`: `Manager`, `Coordinator`, `Dispatcher`, `Encoder`, `Courier`).
   - Show version (`v{versionNumber}`), role label, and custom-formula indicator in the `Template:` dropdown options; filter/prioritize templates compatible with the currently selected Role (while always keeping `Default (Auto-Resolve)`).
   - When a user selects a role-scoped template, automatically synchronize `filters.role` to `template.targetRole` (and `filters.departmentId` if the template is department-scoped) so the selected KPI is immediately applied without silent fallback.
   - When a user changes `filters.role` to a role that conflicts with the currently selected `configurationId`, automatically reset `configurationId` to `undefined` (`Auto-Resolve`).
-- [ ] **3.3** **Custom Formula Cards, Dynamic Trend Tabs & Employee Scorecard Export Wiring (`KpiMetricCards.tsx`, `KpiDrillDownView.tsx`, `KpiDrillDownTable.tsx`, `KpiDrillDown.css`):**
+- [x] **3.3** **Custom Formula Cards, Dynamic Trend Tabs & Employee Scorecard Export Wiring (`KpiMetricCards.tsx`, `KpiDrillDownView.tsx`, `KpiDrillDownTable.tsx`, `KpiDrillDown.css`):**
   - In `KpiMetricCards.tsx`: display `v{data.configurationVersion}` next to `Config: {data.configurationTitle}`, and render a compact `"Custom"` badge + formula expression preview on cards where `metric.isCustomFormula && metric.customFormula`.
   - In `KpiDrillDownView.tsx`: replace the hardcoded 4 trend tabs (`Overall`, `Tasks`, `Delivery`, `Accuracy`) with **dynamic tabs built from `data.metrics`** (`Overall` + each active metric in `data.metrics`, including custom KPI formulas), formatting chart Y-axis/tooltip with the active metric's `unit` (`%`, `hrs`, etc.) and resetting `trendTab` to `'overall'` if the active metric changes.
   - In `KpiDrillDownTable.tsx`: pass `configurationId` (`data.configurationId`) to `exportScorecard(...)` for both Employee PDF and Excel export buttons.
-- [ ] **3.4** Run frontend tests and production build (`npm --prefix frontend run build`); merge `step-2-...` into `feature/kpi-reports-integration-and-perf`.
+- [x] **3.4** Run frontend tests and production build (`npm --prefix frontend run build`); merge `step-2-...` into `feature/kpi-reports-integration-and-perf`.
 
 ### Phase 4 — Verification (Unit, Edge-Case, Regression, Performance), Archival, Report & PR
 *(Branch: `step-3-regression-edge-case-and-perf-verification` from `feature/kpi-reports-integration-and-perf`)*

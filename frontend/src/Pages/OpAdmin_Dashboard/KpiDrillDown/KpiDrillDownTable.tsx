@@ -545,7 +545,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                             <button
                                 type="button"
                                 className="kpi-export-btn kpi-export-pdf-btn"
-                                onClick={() => exportScorecard(emp.employeeId, 'pdf', data.periodStart, data.periodEnd)}
+                                onClick={() => exportScorecard(emp.employeeId, 'pdf', data.periodStart, data.periodEnd, data.configurationId)}
                                 data-testid="emp-export-pdf-btn"
                                 title="Export employee scorecard to PDF"
                             >
@@ -555,7 +555,7 @@ export const KpiDrillDownTable: React.FC<KpiDrillDownTableProps> = ({
                             <button
                                 type="button"
                                 className="kpi-export-btn kpi-export-excel-btn"
-                                onClick={() => exportScorecard(emp.employeeId, 'excel', data.periodStart, data.periodEnd)}
+                                onClick={() => exportScorecard(emp.employeeId, 'excel', data.periodStart, data.periodEnd, data.configurationId)}
                                 data-testid="emp-export-excel-btn"
                                 title="Export employee scorecard to Excel"
                             >
