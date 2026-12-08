@@ -14,11 +14,12 @@ import {
 } from '../Pages/OpAdmin_Dashboard/KpiConfiguration/types';
 import { ToastProvider } from '../components/Toast/Toast';
 import api from '../api';
-import { clearKpiScopeCache } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView';
+import { clearKpiScopeCache, clearKpiTemplatesCache } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView';
 
 vi.mock('../api');
 vi.mock('../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView', () => ({
-    clearKpiScopeCache: vi.fn()
+    clearKpiScopeCache: vi.fn(),
+    clearKpiTemplatesCache: vi.fn()
 }));
 
 // The formula variable list is cached at module level; reset so each test controls its own fetch.
@@ -351,6 +352,8 @@ describe('KpiConfigurationTab', () => {
         expect(payload.onTimeGraceWindowMinutes).toBe(15);
         expect(payload.effectiveStartDate.startsWith(new Date().toISOString().split('T')[0])).toBe(true);
         expect(clearKpiScopeCache).toHaveBeenCalled();
+        // EC-10: the Reports template catalog is invalidated together with the scope cache.
+        expect(clearKpiTemplatesCache).toHaveBeenCalled();
     });
 });
 

@@ -13,7 +13,7 @@ import {
     ScopeFilterState
 } from '../Pages/OpAdmin_Dashboard/KpiDrillDown';
 import { ToastProvider } from '../components/Toast/Toast';
-import { clearKpiScopeCache } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView';
+import { clearKpiScopeCache, clearKpiTemplatesCache } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiDrillDownView';
 import api from '../api';
 import { ReportsTab } from '../Pages/OpAdmin_Dashboard/OpAdmin_Dashboard';
 import { KpiScoringBadges } from '../Pages/OpAdmin_Dashboard/KpiDrillDown/KpiScoringBadges';
@@ -1036,5 +1036,239 @@ describe('KpiScoringBadges (FR-061 / FR-062 scorecard alignment)', () => {
     it('renders nothing when scored with no version', () => {
         const { container } = render(<KpiScoringBadges scoringStatus="Scored" />);
         expect(container).toBeEmptyDOMElement();
+    });
+});
+
+describe('Reports KPI template integration (EC-09 / EC-10)', () => {
+    const CUSTOM_TEMPLATE_ID = '77777777-7777-7777-7777-777777777777';
+
+    const templatesPayload = [
+        {
+            id: '00000000-0000-0000-0000-000000000001',
+            title: 'Default Logistics Operations KPI',
+            versionNumber: 1,
+            metrics: [{ metricCode: 'OTIF', name: 'On-Time In-Full', unit: '%', weight: 100, isCustomFormula: false }]
+        },
+        {
+            id: CUSTOM_TEMPLATE_ID,
+            title: 'Courier Custom KPI',
+            targetRole: 'Courier',
+            versionNumber: 2,
+            metrics: [
+                {
+                    metricCode: 'CUSTOM_RATIO',
+                    name: 'Custom Ratio',
+                    unit: '%',
+                    weight: 100,
+                    isCustomFormula: true,
+                    customFormula: 'completed_tasks / total_assigned_tasks * 100'
+                }
+            ]
+        }
+    ];
+
+    const customScope: KpiHierarchyScopeResultDTO = {
+        ...mockCompanyData,
+        roleFilter: 'Courier',
+        configurationId: CUSTOM_TEMPLATE_ID,
+        configurationTitle: 'Courier Custom KPI',
+        configurationVersion: 2,
+        metrics: [
+            {
+                metricCode: 'CUSTOM_RATIO',
+                name: 'Custom Ratio',
+                actualValue: 93.3,
+                unit: '%',
+                targetValue: 90,
+                weight: 100,
+                greenThreshold: 90,
+                amberThreshold: 70,
+                redThreshold: 50,
+                isLowerBetter: false,
+                rating: 'Green',
+                weightedScore: 93.3,
+                isCustomFormula: true,
+                customFormula: 'completed_tasks / total_assigned_tasks * 100'
+            }
+        ]
+    };
+
+    const mockApi = () => {
+        (api.get as any).mockImplementation((url: string, params?: any) => {
+            if (url === '/api/kpi/templates') {
+                return Promise.resolve({ data: { isSuccess: true, data: templatesPayload } });
+            }
+            if (url === '/api/kpi/scope') {
+                return Promise.resolve({
+                    data: { isSuccess: true, data: params?.configurationId ? customScope : mockCompanyData }
+                });
+            }
+            if (url.startsWith('/api/kpi/export')) {
+                return Promise.resolve({ data: new Blob(['x']) });
+            }
+            return Promise.resolve({ data: { isSuccess: true, data: [] } });
+        });
+    };
+
+    beforeEach(() => {
+        global.URL.createObjectURL = vi.fn(() => 'blob:mock-url');
+        global.URL.revokeObjectURL = vi.fn();
+        vi.clearAllMocks();
+        clearKpiScopeCache();
+        clearKpiTemplatesCache();
+    });
+
+    it('EC-09: selecting a custom-formula template syncs role, scopes the request and renders custom metric UI + exports', async () => {
+        mockApi();
+        render(
+            <ToastProvider>
+                <KpiDrillDownView departments={mockDepartmentOptions} />
+            </ToastProvider>
+        );
+
+        const select = (await screen.findByTestId('kpi-template-select')) as HTMLSelectElement;
+        await waitFor(() => expect(select.querySelectorAll('option').length).toBeGreaterThan(2));
+        // Version + custom-formula indicator are visible in the option label.
+        expect(screen.getByRole('option', { name: /Courier Custom KPI.*v2.*Custom/ })).toBeInTheDocument();
+
+        fireEvent.change(select, { target: { value: CUSTOM_TEMPLATE_ID } });
+
+        await waitFor(() => {
+            expect(api.get).toHaveBeenCalledWith(
+                '/api/kpi/scope',
+                expect.objectContaining({ configurationId: CUSTOM_TEMPLATE_ID, role: 'Courier' })
+            );
+        });
+        expect((screen.getByLabelText('Filter by role') as HTMLSelectElement).value).toBe('Courier');
+
+        // Custom metric card badge + formula, config version tag, and dynamic trend tab.
+        expect(await screen.findByTestId('kpi-custom-badge-custom_ratio')).toBeInTheDocument();
+        expect(screen.getByTestId('kpi-custom-formula-custom_ratio')).toHaveTextContent('completed_tasks / total_assigned_tasks * 100');
+        expect(screen.getByTestId('kpi-config-tag')).toHaveTextContent('Courier Custom KPI');
+        expect(screen.getByTestId('kpi-config-tag')).toHaveTextContent('v2');
+        expect(screen.getByTestId('kpi-trend-tab-custom_ratio')).toBeInTheDocument();
+        expect(screen.queryByTestId('kpi-trend-tab-tasks')).not.toBeInTheDocument();
+
+        // Scope export carries the configurationId.
+        fireEvent.click(screen.getByTestId('kpi-export-trigger-btn'));
+        fireEvent.click(screen.getByTestId('kpi-export-pdf-btn'));
+        await waitFor(() => {
+            expect(api.get).toHaveBeenCalledWith(
+                '/api/kpi/export/scope',
+                expect.objectContaining({ configurationId: CUSTOM_TEMPLATE_ID, format: 'pdf' }),
+                expect.objectContaining({ responseType: 'blob' })
+            );
+        });
+    });
+
+    it('EC-09: employee scorecard exports pass the active configurationId', async () => {
+        mockApi();
+        render(
+            <KpiDrillDownTable
+                data={{ ...mockEmployeeData, configurationId: CUSTOM_TEMPLATE_ID }}
+                searchQuery=""
+                onDrillToDepartment={vi.fn()}
+                onDrillToTeam={vi.fn()}
+                onDrillToEmployee={vi.fn()}
+            />
+        );
+
+        fireEvent.click(screen.getByTestId('emp-export-pdf-btn'));
+        await waitFor(() => {
+            expect(api.get).toHaveBeenCalledWith(
+                '/api/kpi/export/scorecard',
+                expect.objectContaining({ configurationId: CUSTOM_TEMPLATE_ID, format: 'pdf' }),
+                expect.anything()
+            );
+        });
+
+        fireEvent.click(screen.getByTestId('emp-export-excel-btn'));
+        await waitFor(() => {
+            expect(api.get).toHaveBeenCalledWith(
+                '/api/kpi/export/scorecard',
+                expect.objectContaining({ configurationId: CUSTOM_TEMPLATE_ID, format: 'excel' }),
+                expect.anything()
+            );
+        });
+    });
+
+    it('EC-09: changing the role to one that conflicts with the selected template resets it to Auto-Resolve', async () => {
+        mockApi();
+        render(
+            <ToastProvider>
+                <KpiDrillDownView departments={mockDepartmentOptions} />
+            </ToastProvider>
+        );
+
+        const select = (await screen.findByTestId('kpi-template-select')) as HTMLSelectElement;
+        await waitFor(() => expect(select.querySelectorAll('option').length).toBeGreaterThan(2));
+        fireEvent.change(select, { target: { value: CUSTOM_TEMPLATE_ID } });
+        await waitFor(() => expect(select.value).toBe(CUSTOM_TEMPLATE_ID));
+
+        fireEvent.change(screen.getByLabelText('Filter by role'), { target: { value: 'Encoder' } });
+
+        await waitFor(() => expect(select.value).toBe(''));
+        await waitFor(() => {
+            const calls = (api.get as any).mock.calls.filter((c: any[]) => c[0] === '/api/kpi/scope');
+            const last = calls[calls.length - 1][1];
+            expect(last.role).toBe('Encoder');
+            expect(last.configurationId).toBeUndefined();
+        });
+    });
+
+    it('EC-10: Dispatcher is a selectable role in KpiScopeControls', () => {
+        const onFilterChange = vi.fn();
+        render(
+            <KpiScopeControls
+                filters={{ timeframe: '30d', startDate: '2026-01-01', endDate: '2026-01-31', role: '' }}
+                searchQuery=""
+                isLoading={false}
+                onFilterChange={onFilterChange}
+                onSearchChange={vi.fn()}
+                onRefresh={vi.fn()}
+            />
+        );
+
+        const roleSelect = screen.getByLabelText('Filter by role') as HTMLSelectElement;
+        const values = Array.from(roleSelect.options).map((o) => o.value);
+        expect(values).toEqual(expect.arrayContaining(['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier']));
+
+        fireEvent.change(roleSelect, { target: { value: 'Dispatcher' } });
+        expect(onFilterChange).toHaveBeenCalledWith({ role: 'Dispatcher' });
+    });
+
+    it('EC-10: templates come from /api/kpi/templates only (never the Manager-only /api/kpi/configurations) and are cached', async () => {
+        mockApi();
+        const first = render(
+            <ToastProvider>
+                <KpiDrillDownView departments={mockDepartmentOptions} />
+            </ToastProvider>
+        );
+        await waitFor(() => expect(screen.getByTestId('kpi-template-select')).toBeInTheDocument());
+        first.unmount();
+
+        // Remount within the TTL: served from the module cache, no second catalog request.
+        render(
+            <ToastProvider>
+                <KpiDrillDownView departments={mockDepartmentOptions} />
+            </ToastProvider>
+        );
+        await waitFor(() => expect(screen.getByTestId('kpi-template-select')).toBeInTheDocument());
+
+        const urls = (api.get as any).mock.calls.map((c: any[]) => c[0]);
+        expect(urls.filter((u: string) => u === '/api/kpi/templates')).toHaveLength(1);
+        expect(urls).not.toContain('/api/kpi/configurations');
+
+        // Invalidation (as done by KpiConfigurationTab after a write) forces a fresh fetch.
+        clearKpiTemplatesCache();
+        render(
+            <ToastProvider>
+                <KpiDrillDownView departments={mockDepartmentOptions} />
+            </ToastProvider>
+        );
+        await waitFor(() => {
+            const after = (api.get as any).mock.calls.filter((c: any[]) => c[0] === '/api/kpi/templates');
+            expect(after).toHaveLength(2);
+        });
     });
 });
