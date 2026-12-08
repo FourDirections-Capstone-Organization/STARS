@@ -110,9 +110,33 @@ describe('SessionsTab', () => {
         expect(screen.getByText('Current Device')).toBeInTheDocument();
         expect(screen.getByText('Current Session')).toBeInTheDocument();
 
-        // Status badges (KPI labels + filter tabs + row badges)
-        expect(screen.getAllByText('Logged In').length).toBeGreaterThanOrEqual(2);
-        expect(screen.getAllByText('Logged Out').length).toBeGreaterThanOrEqual(1);
+        // Row status badges
+        expect(screen.getAllByText('Logged In')).toHaveLength(2);
+        expect(screen.getAllByText('Logged Out')).toHaveLength(1);
+    });
+
+    it('does not render the removed KPI cards, filter tabs, or Session Logs view', async () => {
+        mockedAxios.get.mockImplementation((url: string) => {
+            if (url.startsWith('/api/Auth/sessions')) {
+                return Promise.resolve({
+                    data: { version: 1, unchanged: false, sessions: sampleSessions },
+                });
+            }
+            return Promise.resolve({ data: {} });
+        });
+
+        renderSessionsTab();
+
+        expect(await screen.findByText('Chrome on Windows')).toBeInTheDocument();
+        expect(screen.queryByTestId('kpi-logged-in-sessions')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('kpi-logged-out-sessions')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^Logged In/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^Logged Out/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Session Logs/i })).not.toBeInTheDocument();
+        expect(mockedAxios.get).not.toHaveBeenCalledWith(
+            expect.stringContaining('/api/Auth/sessions/logs'),
+            expect.anything()
+        );
     });
 
     it('opens ConfirmationModal on Revoke, calls DELETE /api/Auth/sessions/{id}, transitions to Logged Out, and shows toast', async () => {
@@ -232,7 +256,7 @@ describe('SessionsTab', () => {
         });
     });
 
-    it('filters by All / Logged In / Logged Out tabs and renders empty and error states', async () => {
+    it('filters the sessions list by search query', async () => {
         mockedAxios.get.mockImplementation((url: string) => {
             if (url.startsWith('/api/Auth/sessions')) {
                 return Promise.resolve({
@@ -246,19 +270,13 @@ describe('SessionsTab', () => {
 
         expect(await screen.findByText('Chrome on Windows')).toBeInTheDocument();
 
-        // Filter to Logged Out
-        const loggedOutTab = screen.getByRole('button', { name: /Logged Out/i });
-        fireEvent.click(loggedOutTab);
+        fireEvent.change(screen.getByPlaceholderText('Search device, location, or IP…'), {
+            target: { value: 'quezon' },
+        });
 
         expect(screen.getByText('Firefox on macOS')).toBeInTheDocument();
         expect(screen.queryByText('Chrome on Windows')).not.toBeInTheDocument();
-
-        // Filter to Logged In
-        const loggedInTab = screen.getByRole('button', { name: /Logged In/i });
-        fireEvent.click(loggedInTab);
-
-        expect(screen.getByText('Chrome on Windows')).toBeInTheDocument();
-        expect(screen.queryByText('Firefox on macOS')).not.toBeInTheDocument();
+        expect(screen.queryByText('Safari on iPhone')).not.toBeInTheDocument();
     });
 
     it('renders empty state when no sessions exist and error banner when fetch fails', async () => {
@@ -310,95 +328,6 @@ describe('SessionsTab', () => {
         expect(calledUrls.some((url) => url.includes('login-approval'))).toBe(false);
         expect(screen.queryByTestId('kpi-pending-approvals')).not.toBeInTheDocument();
         expect(screen.queryByText('Pending Login Requests')).not.toBeInTheDocument();
-        expect(screen.getByTestId('kpi-logged-in-sessions')).toBeInTheDocument();
-        expect(screen.getByTestId('kpi-logged-out-sessions')).toBeInTheDocument();
-    });
-
-    it('switches to Session Logs tab, fetches paginated logs, renders badges/IPs/timestamps, and supports pagination', async () => {
-        const page1Logs = [
-            {
-                id: 'log-1',
-                eventType: 'Login',
-                description: 'Signed in on Chrome on Windows',
-                ipAddress: '192.168.1.10',
-                timestamp: '2026-12-02T10:00:00Z',
-            },
-            {
-                id: 'log-2',
-                eventType: 'Expired',
-                description: 'Session expired due to inactivity on Safari on iPhone',
-                ipAddress: '203.0.113.45',
-                timestamp: '2026-12-02T09:45:00Z',
-            },
-        ];
-        const page2Logs = [
-            {
-                id: 'log-3',
-                eventType: 'Cancelled',
-                description: 'Signed out on Edge on Android',
-                ipAddress: null,
-                timestamp: '2026-12-02T09:00:00Z',
-            },
-        ];
-
-        mockedAxios.get.mockImplementation((url: string) => {
-            if (url.startsWith('/api/Auth/sessions/logs')) {
-                const isPage2 = url.includes('page=2');
-                return Promise.resolve({
-                    data: {
-                        version: 3,
-                        unchanged: false,
-                        page: isPage2 ? 2 : 1,
-                        pageSize: 10,
-                        totalCount: 11,
-                        totalPages: 2,
-                        logs: isPage2 ? page2Logs : page1Logs,
-                    },
-                });
-            }
-            if (url.startsWith('/api/Auth/sessions')) {
-                return Promise.resolve({
-                    data: { version: 1, unchanged: false, sessions: sampleSessions },
-                });
-            }
-            return Promise.resolve({ data: {} });
-        });
-
-        renderSessionsTab();
-
-        expect(await screen.findByText('Chrome on Windows')).toBeInTheDocument();
-        // Should not fetch logs on initial load
-        expect(mockedAxios.get).not.toHaveBeenCalledWith(
-            expect.stringContaining('/api/Auth/sessions/logs'),
-            expect.anything()
-        );
-
-        fireEvent.click(screen.getByRole('button', { name: /Session Logs/i }));
-
-        await waitFor(() => {
-            expect(mockedAxios.get).toHaveBeenCalledWith(
-                '/api/Auth/sessions/logs?page=1&pageSize=10',
-                expect.anything()
-            );
-        });
-
-        expect(await screen.findByText('Signed in on Chrome on Windows')).toBeInTheDocument();
-        expect(screen.getByText('Login')).toBeInTheDocument();
-        expect(screen.getByText('Expired')).toBeInTheDocument();
-        expect(screen.getByText('203.0.113.45')).toBeInTheDocument();
-
-        // Click page 2
-        const page2Btn = screen.getByRole('button', { name: 'Page 2' });
-        fireEvent.click(page2Btn);
-
-        await waitFor(() => {
-            expect(mockedAxios.get).toHaveBeenCalledWith(
-                '/api/Auth/sessions/logs?page=2&pageSize=10',
-                expect.anything()
-            );
-        });
-        expect(await screen.findByText('Signed out on Edge on Android')).toBeInTheDocument();
-        expect(screen.getByText('Cancelled')).toBeInTheDocument();
     });
 
     it('paginates the Sessions list and sends X-Passive-Poll: true on silent background polls', async () => {

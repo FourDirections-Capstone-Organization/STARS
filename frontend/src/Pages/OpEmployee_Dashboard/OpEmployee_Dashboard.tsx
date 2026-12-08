@@ -4029,7 +4029,7 @@ export default function EmployeeDashboard() {
                 )}
                 {activeTab === 'sessions' && (
                     <div className="dashboard-content" style={{ padding: '20px 28px 28px' }}>
-                        <SessionsTab hideStatusCards={true} />
+                        <SessionsTab />
                     </div>
                 )}
                 {activeTab === 'my-teams' && (
