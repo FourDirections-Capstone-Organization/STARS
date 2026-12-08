@@ -15,6 +15,18 @@ public class GroqSettings
     public string Model { get; set; } = "openai/gpt-oss-120b";
 
     /// <summary>
+    /// Model used for short task title/description suggestions. Defaults to the faster
+    /// openai/gpt-oss-20b; when blank, <see cref="Model"/> is used instead.
+    /// </summary>
+    public string SuggestionModel { get; set; } = "openai/gpt-oss-20b";
+
+    /// <summary>
+    /// Per-request upstream timeout in seconds for task text suggestions.
+    /// Values of zero or less fall back to 15 seconds.
+    /// </summary>
+    public int SuggestionTimeoutSeconds { get; set; } = 15;
+
+    /// <summary>
     /// Groq OpenAI-compatible Chat Completions API endpoint.
     /// </summary>
     public string Endpoint { get; set; } = "https://api.groq.com/openai/v1/chat/completions";
