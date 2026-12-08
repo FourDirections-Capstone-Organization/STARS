@@ -71,6 +71,7 @@ import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
 import TaskCharts from '../../components/TaskCharts/TaskCharts';
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
+import { mapApiNotificationToHeaderItem, subscribeNotificationsUpdated } from '../../components/NotificationsTab/notificationMapper';
 import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import { EmployeeScorecardView } from '../../components/EmployeeScorecard/EmployeeScorecardView';
 import { BarChart2 } from 'lucide-react';
@@ -169,11 +170,6 @@ interface UserProfile {
 
 const PRIORITY_LABELS: Record<number, string> = { 0: 'Low', 1: 'Medium', 2: 'High', 3: 'Urgent' };
 const STATUS_LABELS: Record<number, string> = { 0: 'Assigned', 1: 'In Progress', 2: 'Pending Admin Review', 3: 'Completed', 4: 'On Hold', 5: 'Cancelled' };
-const NOTIF_TYPE_MAP: Record<number, string> = {
-    0: 'TaskAssigned', 1: 'TaskUpdated', 2: 'TaskOverdue', 3: 'DeadlineWarning',
-    4: 'PushBack', 5: 'TaskCancelled', 6: 'TaskResumed', 7: 'TaskOnHold',
-    8: 'TaskCompleted', 9: 'TemplateTaskUnassigned'
-};
 
 const normalizeStatusString = (rawStatus: any): string => {
     if (typeof rawStatus === 'number') {
@@ -3278,60 +3274,21 @@ export default function EmployeeDashboard() {
     // -- Notifications --
     const [headerNotifications, setHeaderNotifications] = useState<NotificationItem[]>([]);
 
-    const mapToHeaderNotification = useCallback((n: any): NotificationItem => {
-        const typeLabels: Record<string, NotificationItem['type']> = {
-            TaskAssigned: 'info', TaskUpdated: 'info', TaskOverdue: 'alert', DeadlineWarning: 'alert',
-            TaskCancelled: 'system', TaskCompleted: 'success',
-        };
-        const type = typeof n.type === 'number' ? ['TaskAssigned', 'TaskUpdated', 'TaskOverdue', 'DeadlineWarning', 'PushBack', 'TaskCancelled', 'TaskResumed', 'TaskOnHold', 'TaskCompleted', 'TemplateTaskUnassigned'][n.type] || 'Unknown' : n.type || '';
-        const createdAt = n.createdAt ?? '';
-        const createdDate = new Date(createdAt);
-        const now = new Date();
-        const isToday = createdDate.toDateString() === now.toDateString();
-        const timeStr = createdDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-        const rawTitle = n.title || n.Title || '';
-        const rawMsg = n.message || n.Message || n.description || n.Description || '';
-        const titleText = rawTitle || rawMsg || 'Notification';
-        const descText = rawTitle && rawMsg ? rawMsg : (n.description || n.Description || '');
-        const isFollowUp = titleText.includes('Delivery Follow-up') || titleText.includes('Follow-up');
-        return {
-            id: String(n.id ?? n.notificationId ?? ''),
-            title: titleText,
-            description: descText,
-            timestamp: timeStr,
-            date: isToday ? 'Today' : createdDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-            createdAt: createdAt,
-            read: n.isRead ?? false,
-            type: isFollowUp ? 'alert' : (typeLabels[type] || 'info'),
-            category: isFollowUp ? 'logistics' : 'system',
-            isToday,
-            source: 'System',
-            actionLabel: (n.relatedTaskId ?? n.taskId) ? (isFollowUp ? 'View Follow-up' : 'View Task') : undefined,
-            relatedEntityId: n.relatedTaskId ?? n.taskId ?? null,
-            relatedEntityType: n.relatedTaskId || n.taskId ? 'task' as const : undefined,
-        };
-    }, []);
-
     const fetchHeaderNotifications = useCallback(async () => {
         try {
             const res = await api.get('/api/Notification', { pageNumber: 1, pageSize: 10 });
             const json = res.data;
             const d = json?.data;
             if (json?.isSuccess && d?.items) {
-                setHeaderNotifications(d.items.map(mapToHeaderNotification));
+                setHeaderNotifications(d.items.map(mapApiNotificationToHeaderItem));
             }
-        } catch { /* fallback to dummy */ }
-    }, [mapToHeaderNotification]);
+        } catch { /* keep the current list */ }
+    }, []);
 
     useEffect(() => { fetchHeaderNotifications(); }, [fetchHeaderNotifications]);
 
-    // ── Full Notifications Tab ──
-    const NOTIF_PAGE_SIZE = 10;
-    const [allNotifications, setAllNotifications] = useState<any[]>([]);
-    const [notifLoading, setNotifLoading] = useState(false);
-    const [notifPage, setNotifPage] = useState(1);
-    const [notifTotalPages, setNotifTotalPages] = useState(1);
-    const [notifTotalRecords, setNotifTotalRecords] = useState(0);
+    // Live login alerts and Notifications-tab actions refresh the header bell immediately
+    useEffect(() => subscribeNotificationsUpdated(() => { fetchHeaderNotifications(); }), [fetchHeaderNotifications]);
 
     // ── Awaiting Review (derived from tasks in pending review) ──
     const awaitingReviewNotifs = useMemo<NotificationItem[]>(() => {
@@ -3362,48 +3319,8 @@ export default function EmployeeDashboard() {
         () => [...awaitingReviewNotifs, ...headerNotifications],
         [awaitingReviewNotifs, headerNotifications]
     );
-
-    // The notification page shows ONLY the server-paginated feed so every page has
-    // the same number of records. Derived rows (awaiting review) are computed from
-    // live task state and would inflate page 1 differently from later pages, so they
-    // stay in the header dropdown (mergedHeaderNotifications) only.
-    const mergedAllNotifications = useMemo(() => allNotifications, [allNotifications]);
-
-    const fetchAllNotifications = useCallback(async (page: number) => {
-        setNotifLoading(true);
-        try {
-            const res = await api.get('/api/Notification', { pageNumber: page, pageSize: NOTIF_PAGE_SIZE });
-            const json = res.data;
-            const d = json?.data;
-            if (json?.isSuccess && d?.items) {
-                setAllNotifications(d.items.map((n: any) => ({
-                    notificationId: n.id ?? n.notificationId,
-                    taskId: n.relatedTaskId ?? n.taskId ?? null,
-                    notificationType: typeof n.type === 'number' ? NOTIF_TYPE_MAP[n.type] || 'Unknown' : n.type || '',
-                    message: n.message ?? n.title ?? '',
-                    isRead: n.isRead ?? false,
-                    createdAt: n.createdAt ?? '',
-                })));
-                setNotifPage(d.pageNumber || page);
-                setNotifTotalPages(d.totalPages || 1);
-                setNotifTotalRecords(d.totalCount ?? d.items.length);
-            } else {
-                setAllNotifications([]);
-                setNotifTotalRecords(0);
-            }
-        } catch {
-            setAllNotifications([]);
-            setNotifTotalRecords(0);
-        } finally {
-            setNotifLoading(false);
-        }
-    }, []);
-
-    useEffect(() => {
-        if (activeTab === 'notifications') {
-            fetchAllNotifications(1);
-        }
-    }, [activeTab, fetchAllNotifications]);
+    // Derived rows (awaiting review) are computed from live task state and stay in the header
+    // dropdown only; the Notifications tab shows the server-filtered feed.
 
     // -- Activity Logs --
     const [activityLogs, setActivityLogs] = useState<any[]>([]);
@@ -3786,6 +3703,10 @@ export default function EmployeeDashboard() {
                         }));
                     }}
                     onNotificationAction={n => {
+                        if (n.relatedEntityType === 'session') {
+                            setActiveTab('sessions');
+                            return;
+                        }
                         const taskId = n.relatedEntityId
                             || (n as any).relatedTaskId
                             || (n as any).taskId
@@ -4017,13 +3938,13 @@ export default function EmployeeDashboard() {
                 {activeTab === 'notifications' && (
                     <div className="dashboard-content" style={{ padding: '20px 28px 28px' }}>
                         <NotificationsTab
-                            extraNotifications={mergedHeaderNotifications as any}
                             onViewTask={(taskId) => {
                                 const found = tasks.find(t => t.id === taskId);
                                 setActiveTab('my-tasks');
                                 if (found) setViewingId(found.id);
                                 else setViewingId(taskId);
                             }}
+                            onViewSessions={() => setActiveTab('sessions')}
                         />
                     </div>
                 )}

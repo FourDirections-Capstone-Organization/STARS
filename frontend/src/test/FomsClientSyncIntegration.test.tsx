@@ -436,9 +436,17 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
                 },
             ];
 
+            (api.get as any).mockImplementation((url: string) => Promise.resolve({
+                data: {
+                    isSuccess: true,
+                    data: url.includes('/api/Notification')
+                        ? { items: mockNotifs, totalCount: mockNotifs.length, pageNumber: 1, totalPages: 1 }
+                        : [],
+                },
+            }));
+
             render(
                 <NotificationsTab
-                    extraNotifications={mockNotifs}
                     onViewClientDetails={handleViewClientDetails}
                 />
             );

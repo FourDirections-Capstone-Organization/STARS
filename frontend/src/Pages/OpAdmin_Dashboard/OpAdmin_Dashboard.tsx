@@ -104,18 +104,13 @@ import { EvaluationTemplateTab, PerformanceReviewTab } from './PerformanceEvalua
 import DmsDeliveryTab from '../../components/DmsDeliveryTab/DmsDeliveryTab';
 import PreDeliveryTab, { DmsPendingOrder } from '../../components/PreDeliveryTab/PreDeliveryTab';
 import NotificationsTab from '../../components/NotificationsTab/NotificationsTab';
+import { mapApiNotificationToHeaderItem, subscribeNotificationsUpdated } from '../../components/NotificationsTab/notificationMapper';
 import SessionsTab from '../../components/SessionsTab/SessionsTab';
 import { FomsFinancialMetricsView, FomsEndorsementItem } from '../../components/FomsFinancialMetrics';
 import { aiService, SuitabilityResponseDTO } from '../../services/aiService';
 import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { recordCreatedDmsOrder, syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
 import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
-
-const NOTIF_TYPE_MAP: Record<number, string> = {
-    0: 'TaskAssigned', 1: 'TaskUpdated', 2: 'TaskOverdue', 3: 'DeadlineWarning',
-    4: 'PushBack', 5: 'TaskCancelled', 6: 'TaskResumed', 7: 'TaskOnHold',
-    8: 'TaskCompleted', 9: 'TemplateTaskUnassigned'
-};
 
 interface ConfirmModalState {
     isOpen: boolean;
@@ -10543,96 +10538,21 @@ export default function OpsAdminDashboard() {
     const [userPresenceStatus, setUserPresenceStatus] = useState('Offline');
     const [headerNotifications, setHeaderNotifications] = useState<NotificationItem[]>([]);
 
-    const mapToHeaderNotification = useCallback((n: any): NotificationItem => {
-        const typeLabels: Record<string, NotificationItem['type']> = {
-            TaskAssigned: 'info', TaskUpdated: 'info', TaskOverdue: 'alert', DeadlineWarning: 'alert',
-            TaskCancelled: 'system', TaskCompleted: 'success',
-        };
-        const type = typeof n.type === 'number' ? ['TaskAssigned', 'TaskUpdated', 'TaskOverdue', 'DeadlineWarning', 'PushBack', 'TaskCancelled', 'TaskResumed', 'TaskOnHold', 'TaskCompleted', 'TemplateTaskUnassigned'][n.type] || 'Unknown' : n.type || '';
-        const createdAt = n.createdAt ?? '';
-        const createdDate = new Date(createdAt);
-        const now = new Date();
-        const isToday = createdDate.toDateString() === now.toDateString();
-        const timeStr = createdDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-        const rawTitle = n.title || n.Title || '';
-        const rawMsg = n.message || n.Message || n.description || n.Description || '';
-        const titleText = rawTitle || rawMsg || 'Notification';
-        const descText = rawTitle && rawMsg ? rawMsg : (n.description || n.Description || '');
-        const isFollowUp = titleText.includes('Delivery Follow-up') || titleText.includes('Follow-up');
-        return {
-            id: String(n.id ?? n.notificationId ?? ''),
-            title: titleText,
-            description: descText,
-            timestamp: timeStr,
-            date: isToday ? 'Today' : createdDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-            createdAt: createdAt,
-            read: n.isRead ?? false,
-            type: isFollowUp ? 'alert' : (typeLabels[type] || 'info'),
-            category: isFollowUp ? 'logistics' : 'system',
-            isToday,
-            source: 'System',
-            actionLabel: (n.relatedTaskId ?? n.taskId) ? (isFollowUp ? 'View Follow-up' : 'View Task') : undefined,
-            relatedEntityId: n.relatedTaskId ?? n.taskId ?? null,
-            relatedEntityType: n.relatedTaskId || n.taskId ? 'task' as const : undefined,
-        };
-    }, []);
-
     const fetchHeaderNotifications = useCallback(async () => {
         try {
             const res = await api.get('/api/Notification', { pageNumber: 1, pageSize: 10 });
             const json = res.data;
             const d = json?.data;
             if (json?.isSuccess && d?.items) {
-                setHeaderNotifications(d.items.map(mapToHeaderNotification));
+                setHeaderNotifications(d.items.map(mapApiNotificationToHeaderItem));
             }
-        } catch { /* fallback to dummy */ }
-    }, [mapToHeaderNotification]);
+        } catch { /* keep the current list */ }
+    }, []);
 
     useEffect(() => { fetchHeaderNotifications(); }, [fetchHeaderNotifications]);
 
-    // ── Full Notifications Tab ──
-    const NOTIF_PAGE_SIZE = 10;
-    const [allNotifications, setAllNotifications] = useState<any[]>([]);
-    const [notifLoading, setNotifLoading] = useState(false);
-    const [notifPage, setNotifPage] = useState(1);
-    const [notifTotalPages, setNotifTotalPages] = useState(1);
-    const [notifTotalRecords, setNotifTotalRecords] = useState(0);
-
-    const fetchAllNotifications = useCallback(async (page: number) => {
-        setNotifLoading(true);
-        try {
-            const res = await api.get('/api/Notification', { pageNumber: page, pageSize: NOTIF_PAGE_SIZE });
-            const json = res.data;
-            const d = json?.data;
-            if (json?.isSuccess && d?.items) {
-                setAllNotifications(d.items.map((n: any) => ({
-                    notificationId: n.id ?? n.notificationId,
-                    taskId: n.relatedTaskId ?? n.taskId ?? null,
-                    notificationType: typeof n.type === 'number' ? NOTIF_TYPE_MAP[n.type] || 'Unknown' : n.type || '',
-                    message: n.message ?? n.title ?? '',
-                    isRead: n.isRead ?? false,
-                    createdAt: n.createdAt ?? '',
-                })));
-                setNotifPage(d.pageNumber || page);
-                setNotifTotalPages(d.totalPages || 1);
-                setNotifTotalRecords(d.totalCount ?? d.items.length);
-            } else {
-                setAllNotifications([]);
-                setNotifTotalRecords(0);
-            }
-        } catch {
-            setAllNotifications([]);
-            setNotifTotalRecords(0);
-        } finally {
-            setNotifLoading(false);
-        }
-    }, []);
-
-    useEffect(() => {
-        if (activeTab === 'notifications') {
-            fetchAllNotifications(1);
-        }
-    }, [activeTab, fetchAllNotifications]);
+    // Live login alerts and Notifications-tab actions refresh the header bell immediately
+    useEffect(() => subscribeNotificationsUpdated(() => { fetchHeaderNotifications(); }), [fetchHeaderNotifications]);
 
     const [showNew, setShowNew] = useState(false);
     const [isSavingTask, setIsSavingTask] = useState(false);
@@ -10853,12 +10773,8 @@ export default function OpsAdminDashboard() {
         );
         return [...awaitingReviewNotifs, ...overdueNotifs.filter(n => !realOverdueIds.has(n.relatedEntityId as string)), ...headerNotifications];
     }, [awaitingReviewNotifs, overdueNotifs, headerNotifications]);
-
-    // The notification page shows ONLY the server-paginated feed so every page has
-    // the same number of records. Derived rows (awaiting review/overdue) are computed
-    // from live task state and would inflate page 1 differently from later pages, so
-    // they stay in the header dropdown (mergedHeaderNotifications) only.
-    const mergedAllNotifications = useMemo(() => allNotifications, [allNotifications]);
+    // Derived rows (awaiting review/overdue) are computed from live task state and stay in the header
+    // dropdown only; the Notifications tab shows the server-filtered feed.
 
     // Server-side pagination for task list
     const [taskPage, setTaskPage] = useState(1);
@@ -12106,6 +12022,10 @@ export default function OpsAdminDashboard() {
                         }));
                     }}
                     onNotificationAction={n => {
+                        if (n.relatedEntityType === 'session') {
+                            handleNavChange('sessions');
+                            return;
+                        }
                         const taskId = n.relatedEntityId
                             || (n as any).relatedTaskId
                             || (n as any).taskId
@@ -12509,10 +12429,10 @@ export default function OpsAdminDashboard() {
                 {activeTab === 'notifications' && (
                     <div className="dashboard-content">
                         <NotificationsTab
-                            extraNotifications={mergedHeaderNotifications as any}
                             onViewTask={(taskId) => {
                                 openCoordinatorTaskById(taskId);
                             }}
+                            onViewSessions={() => handleNavChange('sessions')}
                         />
                     </div>
                 )}

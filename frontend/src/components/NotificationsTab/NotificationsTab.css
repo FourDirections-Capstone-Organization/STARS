@@ -448,6 +448,29 @@
     color: #475569;
 }
 
+.notif-icon-bubble.security {
+    background: rgba(190, 18, 60, 0.12);
+    color: #BE123C;
+}
+
+.notif-icon-bubble.announcement {
+    background: rgba(124, 58, 237, 0.12);
+    color: #7C3AED;
+}
+
+/* Security alerts keep a visible accent so a new sign-in is not lost among task updates */
+.notif-row.cat-security.unread {
+    border-left-color: #BE123C;
+}
+
+.security-sessions-shortcut {
+    color: #BE123C;
+}
+
+.security-sessions-shortcut:hover {
+    color: #9F1239;
+}
+
 /* ── Row Content ── */
 .notif-row-main {
     flex: 1;
@@ -587,6 +610,16 @@
     color: #475569;
 }
 
+.cat-badge-security {
+    background: rgba(190, 18, 60, 0.1);
+    color: #BE123C;
+}
+
+.cat-badge-announcement {
+    background: rgba(124, 58, 237, 0.1);
+    color: #6D28D9;
+}
+
 .notif-row-chevron {
     color: var(--tt, #94A3B8);
 }
@@ -628,6 +661,15 @@
     height: 22px;
     border-radius: 6px;
 }
+
+.notif-category-icon.security { background: rgba(190, 18, 60, 0.12); color: #BE123C; }
+.notif-category-icon.danger { background: rgba(220, 38, 38, 0.12); color: #DC2626; }
+.notif-category-icon.warning { background: rgba(217, 119, 6, 0.12); color: #D97706; }
+.notif-category-icon.review { background: rgba(99, 102, 241, 0.12); color: #4F46E5; }
+.notif-category-icon.teal { background: rgba(0, 169, 157, 0.12); color: #00A99D; }
+.notif-category-icon.info { background: rgba(2, 132, 199, 0.12); color: #0284C7; }
+.notif-category-icon.success { background: rgba(5, 150, 105, 0.12); color: #059669; }
+.notif-category-icon.announcement { background: rgba(124, 58, 237, 0.12); color: #7C3AED; }
 
 .notif-category-count {
     font-size: 0.68rem;
