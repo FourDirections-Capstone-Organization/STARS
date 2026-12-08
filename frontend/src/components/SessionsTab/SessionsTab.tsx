@@ -1,17 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import {
-    Clock,
-    LogOut,
-    MapPin,
-    Monitor,
-    RefreshCw,
-    ShieldCheck,
-    Smartphone,
-    Tablet,
-} from 'lucide-react';
-import StatusCard from '../StatusCard/StatusCard';
-import DataTable, { DataTableColumn, DataTableTab } from '../ui/DataTable';
+import { LogOut, MapPin, Monitor, RefreshCw, Smartphone, Tablet } from 'lucide-react';
+import DataTable, { DataTableColumn } from '../ui/DataTable';
 import StatusBadge from '../ui/StatusBadge';
 import ErrorBanner from '../ui/ErrorBanner';
 import ConfirmationModal from '../ConfirmationModal/ConfirmationModal';
@@ -33,16 +23,6 @@ export interface SessionItem {
     revokedAt?: string | null;
     revokedReason?: string | null;
 }
-
-export interface SessionLogItem {
-    id: string;
-    eventType: string;
-    description: string;
-    ipAddress?: string | null;
-    timestamp: string;
-}
-
-type SessionFilterTab = 'all' | 'logged-in' | 'logged-out' | 'logs';
 
 const SESSIONS_SYNC_INTERVAL_MS = 3000;
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
@@ -86,7 +66,7 @@ function formatRevokedReason(reason?: string | null): string {
     }
 }
 
-export default function SessionsTab({ hideStatusCards = false }: { hideStatusCards?: boolean } = {}) {
+export default function SessionsTab() {
     const { success, error: toastError } = useToast();
 
     const [sessions, setSessions] = useState<SessionItem[]>([]);
@@ -94,26 +74,15 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const [error, setError] = useState<string>('');
 
-    const [activeFilter, setActiveFilter] = useState<SessionFilterTab>('all');
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [sessionsPage, setSessionsPage] = useState<number>(1);
     const [sessionsPageSize, setSessionsPageSize] = useState<number>(10);
-
-    const [logs, setLogs] = useState<SessionLogItem[]>([]);
-    const [logsLoading, setLogsLoading] = useState<boolean>(false);
-    const [logsError, setLogsError] = useState<string>('');
-    const [logsPage, setLogsPage] = useState<number>(1);
-    const [logsPageSize, setLogsPageSize] = useState<number>(10);
-    const [logsTotalCount, setLogsTotalCount] = useState<number>(0);
-    const [logsTotalPages, setLogsTotalPages] = useState<number>(1);
-    const [debouncedLogsSearch, setDebouncedLogsSearch] = useState<string>('');
 
     const [revokeTarget, setRevokeTarget] = useState<SessionItem | null>(null);
     const [revokeAllOpen, setRevokeAllOpen] = useState<boolean>(false);
     const [actionLoading, setActionLoading] = useState<boolean>(false);
 
     const versionRef = useRef<number | null>(null);
-    const logsVersionRef = useRef<number | null>(null);
 
     const fetchSessions = useCallback(async (opts?: { sinceVersion?: number | null; silent?: boolean }) => {
         const useSince = opts?.sinceVersion !== undefined ? opts.sinceVersion : null;
@@ -159,127 +128,20 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
         }
     }, []);
 
-    const fetchSessionLogs = useCallback(
-        async (opts: {
-            page: number;
-            pageSize: number;
-            search: string;
-            sinceVersion?: number | null;
-            silent?: boolean;
-        }) => {
-            if (!opts.silent) {
-                setLogsLoading(true);
-                setLogsError('');
-            }
-            try {
-                const params = new URLSearchParams();
-                params.set('page', String(opts.page));
-                params.set('pageSize', String(opts.pageSize));
-                if (opts.search.trim()) {
-                    params.set('search', opts.search.trim());
-                }
-                if (opts.sinceVersion !== null && opts.sinceVersion !== undefined) {
-                    params.set('sinceVersion', String(opts.sinceVersion));
-                }
-
-                const res = await axios.get<any>(`/api/Auth/sessions/logs?${params.toString()}`, {
-                    headers: opts.silent ? ({ 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } as any) : undefined,
-                });
-
-                const payload = res?.data?.data ?? res?.data;
-                if (!payload) return;
-
-                if (typeof payload.version === 'number') {
-                    logsVersionRef.current = payload.version;
-                }
-                if (payload.unchanged === true) {
-                    return;
-                }
-
-                if (Array.isArray(payload.logs)) {
-                    setLogs(payload.logs);
-                }
-                if (typeof payload.totalCount === 'number') {
-                    setLogsTotalCount(payload.totalCount);
-                }
-                if (typeof payload.totalPages === 'number') {
-                    setLogsTotalPages(Math.max(1, payload.totalPages));
-                }
-            } catch (err: any) {
-                if (!opts.silent) {
-                    const msg =
-                        err?.response?.data?.message ||
-                        err?.message ||
-                        'Failed to load session logs.';
-                    setLogsError(msg);
-                }
-            } finally {
-                setLogsLoading(false);
-                setRefreshing(false);
-            }
-        },
-        []
-    );
-
-    const loadAll = useCallback(
-        async (isManualRefresh = false) => {
-            if (isManualRefresh) setRefreshing(true);
-            const tasks: Promise<unknown>[] = [fetchSessions({ sinceVersion: null, silent: false })];
-            if (activeFilter === 'logs') {
-                tasks.push(
-                    fetchSessionLogs({
-                        page: logsPage,
-                        pageSize: logsPageSize,
-                        search: debouncedLogsSearch,
-                        sinceVersion: null,
-                        silent: false,
-                    })
-                );
-            }
-            await Promise.all(tasks);
-        },
-        [activeFilter, debouncedLogsSearch, fetchSessionLogs, fetchSessions, logsPage, logsPageSize]
-    );
+    const handleRefresh = () => {
+        setRefreshing(true);
+        void fetchSessions({ sinceVersion: null, silent: false });
+    };
 
     useEffect(() => {
         void fetchSessions({ sinceVersion: null, silent: false });
     }, [fetchSessions]);
-
-    // Debounce search query for server-paginated Session Logs
-    useEffect(() => {
-        if (activeFilter !== 'logs') return;
-        const timer = setTimeout(() => {
-            setDebouncedLogsSearch(searchQuery);
-        }, 300);
-        return () => clearTimeout(timer);
-    }, [activeFilter, searchQuery]);
-
-    // Lazy-load Session Logs when on 'logs' tab or pagination/search changes
-    useEffect(() => {
-        if (activeFilter !== 'logs') return;
-        void fetchSessionLogs({
-            page: logsPage,
-            pageSize: logsPageSize,
-            search: debouncedLogsSearch,
-            sinceVersion: null,
-            silent: false,
-        });
-    }, [activeFilter, debouncedLogsSearch, fetchSessionLogs, logsPage, logsPageSize]);
 
     // Visibility-aware 3-second instant sync using sinceVersion (0 DB queries when unchanged)
     useEffect(() => {
         const sync = () => {
             if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
             void fetchSessions({ sinceVersion: versionRef.current, silent: true });
-            if (activeFilter === 'logs') {
-                void fetchSessionLogs({
-                    page: logsPage,
-                    pageSize: logsPageSize,
-                    search: debouncedLogsSearch,
-                    sinceVersion: logsVersionRef.current,
-                    silent: true,
-                });
-            }
         };
 
         const interval = setInterval(sync, SESSIONS_SYNC_INTERVAL_MS);
@@ -296,39 +158,24 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
             clearInterval(interval);
             document.removeEventListener('visibilitychange', handleVisibility);
         };
-    }, [activeFilter, debouncedLogsSearch, fetchSessionLogs, fetchSessions, logsPage, logsPageSize]);
+    }, [fetchSessions]);
 
-    const loggedInSessions = useMemo(
-        () => sessions.filter((s) => s.status === 'Logged In'),
-        [sessions]
-    );
-    const loggedOutSessions = useMemo(
-        () => sessions.filter((s) => s.status !== 'Logged In'),
-        [sessions]
-    );
     const otherLoggedInCount = useMemo(
-        () => loggedInSessions.filter((s) => !s.isCurrent).length,
-        [loggedInSessions]
+        () => sessions.filter((s) => s.status === 'Logged In' && !s.isCurrent).length,
+        [sessions]
     );
 
     const filteredSessions = useMemo(() => {
-        const byTab =
-            activeFilter === 'logged-in'
-                ? loggedInSessions
-                : activeFilter === 'logged-out'
-                    ? loggedOutSessions
-                    : sessions;
-
         const q = searchQuery.trim().toLowerCase();
-        if (!q) return byTab;
+        if (!q) return sessions;
 
-        return byTab.filter((s) =>
+        return sessions.filter((s) =>
             [s.deviceName, s.browser, s.operatingSystem, s.location, s.ipAddress || '', s.status]
                 .join(' ')
                 .toLowerCase()
                 .includes(q)
         );
-    }, [sessions, loggedInSessions, loggedOutSessions, activeFilter, searchQuery]);
+    }, [sessions, searchQuery]);
 
     const sessionsTotalPages = Math.max(1, Math.ceil(filteredSessions.length / sessionsPageSize));
     const safeSessionsPage = Math.min(sessionsPage, sessionsTotalPages);
@@ -339,8 +186,7 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
 
     useEffect(() => {
         setSessionsPage(1);
-        setLogsPage(1);
-    }, [activeFilter, searchQuery]);
+    }, [searchQuery]);
 
     const handleRevokeSession = async () => {
         if (!revokeTarget || actionLoading) return;
@@ -392,39 +238,6 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
             setActionLoading(false);
         }
     };
-
-    const filterTabs: DataTableTab[] = [
-        { key: 'all', label: 'All', badge: sessions.length },
-        { key: 'logged-in', label: 'Logged In', badge: loggedInSessions.length },
-        { key: 'logged-out', label: 'Logged Out', badge: loggedOutSessions.length },
-        { key: 'logs', label: 'Session Logs', ...(logsTotalCount > 0 ? { badge: logsTotalCount } : {}) },
-    ];
-
-    const logColumns: DataTableColumn<SessionLogItem>[] = [
-        {
-            header: 'Event',
-            accessor: (row) => <StatusBadge status={row.eventType} />,
-        },
-        {
-            header: 'Details',
-            accessor: (row) => <span className="sessions-log-desc">{row.description}</span>,
-        },
-        {
-            header: 'IP Address',
-            accessor: (row) =>
-                row.ipAddress ? (
-                    <span className="sessions-ip-mono">{row.ipAddress}</span>
-                ) : (
-                    <span className="sessions-muted-dash">—</span>
-                ),
-        },
-        {
-            header: 'Timestamp',
-            accessor: (row) => (
-                <span className="sessions-time-primary">{formatDateTime(row.timestamp)}</span>
-            ),
-        },
-    ];
 
     const columns: DataTableColumn<SessionItem>[] = [
         {
@@ -519,139 +332,53 @@ export default function SessionsTab({ hideStatusCards = false }: { hideStatusCar
 
     return (
         <div className="sessions-tab-page" data-testid="sessions-tab">
-            {/* KPI Summary Row */}
-            {!hideStatusCards && (
-                <div className="sessions-kpi-grid">
-                <StatusCard
-                    label="Logged In Sessions"
-                    value={loggedInSessions.length}
-                    variant="teal"
-                    icon={<ShieldCheck size={18} />}
-                    subtext="Active authenticated devices"
-                    loading={loading}
-                    testId="kpi-logged-in-sessions"
-                />
-                <StatusCard
-                    label="Logged Out Sessions"
-                    value={loggedOutSessions.length}
-                    variant="info"
-                    icon={<Clock size={18} />}
-                    subtext="Recent signed-out or revoked history"
-                    loading={loading}
-                    testId="kpi-logged-out-sessions"
-                />
-                </div>
-            )}
-
             {error && <ErrorBanner message={error} />}
-            {activeFilter === 'logs' && logsError && <ErrorBanner message={logsError} />}
 
-            {/* Sessions / Session Logs DataTable */}
-            {activeFilter === 'logs' ? (
-                <DataTable<SessionLogItem>
-                    title="Session Activity Logs"
-                    columns={logColumns}
-                    data={logs}
-                    loading={logsLoading}
-                    tabs={filterTabs}
-                    activeTab={activeFilter}
-                    onTabChange={(key) => setActiveFilter(key as SessionFilterTab)}
-                    searchQuery={searchQuery}
-                    onSearchChange={setSearchQuery}
-                    searchPlaceholder="Search event, details, or IP…"
-                    emptyMessage="No session activity logs recorded yet."
-                    emptyIcon={<Clock size={28} />}
-                    currentPage={logsPage}
-                    totalPages={logsTotalPages}
-                    totalRecords={logsTotalCount}
-                    pageSize={logsPageSize}
-                    pageSizeOptions={PAGE_SIZE_OPTIONS}
-                    onPageChange={setLogsPage}
-                    onPageSizeChange={(size) => {
-                        setLogsPageSize(size);
-                        setLogsPage(1);
-                    }}
-                    headerRight={
-                        <div className="sessions-toolbar-actions">
+            <DataTable<SessionItem>
+                title="Active & Recent Sessions"
+                columns={columns}
+                data={paginatedSessions}
+                loading={loading}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                searchPlaceholder="Search device, location, or IP…"
+                emptyMessage="No sessions found."
+                emptyIcon={<Monitor size={28} />}
+                currentPage={safeSessionsPage}
+                totalPages={sessionsTotalPages}
+                totalRecords={filteredSessions.length}
+                pageSize={sessionsPageSize}
+                pageSizeOptions={PAGE_SIZE_OPTIONS}
+                onPageChange={setSessionsPage}
+                onPageSizeChange={(size) => {
+                    setSessionsPageSize(size);
+                    setSessionsPage(1);
+                }}
+                headerRight={
+                    <div className="sessions-toolbar-actions">
+                        <button
+                            type="button"
+                            className="sessions-refresh-btn"
+                            onClick={handleRefresh}
+                            disabled={refreshing}
+                            aria-label="Refresh sessions"
+                        >
+                            <RefreshCw size={14} className={refreshing ? 'sessions-spin' : ''} />
+                            Refresh
+                        </button>
+                        {otherLoggedInCount > 0 && (
                             <button
                                 type="button"
-                                className="sessions-refresh-btn"
-                                onClick={() => void loadAll(true)}
-                                disabled={refreshing}
-                                aria-label="Refresh sessions"
+                                className="sessions-revoke-all-btn"
+                                onClick={() => setRevokeAllOpen(true)}
                             >
-                                <RefreshCw size={14} className={refreshing ? 'sessions-spin' : ''} />
-                                Refresh
+                                <LogOut size={14} />
+                                Revoke All Other Sessions
                             </button>
-                            {otherLoggedInCount > 0 && (
-                                <button
-                                    type="button"
-                                    className="sessions-revoke-all-btn"
-                                    onClick={() => setRevokeAllOpen(true)}
-                                >
-                                    <LogOut size={14} />
-                                    Revoke All Other Sessions
-                                </button>
-                            )}
-                        </div>
-                    }
-                />
-            ) : (
-                <DataTable<SessionItem>
-                    title="Active & Recent Sessions"
-                    columns={columns}
-                    data={paginatedSessions}
-                    loading={loading}
-                    tabs={filterTabs}
-                    activeTab={activeFilter}
-                    onTabChange={(key) => setActiveFilter(key as SessionFilterTab)}
-                    searchQuery={searchQuery}
-                    onSearchChange={setSearchQuery}
-                    searchPlaceholder="Search device, location, or IP…"
-                    emptyMessage={
-                        activeFilter === 'logged-in'
-                            ? 'No active sessions found.'
-                            : activeFilter === 'logged-out'
-                                ? 'No logged-out sessions recorded yet.'
-                                : 'No sessions found.'
-                    }
-                    emptyIcon={<Monitor size={28} />}
-                    currentPage={safeSessionsPage}
-                    totalPages={sessionsTotalPages}
-                    totalRecords={filteredSessions.length}
-                    pageSize={sessionsPageSize}
-                    pageSizeOptions={PAGE_SIZE_OPTIONS}
-                    onPageChange={setSessionsPage}
-                    onPageSizeChange={(size) => {
-                        setSessionsPageSize(size);
-                        setSessionsPage(1);
-                    }}
-                    headerRight={
-                        <div className="sessions-toolbar-actions">
-                            <button
-                                type="button"
-                                className="sessions-refresh-btn"
-                                onClick={() => void loadAll(true)}
-                                disabled={refreshing}
-                                aria-label="Refresh sessions"
-                            >
-                                <RefreshCw size={14} className={refreshing ? 'sessions-spin' : ''} />
-                                Refresh
-                            </button>
-                            {otherLoggedInCount > 0 && (
-                                <button
-                                    type="button"
-                                    className="sessions-revoke-all-btn"
-                                    onClick={() => setRevokeAllOpen(true)}
-                                >
-                                    <LogOut size={14} />
-                                    Revoke All Other Sessions
-                                </button>
-                            )}
-                        </div>
-                    }
-                />
-            )}
+                        )}
+                    </div>
+                }
+            />
 
             {/* Single Session Revoke Confirmation */}
             <ConfirmationModal
