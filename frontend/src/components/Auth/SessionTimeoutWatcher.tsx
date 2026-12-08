@@ -25,7 +25,7 @@ function getDefaultSessionEndedMessage(code?: string): string {
         return 'Your session has expired due to inactivity. Please log in again.';
     }
     if (code === 'SESSION_REVOKED') {
-        return 'This session has been revoked or ended. Please log in again.';
+        return 'This session was revoked from another device. Please log in again.';
     }
     return 'Your session has ended. Please log in again.';
 }
@@ -92,6 +92,20 @@ export default function SessionTimeoutWatcher() {
                     <div className="session-superseded-countdown" data-testid="session-superseded-countdown">
                         <span>Automatically logging you out in</span>
                         <span className="session-superseded-seconds">{secondsLeft}s</span>
+                    </div>
+                    <div
+                        className="session-superseded-progress"
+                        role="progressbar"
+                        aria-label="Time remaining before automatic logout"
+                        aria-valuemin={0}
+                        aria-valuemax={SESSION_SUPERSEDED_COUNTDOWN_SECONDS}
+                        aria-valuenow={secondsLeft}
+                        data-testid="session-superseded-progress"
+                    >
+                        <div
+                            className="session-superseded-progress-bar"
+                            style={{ width: `${(secondsLeft / SESSION_SUPERSEDED_COUNTDOWN_SECONDS) * 100}%` }}
+                        />
                     </div>
 
                     <div className="session-superseded-actions">

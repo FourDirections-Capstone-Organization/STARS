@@ -856,6 +856,228 @@ describe('ConcurrentSessionHandling', () => {
 
 
 
+    describe('Passive session liveness (revocation auto-logout)', () => {
+        const revoked = {
+            response: {
+                status: 401,
+                data: { code: 'SESSION_REVOKED', message: 'This session has been revoked or ended. Please log in again.' },
+            },
+        };
+        const isPassive = (cfg: any) => cfg?.headers?.['X-Passive-Poll'] === 'true';
+        const passiveCalls = (spy: { mock: { calls: any[][] } }) =>
+            spy.mock.calls.filter((c) => isPassive(c[1]));
+
+        // The mount-time activity ping resolves; only passive polls are rejected.
+        function mockGet(passiveResult: () => Promise<any>) {
+            return vi.spyOn(axios, 'get').mockImplementation(((_url: string, cfg: any) =>
+                isPassive(cfg) ? passiveResult() : Promise.resolve({ data: {} })) as any);
+        }
+
+        async function advance(ms: number) {
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(ms);
+            });
+        }
+
+        afterEach(() => {
+            Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        });
+
+        it('EC-01: detects 401 SESSION_REVOKED within 5s on an idle visible tab, shows the countdown, then logs out with reason=session_revoked', async () => {
+            const getSpy = mockGet(() => Promise.reject(revoked));
+            render(<SessionTimeoutWatcher />);
+
+            await advance(5000);
+
+            expect(passiveCalls(getSpy)).toHaveLength(1);
+            expect(passiveCalls(getSpy)[0][1]).toEqual({
+                headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' },
+            });
+            expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
+            expect(screen.getByText('Session Revoked')).toBeInTheDocument();
+            expect(screen.getByTestId('session-superseded-countdown')).toHaveTextContent(
+                `${SESSION_SUPERSEDED_COUNTDOWN_SECONDS}s`
+            );
+            expect(screen.getByTestId('session-superseded-progress')).toHaveAttribute(
+                'aria-valuenow',
+                String(SESSION_SUPERSEDED_COUNTDOWN_SECONDS)
+            );
+            expect(localStorage.getItem('authToken')).toBe('test-access-token');
+
+            for (let i = 0; i < SESSION_SUPERSEDED_COUNTDOWN_SECONDS; i++) {
+                await advance(1000);
+            }
+
+            expect(localStorage.getItem('authToken')).toBeNull();
+            expect(window.location.href).toBe(
+                'https://login.example.com?action=logout&reason=session_revoked&system=stars'
+            );
+        }, 15000);
+
+        it('EC-03: "Log Out Now" during the revoked countdown logs out immediately with reason=session_revoked', async () => {
+            mockGet(() => Promise.reject(revoked));
+            render(<SessionTimeoutWatcher />);
+            await advance(5000);
+
+            fireEvent.click(screen.getByRole('button', { name: /Log Out Now/i }));
+
+            expect(localStorage.getItem('authToken')).toBeNull();
+            expect(window.location.href).toBe(
+                'https://login.example.com?action=logout&reason=session_revoked&system=stars'
+            );
+        }, 15000);
+
+        it('EC-09: passive polling and heartbeat refresh stop once the countdown modal is open', async () => {
+            const getSpy = mockGet(() => Promise.reject(revoked));
+            const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+            render(<SessionTimeoutWatcher />);
+            await advance(5000);
+            expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
+
+            // Most of the 10s countdown elapses: no extra requests.
+            for (let i = 0; i < 4; i++) {
+                await advance(1000);
+            }
+
+            expect(passiveCalls(getSpy)).toHaveLength(1);
+            expect(postSpy).not.toHaveBeenCalled();
+        }, 15000);
+
+        it('EC-04: a hidden tab emits 0 passive requests; returning to visible checks immediately', async () => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+            const getSpy = mockGet(() => Promise.reject(revoked));
+            render(<SessionTimeoutWatcher />);
+
+            await advance(30_000);
+            expect(passiveCalls(getSpy)).toHaveLength(0);
+            expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
+
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+            await act(async () => {
+                document.dispatchEvent(new Event('visibilitychange'));
+                await Promise.resolve();
+            });
+
+            expect(passiveCalls(getSpy)).toHaveLength(1);
+            expect(screen.getByText('Session Revoked')).toBeInTheDocument();
+        }, 15000);
+
+        it('window focus triggers an immediate passive check, throttled to once per 2s', async () => {
+            const getSpy = mockGet(() => Promise.resolve({ data: {} }));
+            render(<TestHarness />);
+            await advance(100);
+
+            await act(async () => {
+                window.dispatchEvent(new Event('focus'));
+                window.dispatchEvent(new Event('focus'));
+                await Promise.resolve();
+            });
+            expect(passiveCalls(getSpy)).toHaveLength(1);
+
+            await advance(2100);
+            await act(async () => {
+                window.dispatchEvent(new Event('focus'));
+                await Promise.resolve();
+            });
+            expect(passiveCalls(getSpy)).toHaveLength(2);
+        }, 15000);
+
+        it('EC-11: offline skips polling without logging out; the online event resumes immediately', async () => {
+            Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+            const getSpy = mockGet(() => Promise.resolve({ data: {} }));
+            render(<TestHarness />);
+
+            await advance(20_000);
+            expect(passiveCalls(getSpy)).toHaveLength(0);
+            expect(localStorage.getItem('authToken')).toBe('test-access-token');
+
+            Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+            await act(async () => {
+                window.dispatchEvent(new Event('online'));
+                await Promise.resolve();
+            });
+            expect(passiveCalls(getSpy)).toHaveLength(1);
+        }, 15000);
+
+        it('EC-11: a transient 5xx never logs the user out and the next tick retries', async () => {
+            const getSpy = mockGet(() => Promise.reject({ response: { status: 503, data: {} } }));
+            render(<SessionTimeoutWatcher />);
+
+            await advance(5000);
+            await advance(5000);
+
+            expect(passiveCalls(getSpy)).toHaveLength(2);
+            expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
+            expect(localStorage.getItem('authToken')).toBe('test-access-token');
+        }, 15000);
+
+        it('does not start a second passive poll while one is still in flight', async () => {
+            const getSpy = mockGet(() => new Promise(() => { /* never settles */ }));
+            render(<TestHarness />);
+
+            await advance(30_000);
+
+            expect(passiveCalls(getSpy)).toHaveLength(1);
+        }, 15000);
+
+        it('a bare 401 (expired access token) refreshes instead of logging out, and a revoked refresh opens the countdown', async () => {
+            mockGet(() => Promise.reject({ response: { status: 401, data: {} } }));
+            const postSpy = vi.spyOn(axios, 'post').mockRejectedValue(revoked);
+            render(<SessionTimeoutWatcher />);
+
+            await advance(5000);
+
+            expect(postSpy).toHaveBeenCalledWith(
+                '/api/Auth/refresh-token',
+                { refreshToken: 'test-refresh-token' },
+                { headers: { 'X-Heartbeat': 'true' } }
+            );
+            expect(screen.getByText('Session Revoked')).toBeInTheDocument();
+            expect(localStorage.getItem('authToken')).toBe('test-access-token');
+        }, 15000);
+
+        it('does not poll while logged out or on a public route (EC-10)', async () => {
+            const getSpy = mockGet(() => Promise.reject(revoked));
+            Object.defineProperty(window, 'location', {
+                configurable: true,
+                writable: true,
+                value: { href: 'http://localhost/login', pathname: '/login' },
+            });
+            render(<SessionTimeoutWatcher />);
+
+            await advance(30_000);
+
+            expect(getSpy).not.toHaveBeenCalled();
+            expect(screen.queryByTestId('session-superseded-modal')).not.toBeInTheDocument();
+        }, 15000);
+
+        it('EC-05: Axios 401 interceptor shows the countdown when /refresh-token reports SESSION_REVOKED instead of hard-redirecting', async () => {
+            await import('../main');
+            vi.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+            vi.spyOn(axios, 'post').mockRejectedValue(revoked);
+            const handlers = (axios.interceptors.response as any).handlers as Array<{
+                rejected?: (err: any) => Promise<any>;
+            }>;
+            const rejectedHandler = handlers[handlers.length - 1]?.rejected;
+            render(<SessionTimeoutWatcher />);
+
+            await act(async () => {
+                await expect(
+                    rejectedHandler!({
+                        config: { headers: {} },
+                        response: { status: 401, data: {} },
+                    })
+                ).rejects.toBeDefined();
+            });
+
+            expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
+            expect(screen.getByText('Session Revoked')).toBeInTheDocument();
+            expect(localStorage.getItem('authToken')).toBe('test-access-token');
+            expect(window.location.href).toBe('http://localhost/system-admin');
+        }, 45000);
+    });
+
     it('useSessionTimeout skips refreshToken when idle past INACTIVITY_TIMEOUT and does not fire timers when logged out', async () => {
         const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
         const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: {} });

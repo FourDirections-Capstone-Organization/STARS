@@ -117,6 +117,18 @@ axios.interceptors.response.use(
             return axios(originalRequest);
         } catch (refreshError) {
             processQueue(refreshError, null);
+            const refreshCode = (refreshError as any)?.response?.data?.code ?? '';
+            if (
+                (refreshCode === 'SESSION_REVOKED' ||
+                    refreshCode === 'SESSION_SUPERSEDED' ||
+                    refreshCode === 'SESSION_TIMEOUT' ||
+                    refreshCode === 'SESSION_EXPIRED') &&
+                isDeviceLoggedIn()
+            ) {
+                // Show the countdown modal instead of silently hard-redirecting.
+                notifySessionSuperseded((refreshError as any)?.response?.data?.message, refreshCode);
+                return Promise.reject(refreshError);
+            }
             clearAuthStorage();
             window.location.href = `${getCentralLoginUrl()}?action=logout&reason=session_expired&system=stars`;
             return Promise.reject(refreshError);

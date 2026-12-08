@@ -1566,6 +1566,17 @@ public class AuthService : IAuthService
                 user.UpdatedAt = now;
             }
         }
+        else
+        {
+            // Keep ActiveSessionId on the caller's surviving session if it pointed at a revoked one
+            var revokedIds = otherSessions.Select(s => s.Id).ToHashSet();
+            var user = await _db.Users.FindAsync(userId);
+            if (user != null && user.ActiveSessionId.HasValue && revokedIds.Contains(user.ActiveSessionId.Value))
+            {
+                user.ActiveSessionId = currentSessionId.Value;
+                user.UpdatedAt = now;
+            }
+        }
 
         _auditLogService.StageLog(
             userId,

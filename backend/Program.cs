@@ -271,26 +271,35 @@ builder.Services.AddRateLimiter(options =>
             cancellationToken: token);
     };
 
-    // Global Baseline Rate Limiter: shields all endpoints against flooding while exempting health monitoring probes
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
-    {
-        var path = httpContext.Request.Path.Value ?? string.Empty;
-        if (path.StartsWith("/api/health", StringComparison.OrdinalIgnoreCase) || path == "/")
+    // Global Baseline Rate Limiter: shields all endpoints against flooding while exempting health monitoring probes.
+    // Session liveness pings (/api/auth/ping, polled every 5s by each visible tab) get their own buckets so that
+    // many users behind one office NAT IP never starve the 150 req/min general API bucket (see SessionPingRateLimiter).
+    options.GlobalLimiter = PartitionedRateLimiter.CreateChained(
+        PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
         {
-            return RateLimitPartition.GetNoLimiter("unlimited");
-        }
+            var path = httpContext.Request.Path.Value ?? string.Empty;
+            if (path.StartsWith("/api/health", StringComparison.OrdinalIgnoreCase) || path == "/")
+            {
+                return RateLimitPartition.GetNoLimiter("unlimited");
+            }
 
-        var clientIp = ResolveClientIp(httpContext);
+            var clientIp = ResolveClientIp(httpContext);
 
-        return RateLimitPartition.GetSlidingWindowLimiter(clientIp, _ => new SlidingWindowRateLimiterOptions
-        {
-            PermitLimit = 150,
-            Window = TimeSpan.FromMinutes(1),
-            SegmentsPerWindow = 6,
-            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-            QueueLimit = 15
-        });
-    });
+            if (SessionPingRateLimiter.IsSessionPingPath(path))
+            {
+                return SessionPingRateLimiter.GetPerIpPartition(clientIp);
+            }
+
+            return RateLimitPartition.GetSlidingWindowLimiter(clientIp, _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 150,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 6,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 15
+            });
+        }),
+        SessionPingRateLimiter.Create(ResolveClientIp));
 
     options.AddPolicy("AuthRateLimit", httpContext =>
     {

@@ -255,15 +255,36 @@ public class AuthController : ControllerBase
                 });
             }
 
+            // Same contract as SessionTimeoutMiddleware, so the client shows the revocation countdown
+            // instead of silently redirecting as "session expired".
+            if (result.Message?.Contains("revoked", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return Unauthorized(new
+                {
+                    isSuccess = false,
+                    message = "This session has been revoked or ended. Please log in again.",
+                    code = "SESSION_REVOKED"
+                });
+            }
+
             return Unauthorized(result);
         }
 
         return Ok(result);
     }
 
+    /// <summary>
+    /// Session liveness check. SessionTimeoutMiddleware does the work (O(1) ISessionStateCache lookup;
+    /// with X-Passive-Poll: true it never extends LastActivityAt). 204 with no-store so no browser or
+    /// proxy can replay a cached success after the session is revoked (RFC 9111 §5.2.2.5).
+    /// </summary>
     [Authorize]
     [HttpGet("ping")]
-    public IActionResult Ping() => NoContent();
+    public IActionResult Ping()
+    {
+        SetNoStoreAuthHeaders();
+        return NoContent();
+    }
 
     [Authorize]
     [HttpGet("me")]

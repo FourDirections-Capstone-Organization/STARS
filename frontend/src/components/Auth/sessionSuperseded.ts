@@ -39,6 +39,11 @@ export function isDeviceLoggedIn(): boolean {
     return true;
 }
 
+/** True while the forced-logout countdown modal is active; pollers must stop. */
+export function isSessionSupersededActive(): boolean {
+    return isHandlingSuperseded;
+}
+
 export function registerSessionSupersededHandler(handler: SupersededHandler | null): void {
     activeHandler = handler;
     if (!handler) {
