@@ -359,7 +359,14 @@ builder.Services.PostConfigure<GroqSettings>(settings =>
 builder.Services.AddHttpClient(GroqSuitabilityService.HttpClientName, c =>
 {
     c.Timeout = TimeSpan.FromSeconds(30);
-});
+})
+// Keep pooled TLS/HTTP2 connections to Groq warm while still picking up DNS changes.
+.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    PooledConnectionLifetime = TimeSpan.FromMinutes(15)
+})
+// Connection recycling is handled by PooledConnectionLifetime, so the factory need not rotate handlers.
+.SetHandlerLifetime(Timeout.InfiniteTimeSpan);
 builder.Services.AddScoped<IGroqSuitabilityService, GroqSuitabilityService>();
 builder.Services.AddScoped<IGroqTaskSuggestionService, GroqTaskSuggestionService>();
 
