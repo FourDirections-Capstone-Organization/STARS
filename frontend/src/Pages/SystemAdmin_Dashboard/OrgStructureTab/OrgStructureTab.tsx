@@ -2083,6 +2083,7 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [filterDept, setFilterDept] = useState('');
+    const [showDeactivatedOnly, setShowDeactivatedOnly] = useState(false);
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState<PosDTO | null>(null);
     const [formName, setFormName] = useState('');
@@ -2093,6 +2094,7 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
     const [viewPos, setViewPos] = useState<PosDTO | null>(null);
 
     const filtered = positions.filter(p => {
+        if (showDeactivatedOnly && p.isActive) return false;
         if (filterDept && p.departmentId !== filterDept) return false;
         if (!search) return true;
         const q = search.toLowerCase();
@@ -2171,14 +2173,27 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
                 actionButton={{ label: 'Add Position', icon: <Plus size={14} />, onClick: openCreate }}
                 currentPage={page} totalPages={totalPages} onPageChange={setPage}
                 filterElements={
-                    <SearchableSelect
-                        value={filterDept}
-                        onChange={val => { setFilterDept(val); setPage(1); }}
-                        placeholder="All Departments"
-                        searchPlaceholder="Search departments..."
-                        options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
-                        width={180}
-                    />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <SearchableSelect
+                            value={filterDept}
+                            onChange={val => { setFilterDept(val); setPage(1); }}
+                            placeholder="All Departments"
+                            searchPlaceholder="Search departments..."
+                            options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
+                            width={180}
+                        />
+                        <button
+                            type="button"
+                            className={`btn ${showDeactivatedOnly ? 'btn-primary' : 'btn-outline'}`}
+                            onClick={() => { setShowDeactivatedOnly(prev => !prev); setPage(1); }}
+                            aria-pressed={showDeactivatedOnly}
+                            data-testid="positions-show-deactivated-btn"
+                            style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, whiteSpace: 'nowrap' }}
+                        >
+                            <XCircle size={14} />
+                            <span>{showDeactivatedOnly ? 'Showing Deactivated' : 'Show Deactivated'} ({positions.length - activePositions})</span>
+                        </button>
+                    </div>
                 }
             >
                 {paged.map(p => (

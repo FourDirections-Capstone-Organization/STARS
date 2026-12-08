@@ -2897,6 +2897,20 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                         <option value="active">Active</option>
                                         <option value="inactive">Inactive</option>
                                     </select>
+                                    <button
+                                        type="button"
+                                        className={posFilter === 'inactive' ? 'rm2-btn-primary-sm' : 'rm2-btn-ghost-sm'}
+                                        onClick={() => {
+                                            setPosFilter(prev => prev === 'inactive' ? 'all' : 'inactive');
+                                            setPosPage(1);
+                                        }}
+                                        aria-pressed={posFilter === 'inactive'}
+                                        data-testid="rm-positions-show-deactivated-btn"
+                                        title="Toggle deactivated job positions"
+                                    >
+                                        <XCircle size={13} />
+                                        <span>{posFilter === 'inactive' ? 'Showing Deactivated' : `Show Deactivated (${positions.length - activePositions})`}</span>
+                                    </button>
                                     <button type="button" className="rm2-btn-primary-sm" onClick={openCreatePos}><Plus size={13} /> Add</button>
                                 </div>
                             </div>
