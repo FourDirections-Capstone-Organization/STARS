@@ -36,6 +36,7 @@ public class DepartmentKpiEvaluationResultDTO
     public string? RoleFilter { get; set; }
     public Guid? ConfigurationId { get; set; }
     public string? ConfigurationTitle { get; set; }
+    public int? ConfigurationVersion { get; set; }
     public int TotalEmployees { get; set; }
     public int TotalTeams { get; set; }
 
@@ -71,6 +72,7 @@ public class TeamKpiEvaluationResultDTO
     public string? RoleFilter { get; set; }
     public Guid? ConfigurationId { get; set; }
     public string? ConfigurationTitle { get; set; }
+    public int? ConfigurationVersion { get; set; }
     public int TotalMembers { get; set; }
 
     // Aggregated performance
@@ -103,6 +105,7 @@ public class KpiHierarchyScopeResultDTO
     public string? RoleFilter { get; set; }
     public Guid? ConfigurationId { get; set; }
     public string? ConfigurationTitle { get; set; }
+    public int? ConfigurationVersion { get; set; }
     public int TotalDepartments { get; set; }
     public int TotalTeams { get; set; }
     public int TotalEmployees { get; set; }

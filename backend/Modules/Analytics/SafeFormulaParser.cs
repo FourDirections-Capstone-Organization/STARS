@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 
 namespace Backend.Modules.Analytics;
@@ -8,6 +9,15 @@ namespace Backend.Modules.Analytics;
 /// </summary>
 public class SafeFormulaParser : ISafeFormulaParser
 {
+    /// <summary>Upper bound on memoized ASTs, so distinct formulas cannot grow memory without limit.</summary>
+    public const int MaxCachedAsts = 256;
+
+    // Parsed ASTs are immutable, so one instance is safely shared across threads and batch evaluations.
+    private static readonly ConcurrentDictionary<string, ExpressionNode> AstCache = new(StringComparer.Ordinal);
+
+    /// <summary>Number of memoized formula ASTs (diagnostics and tests).</summary>
+    public static int CachedAstCount => AstCache.Count;
+
     public FormulaValidationResult Validate(string? formula, IEnumerable<string>? allowedVariables = null)
     {
         return ValidateFormula(formula, allowedVariables);
@@ -120,13 +130,15 @@ public class SafeFormulaParser : ISafeFormulaParser
             throw new FormulaEvaluationException("Formula cannot be empty.");
         }
 
-        var tokens = Tokenize(formula);
-        var parser = new Parser(tokens);
-        var ast = parser.Parse();
+        var ast = GetOrParseAst(formula);
 
-        var normalizedVariables = variables != null
-            ? new Dictionary<string, double>(variables, StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        // Zero-copy fast path: the variable registry already supplies a case-insensitive dictionary.
+        IReadOnlyDictionary<string, double> normalizedVariables =
+            variables is Dictionary<string, double> dict && StringComparer.OrdinalIgnoreCase.Equals(dict.Comparer)
+                ? dict
+                : variables != null
+                    ? new Dictionary<string, double>(variables, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
         var result = ast.Evaluate(normalizedVariables, divisionByZeroDefault, throwOnDivisionByZero);
 
@@ -140,6 +152,27 @@ public class SafeFormulaParser : ISafeFormulaParser
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Returns the memoized AST for a formula (keyed by its trimmed text), parsing it on first use.
+    /// Formulas that fail to parse throw and are never cached; the cache stops growing at MaxCachedAsts.
+    /// </summary>
+    private static ExpressionNode GetOrParseAst(string formula)
+    {
+        var key = formula.Trim();
+        if (AstCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var ast = new Parser(Tokenize(formula)).Parse();
+        if (AstCache.Count < MaxCachedAsts)
+        {
+            AstCache.TryAdd(key, ast);
+        }
+
+        return ast;
     }
 
     private static IReadOnlyList<FormulaToken> Tokenize(string formula)

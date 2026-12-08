@@ -40,13 +40,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         Guid? configurationId = null,
         CancellationToken cancellationToken = default)
     {
-        var normalizedStart = DateTime.SpecifyKind(startDate, DateTimeKind.Utc);
-        var normalizedEnd = DateTime.SpecifyKind(endDate, DateTimeKind.Utc);
-
-        if (normalizedStart > normalizedEnd)
-        {
-            (normalizedStart, normalizedEnd) = (normalizedEnd, normalizedStart);
-        }
+        var (normalizedStart, normalizedEnd) = NormalizeDateRange(startDate, endDate);
 
         var user = await _db.Users
             .AsNoTracking()
@@ -391,13 +385,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         Guid? configurationId = null,
         CancellationToken cancellationToken = default)
     {
-        var normalizedStart = DateTime.SpecifyKind(startDate, DateTimeKind.Utc);
-        var normalizedEnd = DateTime.SpecifyKind(endDate, DateTimeKind.Utc);
-
-        if (normalizedStart > normalizedEnd)
-        {
-            (normalizedStart, normalizedEnd) = (normalizedEnd, normalizedStart);
-        }
+        var (normalizedStart, normalizedEnd) = NormalizeDateRange(startDate, endDate);
 
         var department = await _db.Departments
             .AsNoTracking()
@@ -414,6 +402,9 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             .Include(t => t.Members)
             .Where(t => t.DepartmentId == departmentId && t.IsActive)
             .ToListAsync(cancellationToken);
+
+        var (loadedConfigs, defaultSeedConfig) = await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
+        roleFilter = ResolveEffectiveRoleFilter(roleFilter, configurationId, loadedConfigs);
 
         var usersQuery = _db.Users
             .AsNoTracking()
@@ -440,8 +431,6 @@ public class KpiCalculationEngine : IKpiCalculationEngine
                 HireDate = u.HireDate ?? u.CreatedAt
             })
             .ToListAsync(cancellationToken);
-
-        var (loadedConfigs, defaultSeedConfig) = await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
 
         var employeeEvaluations = await EvaluateEmployeesBatchAsync(
             userList,
@@ -472,13 +461,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         Guid? configurationId = null,
         CancellationToken cancellationToken = default)
     {
-        var normalizedStart = DateTime.SpecifyKind(startDate, DateTimeKind.Utc);
-        var normalizedEnd = DateTime.SpecifyKind(endDate, DateTimeKind.Utc);
-
-        if (normalizedStart > normalizedEnd)
-        {
-            (normalizedStart, normalizedEnd) = (normalizedEnd, normalizedStart);
-        }
+        var (normalizedStart, normalizedEnd) = NormalizeDateRange(startDate, endDate);
 
         var team = await _db.Teams
             .AsNoTracking()
@@ -491,6 +474,9 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         {
             throw new KeyNotFoundException($"Team with ID '{teamId}' was not found.");
         }
+
+        var (loadedConfigs, defaultSeedConfig) = await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
+        roleFilter = ResolveEffectiveRoleFilter(roleFilter, configurationId, loadedConfigs);
 
         var memberIds = team.Members.Select(m => m.UserId).Distinct().ToList();
         var userList = new List<ProjectedKpiUser>();
@@ -523,8 +509,6 @@ public class KpiCalculationEngine : IKpiCalculationEngine
                 .ToListAsync(cancellationToken);
         }
 
-        var (loadedConfigs, defaultSeedConfig) = await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
-
         var memberEvaluations = await EvaluateEmployeesBatchAsync(
             userList,
             normalizedStart,
@@ -554,13 +538,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         Guid? configurationId = null,
         CancellationToken cancellationToken = default)
     {
-        var normalizedStart = DateTime.SpecifyKind(startDate, DateTimeKind.Utc);
-        var normalizedEnd = DateTime.SpecifyKind(endDate, DateTimeKind.Utc);
-
-        if (normalizedStart > normalizedEnd)
-        {
-            (normalizedStart, normalizedEnd) = (normalizedEnd, normalizedStart);
-        }
+        var (normalizedStart, normalizedEnd) = NormalizeDateRange(startDate, endDate);
 
         if (teamId.HasValue)
         {
@@ -574,9 +552,10 @@ public class KpiCalculationEngine : IKpiCalculationEngine
                 ParentScopeName = teamResult.DepartmentName,
                 PeriodStart = normalizedStart,
                 PeriodEnd = normalizedEnd,
-                RoleFilter = roleFilter?.ToString(),
+                RoleFilter = teamResult.RoleFilter,
                 ConfigurationId = teamResult.ConfigurationId,
                 ConfigurationTitle = teamResult.ConfigurationTitle,
+                ConfigurationVersion = teamResult.ConfigurationVersion,
                 TotalDepartments = teamResult.DepartmentId.HasValue ? 1 : 0,
                 TotalTeams = 1,
                 TotalEmployees = teamResult.TotalMembers,
@@ -623,9 +602,10 @@ public class KpiCalculationEngine : IKpiCalculationEngine
                 ScopeName = deptResult.DepartmentName,
                 PeriodStart = normalizedStart,
                 PeriodEnd = normalizedEnd,
-                RoleFilter = roleFilter?.ToString(),
+                RoleFilter = deptResult.RoleFilter,
                 ConfigurationId = deptResult.ConfigurationId,
                 ConfigurationTitle = deptResult.ConfigurationTitle,
+                ConfigurationVersion = deptResult.ConfigurationVersion,
                 TotalDepartments = 1,
                 TotalTeams = deptResult.TotalTeams,
                 TotalEmployees = deptResult.TotalEmployees,
@@ -679,6 +659,9 @@ public class KpiCalculationEngine : IKpiCalculationEngine
                 .ToListAsync(cancellationToken)
             : new List<Team>();
 
+        var (loadedConfigs, defaultSeedConfig) = await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
+        roleFilter = ResolveEffectiveRoleFilter(roleFilter, configurationId, loadedConfigs);
+
         var allUsersQuery = _db.Users
             .AsNoTracking()
             .Where(u => u.DepartmentId.HasValue && deptIds.Contains(u.DepartmentId.Value));
@@ -709,8 +692,6 @@ public class KpiCalculationEngine : IKpiCalculationEngine
                 .ToListAsync(cancellationToken)
             : new List<ProjectedKpiUser>();
 
-        var (loadedConfigs, defaultSeedConfig) = await LoadConfigurationsAsync(normalizedStart, normalizedEnd, configurationId, cancellationToken);
-
         var evaluatedAll = await EvaluateEmployeesBatchAsync(
             allUsers,
             normalizedStart,
@@ -738,7 +719,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
         {
             var deptTeams = teamsByDept.TryGetValue(dept.Id, out var dt) ? dt : Array.Empty<Team>();
             var deptEmployeeEvals = evalsByDept.TryGetValue(dept.Id, out var de) ? de : Array.Empty<EmployeeKpiEvaluationResultDTO>();
-            var deptConfig = ResolveConfigurationForScopeInMemory(dept.Id, roleFilter, loadedConfigs, defaultSeedConfig);
+            var deptConfig = ResolveConfigurationForScopeInMemory(dept.Id, roleFilter, loadedConfigs, defaultSeedConfig, configurationId);
 
             var deptEval = AggregateDepartmentEvaluation(
                 dept,
@@ -764,7 +745,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             allEmployeeEvaluations.AddRange(deptEval.Employees);
         }
 
-        var config = ResolveConfigurationForScopeInMemory(null, roleFilter, loadedConfigs, defaultSeedConfig);
+        var config = ResolveConfigurationForScopeInMemory(null, roleFilter, loadedConfigs, defaultSeedConfig, configurationId);
 
         int totalAssigned = allEmployeeEvaluations.Sum(e => e.TotalAssignedTasks);
         int completedCount = allEmployeeEvaluations.Sum(e => e.CompletedTasksCount);
@@ -801,6 +782,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             RoleFilter = roleFilter?.ToString(),
             ConfigurationId = config.Id,
             ConfigurationTitle = config.Title,
+            ConfigurationVersion = config.VersionNumber,
             TotalDepartments = departments.Count,
             TotalTeams = allTeamSummaries.Count,
             TotalEmployees = allEmployeeEvaluations.Count,
@@ -918,6 +900,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             RoleFilter = roleFilter,
             ConfigurationId = config.Id,
             ConfigurationTitle = config.Title,
+            ConfigurationVersion = config.VersionNumber,
             TotalEmployees = employeeEvaluations.Count,
             TotalTeams = teams.Count,
             TotalAssignedTasks = totalAssigned,
@@ -987,6 +970,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
             RoleFilter = roleFilter,
             ConfigurationId = config.Id,
             ConfigurationTitle = config.Title,
+            ConfigurationVersion = config.VersionNumber,
             TotalMembers = memberEvaluations.Count,
             TotalAssignedTasks = totalAssigned,
             CompletedTasksCount = completedCount,
@@ -1105,6 +1089,49 @@ public class KpiCalculationEngine : IKpiCalculationEngine
     #endregion
 
     #region Configuration Resolution & Helpers
+
+    /// <summary>
+    /// Normalizes a reporting window to UTC, orders it, and treats a date-only end (00:00:00) as the whole
+    /// calendar day (23:59:59.9999999) so same-day tasks and same-day KPI configurations are included.
+    /// Matches ReportService.GetKpiTrackingAsync. Idempotent.
+    /// </summary>
+    public static (DateTime Start, DateTime End) NormalizeDateRange(DateTime startDate, DateTime endDate)
+    {
+        var start = DateTime.SpecifyKind(startDate, DateTimeKind.Utc);
+        var end = DateTime.SpecifyKind(endDate, DateTimeKind.Utc);
+
+        if (start > end)
+        {
+            (start, end) = (end, start);
+        }
+
+        if (end.TimeOfDay == TimeSpan.Zero)
+        {
+            end = end.Date.AddDays(1).AddTicks(-1);
+        }
+
+        return (start, end);
+    }
+
+    /// <summary>
+    /// FR-058 strict role isolation: when a KPI configuration is explicitly selected without a role filter,
+    /// a role-scoped configuration narrows the evaluated employees to its TargetRole.
+    /// </summary>
+    private static UserRole? ResolveEffectiveRoleFilter(
+        UserRole? roleFilter,
+        Guid? configurationId,
+        List<KpiConfiguration> loadedConfigs)
+    {
+        if (roleFilter.HasValue || !configurationId.HasValue) return roleFilter;
+
+        var specified = loadedConfigs.FirstOrDefault(c => c.Id == configurationId.Value);
+        if (specified == null || string.IsNullOrWhiteSpace(specified.TargetRole)) return roleFilter;
+
+        return Enum.TryParse<UserRole>(specified.TargetRole.Trim(), ignoreCase: true, out var parsed)
+               && Enum.IsDefined(parsed)
+            ? parsed
+            : roleFilter;
+    }
 
     private async System.Threading.Tasks.Task<KpiConfiguration> ResolveConfigurationAsync(
         User user,

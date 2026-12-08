@@ -294,3 +294,31 @@ public class KpiConfigurationResponseDTO
     public List<KpiItemResponseDTO> Items { get; set; } = new();
 }
 
+/// <summary>
+/// Lean, read-only KPI template metadata for the Reports template selector (GET /api/kpi/templates).
+/// Exposes no write fields or calculation parameters (least privilege for Coordinators).
+/// </summary>
+public class KpiReportTemplateOptionDTO
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string? TargetRole { get; set; }
+    public Guid? DepartmentId { get; set; }
+    public string? DepartmentName { get; set; }
+    public int VersionNumber { get; set; }
+    public DateTime EffectiveStartDate { get; set; }
+    public DateTime? EffectiveEndDate { get; set; }
+    public bool IsActive { get; set; }
+    public List<KpiReportTemplateMetricDTO> Metrics { get; set; } = new();
+}
+
+public class KpiReportTemplateMetricDTO
+{
+    public string MetricCode { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Unit { get; set; } = string.Empty;
+    public double Weight { get; set; }
+    public bool IsCustomFormula { get; set; }
+    public string? CustomFormula { get; set; }
+}
+
