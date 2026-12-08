@@ -539,6 +539,22 @@ public class NotificationCategoryFilteringTests
         Assert.Contains("\"Type\" = 0", sql);
     }
 
+    [Fact]
+    public void StartupDdl_BackfillsLegacyRows_IndependentOfMigrateAsync()
+    {
+        // MigrateAsync failures are only logged, so the startup DDL (run every boot) must retype legacy
+        // announcement rows; otherwise they stay TaskAssigned and match the "assigned" category filter.
+        var ddl = Backend.Data.DatabaseStartupDdl.StartupDdlSql;
+
+        Assert.Contains(@"UPDATE ""Notifications"" SET ""Type"" = 10", ddl);
+        Assert.Contains(@"WHERE ""Type"" = 0 AND ""RelatedTaskId"" IS NULL", ddl);
+        Assert.Contains("'Announcement: %'", ddl);
+        Assert.Contains("'[URGENT] %'", ddl);
+        Assert.Contains("'[IMPORTANT] %'", ddl);
+        Assert.Contains(@"UPDATE ""Notifications"" SET ""Type"" = 4", ddl);
+        Assert.Contains("IX_Notifications_RecipientId_Type_CreatedAt", ddl);
+    }
+
     private static string FindRepoFile(params string[] parts)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -539,6 +539,17 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorHash"" character varying(128) NULL;
         ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorExpiresAt"" timestamp with time zone NULL;
 
+        -- Notification categories (20261208051149_AddNotificationCategoryIndexes). The category filter is
+        -- type-based, so legacy rows must be retyped even if MigrateAsync fails: rework notices were stored as
+        -- TaskUpdated (1) and announcements as TaskAssigned (0) with no task. Only legacy rows match, so after
+        -- the first run both UPDATEs touch nothing.
+        CREATE INDEX IF NOT EXISTS ""IX_Notifications_RecipientId_Type_CreatedAt"" ON ""Notifications"" (""RecipientId"", ""Type"", ""CreatedAt"" DESC);
+        UPDATE ""Notifications"" SET ""Type"" = 4
+        WHERE ""Type"" = 1 AND ""Title"" = 'Task Returned for Rework';
+        UPDATE ""Notifications"" SET ""Type"" = 10
+        WHERE ""Type"" = 0 AND ""RelatedTaskId"" IS NULL
+          AND (""Title"" LIKE 'Announcement: %' OR ""Title"" LIKE '[URGENT] %' OR ""Title"" LIKE '[IMPORTANT] %');
+
         INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
         VALUES 
             ('20261029101146_AddKpiConfigurationAndItems', '9.0.0'),
