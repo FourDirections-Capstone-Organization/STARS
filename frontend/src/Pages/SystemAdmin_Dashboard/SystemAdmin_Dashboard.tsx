@@ -4162,6 +4162,9 @@ export default function Dashboard() {
         priority: newTaskPriorityNum,
         isDelivery: newEnableDelivery,
     });
+    // Stable callbacks: the hooks live at the dashboard root, so clear them explicitly when the modal closes.
+    const { reset: resetNewTaskDescAi } = aiNewTaskDescSuggest;
+    const { reset: resetNewTaskTitleAi } = aiNewTaskTitleSuggest;
     const [newDeliveryForm, setNewDeliveryForm] = useState<{
         recipientName: string;
         recipientContact: string;
@@ -4785,8 +4788,10 @@ export default function Dashboard() {
             setNewTaskApiError('');
             setNewTaskEligibleEmployees([]);
             setNewTaskRecommendation(null);
+            resetNewTaskDescAi();
+            resetNewTaskTitleAi();
         }
-    }, [showNewTask]);
+    }, [showNewTask, resetNewTaskDescAi, resetNewTaskTitleAi]);
 
     const handleNavigateToCreateTaskWithIntegration = useCallback((ctx: TaskCreationIntegrationContext) => {
         setTaskCreationIntegration(ctx);

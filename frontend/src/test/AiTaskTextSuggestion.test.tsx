@@ -1,18 +1,31 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React, { useState } from 'react';
+import type { AxiosResponse } from 'axios';
 import {
     useAiTextSuggestion,
     AiTextSuggestButton,
     AiTextSuggestPreview,
+    clearAiSuggestionClientCache,
 } from '../components/AiTextSuggestControl/AiTextSuggestControl';
-import { aiService } from '../services/aiService';
+import { aiService, ApiResponse, TaskTextSuggestionResponse } from '../services/aiService';
 
 vi.mock('../services/aiService', () => ({
     aiService: {
         suggestTaskText: vi.fn(),
     },
 }));
+
+/** Builds a realistic AxiosResponse wrapper, matching what api.post resolves with at runtime. */
+const axiosOk = (
+    body: ApiResponse<TaskTextSuggestionResponse>
+): AxiosResponse<ApiResponse<TaskTextSuggestionResponse>> => ({
+    data: body,
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config: {} as AxiosResponse['config'],
+});
 
 const Harness: React.FC<{ initialTitle?: string; initialDesc?: string }> = ({
     initialTitle = '',
@@ -59,6 +72,7 @@ const Harness: React.FC<{ initialTitle?: string; initialDesc?: string }> = ({
 describe('AiTextSuggestControl', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        clearAiSuggestionClientCache();
     });
 
     it('disables suggest buttons when source inputs are below minimum lengths', () => {
@@ -69,7 +83,7 @@ describe('AiTextSuggestControl', () => {
     });
 
     it('recommends description from title and applies it on Apply click', async () => {
-        vi.mocked(aiService.suggestTaskText).mockResolvedValueOnce({
+        vi.mocked(aiService.suggestTaskText).mockResolvedValueOnce(axiosOk({
             isSuccess: true,
             message: 'OK',
             data: {
@@ -77,7 +91,7 @@ describe('AiTextSuggestControl', () => {
                 suggestion: 'Inspect all waybills for Route 4 and confirm recipient signatures.',
                 fromCache: false,
             },
-        });
+        }));
 
         render(<Harness initialTitle="Audit Route 4 Waybills" />);
 
@@ -98,7 +112,7 @@ describe('AiTextSuggestControl', () => {
 
     it('recommends title from description and supports Regenerate and Dismiss', async () => {
         vi.mocked(aiService.suggestTaskText)
-            .mockResolvedValueOnce({
+            .mockResolvedValueOnce(axiosOk({
                 isSuccess: true,
                 message: 'OK',
                 data: {
@@ -106,8 +120,8 @@ describe('AiTextSuggestControl', () => {
                     suggestion: 'Reconcile Monthly COD Collections',
                     fromCache: true,
                 },
-            })
-            .mockResolvedValueOnce({
+            }))
+            .mockResolvedValueOnce(axiosOk({
                 isSuccess: true,
                 message: 'OK',
                 data: {
@@ -115,7 +129,7 @@ describe('AiTextSuggestControl', () => {
                     suggestion: 'Audit Monthly COD Collection Logs',
                     fromCache: false,
                 },
-            });
+            }));
 
         render(
             <Harness initialDesc="Verify all cash-on-delivery collections from couriers and reconcile against finance deposit slips." />
@@ -132,7 +146,8 @@ describe('AiTextSuggestControl', () => {
 
         await waitFor(() => {
             expect(aiService.suggestTaskText).toHaveBeenLastCalledWith(
-                expect.objectContaining({ mode: 'title', regenerate: true })
+                expect.objectContaining({ mode: 'title', regenerate: true }),
+                expect.any(AbortSignal)
             );
             expect(screen.getByText('Audit Monthly COD Collection Logs')).toBeInTheDocument();
         });

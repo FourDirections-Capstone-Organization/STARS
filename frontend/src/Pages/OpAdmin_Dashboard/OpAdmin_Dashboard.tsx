@@ -984,15 +984,19 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     const [enableDelivery, setEnableDelivery] = useState(!!(initial as any)?.deliveryDetails);
 
     const opPriorityNum = form.priority === 'Low' ? 0 : form.priority === 'Medium' ? 1 : form.priority === 'High' ? 2 : form.priority === 'Urgent' ? 3 : undefined;
+    // Coordinator-created tasks are saved as Routine (0); edits keep the task's existing classification.
+    const opClassificationNum = typeof initial.classification === 'number' ? initial.classification : 0;
     const aiDescSuggest = useAiTextSuggestion({
         mode: 'description',
         sourceText: form.taskTitle,
+        classification: opClassificationNum,
         priority: opPriorityNum,
         isDelivery: enableDelivery,
     });
     const aiTitleSuggest = useAiTextSuggestion({
         mode: 'title',
         sourceText: form.taskDescription,
+        classification: opClassificationNum,
         priority: opPriorityNum,
         isDelivery: enableDelivery,
     });

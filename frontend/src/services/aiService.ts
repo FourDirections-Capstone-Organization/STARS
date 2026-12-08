@@ -120,6 +120,6 @@ export const aiService = {
         api.get<SlaRiskExplanationDTO>(`/api/tasks/${taskId}/sla-risk/explain`),
 
     /** Recommend a Task Description from Task Title or a Task Title from Task Description */
-    suggestTaskText: (payload: TaskTextSuggestionRequest) =>
-        api.post<ApiResponse<TaskTextSuggestionResponse>>('/api/Task/ai-suggest', payload),
+    suggestTaskText: (payload: TaskTextSuggestionRequest, signal?: AbortSignal) =>
+        api.post<ApiResponse<TaskTextSuggestionResponse>>('/api/Task/ai-suggest', payload, { signal }),
 };
