@@ -135,58 +135,60 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
     return (
         <div className="kpi-controls-card">
             <div className="kpi-controls-top-row">
-                {/* Timeframe Presets */}
-                <div className="kpi-timeframe-presets" role="group" aria-label="Timeframe presets">
-                    <span className="kpi-filter-label">
-                        <Calendar size={15} />
-                        <span>Period:</span>
-                    </span>
-                    <button
-                        type="button"
-                        className={`kpi-preset-btn ${filters.timeframe === '7d' ? 'active' : ''}`}
-                        onClick={() => handleTimeframeChange('7d')}
-                    >
-                        Last 7 Days
-                    </button>
-                    <button
-                        type="button"
-                        className={`kpi-preset-btn ${filters.timeframe === '30d' ? 'active' : ''}`}
-                        onClick={() => handleTimeframeChange('30d')}
-                    >
-                        Last 30 Days
-                    </button>
-                    <button
-                        type="button"
-                        className={`kpi-preset-btn ${filters.timeframe === 'month' ? 'active' : ''}`}
-                        onClick={() => handleTimeframeChange('month')}
-                    >
-                        This Month
-                    </button>
-                    <button
-                        type="button"
-                        className={`kpi-preset-btn ${filters.timeframe === 'custom' ? 'active' : ''}`}
-                        onClick={() => handleTimeframeChange('custom')}
-                    >
-                        Custom Range
-                    </button>
-                </div>
+                <div className="kpi-controls-period-group">
+                    {/* Timeframe Presets */}
+                    <div className="kpi-timeframe-presets" role="group" aria-label="Timeframe presets">
+                        <span className="kpi-filter-label">
+                            <Calendar size={15} />
+                            <span>Period:</span>
+                        </span>
+                        <button
+                            type="button"
+                            className={`kpi-preset-btn ${filters.timeframe === '7d' ? 'active' : ''}`}
+                            onClick={() => handleTimeframeChange('7d')}
+                        >
+                            Last 7 Days
+                        </button>
+                        <button
+                            type="button"
+                            className={`kpi-preset-btn ${filters.timeframe === '30d' ? 'active' : ''}`}
+                            onClick={() => handleTimeframeChange('30d')}
+                        >
+                            Last 30 Days
+                        </button>
+                        <button
+                            type="button"
+                            className={`kpi-preset-btn ${filters.timeframe === 'month' ? 'active' : ''}`}
+                            onClick={() => handleTimeframeChange('month')}
+                        >
+                            This Month
+                        </button>
+                        <button
+                            type="button"
+                            className={`kpi-preset-btn ${filters.timeframe === 'custom' ? 'active' : ''}`}
+                            onClick={() => handleTimeframeChange('custom')}
+                        >
+                            Custom Range
+                        </button>
+                    </div>
 
-                {/* Date Range Picker */}
-                <div className="kpi-date-inputs">
-                    <DateRangePicker
-                        startDate={filters.startDate}
-                        endDate={filters.endDate}
-                        onChange={(start, end) =>
-                            onFilterChange({
-                                startDate: start,
-                                endDate: end,
-                                timeframe: 'custom'
-                            })
-                        }
-                        onClear={() => handleTimeframeChange('30d')}
-                        placeholder="Select date range…"
-                        ariaLabel="KPI evaluation date range"
-                    />
+                    {/* Date Range Picker */}
+                    <div className="kpi-date-inputs">
+                        <DateRangePicker
+                            startDate={filters.startDate}
+                            endDate={filters.endDate}
+                            onChange={(start, end) =>
+                                onFilterChange({
+                                    startDate: start,
+                                    endDate: end,
+                                    timeframe: 'custom'
+                                })
+                            }
+                            onClear={() => handleTimeframeChange('30d')}
+                            placeholder="Select date range…"
+                            ariaLabel="KPI evaluation date range"
+                        />
+                    </div>
                 </div>
 
                 {/* Refresh Button */}
@@ -274,10 +276,25 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                 {/* KPI Evaluation Template Dropdown */}
                 {configurations.length > 0 && (
                     <div className="kpi-filter-item">
-                        <label htmlFor="kpi-template-filter">
-                            <Sliders size={14} />
-                            <span>Template:</span>
-                        </label>
+                        <div className="kpi-filter-label-row">
+                            <label htmlFor="kpi-template-filter">
+                                <Sliders size={14} />
+                                <span>Template:</span>
+                            </label>
+                            {selectedTemplate && (
+                                <span
+                                    className="kpi-template-active-chip"
+                                    data-testid="kpi-template-active-chip"
+                                    title={`Applied KPI template: ${formatTemplateLabel(selectedTemplate)}`}
+                                >
+                                    Applied{selectedTemplate.versionNumber ? ` v${selectedTemplate.versionNumber}` : ''}
+                                    {selectedTemplate.targetRole ? ` · ${selectedTemplate.targetRole}` : ''}
+                                    {templateHasCustomFormula(selectedTemplate) && (
+                                        <span className="kpi-custom-formula-badge">Custom</span>
+                                    )}
+                                </span>
+                            )}
+                        </div>
                         <select
                             id="kpi-template-filter"
                             value={filters.configurationId || ''}
@@ -313,42 +330,36 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                                 ))
                             )}
                         </select>
-                        {selectedTemplate && (
-                            <span
-                                className="kpi-template-active-chip"
-                                data-testid="kpi-template-active-chip"
-                                title={`Applied KPI template: ${formatTemplateLabel(selectedTemplate)}`}
-                            >
-                                Applied{selectedTemplate.versionNumber ? ` v${selectedTemplate.versionNumber}` : ''}
-                                {selectedTemplate.targetRole ? ` · ${selectedTemplate.targetRole}` : ''}
-                                {templateHasCustomFormula(selectedTemplate) && (
-                                    <span className="kpi-custom-formula-badge">Custom</span>
-                                )}
-                            </span>
-                        )}
                     </div>
                 )}
 
                 {/* Search in View */}
-                <div className="kpi-search-box">
-                    <Search size={15} className="kpi-search-icon" />
-                    <input
-                        type="text"
-                        placeholder="Search departments, teams, or employees..."
-                        value={searchQuery}
-                        onChange={(e) => onSearchChange(e.target.value)}
-                        aria-label="Search items"
-                    />
-                    {searchQuery && (
-                        <button
-                            type="button"
-                            className="kpi-clear-search-btn"
-                            onClick={() => onSearchChange('')}
-                            aria-label="Clear search"
-                        >
-                            &times;
-                        </button>
-                    )}
+                <div className="kpi-filter-item">
+                    <label htmlFor="kpi-search-input">
+                        <Search size={14} />
+                        <span>Search:</span>
+                    </label>
+                    <div className="kpi-search-box">
+                        <Search size={15} className="kpi-search-icon" />
+                        <input
+                            id="kpi-search-input"
+                            type="text"
+                            placeholder="Search departments, teams, or employees..."
+                            value={searchQuery}
+                            onChange={(e) => onSearchChange(e.target.value)}
+                            aria-label="Search items"
+                        />
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                className="kpi-clear-search-btn"
+                                onClick={() => onSearchChange('')}
+                                aria-label="Clear search"
+                            >
+                                &times;
+                            </button>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>
