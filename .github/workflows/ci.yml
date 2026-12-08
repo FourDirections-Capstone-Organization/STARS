@@ -12,6 +12,11 @@ on:
     branches:
       - '**'
 
+# Back-to-back pushes cancel the older run, so two runs cannot both open a failure issue for the branch
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 env:
   GH_TOKEN: ${{ github.token }}
   BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
@@ -64,7 +69,9 @@ jobs:
       - name: Close stale CI failure issue
         if: success()
         run: |
-          gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --search "CI Failure: backend on ${BRANCH_NAME}" --json number --jq '.[].number' | while read -r num; do
+          export TITLE="CI Failure: backend on ${BRANCH_NAME}"
+          # --search is fuzzy (a "main" search also hits "backup/main-..."), so match the exact title
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --search "$TITLE" --json number,title --jq '.[] | select(.title == env.TITLE) | .number' | while read -r num; do
             if [ -n "$num" ]; then
               gh issue close --repo "$GITHUB_REPOSITORY" "$num"
               gh issue comment --repo "$GITHUB_REPOSITORY" "$num" --body "✅ CI is passing again on ${BRANCH_NAME}"
@@ -120,7 +127,9 @@ jobs:
       - name: Close stale CI failure issue
         if: success()
         run: |
-          gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --search "CI Failure: frontend on ${BRANCH_NAME}" --json number --jq '.[].number' | while read -r num; do
+          export TITLE="CI Failure: frontend on ${BRANCH_NAME}"
+          # --search is fuzzy (a "main" search also hits "backup/main-..."), so match the exact title
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --search "$TITLE" --json number,title --jq '.[] | select(.title == env.TITLE) | .number' | while read -r num; do
             if [ -n "$num" ]; then
               gh issue close --repo "$GITHUB_REPOSITORY" "$num"
               gh issue comment --repo "$GITHUB_REPOSITORY" "$num" --body "✅ CI is passing again on ${BRANCH_NAME}"
@@ -173,7 +182,9 @@ jobs:
       - name: Close stale CI failure issue
         if: success()
         run: |
-          gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --search "CI Failure: docker on ${BRANCH_NAME}" --json number --jq '.[].number' | while read -r num; do
+          export TITLE="CI Failure: docker on ${BRANCH_NAME}"
+          # --search is fuzzy (a "main" search also hits "backup/main-..."), so match the exact title
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --search "$TITLE" --json number,title --jq '.[] | select(.title == env.TITLE) | .number' | while read -r num; do
             if [ -n "$num" ]; then
               gh issue close --repo "$GITHUB_REPOSITORY" "$num"
               gh issue comment --repo "$GITHUB_REPOSITORY" "$num" --body "✅ CI is passing again on ${BRANCH_NAME}"

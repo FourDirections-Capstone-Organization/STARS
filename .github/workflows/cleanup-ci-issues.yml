@@ -27,10 +27,10 @@ jobs:
       - name: Close CI failure issues for the branch
         run: |
           for prefix in "backend" "frontend" "docker"; do
-            TITLE="CI Failure: ${prefix} on ${BRANCH}"
-            NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --json number --jq '.[].number' --search "$TITLE")
-            if [ -n "$NUM" ]; then
+            export TITLE="CI Failure: ${prefix} on ${BRANCH}"
+            # Loop: a branch can have several open issues. Exact title match: --search alone is fuzzy.
+            for NUM in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label bug --search "$TITLE" --json number,title --jq '.[] | select(.title == env.TITLE) | .number'); do
               gh issue close --repo "$GITHUB_REPOSITORY" "$NUM"
               gh issue comment --repo "$GITHUB_REPOSITORY" "$NUM" --body "🔒 Branch \`${BRANCH}\` was deleted or its PR was closed. This issue is no longer relevant."
-            fi
+            done
           done
