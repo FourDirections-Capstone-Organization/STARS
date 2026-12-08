@@ -390,7 +390,7 @@ export default function SessionsTab() {
                         ? `Are you sure you want to log out "${revokeTarget.deviceName}" (${revokeTarget.location})?`
                         : ''
                 }
-                notice="This device will be signed out immediately on its next request."
+                notice="This device will be notified and automatically signed out after a brief countdown."
                 confirmLabel="Revoke Session"
                 isLoading={actionLoading}
                 onConfirm={() => void handleRevokeSession()}
@@ -405,7 +405,7 @@ export default function SessionsTab() {
                 variant="danger"
                 title="Revoke All Other Sessions"
                 description={`Are you sure you want to log out ${otherLoggedInCount} other active ${otherLoggedInCount === 1 ? 'session' : 'sessions'}? Your current device will remain signed in.`}
-                notice="All other devices will be signed out immediately."
+                notice="All other devices will be notified and automatically signed out after a brief countdown."
                 confirmLabel="Revoke All Others"
                 isLoading={actionLoading}
                 onConfirm={() => void handleRevokeOtherSessions()}
