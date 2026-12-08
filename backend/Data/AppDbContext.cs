@@ -257,6 +257,15 @@ public class AppDbContext : DbContext
 
             entity.HasIndex(e => new { e.RecipientId, e.IsRead });
             entity.HasIndex(e => e.CreatedAt);
+
+            // Feed pagination: equality columns first, sort column last, so PostgreSQL serves
+            // "WHERE RecipientId [AND Type IN ...] ORDER BY CreatedAt DESC" from an ordered index scan
+            entity.HasIndex(e => new { e.RecipientId, e.CreatedAt })
+                .IsDescending(false, true)
+                .HasDatabaseName("IX_Notifications_RecipientId_CreatedAt");
+            entity.HasIndex(e => new { e.RecipientId, e.Type, e.CreatedAt })
+                .IsDescending(false, false, true)
+                .HasDatabaseName("IX_Notifications_RecipientId_Type_CreatedAt");
         });
 
         // NotificationSettings Configuration

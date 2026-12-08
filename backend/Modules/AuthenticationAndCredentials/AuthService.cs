@@ -240,9 +240,12 @@ public class AuthService : IAuthService
             $"User {fullName} logged in from {deviceInfo.DeviceName}",
             "Authentication");
 
+        var loginAlert = StageLoginSecurityNotification(user, session, "a password", now);
+
         await _db.SaveChangesAsync();
 
         WarmSessionCache(user, session.Id, now);
+        PublishLoginAlert(user.Id, loginAlert);
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
 
@@ -1767,6 +1770,8 @@ public class AuthService : IAuthService
             $"User {fullName} logged in from {challenge.DeviceName} ({factor} confirmed)",
             "Authentication");
 
+        var loginAlert = StageLoginSecurityNotification(user, session, $"a password and an {factor}", now);
+
         // Opt-in "Trust this device": recorded only now, after a verified second factor (NIST SP 800-63B-4),
         // and saved in the same SaveChanges as the session
         var issuedDevice = _trustedDeviceSettings.Enabled && rememberDevice
@@ -1787,6 +1792,7 @@ public class AuthService : IAuthService
 
         CacheChallenge(challenge, user);
         WarmSessionCache(user, session.Id, now);
+        PublishLoginAlert(user.Id, loginAlert);
 
         _logger.LogInformation(
             "User logged in after MFA ({Method}): {EmployeeNumber} ({DeviceName})",
@@ -2411,6 +2417,46 @@ public class AuthService : IAuthService
         _sessionStateCache?.BumpSessionsVersion(user.Id);
     }
 
+    // ---- New sign-in security alert (NIST SP 800-63B, OWASP Authentication Cheat Sheet) ----
+    // Every authorised sign-in stages a SecurityAlert notification in the same SaveChanges as the session
+    // (no extra round trip). After the save, RecordLoginAlert puts it in ISessionStateCache, where the other
+    // signed-in devices pick it up on their next GET /api/Auth/ping without touching the database.
+
+    public const string LoginAlertTitle = "New sign-in to your account";
+
+    private LoginAlertEvent StageLoginSecurityNotification(User user, UserSession session, string signInMethod, DateTime now)
+    {
+        var deviceName = Truncate(session.DeviceName, 100, "Unknown device");
+        var browser = Truncate(session.Browser, 60, "Unknown browser");
+        var operatingSystem = Truncate(session.OperatingSystem, 60, "Unknown OS");
+        var location = Truncate(session.Location, 160, "Approximate location unavailable");
+        var ipAddress = Truncate(session.IpAddress, 64, "unknown IP");
+
+        var message =
+            $"Your account was signed in on {deviceName} ({browser} on {operatingSystem}) from {location} " +
+            $"(IP {ipAddress}) at {now:yyyy-MM-dd HH:mm} UTC using {signInMethod}. " +
+            "If this wasn't you, review your active sessions, sign out any device you don't recognise and change your password.";
+
+        var notification = new Notification
+        {
+            Id = Guid.NewGuid(),
+            RecipientId = user.Id,
+            Type = NotificationType.SecurityAlert,
+            Title = LoginAlertTitle,
+            Message = message.Length > 1000 ? message[..1000] : message,
+            RelatedTaskId = null,
+            IsRead = false,
+            CreatedAt = now
+        };
+        _db.Notifications.Add(notification);
+
+        return new LoginAlertEvent(
+            notification.Id, session.Id, notification.Title, notification.Message, deviceName, location, now);
+    }
+
+    private void PublishLoginAlert(Guid userId, LoginAlertEvent alert) =>
+        _sessionStateCache?.RecordLoginAlert(userId, alert);
+
     // ---- Trusted devices ("Remember this device", TrustedDeviceSettings) ----
     // Split-token cookie "{selector}.{validator}" (OWASP), SHA-256(validator) at rest compared in constant
     // time, rotation on every use with reuse detection (IETF RFC 9700 §4.14.2), 30-day absolute lifetime,
@@ -2664,6 +2710,8 @@ public class AuthService : IAuthService
             $"User {fullName} logged in from {deviceInfo.DeviceName} (trusted device — MFA bypassed)",
             TrustedDeviceModule);
 
+        var loginAlert = StageLoginSecurityNotification(user, session, "a password on a trusted device", now);
+
         try
         {
             await _db.SaveChangesAsync();
@@ -2678,6 +2726,7 @@ public class AuthService : IAuthService
 
         CacheTrustedDevice(device);
         WarmSessionCache(user, session.Id, now);
+        PublishLoginAlert(user.Id, loginAlert);
 
         _logger.LogInformation(
             "User logged in with a trusted device: {EmployeeNumber} ({DeviceName})", user.EmployeeNumber, deviceInfo.DeviceName);

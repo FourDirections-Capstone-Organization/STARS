@@ -186,31 +186,55 @@ public class NotificationService : INotificationService
         }
     }
 
-    public async Task<ApiResponseDTO<PaginatedResponseDTO<NotificationResponseDTO>>> GetByRecipientAsync(
+    private const int MaxSearchLength = 100;
+
+    public async Task<ApiResponseDTO<NotificationFeedResponseDTO>> GetByRecipientAsync(
         Guid recipientId, int pageNumber = 1, int pageSize = 10,
-        NotificationType? type = null, DateTime? dateFrom = null, DateTime? dateTo = null)
+        NotificationType? type = null, DateTime? dateFrom = null, DateTime? dateTo = null,
+        string? category = null, bool? isRead = null, string? search = null, bool includeCounts = false)
     {
         pageNumber = Math.Max(1, pageNumber);
         pageSize = Math.Clamp(pageSize, 1, 100);
 
-        var query = _db.Notifications
+        if (!NotificationCategoryMapper.TryGetTypes(category, out var categoryTypes))
+            return ApiResponseDTO<NotificationFeedResponseDTO>.Failure($"Unknown notification category '{category}'");
+
+        // Scope shared by the page and the summary: recipient, date range and search
+        var scope = _db.Notifications
             .AsNoTracking()
             .Where(n => n.RecipientId == recipientId);
 
-        if (type.HasValue)
-            query = query.Where(n => n.Type == type.Value);
-
         if (dateFrom.HasValue)
         {
-            var startUtc = DateTime.SpecifyKind(dateFrom.Value.Date, DateTimeKind.Utc);
-            query = query.Where(n => n.CreatedAt >= startUtc);
+            var startUtc = ToUtcRangeStart(dateFrom.Value);
+            scope = scope.Where(n => n.CreatedAt >= startUtc);
         }
 
         if (dateTo.HasValue)
         {
-            var endUtc = DateTime.SpecifyKind(dateTo.Value.Date.AddDays(1), DateTimeKind.Utc);
-            query = query.Where(n => n.CreatedAt < endUtc);
+            var endUtc = ToUtcRangeEnd(dateTo.Value);
+            scope = scope.Where(n => n.CreatedAt < endUtc);
         }
+
+        var term = search?.Trim();
+        if (!string.IsNullOrEmpty(term))
+        {
+            if (term.Length > MaxSearchLength)
+                term = term[..MaxSearchLength];
+            term = term.ToLowerInvariant();
+            scope = scope.Where(n => n.Title.ToLower().Contains(term) || n.Message.ToLower().Contains(term));
+        }
+
+        var query = scope;
+
+        if (type.HasValue)
+            query = query.Where(n => n.Type == type.Value);
+
+        if (categoryTypes is not null)
+            query = query.Where(n => categoryTypes.Contains(n.Type));
+
+        if (isRead.HasValue)
+            query = query.Where(n => n.IsRead == isRead.Value);
 
         var totalCount = await query.CountAsync();
 
@@ -230,15 +254,73 @@ public class NotificationService : INotificationService
             })
             .ToListAsync();
 
-        var paginatedResult = new PaginatedResponseDTO<NotificationResponseDTO>
+        var feed = new NotificationFeedResponseDTO
         {
             Items = notifications,
             TotalCount = totalCount,
             PageNumber = pageNumber,
-            PageSize = pageSize
+            PageSize = pageSize,
+            Summary = includeCounts ? await BuildSummaryAsync(scope, isRead) : null
         };
 
-        return ApiResponseDTO<PaginatedResponseDTO<NotificationResponseDTO>>.Success(paginatedResult);
+        return ApiResponseDTO<NotificationFeedResponseDTO>.Success(feed);
+    }
+
+    /// <summary>
+    /// One GROUP BY (Type, IsRead) over the scoped rows (at most 12 x 2 groups), folded into the
+    /// read/unread totals and per-category counts in memory.
+    /// </summary>
+    private static async Task<NotificationSummaryDTO> BuildSummaryAsync(IQueryable<Notification> scope, bool? isRead)
+    {
+        var groups = await scope
+            .GroupBy(n => new { n.Type, n.IsRead })
+            .Select(g => new { g.Key.Type, g.Key.IsRead, Count = g.Count() })
+            .ToListAsync();
+
+        var summary = new NotificationSummaryDTO();
+        summary.CategoryCounts[NotificationCategoryMapper.All] = 0;
+        foreach (var key in NotificationCategoryMapper.CategoryKeys)
+            summary.CategoryCounts[key] = 0;
+
+        foreach (var group in groups)
+        {
+            summary.TotalCount += group.Count;
+            if (group.IsRead)
+                summary.ReadCount += group.Count;
+            else
+                summary.UnreadCount += group.Count;
+
+            if (isRead.HasValue && group.IsRead != isRead.Value)
+                continue;
+
+            summary.CategoryCounts[NotificationCategoryMapper.All] += group.Count;
+            summary.CategoryCounts[NotificationCategoryMapper.GetCategory(group.Type)] += group.Count;
+        }
+
+        return summary;
+    }
+
+    // Date-only values (no time of day) keep the original whole-day semantics; values with a time
+    // (e.g. "last 24 hours") are used exactly. Local values from model binding are converted to UTC.
+    private static DateTime ToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Local => value.ToUniversalTime(),
+        DateTimeKind.Unspecified => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+        _ => value
+    };
+
+    private static DateTime ToUtcRangeStart(DateTime value)
+    {
+        if (value.Kind != DateTimeKind.Local && value.TimeOfDay == TimeSpan.Zero)
+            return DateTime.SpecifyKind(value.Date, DateTimeKind.Utc);
+        return ToUtc(value);
+    }
+
+    private static DateTime ToUtcRangeEnd(DateTime value)
+    {
+        if (value.Kind != DateTimeKind.Local && value.TimeOfDay == TimeSpan.Zero)
+            return DateTime.SpecifyKind(value.Date.AddDays(1), DateTimeKind.Utc);
+        return ToUtc(value);
     }
 
     public async Task<ApiResponseDTO<int>> GetUnreadCountAsync(Guid recipientId)
@@ -271,22 +353,29 @@ public class NotificationService : INotificationService
 
     public async Task<ApiResponseDTO<bool>> MarkAllAsReadAsync(Guid recipientId)
     {
-        var unreadNotifications = await _db.Notifications
-            .Where(n => n.RecipientId == recipientId && !n.IsRead)
-            .ToListAsync();
+        var unread = _db.Notifications.Where(n => n.RecipientId == recipientId && !n.IsRead);
+        int updatedCount;
 
-        foreach (var notification in unreadNotifications)
+        if (_db.Database.IsRelational())
         {
-            notification.IsRead = true;
+            // One UPDATE statement, no entity materialisation (EF Core 7+ ExecuteUpdate)
+            updatedCount = await unread.ExecuteUpdateAsync(s => s.SetProperty(n => n.IsRead, true));
         }
-
-        await _db.SaveChangesAsync();
+        else
+        {
+            // EF InMemory (unit tests) does not support ExecuteUpdate
+            var unreadNotifications = await unread.ToListAsync();
+            foreach (var notification in unreadNotifications)
+                notification.IsRead = true;
+            await _db.SaveChangesAsync();
+            updatedCount = unreadNotifications.Count;
+        }
 
         var user = await _db.Users.FindAsync(recipientId);
         var userName = user is not null ? $"{user.FirstName} {user.LastName}".Trim() : recipientId.ToString();
 
         await AuditNotificationAsync(recipientId, null, "read-all",
-            $"All notifications marked as read by {userName} ({unreadNotifications.Count} notifications)");
+            $"All notifications marked as read by {userName} ({updatedCount} notifications)");
 
         return ApiResponseDTO<bool>.Success(true, "All notifications marked as read");
     }
