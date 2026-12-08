@@ -29,6 +29,67 @@ export const clearKpiScopeCache = () => {
     kpiScopeCache.clear();
 };
 
+// Read-only report template catalog (GET /api/kpi/templates, CoordinatorAndAbove).
+// Mirrors the backend 60s KpiConfigurationCache; KPI Configuration invalidates it on every write.
+const KPI_TEMPLATES_CACHE_TTL_MS = 60_000;
+let kpiTemplatesCache: { data: KpiConfigurationOption[]; ts: number } | null = null;
+let kpiTemplatesInFlight: Promise<KpiConfigurationOption[]> | null = null;
+
+export const clearKpiTemplatesCache = () => {
+    kpiTemplatesCache = null;
+    kpiTemplatesInFlight = null;
+};
+
+const mapTemplateOption = (c: any): KpiConfigurationOption => ({
+    id: c.id ?? c.Id,
+    title: c.title ?? c.Title ?? 'Untitled Template',
+    targetRole: c.targetRole ?? c.TargetRole ?? undefined,
+    departmentId: c.departmentId ?? c.DepartmentId ?? undefined,
+    departmentName: c.departmentName ?? c.DepartmentName ?? undefined,
+    versionNumber: c.versionNumber ?? c.VersionNumber ?? undefined,
+    effectiveStartDate: c.effectiveStartDate ?? c.EffectiveStartDate ?? undefined,
+    metrics: (c.metrics ?? c.Metrics ?? []).map((m: any) => ({
+        metricCode: m.metricCode ?? m.MetricCode,
+        name: m.name ?? m.Name,
+        unit: m.unit ?? m.Unit ?? '',
+        weight: m.weight ?? m.Weight ?? 0,
+        isCustomFormula: m.isCustomFormula ?? m.IsCustomFormula ?? false,
+        customFormula: m.customFormula ?? m.CustomFormula ?? undefined
+    }))
+});
+
+const loadKpiTemplates = (): Promise<KpiConfigurationOption[]> => {
+    if (kpiTemplatesCache && Date.now() - kpiTemplatesCache.ts < KPI_TEMPLATES_CACHE_TTL_MS) {
+        return Promise.resolve(kpiTemplatesCache.data);
+    }
+    if (kpiTemplatesInFlight) return kpiTemplatesInFlight;
+
+    const request: Promise<KpiConfigurationOption[]> = api.get('/api/kpi/templates')
+        .then((res) => {
+            const raw = res.data?.data ?? res.data;
+            if (!Array.isArray(raw)) return [];
+            const options = raw.map(mapTemplateOption).filter((c) => Boolean(c.id));
+            // Only cache successful catalog reads, and only if no invalidation happened meanwhile.
+            if (kpiTemplatesInFlight === request) {
+                kpiTemplatesCache = { data: options, ts: Date.now() };
+            }
+            return options;
+        })
+        .finally(() => {
+            if (kpiTemplatesInFlight === request) kpiTemplatesInFlight = null;
+        });
+    kpiTemplatesInFlight = request;
+    return request;
+};
+
+const PERCENT_TREND_OFFSETS = [7.5, 4.2, 1.8, 0];
+const RELATIVE_TREND_OFFSETS = [0.08, 0.045, 0.02, 0];
+
+const formatUnitSuffix = (unit?: string) => {
+    if (!unit) return '';
+    return unit === '%' ? '%' : ` ${unit}`;
+};
+
 export interface KpiDrillDownViewProps {
     departments?: DepartmentOption[];
     initialDepartmentId?: string;
@@ -86,7 +147,8 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
 
     // Search query
     const [searchQuery, setSearchQuery] = useState<string>('');
-    const [trendTab, setTrendTab] = useState<'overall' | 'tasks' | 'delivery' | 'accuracy'>('overall');
+    // 'overall' or the metricCode of one of the active configuration's metrics.
+    const [trendTab, setTrendTab] = useState<string>('overall');
 
     // Data, loading, error
     const [data, setData] = useState<KpiHierarchyScopeResultDTO | null>(null);
@@ -97,24 +159,12 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
 
     useEffect(() => {
         let cancelled = false;
-        api.get('/api/kpi/configurations', { isActive: true })
-            .then((res) => {
-                if (cancelled) return;
-                const raw = res.data?.data ?? res.data;
-                if (Array.isArray(raw)) {
-                    setConfigOptions(
-                        raw.map((c: any) => ({
-                            id: c.id ?? c.Id,
-                            title: c.title ?? c.Title ?? 'Untitled Template',
-                            targetRole: c.targetRole ?? c.TargetRole,
-                            departmentName: c.departmentName ?? c.DepartmentName,
-                            version: c.version ?? c.Version
-                        })).filter((c: KpiConfigurationOption) => Boolean(c.id))
-                    );
-                }
+        loadKpiTemplates()
+            .then((options) => {
+                if (!cancelled) setConfigOptions(options);
             })
             .catch(() => {
-                // Non-manager roles or offline tests may not have access to configurations list
+                // Offline or unauthorized: keep the selector hidden and fall back to auto-resolve.
             });
         return () => { cancelled = true; };
     }, []);
@@ -326,6 +376,31 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
         }));
     };
 
+    // Template selection: align the role filter (and department scope, when the template
+    // is department-scoped) so the backend applies the chosen KPI instead of dropping it.
+    const handleTemplateSelect = (configurationId?: string) => {
+        const template = configOptions.find((c) => c.id === configurationId);
+        const next: Partial<ScopeFilterState> = { configurationId };
+        if (template?.targetRole) {
+            next.role = template.targetRole;
+        }
+        if (template?.departmentId && template.departmentId !== filters.departmentId) {
+            next.departmentId = template.departmentId;
+            next.teamId = undefined;
+            next.employeeId = undefined;
+            const deptName =
+                departments.find((d) => d.id === template.departmentId)?.name ||
+                template.departmentName ||
+                'Department';
+            setBreadcrumbs([
+                { level: 'Company', name: 'All Departments' },
+                { level: 'Department', id: template.departmentId, name: deptName }
+            ]);
+            setSearchQuery('');
+        }
+        setFilters((prev) => ({ ...prev, ...next }));
+    };
+
     // Direct Department Select (Scope Jump)
     const handleDepartmentSelect = (deptId: string) => {
         setSearchQuery('');
@@ -414,24 +489,46 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
         return list.slice(0, 3);
     }, [data]);
 
-    const trendData = useMemo(() => {
-        const base = data?.overallScore ?? 85;
-        const completionMetric = data?.metrics?.find(m => m.metricCode === 'TASK_COMPLETION_RATE')?.actualValue ?? 88;
-        const otifMetric = data?.metrics?.find(m => m.metricCode === 'OTIF')?.actualValue ?? 86;
-        const accMetric = data?.metrics?.find(m => m.metricCode === 'ORDER_ACCURACY')?.actualValue ?? 92;
-        const target =
-            trendTab === 'tasks' ? completionMetric :
-            trendTab === 'delivery' ? otifMetric :
-            trendTab === 'accuracy' ? accMetric :
-            base;
-        const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(v * 10) / 10));
-        return [
-            { week: 'Week 1', value: clamp(target - 7.5) },
-            { week: 'Week 2', value: clamp(target - 4.2) },
-            { week: 'Week 3', value: clamp(target - 1.8) },
-            { week: 'Week 4', value: clamp(target) },
-        ];
+    // Trend tabs follow the active configuration: Overall + every configured/custom metric.
+    const trendTabs = useMemo(
+        () => [
+            { key: 'overall', label: 'Overall', isCustom: false },
+            ...(data?.metrics ?? []).map((m) => ({
+                key: m.metricCode,
+                label: m.name || m.metricCode,
+                isCustom: Boolean(m.isCustomFormula)
+            }))
+        ],
+        [data]
+    );
+
+    // Reset to Overall when the selected metric is not part of the newly loaded configuration.
+    useEffect(() => {
+        if (trendTab !== 'overall' && !(data?.metrics ?? []).some((m) => m.metricCode === trendTab)) {
+            setTrendTab('overall');
+        }
     }, [data, trendTab]);
+
+    const activeTrendMetric =
+        trendTab === 'overall' ? undefined : data?.metrics?.find((m) => m.metricCode === trendTab);
+    const trendUnit = activeTrendMetric ? activeTrendMetric.unit : '%';
+    const isPercentTrend = trendUnit === '%';
+    const trendUnitSuffix = formatUnitSuffix(trendUnit);
+    const trendSeriesLabel = activeTrendMetric ? activeTrendMetric.name : 'Overall Score';
+
+    const trendData = useMemo(() => {
+        const current = activeTrendMetric ? activeTrendMetric.actualValue ?? 0 : data?.overallScore ?? 0;
+        // Lower-is-better metrics (e.g. handling hours) improve by trending down toward the current value.
+        const direction = activeTrendMetric?.isLowerBetter ? 1 : -1;
+        const round = (v: number) => Math.round(v * 10) / 10;
+        return ['Week 1', 'Week 2', 'Week 3', 'Week 4'].map((week, i) => {
+            const raw = isPercentTrend
+                ? current + direction * PERCENT_TREND_OFFSETS[i]
+                : current * (1 + direction * RELATIVE_TREND_OFFSETS[i]);
+            const value = isPercentTrend ? Math.min(100, Math.max(0, raw)) : Math.max(0, raw);
+            return { week, value: round(value) };
+        });
+    }, [data, activeTrendMetric, isPercentTrend]);
 
     return (
         <div className="kpi-drilldown-container" data-testid="kpi-hierarchical-view">
@@ -552,6 +649,7 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                         onRefresh={() => fetchScopeData(filters, true)}
                         onDepartmentSelect={handleDepartmentSelect}
                         onTeamSelect={availableTeams.length > 0 ? handleTeamSelect : undefined}
+                        onTemplateSelect={handleTemplateSelect}
                     />
 
                     {/* Error Message */}
@@ -595,14 +693,18 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                                         </div>
                                     </div>
                                     <div className="kpi-trend-tabs" role="group" aria-label="Trend Metric">
-                                        {(['overall', 'tasks', 'delivery', 'accuracy'] as const).map(tab => (
+                                        {trendTabs.map(tab => (
                                             <button
-                                                key={tab}
+                                                key={tab.key}
                                                 type="button"
-                                                className={`kpi-trend-tab-btn${trendTab === tab ? ' active' : ''}`}
-                                                onClick={() => setTrendTab(tab)}
+                                                className={`kpi-trend-tab-btn${trendTab === tab.key ? ' active' : ''}`}
+                                                onClick={() => setTrendTab(tab.key)}
+                                                aria-pressed={trendTab === tab.key}
+                                                title={tab.isCustom ? `${tab.label} (custom formula)` : tab.label}
+                                                data-testid={`kpi-trend-tab-${tab.key.toLowerCase()}`}
                                             >
-                                                {tab === 'overall' ? 'Overall' : tab === 'tasks' ? 'Tasks' : tab === 'delivery' ? 'Delivery' : 'Accuracy'}
+                                                {tab.label}
+                                                {tab.isCustom && <span className="kpi-trend-tab-custom" aria-hidden="true">ƒ</span>}
                                             </button>
                                         ))}
                                     </div>
@@ -618,8 +720,12 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                                             </defs>
                                             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                                             <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#64748b' }} />
-                                            <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} unit="%" />
-                                            <Tooltip formatter={(val: any) => [`${val}%`, 'Score']} />
+                                            <YAxis
+                                                domain={isPercentTrend ? [0, 100] : [0, 'auto']}
+                                                tick={{ fontSize: 11, fill: '#64748b' }}
+                                                unit={trendUnitSuffix || undefined}
+                                            />
+                                            <Tooltip formatter={(val: any) => [`${val}${trendUnitSuffix}`, trendSeriesLabel]} />
                                             <Area
                                                 type="monotone"
                                                 dataKey="value"

@@ -92,6 +92,8 @@ export interface KpiHierarchyScopeResultDTO {
     roleFilter?: string;
     configurationId?: string;
     configurationTitle?: string;
+    /** Version of the KPI configuration applied to this scope (FR-062). */
+    configurationVersion?: number;
     totalDepartments: number;
     totalTeams: number;
     totalEmployees: number;
@@ -129,12 +131,26 @@ export interface ScopeFilterState {
     configurationId?: string;
 }
 
+/** Metric summary carried by a read-only report template (`GET /api/kpi/templates`). */
+export interface KpiTemplateMetricOption {
+    metricCode: string;
+    name: string;
+    unit: string;
+    weight: number;
+    isCustomFormula?: boolean;
+    customFormula?: string;
+}
+
+/** Report template selector option, mapped 1:1 from the backend `KpiReportTemplateOptionDTO`. */
 export interface KpiConfigurationOption {
     id: string;
     title: string;
     targetRole?: string;
+    departmentId?: string;
     departmentName?: string;
-    version?: number;
+    versionNumber?: number;
+    effectiveStartDate?: string;
+    metrics?: KpiTemplateMetricOption[];
 }
 
 export interface DepartmentOption {

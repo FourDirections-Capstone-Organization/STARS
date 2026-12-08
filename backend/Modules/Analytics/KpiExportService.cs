@@ -304,7 +304,7 @@ public class KpiExportService : IKpiExportService
                                 .FontSize(16).Bold().FontColor("#00A99D");
                             titleCol.Item().Text($"Scope: {scopeResult.ScopeLevel} — {scopeResult.ScopeName} | Period: {scopeResult.PeriodStart:MMM dd, yyyy} — {scopeResult.PeriodEnd:MMM dd, yyyy}")
                                 .FontSize(9.5f).FontColor(Colors.Grey.Darken2);
-                            titleCol.Item().Text($"Role Filter: {scopeResult.RoleFilter ?? "All Roles"} | Configuration: {scopeResult.ConfigurationTitle ?? "Standard Default Configuration"}")
+                            titleCol.Item().Text($"Role Filter: {scopeResult.RoleFilter ?? "All Roles"} | Configuration: {FormatConfigurationLabel(scopeResult.ConfigurationTitle, scopeResult.ConfigurationVersion)}")
                                 .FontSize(8.5f).Italic().FontColor(Colors.Grey.Darken1);
                         });
 
@@ -335,6 +335,58 @@ public class KpiExportService : IKpiExportService
                         statRow.RelativeItem().Text($"Accurate: {scopeResult.AccurateTasksCount}").FontSize(8);
                         statRow.RelativeItem().Text($"Reworks: {scopeResult.ReworkTasksCount}").FontSize(8);
                     });
+
+                    // Configured / custom KPI metrics breakdown (ISO 22400-2: definition, formula, target, weight, rating)
+                    if (scopeResult.Metrics.Count > 0)
+                    {
+                        col.Item().PaddingTop(8).Text("Configured KPI Metrics Breakdown").FontSize(10.5f).Bold().FontColor("#1E293B");
+                        col.Item().PaddingTop(4).Table(table =>
+                        {
+                            table.ColumnsDefinition(columns =>
+                            {
+                                columns.RelativeColumn(1.4f); // Code
+                                columns.RelativeColumn(4f);   // Metric + formula
+                                columns.RelativeColumn(1.2f); // Target
+                                columns.RelativeColumn(1.2f); // Actual
+                                columns.RelativeColumn(1f);   // Weight
+                                columns.RelativeColumn(1f);   // Rating
+                                columns.RelativeColumn(1f);   // Points
+                            });
+
+                            table.Header(header =>
+                            {
+                                header.Cell().Background("#00A99D").Padding(3).Text("Code").Bold().FontColor(Colors.White).FontSize(7.5f);
+                                header.Cell().Background("#00A99D").Padding(3).Text("Metric").Bold().FontColor(Colors.White).FontSize(7.5f);
+                                header.Cell().Background("#00A99D").Padding(3).Text("Target").Bold().FontColor(Colors.White).FontSize(7.5f);
+                                header.Cell().Background("#00A99D").Padding(3).Text("Actual").Bold().FontColor(Colors.White).FontSize(7.5f);
+                                header.Cell().Background("#00A99D").Padding(3).Text("Weight").Bold().FontColor(Colors.White).FontSize(7.5f);
+                                header.Cell().Background("#00A99D").Padding(3).Text("Rating").Bold().FontColor(Colors.White).FontSize(7.5f);
+                                header.Cell().Background("#00A99D").Padding(3).Text("Points").Bold().FontColor(Colors.White).FontSize(7.5f);
+                            });
+
+                            var metricRowIndex = 0;
+                            foreach (var m in scopeResult.Metrics)
+                            {
+                                var bg = metricRowIndex % 2 == 0 ? Colors.White : Colors.Grey.Lighten5;
+                                metricRowIndex++;
+
+                                table.Cell().Background(bg).Padding(3).Text(m.MetricCode).FontSize(7.5f);
+                                table.Cell().Background(bg).Padding(3).Column(nameCol =>
+                                {
+                                    nameCol.Item().Text(m.Name).FontSize(7.5f);
+                                    if (m.IsCustomFormula && !string.IsNullOrWhiteSpace(m.CustomFormula))
+                                    {
+                                        nameCol.Item().Text($"Custom formula: {m.CustomFormula}").FontSize(6.5f).Italic().FontColor(Colors.Grey.Darken1);
+                                    }
+                                });
+                                table.Cell().Background(bg).Padding(3).Text($"{m.TargetValue:F1}{m.Unit}").FontSize(7.5f);
+                                table.Cell().Background(bg).Padding(3).Text($"{m.ActualValue:F1}{m.Unit}").Bold().FontSize(7.5f);
+                                table.Cell().Background(bg).Padding(3).Text($"{m.Weight:F0}%").FontSize(7.5f);
+                                table.Cell().Background(bg).Padding(3).Text(m.Rating).Bold().FontColor(GetRatingColor(m.Rating)).FontSize(7.5f);
+                                table.Cell().Background(bg).Padding(3).Text($"{m.WeightedScore:F1}").Bold().FontSize(7.5f);
+                            }
+                        });
+                    }
 
                     // Employee Table
                     col.Item().PaddingTop(8).Text("Employee Scorecard Breakdown").FontSize(10.5f).Bold().FontColor("#1E293B");
@@ -455,6 +507,9 @@ public class KpiExportService : IKpiExportService
         worksheet.Cell(6, 7).Value = "Total Completed:";
         worksheet.Cell(6, 7).Style.Font.Bold = true;
         worksheet.Cell(6, 8).Value = scopeResult.CompletedTasksCount;
+        worksheet.Cell(4, 7).Value = "Configuration:";
+        worksheet.Cell(4, 7).Style.Font.Bold = true;
+        worksheet.Cell(4, 8).Value = FormatConfigurationLabel(scopeResult.ConfigurationTitle, scopeResult.ConfigurationVersion);
 
         // Employee Table Header
         var headerRow = 8;
@@ -506,9 +561,86 @@ public class KpiExportService : IKpiExportService
 
         worksheet.Columns().AdjustToContents();
 
+        AddScopeMetricsWorksheet(workbook, scopeResult);
+
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         return stream.ToArray();
+    }
+
+    private static void AddScopeMetricsWorksheet(XLWorkbook workbook, KpiHierarchyScopeResultDTO scopeResult)
+    {
+        var sheet = workbook.Worksheets.Add("KPI Metrics");
+        sheet.ShowGridLines = true;
+
+        sheet.Cell(1, 1).Value = "Configured KPI Metrics";
+        sheet.Cell(1, 1).Style.Font.Bold = true;
+        sheet.Cell(1, 1).Style.Font.FontSize = 14;
+        sheet.Cell(1, 1).Style.Font.FontColor = XLColor.FromHtml("#00A99D");
+        sheet.Range(1, 1, 1, 13).Merge();
+
+        sheet.Cell(2, 1).Value = $"Configuration: {FormatConfigurationLabel(scopeResult.ConfigurationTitle, scopeResult.ConfigurationVersion)} | Scope: {scopeResult.ScopeLevel} ({scopeResult.ScopeName})";
+        sheet.Cell(2, 1).Style.Font.FontSize = 10;
+        sheet.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#64748B");
+        sheet.Range(2, 1, 2, 13).Merge();
+
+        var headerRow = 4;
+        var headers = new[]
+        {
+            "Metric Code", "Metric Name", "Custom Formula", "Actual Value", "Unit", "Target Value",
+            "Weight (%)", "Green Threshold", "Amber Threshold", "Red Threshold", "Lower Is Better",
+            "Rating", "Weighted Score"
+        };
+
+        for (int i = 0; i < headers.Length; i++)
+        {
+            var cell = sheet.Cell(headerRow, i + 1);
+            cell.Value = headers[i];
+            cell.Style.Font.Bold = true;
+            cell.Style.Font.FontColor = XLColor.White;
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#00A99D");
+            cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        }
+
+        var row = headerRow + 1;
+        foreach (var m in scopeResult.Metrics)
+        {
+            sheet.Cell(row, 1).Value = m.MetricCode;
+            sheet.Cell(row, 2).Value = m.Name;
+            sheet.Cell(row, 3).Value = m.IsCustomFormula && !string.IsNullOrWhiteSpace(m.CustomFormula) ? m.CustomFormula : "-";
+            sheet.Cell(row, 4).Value = m.ActualValue;
+            sheet.Cell(row, 5).Value = m.Unit;
+            sheet.Cell(row, 6).Value = m.TargetValue;
+            sheet.Cell(row, 7).Value = m.Weight;
+            sheet.Cell(row, 8).Value = m.GreenThreshold;
+            sheet.Cell(row, 9).Value = m.AmberThreshold;
+            sheet.Cell(row, 10).Value = m.RedThreshold;
+            sheet.Cell(row, 11).Value = m.IsLowerBetter ? "Yes" : "No";
+            sheet.Cell(row, 12).Value = m.Rating;
+            sheet.Cell(row, 13).Value = m.WeightedScore;
+
+            if (row % 2 == 0)
+            {
+                sheet.Range(row, 1, row, headers.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#F8FAFC");
+            }
+
+            row++;
+        }
+
+        sheet.Cell(row + 1, 1).Value = "Overall Score:";
+        sheet.Cell(row + 1, 1).Style.Font.Bold = true;
+        sheet.Cell(row + 1, 2).Value = scopeResult.OverallScore;
+        sheet.Cell(row + 1, 4).Value = "Overall Rating:";
+        sheet.Cell(row + 1, 4).Style.Font.Bold = true;
+        sheet.Cell(row + 1, 5).Value = scopeResult.OverallRating;
+
+        sheet.Columns().AdjustToContents();
+    }
+
+    private static string FormatConfigurationLabel(string? title, int? version)
+    {
+        var label = string.IsNullOrWhiteSpace(title) ? "Standard Default Configuration" : title;
+        return version.HasValue ? $"{label} (v{version.Value})" : label;
     }
 
     private static string GetRatingColor(string rating)

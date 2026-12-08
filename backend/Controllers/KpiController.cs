@@ -338,6 +338,7 @@ public class KpiController : ControllerBase
                     RoleFilter = parsedRole?.ToString() ?? empResult.Role,
                     ConfigurationId = empResult.ConfigurationId,
                     ConfigurationTitle = empResult.ConfigurationTitle,
+                    ConfigurationVersion = empResult.ConfigurationVersion,
                     TotalDepartments = empResult.DepartmentId.HasValue ? 1 : 0,
                     TotalTeams = 0,
                     TotalEmployees = 1,
@@ -470,6 +471,7 @@ public class KpiController : ControllerBase
                     RoleFilter = parsedRole?.ToString() ?? empResult.Role,
                     ConfigurationId = empResult.ConfigurationId,
                     ConfigurationTitle = empResult.ConfigurationTitle,
+                    ConfigurationVersion = empResult.ConfigurationVersion,
                     TotalDepartments = empResult.DepartmentId.HasValue ? 1 : 0,
                     TotalTeams = 0,
                     TotalEmployees = 1,
@@ -647,6 +649,82 @@ public class KpiController : ControllerBase
             _logger.LogError(ex, "Unexpected error evaluating KPI for team {TeamId}", teamId);
             return StatusCode(500, ApiResponseDTO<TeamKpiEvaluationResultDTO>.Failure(
                 "An unexpected error occurred while calculating team KPI evaluation."));
+        }
+    }
+
+    #endregion
+
+    #region Reports Template Catalog
+
+    /// <summary>
+    /// Read-only KPI template catalog for the Reports template selector (Coordinator and above).
+    /// Returns active, latest-version configurations (superseded parent versions excluded) plus the default
+    /// seed, served from IMemoryCache (60s TTL, invalidated on every Manager write). Configuration CRUD stays
+    /// ManagerOnly under GET /api/kpi/configurations (FR-063).
+    /// </summary>
+    [HttpGet("templates")]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
+    public async Task<IActionResult> GetReportTemplates(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (_memoryCache != null
+                && _memoryCache.TryGetValue(KpiConfigurationCache.ReportTemplatesKey, out List<KpiReportTemplateOptionDTO>? cached)
+                && cached != null)
+            {
+                return Ok(ApiResponseDTO<List<KpiReportTemplateOptionDTO>>.Success(
+                    cached,
+                    "KPI report templates retrieved successfully."));
+            }
+
+            var supersededIds = _db.KpiConfigurations
+                .Where(c => c.IsActive && c.ParentConfigurationId != null)
+                .Select(c => c.ParentConfigurationId!.Value);
+
+            var templates = await _db.KpiConfigurations
+                .AsNoTracking()
+                .AsSplitQuery()
+                .Where(c => c.IsActive || c.Id == KpiDefaultSeeder.DefaultConfigurationId)
+                .Where(c => !supersededIds.Contains(c.Id))
+                .OrderBy(c => c.Title)
+                .ThenByDescending(c => c.VersionNumber)
+                .Select(c => new KpiReportTemplateOptionDTO
+                {
+                    Id = c.Id,
+                    Title = c.Title,
+                    TargetRole = c.TargetRole,
+                    DepartmentId = c.DepartmentId,
+                    DepartmentName = c.Department != null ? c.Department.Name : null,
+                    VersionNumber = c.VersionNumber,
+                    EffectiveStartDate = c.EffectiveStartDate,
+                    EffectiveEndDate = c.EffectiveEndDate,
+                    IsActive = c.IsActive,
+                    Metrics = c.Items
+                        .OrderBy(i => i.Order)
+                        .Select(i => new KpiReportTemplateMetricDTO
+                        {
+                            MetricCode = i.MetricCode,
+                            Name = i.Name,
+                            Unit = i.Unit,
+                            Weight = i.Weight,
+                            IsCustomFormula = i.IsCustomFormula || (i.CustomFormula != null && i.CustomFormula != ""),
+                            CustomFormula = i.CustomFormula
+                        })
+                        .ToList()
+                })
+                .ToListAsync(cancellationToken);
+
+            _memoryCache?.Set(KpiConfigurationCache.ReportTemplatesKey, templates, KpiConfigurationCache.Ttl);
+
+            return Ok(ApiResponseDTO<List<KpiReportTemplateOptionDTO>>.Success(
+                templates,
+                "KPI report templates retrieved successfully."));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unexpected error retrieving KPI report templates.");
+            return StatusCode(500, ApiResponseDTO<List<KpiReportTemplateOptionDTO>>.Failure(
+                "An unexpected error occurred while retrieving KPI report templates."));
         }
     }
 
