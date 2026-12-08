@@ -1,6 +1,6 @@
 # Implementation Plan: AI Task Title & Description Suggestion Fix & Performance Optimization
 
-**Status:** IN PROGRESS (Phases 0–2 complete)  
+**Status:** COMPLETE (Phases 0–4)  
 **Problem Statement:**  
 In STARS Task Management (across all 4 task creation surfaces: Operations Admin Task Modal, System Admin / Manager Task Modal, AI Task Assignment View, and Client Management / FOMS Task Form), clicking **AI Suggest Title** (and **AI Suggest Description**) displays `"Unable to generate AI suggestion."` even when the backend returns `200 OK`. In addition, the underlying fullstack AI suggestion pipeline suffers from unnecessary latency, deprecated Groq request parameters, missing request cancellation, stale modal state, and misclassified HTTP error codes.
 
@@ -189,7 +189,7 @@ sequenceDiagram
 ### Phase 3: Regression, Edge-Case & Performance Verification
 **Step Branch:** `step-3-ai-task-suggestion-regression-and-perf-verification` (branched from `feature/ai-task-suggestion-fix-and-perf`)
 
-- [ ] **3.1 Backend Unit, Controller & Performance Tests (`backend/Tests/AI-Expert-System-Tests/`)**
+- [x] **3.1 Backend Unit, Controller & Performance Tests (`backend/Tests/AI-Expert-System-Tests/`)**
   - Expand `GroqTaskSuggestionServiceTests.cs` to cover:
     - Request payload verification: confirms `openai/gpt-oss-20b`, `reasoning_effort: "low"`, `max_completion_tokens` (not deprecated `max_tokens`), and strict `json_schema` are sent.
     - Normalized cache-key hits (`"Audit  Route  4"` vs `"audit route 4"` → 1 upstream call).
@@ -197,7 +197,7 @@ sequenceDiagram
     - Failure classification & `TaskController` HTTP status mapping (`400` validation, `429` rate limit, `502` upstream 5xx / empty JSON, `503` missing API key, `504` timeout).
     - Cancellation propagation (`OperationCanceledException` when caller aborts vs `504` when internal 15s timeout fires).
     - **Performance Benchmark Test:** Measure normalized cache-hit throughput/latency (1,000 cache-hit lookups `< 50 ms` total, `< 0.1 ms` avg) and verify zero extra upstream calls.
-- [ ] **3.2 Frontend Unit & Component Tests (`frontend/src/test/AiTaskTextSuggestion.test.tsx`)**
+- [x] **3.2 Frontend Unit & Component Tests (`frontend/src/test/AiTaskTextSuggestion.test.tsx`)**
   - Fix mocks to return realistic **`AxiosResponse`** objects (`{ data: { isSuccess, message, data: { mode, suggestion, fromCache } }, status: 200, ... }`) — eliminating the mock mismatch that hid RC-1.
   - Add tests covering:
     - Title → Description (`mode: "description"`) and Description → Title (`mode: "title"`) end-to-end with `AxiosResponse` unwrapping.
@@ -205,7 +205,7 @@ sequenceDiagram
     - `AbortController` cancellation on unmount / overlapping clicks (no error banner flashed on cancel).
     - Stale suggestion/error auto-clear when source text is cleared (modal reset scenario).
     - Error handling for backend `400`, `429`, `502`, `503`, `504` responses (displays exact server message, never generic fallback when server provides one).
-- [ ] **3.3 Full Regression Suite**
+- [x] **3.3 Full Regression Suite**
   - Run full backend test suite (`dotnet test backend/Tests/Backend.Tests.csproj`) — confirm all existing AI suitability, task management, workflow, notification, and auth tests pass with 0 regressions.
   - Run full frontend test suite (`npm test`), TypeScript check (`npx tsc --noEmit`), and production build (`npm run build`).
   - Commit and merge `step-3-ai-task-suggestion-regression-and-perf-verification` into `feature/ai-task-suggestion-fix-and-perf`.
@@ -213,10 +213,10 @@ sequenceDiagram
 ---
 
 ### Phase 4: Archival, Comprehensive Report & Production PR
-- [ ] **4.1** Verify all Phases 0–3 checklist items are complete and checked off.
-- [ ] **4.2** Archive this completed plan from `docs/AI_TASK_SUGGESTION_FIX_AND_PERF_PLAN.md` to `docs/archived_implementation_plans/AI_TASK_SUGGESTION_FIX_AND_PERF_PLAN.md`.
-- [ ] **4.3** Write a comprehensive verification & implementation report to `docs/reports/AI_TASK_SUGGESTION_FIX_AND_PERF_REPORT.md` documenting all created/modified files, root causes resolved, test results, edge-case coverage, and performance benchmarks.
-- [ ] **4.4** Push `feature/ai-task-suggestion-fix-and-perf` and create a Pull Request into `origin/main` using `gh pr create` (with clean engineering language and **zero** AI/Claude attribution).
+- [x] **4.1** Verify all Phases 0–3 checklist items are complete and checked off.
+- [x] **4.2** Archive this completed plan from `docs/AI_TASK_SUGGESTION_FIX_AND_PERF_PLAN.md` to `docs/archived_implementation_plans/AI_TASK_SUGGESTION_FIX_AND_PERF_PLAN.md`.
+- [x] **4.3** Write a comprehensive verification & implementation report to `docs/reports/AI_TASK_SUGGESTION_FIX_AND_PERF_REPORT.md` documenting all created/modified files, root causes resolved, test results, edge-case coverage, and performance benchmarks.
+- [x] **4.4** Push `feature/ai-task-suggestion-fix-and-perf` and create a Pull Request into `origin/main` using `gh pr create` (with clean engineering language and **zero** AI/Claude attribution).
 
 ---
 
