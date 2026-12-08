@@ -112,22 +112,11 @@ public class SessionTimeoutMiddleware
             return;
         }
 
-        // SEC-08: If user has no active session timestamp and no active sessions, reject and do NOT resuscitate
-        var hasActiveSessionsMap = sessionState.ActiveSessions != null && sessionState.ActiveSessions.Count > 0;
-        if (!sessionState.LastActivityAt.HasValue && !hasActiveSessionsMap)
-        {
-            context.Response.StatusCode = 401;
-            await context.Response.WriteAsJsonAsync(new
-            {
-                message = "Session is terminated or logged out. Please log in again.",
-                code = "SESSION_TERMINATED"
-            });
-            return;
-        }
-
         var sidClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sid)?.Value;
 
-        // Multi-session sid validation (O(1) dictionary lookup)
+        // Multi-session sid validation (O(1) dictionary lookup). Evaluated before the legacy SEC-08
+        // "no session" check so that revoking a user's last active session still reports SESSION_REVOKED
+        // (which drives the client countdown modal) instead of SESSION_TERMINATED.
         if (!string.IsNullOrEmpty(sidClaim) && sessionState.ActiveSessions != null)
         {
             if (!Guid.TryParse(sidClaim, out var tokenSid) ||
@@ -215,6 +204,19 @@ public class SessionTimeoutMiddleware
             }
 
             await _next(context);
+            return;
+        }
+
+        // SEC-08 (legacy tokens without sid, or users without UserSessions rows): if the user has no active
+        // session timestamp, the session was terminated or logged out. Reject and do NOT resuscitate.
+        if (!sessionState.LastActivityAt.HasValue)
+        {
+            context.Response.StatusCode = 401;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                message = "Session is terminated or logged out. Please log in again.",
+                code = "SESSION_TERMINATED"
+            });
             return;
         }
 
