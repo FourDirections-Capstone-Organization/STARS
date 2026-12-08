@@ -2,6 +2,57 @@ import { useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { clearAuthStorage, performLogout, getCentralLoginUrl, getTabAuthItem, setTabAuthItem } from './authRedirect';
 import { isDeviceLoggedIn, isSessionSupersededActive, notifySessionSuperseded } from './sessionSuperseded';
+import { useToast } from '../Toast/Toast';
+import { dispatchNotificationsUpdated } from '../NotificationsTab/notificationMapper';
+
+// ---- Multi-device login alerts (piggybacked on the passive liveness poll) ----
+
+export interface LoginAlert {
+    id: string;
+    title?: string;
+    message?: string;
+    deviceName?: string;
+    location?: string;
+    createdAt?: string;
+}
+
+/** Readable toast length with a manual close button (NN/g: 4-6 s for transient alerts). */
+export const LOGIN_ALERT_TOAST_DURATION = 6000;
+const LOGIN_ALERT_SEEN_KEY_PREFIX = 'stars_seen_login_alert_';
+
+/**
+ * Per-user localStorage key holding the last login alert this browser has shown. Shared by every tab
+ * of the device, so an alert is toasted once per device rather than once per open tab.
+ */
+export function getLoginAlertSeenKey(): string {
+    const userId = getTabAuthItem('userId') || getTabAuthItem('employeeId') || 'anonymous';
+    return `${LOGIN_ALERT_SEEN_KEY_PREFIX}${userId}`;
+}
+
+function readLastSeenLoginAlertId(): string | null {
+    try {
+        return localStorage.getItem(getLoginAlertSeenKey());
+    } catch {
+        return null;
+    }
+}
+
+function passivePollHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+        'X-Heartbeat': 'true',
+        'X-Passive-Poll': 'true',
+        'X-Check-Login-Alert': 'true',
+    };
+    const lastSeen = readLastSeenLoginAlertId();
+    if (lastSeen) headers['X-Last-Login-Alert-Id'] = lastSeen;
+    return headers;
+}
+
+function formatLoginAlertToast(alert: LoginAlert): string {
+    const where = [alert.deviceName, alert.location].filter(Boolean).join(' · ');
+    const title = alert.title?.trim() || 'New sign-in to your account';
+    return `${title}${where ? `: ${where}` : ''}. If this wasn't you, review your active sessions.`;
+}
 
 function handleHeartbeat401(err: unknown): void {
     const status = (err as any)?.response?.status;
@@ -62,6 +113,31 @@ export function useSessionTimeout() {
     const lastVerifiedAt = useRef(0);
     const lastLivenessAttempt = useRef(0);
 
+    const { warning } = useToast();
+    const warningRef = useRef(warning);
+    warningRef.current = warning;
+
+    // 200 { loginAlert } = another session of this account just signed in (204 = nothing new).
+    const handleLoginAlertResponse = useCallback((response: any) => {
+        const alert: LoginAlert | undefined = response?.status === 200 ? response?.data?.loginAlert : undefined;
+        if (!alert?.id) return;
+        const alertId = String(alert.id);
+        const key = getLoginAlertSeenKey();
+
+        let alreadySeen = false;
+        try {
+            alreadySeen = localStorage.getItem(key) === alertId;
+            if (!alreadySeen) localStorage.setItem(key, alertId);
+        } catch {
+            // storage unavailable: still show the alert
+        }
+        // Another tab of this device already showed it (its storage write refreshed this tab too)
+        if (alreadySeen) return;
+
+        warningRef.current(formatLoginAlertToast(alert), { duration: LOGIN_ALERT_TOAST_DURATION });
+        dispatchNotificationsUpdated({ source: 'login-alert', loginAlert: alert });
+    }, []);
+
     const logout = useCallback(async () => {
         if (!isDeviceLoggedIn()) return;
         await performLogout({ reason: 'inactivity' });
@@ -112,6 +188,8 @@ export function useSessionTimeout() {
     // Passive session-liveness check: detects a session revoked from another
     // device. X-Passive-Poll makes the backend validate the session from cache
     // (0 DB queries) without refreshing LastActivityAt (SEC-08 stays accurate).
+    // X-Check-Login-Alert asks the same request whether another session of this
+    // account has just signed in (also answered from cache).
     const checkSessionLiveness = useCallback(async () => {
         if (!isDeviceLoggedIn() || isSessionSupersededActive()) return;
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -121,10 +199,11 @@ export function useSessionTimeout() {
         livenessInFlight.current = true;
         lastLivenessAttempt.current = Date.now();
         try {
-            await axios.get('/api/Auth/ping', {
-                headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' } as any,
+            const response = await axios.get('/api/Auth/ping', {
+                headers: passivePollHeaders() as any,
             });
             lastVerifiedAt.current = Date.now();
+            handleLoginAlertResponse(response);
         } catch (err) {
             const status = (err as any)?.response?.status;
             const code = (err as any)?.response?.data?.code;
@@ -139,7 +218,7 @@ export function useSessionTimeout() {
         } finally {
             livenessInFlight.current = false;
         }
-    }, [refreshToken]);
+    }, [refreshToken, handleLoginAlertResponse]);
 
     const resetTimer = useCallback(() => {
         if (!isDeviceLoggedIn()) {
@@ -197,7 +276,17 @@ export function useSessionTimeout() {
         window.addEventListener('focus', handleReturn);
         window.addEventListener('online', handleReturn);
 
+        // Another tab of this device showed a login alert: refresh this tab's
+        // notifications too, without a second toast.
+        const handleStorage = (e: StorageEvent) => {
+            if (!e.newValue || e.newValue === e.oldValue) return;
+            if (e.key !== getLoginAlertSeenKey()) return;
+            dispatchNotificationsUpdated({ source: 'login-alert', loginAlertId: e.newValue });
+        };
+        window.addEventListener('storage', handleStorage);
+
         return () => {
+            window.removeEventListener('storage', handleStorage);
             if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
             if (heartbeatTimer.current) clearInterval(heartbeatTimer.current);
             if (livenessTimer.current) clearInterval(livenessTimer.current);

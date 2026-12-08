@@ -163,7 +163,7 @@ public class AnnouncementService : IAnnouncementService
                 var previewTitle = announcement.Title.Length > 100 ? announcement.Title[..100] + "..." : announcement.Title;
                 var notificationTitle = priority == "Urgent" ? $"[URGENT] {previewTitle}" : (priority == "Important" ? $"[IMPORTANT] {previewTitle}" : $"Announcement: {previewTitle}");
                 await _notificationService.SendBulkNotificationAsync(
-                    recipients, NotificationType.TaskAssigned, notificationTitle,
+                    recipients, NotificationType.Announcement, notificationTitle,
                     $"{announcement.Title}", null);
             }
         }

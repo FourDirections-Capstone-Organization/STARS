@@ -1,5 +1,6 @@
 namespace Backend.Models.Enums;
 
+// Stored as integer: append new values only, never reorder (existing rows use 0..9).
 public enum NotificationType
 {
     TaskAssigned,
@@ -11,5 +12,7 @@ public enum NotificationType
     TaskResumed,
     TaskOnHold,
     TaskCompleted,
-    TemplateTaskUnassigned
+    TemplateTaskUnassigned,
+    Announcement = 10,
+    SecurityAlert = 11
 }

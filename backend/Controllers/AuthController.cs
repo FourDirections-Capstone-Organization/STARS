@@ -15,10 +15,15 @@ public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;
     private readonly string _frontendUrl;
+    private readonly ISessionStateCache? _sessionStateCache;
 
-    public AuthController(IAuthService authService, IConfiguration configuration)
+    public const string CheckLoginAlertHeader = "X-Check-Login-Alert";
+    public const string LastLoginAlertIdHeader = "X-Last-Login-Alert-Id";
+
+    public AuthController(IAuthService authService, IConfiguration configuration, ISessionStateCache? sessionStateCache = null)
     {
         _authService = authService;
+        _sessionStateCache = sessionStateCache;
         _frontendUrl = configuration["AppSettings:FrontendUrl"]
             ?? throw new InvalidOperationException("FrontendUrl not configured");
     }
@@ -277,12 +282,43 @@ public class AuthController : ControllerBase
     /// Session liveness check. SessionTimeoutMiddleware does the work (O(1) ISessionStateCache lookup;
     /// with X-Passive-Poll: true it never extends LastActivityAt). 204 with no-store so no browser or
     /// proxy can replay a cached success after the session is revoked (RFC 9111 §5.2.2.5).
+    /// With X-Check-Login-Alert: true it also reports a sign-in made by another session of the same
+    /// account (O(1) cache read, no database query): 200 { loginAlert } when one is unseen, else 204.
+    /// X-Last-Login-Alert-Id is the last alert id the client has shown.
     /// </summary>
     [Authorize]
     [HttpGet("ping")]
     public IActionResult Ping()
     {
         SetNoStoreAuthHeaders();
+
+        if (_sessionStateCache != null
+            && string.Equals(Request.Headers[CheckLoginAlertHeader].ToString(), "true", StringComparison.OrdinalIgnoreCase)
+            && GetUserIdFromClaims() is { } userId
+            && GetSessionIdFromClaims() is { } sessionId)
+        {
+            Guid? lastSeenId = Guid.TryParse(Request.Headers[LastLoginAlertIdHeader].ToString(), out var parsed)
+                ? parsed
+                : null;
+
+            var alert = _sessionStateCache.GetLatestOtherSessionLoginAlert(userId, sessionId, lastSeenId);
+            if (alert != null)
+            {
+                return Ok(new
+                {
+                    loginAlert = new
+                    {
+                        id = alert.NotificationId,
+                        title = alert.Title,
+                        message = alert.Message,
+                        deviceName = alert.DeviceName,
+                        location = alert.Location,
+                        createdAt = DateTime.SpecifyKind(alert.CreatedAtUtc, DateTimeKind.Utc)
+                    }
+                });
+            }
+        }
+
         return NoContent();
     }
 

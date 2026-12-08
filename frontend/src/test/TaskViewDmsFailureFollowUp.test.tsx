@@ -344,7 +344,7 @@ describe('STARS ↔ DMS Integration 4: Failed Pickup / Failed Delivery Follow-up
 
         it('classifies notification under Task Assignments category', () => {
             const classification = classifyNotification(mockNotification);
-            expect(classification).toBe('Task Assignments');
+            expect(classification).toBe('assigned');
         });
 
         it('renders notification in NotificationsTab and triggers onViewTask navigation upon click', async () => {

@@ -412,14 +412,14 @@ describe('Integration 2: FOMS Payment Status → STARS Dashboard Visibility', ()
             createdAt: '2026-11-19T11:00:00Z',
         };
 
-        it('classifies Invoice Overdue Alert under Task Overdues', () => {
+        it('classifies Invoice Overdue Alert under Overdue Tasks', () => {
             const classification = classifyNotification(overdueNotification);
-            expect(classification).toBe('Task Overdues');
+            expect(classification).toBe('overdue');
         });
 
         it('classifies Invoice Payment Settled under Task Completions', () => {
             const classification = classifyNotification(settledNotification);
-            expect(classification).toBe('Task Completions');
+            expect(classification).toBe('completed');
         });
 
         it('renders notifications in NotificationsTab and triggers onViewTask on clicking action button', async () => {

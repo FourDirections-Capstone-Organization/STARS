@@ -232,7 +232,7 @@ describe('STARS ↔ DMS Integration 5: Delivery Order Cancelled → STARS Notifi
 
         it('classifies delivery order cancellation under Task Updates category', () => {
             const classification = classifyNotification(mockCancellationNotification);
-            expect(classification).toBe('Task Updates');
+            expect(classification).toBe('update');
         });
 
         it('renders notification and navigates to task details upon clicking', async () => {
