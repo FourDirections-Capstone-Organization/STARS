@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Backend.Modules.TaskManagement.Groq;
@@ -123,8 +124,27 @@ public class GroqChatRequest
     [JsonPropertyName("temperature")]
     public double Temperature { get; set; } = 0.2;
 
+    /// <summary>
+    /// Deprecated by Groq in favour of <see cref="MaxCompletionTokens"/>. Kept for existing callers;
+    /// set to null to omit it from the payload.
+    /// </summary>
     [JsonPropertyName("max_tokens")]
-    public int MaxTokens { get; set; } = 1024;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxTokens { get; set; } = 1024;
+
+    /// <summary>
+    /// Completion token budget. For reasoning models it covers both reasoning and output tokens.
+    /// </summary>
+    [JsonPropertyName("max_completion_tokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxCompletionTokens { get; set; }
+
+    /// <summary>
+    /// Reasoning effort for reasoning models ("low", "medium", "high").
+    /// </summary>
+    [JsonPropertyName("reasoning_effort")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReasoningEffort { get; set; }
 
     [JsonPropertyName("response_format")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -144,6 +164,31 @@ public class GroqResponseFormat
 {
     [JsonPropertyName("type")]
     public string Type { get; set; } = "json_object";
+
+    /// <summary>
+    /// Schema definition, used only when <see cref="Type"/> is "json_schema".
+    /// </summary>
+    [JsonPropertyName("json_schema")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GroqJsonSchema? JsonSchema { get; set; }
+}
+
+/// <summary>
+/// Structured Outputs schema descriptor (response_format.json_schema).
+/// </summary>
+public class GroqJsonSchema
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("strict")]
+    public bool Strict { get; set; }
+
+    /// <summary>
+    /// JSON Schema document, serialized verbatim.
+    /// </summary>
+    [JsonPropertyName("schema")]
+    public JsonElement Schema { get; set; }
 }
 
 public class GroqChatResponse

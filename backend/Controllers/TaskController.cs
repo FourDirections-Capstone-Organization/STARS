@@ -41,7 +41,10 @@ public class TaskController : ControllerBase
     {
         var result = await _taskSuggestionService.SuggestTaskTextAsync(dto, cancellationToken);
         if (!result.IsSuccess)
-            return BadRequest(result);
+        {
+            // 400 validation, 429 rate limited, 502 upstream error, 503 not configured, 504 timeout.
+            return StatusCode(TaskTextSuggestionErrorCodes.ToStatusCode(result.Code), result);
+        }
 
         return Ok(result);
     }

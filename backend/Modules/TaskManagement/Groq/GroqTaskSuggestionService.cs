@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -21,6 +22,12 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
     public const int MaxDescriptionLength = 2000;
     public const int MinTitleLengthForSuggestion = 3;
     public const int MinDescriptionLengthForSuggestion = 10;
+    public const string DefaultSuggestionModel = "openai/gpt-oss-20b";
+    public const int DefaultSuggestionTimeoutSeconds = 15;
+    public const int TitleMaxCompletionTokens = 512;
+    public const int DescriptionMaxCompletionTokens = 1024;
+    public const string SuggestionReasoningEffort = "low";
+    public const string SuggestionSchemaName = "task_text_suggestion";
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly GroqSettings _settings;
@@ -32,6 +39,15 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
         PropertyNameCaseInsensitive = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
+
+    /// <summary>
+    /// Strict Structured Outputs schema: a single required string property "suggestion".
+    /// </summary>
+    private static readonly JsonElement SuggestionSchema = JsonDocument.Parse(
+        """{"type":"object","properties":{"suggestion":{"type":"string"}},"required":["suggestion"],"additionalProperties":false}""")
+        .RootElement.Clone();
+
+    private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     public GroqTaskSuggestionService(
         IHttpClientFactory httpClientFactory,
@@ -51,28 +67,29 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
     {
         if (request == null)
         {
-            return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure("Request payload is required.");
+            return Fail(TaskTextSuggestionFailureKind.Validation, "Request payload is required.");
         }
 
         var mode = (request.Mode ?? string.Empty).Trim().ToLowerInvariant();
         if (mode is not ("description" or "title"))
         {
-            return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(
+            return Fail(TaskTextSuggestionFailureKind.Validation,
                 "Invalid suggestion mode. Supported values are 'description' and 'title'.");
         }
 
-        var trimmedTitle = request.Title?.Trim() ?? string.Empty;
-        var trimmedDescription = request.Description?.Trim() ?? string.Empty;
+        // Clamp oversized input so pasted text cannot inflate prompt tokens and latency.
+        var trimmedTitle = ClampLength(request.Title?.Trim() ?? string.Empty, MaxTitleLength);
+        var trimmedDescription = ClampLength(request.Description?.Trim() ?? string.Empty, MaxDescriptionLength);
 
         if (mode == "description" && trimmedTitle.Length < MinTitleLengthForSuggestion)
         {
-            return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(
+            return Fail(TaskTextSuggestionFailureKind.Validation,
                 $"Please enter a task title with at least {MinTitleLengthForSuggestion} characters before requesting a description suggestion.");
         }
 
         if (mode == "title" && trimmedDescription.Length < MinDescriptionLengthForSuggestion)
         {
-            return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(
+            return Fail(TaskTextSuggestionFailureKind.Validation,
                 $"Please enter a task description with at least {MinDescriptionLengthForSuggestion} characters before requesting a title suggestion.");
         }
 
@@ -97,27 +114,20 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             _logger.LogWarning("Groq API key is not configured for task text suggestion.");
-            return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(
+            return Fail(TaskTextSuggestionFailureKind.ServiceUnavailable,
                 "AI suggestion is unavailable because the Groq API key is not configured.");
         }
 
+        var timeoutSeconds = _settings.SuggestionTimeoutSeconds > 0
+            ? _settings.SuggestionTimeoutSeconds
+            : DefaultSuggestionTimeoutSeconds;
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+        var upstreamToken = linkedCts.Token;
+
         try
         {
-            var systemPrompt = BuildSystemPrompt(mode);
-            var userPrompt = BuildUserPrompt(mode, trimmedTitle, trimmedDescription, request);
-
-            var requestPayload = new GroqChatRequest
-            {
-                Model = string.IsNullOrWhiteSpace(_settings.Model) ? "openai/gpt-oss-120b" : _settings.Model,
-                Temperature = request.Regenerate ? Math.Max(_settings.Temperature, 0.45) : Math.Max(_settings.Temperature, 0.3),
-                MaxTokens = Math.Min(_settings.MaxTokens > 0 ? _settings.MaxTokens : 1024, 1024),
-                ResponseFormat = new GroqResponseFormat { Type = "json_object" },
-                Messages = new List<GroqChatMessage>
-                {
-                    new() { Role = "system", Content = systemPrompt },
-                    new() { Role = "user", Content = userPrompt }
-                }
-            };
+            var requestPayload = BuildChatRequest(mode, trimmedTitle, trimmedDescription, request, ResolveSuggestionModel(_settings));
 
             var client = _httpClientFactory.CreateClient(GroqSuitabilityService.HttpClientName);
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, _settings.Endpoint)
@@ -126,25 +136,36 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
             };
             httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
-            _logger.LogInformation("Calling Groq Chat Completions for task text suggestion (mode: {Mode})", mode);
+            _logger.LogInformation(
+                "Calling Groq Chat Completions for task text suggestion (mode: {Mode}, model: {Model})",
+                mode, requestPayload.Model);
 
-            using var response = await client.SendAsync(httpRequest, cancellationToken);
+            using var response = await client.SendAsync(httpRequest, upstreamToken);
             if (!response.IsSuccessStatusCode)
             {
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError("Groq API error HTTP {StatusCode} during task text suggestion: {ErrorBody}", response.StatusCode, errorBody);
-                return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(
-                    $"AI suggestion service returned an error (HTTP {(int)response.StatusCode}). Please try again.");
+                var errorBody = await response.Content.ReadAsStringAsync(upstreamToken);
+                _logger.LogError(
+                    "Groq API error HTTP {StatusCode} during task text suggestion: {ErrorBody}",
+                    response.StatusCode, ClampLength(errorBody, 500));
+
+                var statusCode = (int)response.StatusCode;
+                return response.StatusCode == HttpStatusCode.TooManyRequests
+                    ? Fail(TaskTextSuggestionFailureKind.RateLimited,
+                        $"AI suggestion service is busy (HTTP {statusCode}). Please wait a moment and try again.")
+                    : Fail(TaskTextSuggestionFailureKind.UpstreamError,
+                        $"AI suggestion service returned an error (HTTP {statusCode}). Please try again.");
             }
 
-            var chatResponse = await response.Content.ReadFromJsonAsync<GroqChatResponse>(JsonOptions, cancellationToken);
+            var chatResponse = await response.Content.ReadFromJsonAsync<GroqChatResponse>(JsonOptions, upstreamToken);
             var rawContent = chatResponse?.Choices?.FirstOrDefault()?.Message?.Content;
 
             var suggestion = ParseAndSanitizeSuggestion(rawContent, mode);
             if (string.IsNullOrWhiteSpace(suggestion))
             {
-                _logger.LogWarning("Groq returned empty or invalid task text suggestion for mode {Mode}", mode);
-                return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(
+                _logger.LogWarning(
+                    "Groq returned empty or invalid task text suggestion for mode {Mode} (finish_reason: {FinishReason})",
+                    mode, chatResponse?.Choices?.FirstOrDefault()?.FinishReason);
+                return Fail(TaskTextSuggestionFailureKind.UpstreamError,
                     "AI suggestion service returned an empty or invalid response. Please try again.");
             }
 
@@ -162,15 +183,103 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // The caller aborted (client disconnected / navigated away): propagate.
             throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            // Internal suggestion timeout or HttpClient.Timeout elapsed.
+            _logger.LogWarning(ex, "Groq task text suggestion timed out for mode {Mode}", mode);
+            return Fail(TaskTextSuggestionFailureKind.Timeout,
+                "AI suggestion service took too long to respond. Please try again.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        {
+            _logger.LogError(ex, "Groq upstream failure while generating task text suggestion for mode {Mode}", mode);
+            return Fail(TaskTextSuggestionFailureKind.UpstreamError,
+                "AI suggestion service is unreachable or returned an invalid response. Please try again.");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unexpected error while generating task text suggestion for mode {Mode}", mode);
-            return ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(
+            return Fail(TaskTextSuggestionFailureKind.InternalError,
                 "Unable to generate AI suggestion right now. Please try again.");
         }
     }
+
+    private static ApiResponseDTO<TaskTextSuggestionResponseDTO> Fail(TaskTextSuggestionFailureKind kind, string message)
+    {
+        var result = ApiResponseDTO<TaskTextSuggestionResponseDTO>.Failure(message);
+        result.Code = TaskTextSuggestionErrorCodes.FromKind(kind);
+        return result;
+    }
+
+    private static string ClampLength(string value, int maxLength) =>
+        value.Length > maxLength ? value[..maxLength].TrimEnd() : value;
+
+    /// <summary>
+    /// Suggestion model precedence: SuggestionModel, then Model, then the 20B default.
+    /// </summary>
+    internal static string ResolveSuggestionModel(GroqSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.SuggestionModel))
+        {
+            return settings.SuggestionModel.Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(settings.Model) ? DefaultSuggestionModel : settings.Model.Trim();
+    }
+
+    /// <summary>
+    /// GPT-OSS models on Groq support reasoning_effort and strict json_schema Structured Outputs.
+    /// </summary>
+    internal static bool IsGptOssModel(string model) =>
+        model.StartsWith("openai/gpt-oss-", StringComparison.OrdinalIgnoreCase);
+
+    internal GroqChatRequest BuildChatRequest(
+        string mode,
+        string title,
+        string description,
+        TaskTextSuggestionRequestDTO request,
+        string model)
+    {
+        var isGptOss = IsGptOssModel(model);
+
+        return new GroqChatRequest
+        {
+            Model = model,
+            Temperature = request.Regenerate ? Math.Max(_settings.Temperature, 0.45) : Math.Max(_settings.Temperature, 0.3),
+            // max_tokens is deprecated on Groq; send max_completion_tokens only.
+            MaxTokens = null,
+            MaxCompletionTokens = mode == "title" ? TitleMaxCompletionTokens : DescriptionMaxCompletionTokens,
+            ReasoningEffort = isGptOss ? SuggestionReasoningEffort : null,
+            ResponseFormat = isGptOss
+                ? new GroqResponseFormat
+                {
+                    Type = "json_schema",
+                    JsonSchema = new GroqJsonSchema
+                    {
+                        Name = SuggestionSchemaName,
+                        Strict = true,
+                        Schema = SuggestionSchema
+                    }
+                }
+                : new GroqResponseFormat { Type = "json_object" },
+            Messages = new List<GroqChatMessage>
+            {
+                new() { Role = "system", Content = BuildSystemPrompt(mode) },
+                new() { Role = "user", Content = BuildUserPrompt(mode, title, description, request) }
+            }
+        };
+    }
+
+    /// <summary>
+    /// Trims, collapses internal whitespace and lowercases text so cache keys ignore casing and spacing.
+    /// </summary>
+    internal static string NormalizeForCacheKey(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : WhitespaceRegex.Replace(value.Trim(), " ").ToLowerInvariant();
 
     internal static string ComputeCacheKey(
         string mode,
@@ -178,7 +287,10 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
         string description,
         TaskTextSuggestionRequestDTO request)
     {
-        var raw = $"TASK_SUGGEST|M:{mode}|T:{title}|D:{description}|C:{request.Classification}|P:{request.Priority}|DEP:{request.DepartmentName?.Trim()}|DLV:{request.IsDelivery}";
+        // Only the source field feeds the prompt (title for "description" mode, description for "title" mode),
+        // so the other field is excluded from the key.
+        var source = mode == "description" ? title : description;
+        var raw = $"TASK_SUGGEST|M:{mode}|S:{NormalizeForCacheKey(source)}|C:{request.Classification}|P:{request.Priority}|DEP:{NormalizeForCacheKey(request.DepartmentName)}|DLV:{request.IsDelivery == true}";
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
         return $"TaskSuggest:{Convert.ToHexString(hashBytes).ToLowerInvariant()}";
     }
@@ -291,6 +403,15 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
         cleaned = Regex.Replace(cleaned, @"\s*```$", string.Empty);
         cleaned = cleaned.Trim();
 
+        // Tolerate stray text around the JSON object (json_object fallback models).
+        var firstBrace = cleaned.IndexOf('{');
+        var lastBrace = cleaned.LastIndexOf('}');
+        if (firstBrace < 0 || lastBrace <= firstBrace)
+        {
+            return null;
+        }
+        cleaned = cleaned[firstBrace..(lastBrace + 1)];
+
         try
         {
             var envelope = JsonSerializer.Deserialize<GroqTextSuggestionEnvelope>(cleaned, JsonOptions);
@@ -302,26 +423,19 @@ public class GroqTaskSuggestionService : IGroqTaskSuggestionService
 
             if (mode == "title")
             {
-                // Normalize whitespace and trim surrounding quotes/trailing period
-                suggestion = Regex.Replace(suggestion, @"\s+", " ").Trim('"', '\'', ' ');
-                if (suggestion.EndsWith('.'))
-                {
-                    suggestion = suggestion.TrimEnd('.');
-                }
-                if (suggestion.Length > MaxTitleLength)
-                {
-                    suggestion = suggestion[..MaxTitleLength].TrimEnd();
-                }
+                // Collapse whitespace/newlines, strip surrounding straight or curly quotes and trailing periods.
+                suggestion = WhitespaceRegex.Replace(suggestion, " ")
+                    .Trim('"', '\'', '“', '”', '‘', '’', ' ')
+                    .TrimEnd('.')
+                    .Trim('"', '\'', '“', '”', '‘', '’', ' ');
+                suggestion = ClampLength(suggestion, MaxTitleLength);
             }
             else
             {
-                if (suggestion.Length > MaxDescriptionLength)
-                {
-                    suggestion = suggestion[..MaxDescriptionLength].TrimEnd();
-                }
+                suggestion = ClampLength(suggestion, MaxDescriptionLength);
             }
 
-            return suggestion;
+            return string.IsNullOrWhiteSpace(suggestion) ? null : suggestion;
         }
         catch (JsonException)
         {

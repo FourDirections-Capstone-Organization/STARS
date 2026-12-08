@@ -60,6 +60,56 @@ public class TaskTextSuggestionResponseDTO
 }
 
 /// <summary>
+/// Failure categories for task text suggestions. Each maps to an HTTP status code
+/// (RFC 9110 / RFC 6585) and a stable error code carried in <c>ApiResponseDTO.Code</c>.
+/// </summary>
+public enum TaskTextSuggestionFailureKind
+{
+    Validation,
+    RateLimited,
+    ServiceUnavailable,
+    UpstreamError,
+    Timeout,
+    InternalError
+}
+
+/// <summary>
+/// Stable error codes for task text suggestion failures and their HTTP status mapping.
+/// </summary>
+public static class TaskTextSuggestionErrorCodes
+{
+    public const string Validation = "AI_SUGGEST_VALIDATION";
+    public const string RateLimited = "AI_SUGGEST_RATE_LIMITED";
+    public const string ServiceUnavailable = "AI_SUGGEST_UNAVAILABLE";
+    public const string UpstreamError = "AI_SUGGEST_UPSTREAM_ERROR";
+    public const string Timeout = "AI_SUGGEST_TIMEOUT";
+    public const string InternalError = "AI_SUGGEST_INTERNAL_ERROR";
+
+    public static string FromKind(TaskTextSuggestionFailureKind kind) => kind switch
+    {
+        TaskTextSuggestionFailureKind.Validation => Validation,
+        TaskTextSuggestionFailureKind.RateLimited => RateLimited,
+        TaskTextSuggestionFailureKind.ServiceUnavailable => ServiceUnavailable,
+        TaskTextSuggestionFailureKind.UpstreamError => UpstreamError,
+        TaskTextSuggestionFailureKind.Timeout => Timeout,
+        _ => InternalError
+    };
+
+    /// <summary>
+    /// HTTP status code for a failure code. Unknown or missing codes are treated as client validation errors (400).
+    /// </summary>
+    public static int ToStatusCode(string? code) => code switch
+    {
+        RateLimited => 429,
+        ServiceUnavailable => 503,
+        UpstreamError => 502,
+        Timeout => 504,
+        InternalError => 500,
+        _ => 400
+    };
+}
+
+/// <summary>
 /// Internal JSON envelope expected from Groq chat completions.
 /// </summary>
 internal class GroqTextSuggestionEnvelope
