@@ -138,7 +138,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
             try {
                 const params: Record<string, string | number> = {
                     page: paymentsPage,
-                    pageSize: 20,
+                    pageSize: 8,
                 };
                 if (statusFilter !== 'all' && ['paid', 'pending', 'overdue', 'unpaid'].includes(statusFilter)) {
                     params.status = statusFilter;
@@ -154,7 +154,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     // Backend returns { items, total, totalCount, totalPages, page, pageSize }
                     const total = payload.total ?? payload.totalCount ?? items.length;
                     setPaymentsTotalCount(total);
-                    setPaymentsTotalPages(Math.max(1, payload.totalPages ?? Math.ceil(total / 20)));
+                    setPaymentsTotalPages(Math.max(1, payload.totalPages ?? Math.ceil(total / 8)));
                 }
             } catch (err) {
                 if (!cancelled) {
@@ -185,6 +185,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
 
     // Pagination state
     const [currentPage, setCurrentPage] = useState<number>(1);
+    const [recentInvoicesPage, setRecentInvoicesPage] = useState<number>(1);
     const pageSize = 8;
 
     // UI Interactive States
@@ -400,11 +401,23 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
         return filteredClients.slice(startIndex, startIndex + pageSize);
     }, [filteredClients, currentPage, pageSize]);
 
+    const recentInvoicesTotalPages = Math.max(1, Math.ceil(filteredRecentInvoices.length / pageSize));
+    const paginatedRecentInvoices = useMemo(() => {
+        const startIndex = (recentInvoicesPage - 1) * pageSize;
+        return filteredRecentInvoices.slice(startIndex, startIndex + pageSize);
+    }, [filteredRecentInvoices, recentInvoicesPage, pageSize]);
+
     useEffect(() => {
         if (currentPage > totalPages) {
             setCurrentPage(1);
         }
     }, [totalPages, currentPage]);
+
+    useEffect(() => {
+        if (recentInvoicesPage > recentInvoicesTotalPages) {
+            setRecentInvoicesPage(1);
+        }
+    }, [recentInvoicesTotalPages, recentInvoicesPage]);
 
     // Donut Chart Data for Invoice Statuses
     const chartData = useMemo(() => {
@@ -1205,7 +1218,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                             className={`foms-table-tab-btn ${tableTab === 'recent_invoices' ? 'active' : ''}`}
                                             onClick={() => {
                                                 setTableTab('recent_invoices');
-                                                setCurrentPage(1);
+                                                setRecentInvoicesPage(1);
                                             }}
                                             data-testid="foms-tab-recent-invoices"
                                         >
@@ -1254,6 +1267,8 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                         onChange={e => {
                                             setSearchQuery(e.target.value);
                                             setCurrentPage(1);
+                                            setRecentInvoicesPage(1);
+                                            setPaymentsPage(1);
                                         }}
                                     />
                                 </div>
@@ -1418,52 +1433,6 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                             )}
                                         </tbody>
                                     </table>
-                                    {payments.length > 0 && (
-                                        <div className="table-card-pagination-bar" data-testid="foms-payments-pagination">
-                                            <span className="table-card-pagination-info">
-                                                Showing {Math.min((paymentsPage - 1) * 20 + 1, paymentsTotalCount)} to {Math.min(paymentsPage * 20, paymentsTotalCount)} of {paymentsTotalCount} payments
-                                            </span>
-                                            <div className="table-card-pagination-controls">
-                                                <div className="dt-page-btns" role="group" aria-label="Payments page navigation">
-                                                    <button
-                                                        type="button"
-                                                        className="dt-page-btn dt-page-btn--icon"
-                                                        disabled={paymentsPage <= 1 || paymentsLoading}
-                                                        onClick={() => setPaymentsPage(p => Math.max(1, p - 1))}
-                                                        aria-label="Previous payments page"
-                                                        title="Previous page"
-                                                    >
-                                                        <ChevronLeft size={14} />
-                                                    </button>
-                                                    <span className="dt-page-btns-inner">
-                                                        {Array.from({ length: Math.max(1, paymentsTotalPages) }, (_, i) => i + 1).map(pageNum => (
-                                                            <button
-                                                                key={pageNum}
-                                                                type="button"
-                                                                className={`dt-page-btn ${paymentsPage === pageNum ? 'dt-page-btn--active' : ''}`}
-                                                                disabled={paymentsLoading}
-                                                                onClick={() => setPaymentsPage(pageNum)}
-                                                                aria-label={`Payments page ${pageNum}`}
-                                                                aria-current={paymentsPage === pageNum ? 'page' : undefined}
-                                                            >
-                                                                {pageNum}
-                                                            </button>
-                                                        ))}
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        className="dt-page-btn dt-page-btn--icon"
-                                                        disabled={paymentsPage >= paymentsTotalPages || paymentsLoading}
-                                                        onClick={() => setPaymentsPage(p => Math.min(paymentsTotalPages, p + 1))}
-                                                        aria-label="Next payments page"
-                                                        title="Next page"
-                                                    >
-                                                        <ChevronRight size={14} />
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
                                 </div>
                             ) : tableTab === 'recent_invoices' ? (
                                 <table className="table-card-data-table foms-table" style={{ width: '100%', minWidth: 800 }}>
@@ -1480,14 +1449,14 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {filteredRecentInvoices.length === 0 ? (
+                                        {paginatedRecentInvoices.length === 0 ? (
                                             <tr>
                                                 <td colSpan={8} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
                                                     No recent invoice records match the selected filter criteria.
                                                 </td>
                                             </tr>
                                         ) : (
-                                            filteredRecentInvoices.map(inv => {
+                                            paginatedRecentInvoices.map(inv => {
                                                 const isPaid = (inv.paymentStatus || '').toLowerCase() === 'paid' || inv.outstandingBalance <= 0;
                                                 const isOverdue = (inv.dueStatus || '').toLowerCase() === 'overdue';
                                                 return (
@@ -1692,7 +1661,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                             )}
                         </div>
 
-                        {/* Pagination Bar */}
+                        {/* Pagination Bar (Unified across Top Clients, Recent Invoices, Payments) */}
                         {tableTab === 'clients' && filteredClients.length > 0 && (
                             <div className="table-card-pagination-bar">
                                 <span className="table-card-pagination-info">
@@ -1730,6 +1699,97 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                             disabled={currentPage === totalPages}
                                             onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                                             aria-label="Next page"
+                                            title="Next page"
+                                        >
+                                            <ChevronRight size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                        {tableTab === 'recent_invoices' && filteredRecentInvoices.length > 0 && (
+                            <div className="table-card-pagination-bar" data-testid="foms-recent-invoices-pagination">
+                                <span className="table-card-pagination-info">
+                                    Showing {Math.min((recentInvoicesPage - 1) * pageSize + 1, filteredRecentInvoices.length)} to {Math.min(recentInvoicesPage * pageSize, filteredRecentInvoices.length)} of {filteredRecentInvoices.length} invoices
+                                </span>
+                                <div className="table-card-pagination-controls">
+                                    <div className="dt-page-btns" role="group" aria-label="Recent invoices page navigation">
+                                        <button
+                                            type="button"
+                                            className="dt-page-btn dt-page-btn--icon"
+                                            disabled={recentInvoicesPage === 1}
+                                            onClick={() => setRecentInvoicesPage(p => Math.max(1, p - 1))}
+                                            aria-label="Previous page"
+                                            title="Previous page"
+                                        >
+                                            <ChevronLeft size={14} />
+                                        </button>
+                                        <span className="dt-page-btns-inner">
+                                            {Array.from({ length: recentInvoicesTotalPages }, (_, i) => i + 1).map(pageNum => (
+                                                <button
+                                                    key={pageNum}
+                                                    type="button"
+                                                    className={`dt-page-btn ${recentInvoicesPage === pageNum ? 'dt-page-btn--active' : ''}`}
+                                                    onClick={() => setRecentInvoicesPage(pageNum)}
+                                                    aria-label={`Page ${pageNum}`}
+                                                    aria-current={recentInvoicesPage === pageNum ? 'page' : undefined}
+                                                >
+                                                    {pageNum}
+                                                </button>
+                                            ))}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="dt-page-btn dt-page-btn--icon"
+                                            disabled={recentInvoicesPage === recentInvoicesTotalPages}
+                                            onClick={() => setRecentInvoicesPage(p => Math.min(recentInvoicesTotalPages, p + 1))}
+                                            aria-label="Next page"
+                                            title="Next page"
+                                        >
+                                            <ChevronRight size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                        {tableTab === 'payments' && !isCoordinator && payments.length > 0 && (
+                            <div className="table-card-pagination-bar" data-testid="foms-payments-pagination">
+                                <span className="table-card-pagination-info">
+                                    Showing {Math.min((paymentsPage - 1) * pageSize + 1, paymentsTotalCount)} to {Math.min(paymentsPage * pageSize, paymentsTotalCount)} of {paymentsTotalCount} payments
+                                </span>
+                                <div className="table-card-pagination-controls">
+                                    <div className="dt-page-btns" role="group" aria-label="Payments page navigation">
+                                        <button
+                                            type="button"
+                                            className="dt-page-btn dt-page-btn--icon"
+                                            disabled={paymentsPage <= 1 || paymentsLoading}
+                                            onClick={() => setPaymentsPage(p => Math.max(1, p - 1))}
+                                            aria-label="Previous payments page"
+                                            title="Previous page"
+                                        >
+                                            <ChevronLeft size={14} />
+                                        </button>
+                                        <span className="dt-page-btns-inner">
+                                            {Array.from({ length: Math.max(1, paymentsTotalPages) }, (_, i) => i + 1).map(pageNum => (
+                                                <button
+                                                    key={pageNum}
+                                                    type="button"
+                                                    className={`dt-page-btn ${paymentsPage === pageNum ? 'dt-page-btn--active' : ''}`}
+                                                    disabled={paymentsLoading}
+                                                    onClick={() => setPaymentsPage(pageNum)}
+                                                    aria-label={`Payments page ${pageNum}`}
+                                                    aria-current={paymentsPage === pageNum ? 'page' : undefined}
+                                                >
+                                                    {pageNum}
+                                                </button>
+                                            ))}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="dt-page-btn dt-page-btn--icon"
+                                            disabled={paymentsPage >= paymentsTotalPages || paymentsLoading}
+                                            onClick={() => setPaymentsPage(p => Math.min(paymentsTotalPages, p + 1))}
+                                            aria-label="Next payments page"
                                             title="Next page"
                                         >
                                             <ChevronRight size={14} />
