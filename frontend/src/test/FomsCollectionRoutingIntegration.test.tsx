@@ -366,9 +366,10 @@ describe('Integration 3: Overdue Accounts Collection Routing (STARS Frontend)', 
     });
 
     describe('4. Coordinator Notification Drawer & Navigation', () => {
-        it('classifies "URGENT: Overdue Collection Task Assigned" under "Task Overdues" and labels button "View Collection Task"', async () => {
+        it('classifies "URGENT: Overdue Collection Task Assigned" (TaskAssigned) under Task Assignments and labels button "View Collection Task"', async () => {
             const overdueNotif = {
                 id: 'notif-col-01',
+                type: 'TaskAssigned',
                 title: 'URGENT: Overdue Collection Task Assigned',
                 message: 'Collection follow-up for Trans-Pacific Express Cargo (Invoice INV-2026-9481, ₱145,000.00) has been routed to you.',
                 createdAt: new Date().toISOString(),
@@ -377,10 +378,19 @@ describe('Integration 3: Overdue Accounts Collection Routing (STARS Frontend)', 
             };
 
             const category = classifyNotification(overdueNotif);
-            expect(category).toBe('Task Assignments');
+            expect(category).toBe('assigned');
+
+            (api.get as any).mockImplementation((url: string) => Promise.resolve({
+                data: {
+                    isSuccess: true,
+                    data: url.includes('/api/Notification')
+                        ? { items: [overdueNotif], totalCount: 1, pageNumber: 1, totalPages: 1 }
+                        : [],
+                },
+            }));
 
             const onViewTask = vi.fn();
-            render(<NotificationsTab extraNotifications={[overdueNotif]} onViewTask={onViewTask} />);
+            render(<NotificationsTab onViewTask={onViewTask} />);
 
             await waitFor(() => {
                 expect(screen.getByRole('button', { name: /view collection task/i })).toBeInTheDocument();

@@ -479,9 +479,17 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
                 },
             ];
 
+            (api.get as any).mockImplementation((url: string) => Promise.resolve({
+                data: {
+                    isSuccess: true,
+                    data: url.includes('/api/Notification')
+                        ? { items: mockNotifs, totalCount: mockNotifs.length, pageNumber: 1, totalPages: 1 }
+                        : [],
+                },
+            }));
+
             render(
                 <NotificationsTab
-                    extraNotifications={mockNotifs}
                     onViewTask={handleViewTask}
                 />
             );

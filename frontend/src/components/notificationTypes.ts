@@ -34,6 +34,8 @@ export interface NotificationItem {
   actionLabel?: string;
   /** Related entity ID for navigation (task ID, announcement ID, etc.) */
   relatedEntityId?: string;
-  /** Related entity type for navigation routing */
-  relatedEntityType?: 'task' | 'announcement';
+  /** Related entity type for navigation routing ('session' opens the Sessions tab) */
+  relatedEntityType?: 'task' | 'announcement' | 'session';
+  /** Backend NotificationType name (e.g. "SecurityAlert"), when the item came from /api/Notification */
+  notificationType?: string;
 }

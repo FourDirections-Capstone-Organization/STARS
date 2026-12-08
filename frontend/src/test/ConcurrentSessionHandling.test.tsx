@@ -892,7 +892,7 @@ describe('ConcurrentSessionHandling', () => {
 
             expect(passiveCalls(getSpy)).toHaveLength(1);
             expect(passiveCalls(getSpy)[0][1]).toEqual({
-                headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true' },
+                headers: { 'X-Heartbeat': 'true', 'X-Passive-Poll': 'true', 'X-Check-Login-Alert': 'true' },
             });
             expect(screen.getByTestId('session-superseded-modal')).toBeInTheDocument();
             expect(screen.getByText('Session Revoked')).toBeInTheDocument();
