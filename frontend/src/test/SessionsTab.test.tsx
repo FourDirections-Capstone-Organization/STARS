@@ -205,6 +205,27 @@ describe('SessionsTab', () => {
         expect(await screen.findByText('All other active sessions have been revoked.')).toBeInTheDocument();
     });
 
+    it('revoke confirmations tell the user the other device is notified and signed out after a countdown', async () => {
+        mockedAxios.get.mockImplementation((url: string) => {
+            if (url.startsWith('/api/Auth/sessions')) {
+                return Promise.resolve({
+                    data: { version: 1, unchanged: false, sessions: sampleSessions },
+                });
+            }
+            return Promise.resolve({ data: [] });
+        });
+
+        renderSessionsTab();
+
+        fireEvent.click((await screen.findAllByRole('button', { name: /Revoke$/i }))[0]);
+        expect(await screen.findByText(/notified and automatically signed out after a brief countdown/i)).toBeInTheDocument();
+        expect(screen.queryByText(/on its next request/i)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
+
+        fireEvent.click(await screen.findByRole('button', { name: /Revoke All Other Sessions/i }));
+        expect(await screen.findByText(/All other devices will be notified and automatically signed out/i)).toBeInTheDocument();
+    });
+
     it('syncs updated session status automatically when sinceVersion poll returns a new version', async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         let pollStep = 0;

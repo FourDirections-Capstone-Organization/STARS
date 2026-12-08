@@ -1,6 +1,6 @@
 # Implementation Plan: Session Revocation Automatic Logout & Countdown Optimization
 
-**Status:** IN PROGRESS (Phases 1–2 complete; Phases 3–5 pending)  
+**Status:** IN PROGRESS (Phases 1–3 complete; Phases 4–5 pending)  
 **Problem Statement:** In STARS' **Sessions** tab (`SessionsTab.tsx`), clicking **Revoke** (or **Revoke All Other Sessions**) on another signed-in device revokes the session record on the backend, **but the revoked device is not automatically logged out**. Instead, the revoked device remains on its current screen indefinitely until the user triggers an API request, moves the mouse after the 60-second activity-ping throttle, or waits up to 5 minutes for the token-refresh heartbeat — and in several paths (e.g., `POST /api/Auth/refresh-token` or last-session revocation), the countdown warning modal (`SessionTimeoutWatcher.tsx`) is bypassed entirely.  
 **Target Architecture:** Cache-First Zero-DB Passive Session Liveness Check (`GET /api/Auth/ping` + `X-Passive-Poll: true`, `204 No Content`, `Cache-Control: no-store, private`) + Per-User/Session Rate-Limit Partition + Consistent `SESSION_REVOKED` Error Contract Across Middleware & Refresh Endpoint + Visibility/Focus-Aware Adaptive Frontend Liveness Watcher + Aligned Countdown Modal & `SessionsTab` UX  
 **Scope:** Fullstack STARS (`backend/**`, `backend/Tests/**`, `frontend/src/**`, `docs/**`). Zero new NuGet or npm packages.
@@ -196,7 +196,11 @@ sequenceDiagram
 ---
 
 ### Phase 3: Frontend Adaptive Passive Liveness, Countdown Modal Alignment & `SessionsTab` Sync
-- [ ] **Step 3: Implement Visibility/Focus-Aware Passive Liveness Polling & Countdown Modal Alignment**
+- [x] **Step 3: Implement Visibility/Focus-Aware Passive Liveness Polling & Countdown Modal Alignment**
+  - **Result:** Frontend suite **81 files / 773/773** passed (12 new tests); production build clean. Implementation notes:
+    - Interval ticks skip when a check succeeded within the last 4s (`SESSION_LIVENESS_POLL_INTERVAL - 1000`), so request latency never makes every other tick get skipped.
+    - Requests carrying `X-Heartbeat` bypass the Axios interceptor, so a bare `401` (expired access token, no `code`) on the passive poll triggers a token refresh instead of a hard redirect; typed codes open the countdown modal.
+    - Heartbeat refresh and the activity ping also stop once the countdown is active.
   - **Branch:** `step-2-frontend-passive-liveness-and-revocation-countdown` (from `feature/session-revocation-auto-logout`)
   - **Target Files:**
     - `[MODIFY] frontend/src/components/Auth/sessionSuperseded.ts`:
