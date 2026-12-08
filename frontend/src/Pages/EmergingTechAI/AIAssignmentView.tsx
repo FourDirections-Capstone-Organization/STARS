@@ -3200,16 +3200,18 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                             onClick={() => setSelectedEmployeeId('')}
                                             style={{ borderStyle: 'dashed' }}
                                         >
-                                            <input type="radio" name="ai-emp" checked={!selectedEmployeeId} onChange={() => { }} />
-                                            <div className="ai-emp-avatar" style={{ background: '#f1f5f9', color: '#64748b' }}>
-                                                {selectedTeamId ? <Users size={16} /> : <Building size={16} />}
-                                            </div>
-                                            <div className="ai-emp-info">
-                                                <span className="ai-emp-name" style={{ fontWeight: 600 }}>
-                                                    {selectedTeamId ? 'Assign to Whole Team (All Members)' : (selectedDepartmentId ? 'Assign to Entire Department' : 'Assign to All Departments (Company-Wide)')}
-                                                </span>
-                                                <div className="ai-emp-meta">
-                                                    <span>Shared collective task queue</span>
+                                            <div className="ai-emp-row-main" style={{ alignItems: 'center' }}>
+                                                <input type="radio" name="ai-emp" checked={!selectedEmployeeId} onChange={() => { }} />
+                                                <div className="ai-emp-avatar" style={{ background: '#f1f5f9', color: '#64748b' }}>
+                                                    {selectedTeamId ? <Users size={16} /> : <Building size={16} />}
+                                                </div>
+                                                <div className="ai-emp-info">
+                                                    <span className="ai-emp-name" style={{ fontWeight: 600 }}>
+                                                        {selectedTeamId ? 'Assign to Whole Team (All Members)' : (selectedDepartmentId ? 'Assign to Entire Department' : 'Assign to All Departments (Company-Wide)')}
+                                                    </span>
+                                                    <div className="ai-emp-meta">
+                                                        <span>Shared collective task queue</span>
+                                                    </div>
                                                 </div>
                                             </div>
                                         </div>
