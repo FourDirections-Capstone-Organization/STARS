@@ -397,7 +397,7 @@ public class TaskWorkflowService : ITaskWorkflowService
                 var taskTitle = task.Title.Length > 50 ? task.Title[..50] + "..." : task.Title;
                 await _notificationService.SendBulkNotificationAsync(
                     reworkAssigneeIds,
-                    NotificationType.TaskUpdated,
+                    NotificationType.PushBack,
                     "Task Returned for Rework",
                     $"Task '{taskTitle}' has been returned for rework. Remarks: {dto.Remarks}.",
                     task.Id);

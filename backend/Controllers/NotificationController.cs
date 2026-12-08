@@ -23,14 +23,22 @@ public class NotificationController : ControllerBase
         [FromQuery] int pageSize = 10,
         [FromQuery] Backend.Models.Enums.NotificationType? type = null,
         [FromQuery] DateTime? dateFrom = null,
-        [FromQuery] DateTime? dateTo = null)
+        [FromQuery] DateTime? dateTo = null,
+        [FromQuery] string? category = null,
+        [FromQuery] bool? isRead = null,
+        [FromQuery] string? search = null,
+        [FromQuery] bool includeCounts = false)
     {
         var userId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var recipientId))
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
 
         var result = await _notificationService.GetByRecipientAsync(
-            recipientId, pageNumber, pageSize, type, dateFrom, dateTo);
+            recipientId, pageNumber, pageSize, type, dateFrom, dateTo,
+            category, isRead, search, includeCounts);
+        if (!result.IsSuccess)
+            return BadRequest(result);
+
         return Ok(result);
     }
 

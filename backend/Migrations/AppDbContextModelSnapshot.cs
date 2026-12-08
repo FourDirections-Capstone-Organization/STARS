@@ -1138,7 +1138,15 @@ namespace Backend.Migrations
 
                     b.HasIndex("RelatedTaskId");
 
+                    b.HasIndex("RecipientId", "CreatedAt")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("IX_Notifications_RecipientId_CreatedAt");
+
                     b.HasIndex("RecipientId", "IsRead");
+
+                    b.HasIndex("RecipientId", "Type", "CreatedAt")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("IX_Notifications_RecipientId_Type_CreatedAt");
 
                     b.ToTable("Notifications");
                 });
