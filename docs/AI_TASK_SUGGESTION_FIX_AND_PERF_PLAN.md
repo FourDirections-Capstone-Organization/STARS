@@ -1,6 +1,6 @@
 # Implementation Plan: AI Task Title & Description Suggestion Fix & Performance Optimization
 
-**Status:** IN PROGRESS (Phases 0–1 complete)  
+**Status:** IN PROGRESS (Phases 0–2 complete)  
 **Problem Statement:**  
 In STARS Task Management (across all 4 task creation surfaces: Operations Admin Task Modal, System Admin / Manager Task Modal, AI Task Assignment View, and Client Management / FOMS Task Form), clicking **AI Suggest Title** (and **AI Suggest Description**) displays `"Unable to generate AI suggestion."` even when the backend returns `200 OK`. In addition, the underlying fullstack AI suggestion pipeline suffers from unnecessary latency, deprecated Groq request parameters, missing request cancellation, stale modal state, and misclassified HTTP error codes.
 
@@ -166,9 +166,9 @@ sequenceDiagram
 ### Phase 2: Frontend — `AxiosResponse` Unwrapping Fix, `AbortController`, Client Cache & Modal Lifecycle Alignment
 **Step Branch:** `step-2-frontend-ai-task-suggestion-fix-and-ux` (branched from `feature/ai-task-suggestion-fix-and-perf`)
 
-- [ ] **2.1 Add `AbortSignal` Support to `aiService.suggestTaskText`**
+- [x] **2.1 Add `AbortSignal` Support to `aiService.suggestTaskText`**
   - Edit `frontend/src/services/aiService.ts`: update `suggestTaskText` signature to accept an optional `signal?: AbortSignal` parameter and forward `{ signal }` to `api.post<ApiResponse<TaskTextSuggestionResponse>>('/api/Task/ai-suggest', payload, { signal })` (preserving the exact `AxiosResponse<ApiResponse<TaskTextSuggestionResponse>>` return type consistent with all other `aiService` methods).
-- [ ] **2.2 Fix & Optimize `AiTextSuggestControl.tsx`**
+- [x] **2.2 Fix & Optimize `AiTextSuggestControl.tsx`**
   - **Fix RC-1:** Unwrap `const body = response.data;` and validate `body?.isSuccess && body.data?.suggestion`, setting `suggestion` from `body.data.suggestion` and `fromCache` from `Boolean(body.data.fromCache)`, and displaying `body?.message || 'Unable to generate AI suggestion.'` on failure.
   - **Fix RC-4 (Cancellation & Race Safety):**
     - Track an `AbortController` ref per hook instance; abort any in-flight request before starting a new one, on unmount, and when `dismiss()` is called.
@@ -179,9 +179,9 @@ sequenceDiagram
   - **Performance (Bounded Client Cache):**
     - Add a simple module-level bounded `Map<string, string>` (max 20 entries, normalized key matching backend normalization, bypassed when `regenerate === true`) so dismissing and re-clicking returns in **0 ms** without a redundant network request.
   - **Actionable Error Messages:** Surface backend `err.response?.data?.message` cleanly (including friendly 429 rate-limit and 504 timeout messages).
-- [ ] **2.3 Verify All 4 Task Creation Integrations**
+- [x] **2.3 Verify All 4 Task Creation Integrations**
   - Audit `AIAssignmentView.tsx`, `OpAdmin_Dashboard.tsx`, `SystemAdmin_Dashboard.tsx`, and `TaskForm.tsx` to confirm both Title and Description suggest buttons/previews stay 100% aligned with the updated hook (and no stale state leaks on modal close/reset).
-- [ ] **2.4 Typecheck, Build & Merge Step 2**
+- [x] **2.4 Typecheck, Build & Merge Step 2**
   - Run `npx tsc --noEmit` (verifying zero TypeScript errors in `AiTextSuggestControl.tsx`, `aiService.ts`, and tests), `npm run build`, and `npx vitest run src/test/AiTaskTextSuggestion.test.tsx`; commit and merge `step-2-frontend-ai-task-suggestion-fix-and-ux` into `feature/ai-task-suggestion-fix-and-perf`.
 
 ---
