@@ -3311,6 +3311,7 @@ export function ManageEmployeesTab({
             {subTab === 'employees' && (
                 viewMode === 'table' ? (
                     <DataTable
+                        title="Employee List"
                         searchQuery={search}
                         onSearchChange={setSearch}
                         searchPlaceholder="Search by name or ID…"
@@ -3368,9 +3369,12 @@ export function ManageEmployeesTab({
                         })}
                     </DataTable>
                 ) : (
-                    <div className="dashboard-emp-cards-section">
+                    <div className="card table-card dashboard-emp-cards-section">
+                        <div className="table-card-header">
+                            <h3 className="table-card-title">Employee List</h3>
+                        </div>
                         {/* Top Filters Row matching DataTable */}
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+                        <div className="table-card-controls" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flex: 1, minWidth: 280 }}>
                                 <div style={{ width: 240, maxWidth: '100%' }}>
                                     <SearchBar value={search} onChange={setSearch} placeholder="Search by name or ID…" />
@@ -3392,16 +3396,6 @@ export function ManageEmployeesTab({
                                         { value: 'Archived', label: 'Archived' }
                                     ]}
                                 />
-                                {(teamContent || onNavigateToTeams) && (
-                                    <button
-                                        type="button"
-                                        className="btn btn-outline"
-                                        onClick={() => (teamContent ? setSubTab('teams') : onNavigateToTeams?.())}
-                                        style={{ height: 36, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}
-                                    >
-                                        <Users size={14} /> Manage Teams
-                                    </button>
-                                )}
                                 {viewSwitcher}
                             </div>
                             <ActionButton icon={<Plus size={14} />} onClick={onAddEmployee}>
@@ -3409,12 +3403,13 @@ export function ManageEmployeesTab({
                             </ActionButton>
                         </div>
 
+                        <div style={{ padding: '16px 20px' }}>
                         {displayLoading ? (
-                            <div className="card" style={{ padding: 48 }}>
+                            <div style={{ padding: 36 }}>
                                 <EmptyState icon={<Loader2 size={24} className="spin" />} message="Loading employees..." />
                             </div>
                         ) : displayEmployees.length === 0 ? (
-                            <div className="card" style={{ padding: 48 }}>
+                            <div style={{ padding: 36 }}>
                                 <EmptyState message="No employees match your filters" />
                             </div>
                         ) : (
@@ -3509,8 +3504,9 @@ export function ManageEmployeesTab({
                                 })}
                             </div>
                         )}
+                        </div>
 
-                        <div style={{ marginTop: 16 }}>
+                        <div className="table-card-pagination-bar">
                             <Pagination
                                 currentPage={displayPage}
                                 totalPages={displayTotalPages}
