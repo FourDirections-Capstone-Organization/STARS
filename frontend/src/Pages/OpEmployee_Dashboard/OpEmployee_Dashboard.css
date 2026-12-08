@@ -1794,9 +1794,10 @@ body {
 
 .profile-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 18px;
     align-items: stretch;
+    width: 100%;
 }
 
 .profile-grid > .card,
@@ -1805,6 +1806,12 @@ body {
     flex-direction: column;
     gap: 16px;
     min-width: 0;
+    height: 100%;
+    margin: 0;
+}
+
+.profile-grid > .profile-grid-span-full {
+    grid-column: 1 / -1;
 }
 
 .profile-grid > .card {

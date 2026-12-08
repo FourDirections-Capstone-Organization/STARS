@@ -2550,10 +2550,12 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                     <AuthenticatorSetupCard />
                     <TrustedDevicesCard />
                 </div>
-            </div>
 
-            {/* Recommendation History — archived recommendations from the assignee's tasks */}
-            <RecommendationHistoryCard />
+                {/* Recommendation History — archived recommendations from the assignee's tasks */}
+                <div className="profile-grid-span-full">
+                    <RecommendationHistoryCard />
+                </div>
+            </div>
         </div>
     );
 };
