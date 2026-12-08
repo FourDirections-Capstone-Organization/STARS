@@ -78,12 +78,14 @@ export const exportScorecard = async (
     employeeId?: string,
     format: 'pdf' | 'excel' = 'pdf',
     startDate?: string,
-    endDate?: string
+    endDate?: string,
+    configurationId?: string
 ): Promise<void> => {
     const params: Record<string, string> = { format };
     if (employeeId) params.employeeId = employeeId;
     if (startDate) params.startDate = startDate;
     if (endDate) params.endDate = endDate;
+    if (configurationId) params.configurationId = configurationId;
 
     const res = await api.get('/api/kpi/export/scorecard', params, {
         responseType: 'blob'

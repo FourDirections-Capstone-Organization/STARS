@@ -30,7 +30,7 @@ import {
 } from './types';
 import { KpiConfigurationEditor } from './KpiConfigurationEditor';
 import { KpiVersionHistoryModal } from './KpiVersionHistoryModal';
-import { clearKpiScopeCache } from '../KpiDrillDown/KpiDrillDownView';
+import { clearKpiScopeCache, clearKpiTemplatesCache } from '../KpiDrillDown/KpiDrillDownView';
 import './KpiConfiguration.css';
 
 interface KpiConfigurationTabProps {
@@ -280,8 +280,9 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                 }
             }
 
-            // Drill-down scorecards must immediately pick up the new role KPI set.
+            // Drill-down scorecards and the Reports template selector must immediately pick up the new role KPI set.
             clearKpiScopeCache();
+            clearKpiTemplatesCache();
             setEditorMode(false);
             setEditingConfig(undefined);
             await fetchConfigurations();
@@ -305,6 +306,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
             }
             setDeletingId(null);
             clearKpiScopeCache();
+            clearKpiTemplatesCache();
             await fetchConfigurations();
         } catch (err: any) {
             const msg = err.response?.data?.message || 'Failed to delete KPI configuration.';

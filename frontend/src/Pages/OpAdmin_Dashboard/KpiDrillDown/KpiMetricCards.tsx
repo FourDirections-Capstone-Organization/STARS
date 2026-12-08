@@ -66,6 +66,7 @@ const getMetricIcon = (code: string) => {
         case 'ORDER_ACCURACY':
             return <FileCheck size={18} />;
         case 'TASK_COMPLETION_RATE':
+        case 'COMPLETION_RATE':
             return <CheckSquare size={18} />;
         case 'AVERAGE_HANDLING_TIME':
             return <Clock size={18} />;
@@ -106,8 +107,9 @@ export const KpiMetricCards: React.FC<KpiMetricCardsProps> = ({ data }) => {
                         Period: {new Date(data.periodStart).toLocaleDateString()} &ndash;{' '}
                         {new Date(data.periodEnd).toLocaleDateString()}
                         {data.configurationTitle && (
-                            <span className="kpi-config-tag">
+                            <span className="kpi-config-tag" data-testid="kpi-config-tag">
                                 Config: {data.configurationTitle}
+                                {data.configurationVersion ? ` v${data.configurationVersion}` : ''}
                             </span>
                         )}
                     </p>
@@ -157,6 +159,15 @@ export const KpiMetricCards: React.FC<KpiMetricCardsProps> = ({ data }) => {
                                         {getMetricIcon(metric.metricCode)}
                                     </span>
                                     <span className="kpi-metric-name">{metric.name}</span>
+                                    {metric.isCustomFormula && metric.customFormula && (
+                                        <span
+                                            className="kpi-custom-formula-badge"
+                                            data-testid={`kpi-custom-badge-${metric.metricCode.toLowerCase()}`}
+                                            title="Custom KPI formula"
+                                        >
+                                            Custom
+                                        </span>
+                                    )}
                                 </div>
                                 <span className={`kpi-metric-status ${getRatingBadgeClass(metric.rating)}`}>
                                     {getRatingIcon(metric.rating)}
@@ -173,6 +184,16 @@ export const KpiMetricCards: React.FC<KpiMetricCardsProps> = ({ data }) => {
                                         <small>{metric.unit}</small>
                                     </span>
                                 </div>
+
+                                {metric.isCustomFormula && metric.customFormula && (
+                                    <code
+                                        className="kpi-custom-formula-preview"
+                                        title={metric.customFormula}
+                                        data-testid={`kpi-custom-formula-${metric.metricCode.toLowerCase()}`}
+                                    >
+                                        ƒ = {metric.customFormula}
+                                    </code>
+                                )}
 
                                 <div className="kpi-card-meta">
                                     <div className="kpi-meta-row">
