@@ -1,6 +1,6 @@
 # Implementation Plan: Deactivated Departments & Job Positions Filter Fix, Reactivation Lifecycle & Query Performance Optimization
 
-**Status:** IN PROGRESS (Phases 0–2 complete)  
+**Status:** IN PROGRESS (Phases 0–3 complete)  
 **Problem Statement:**  
 In STARS Organizational Structure (`OrgStructureTab`) and Role Management (`RoleManagementTab`), deactivating a **Department** or **Job Position** causes the record to disappear completely from the UI:
 1. In **Job Positions** (`OrgStructureTab` → `Job Positions`), the **Inactive** KPI card and **Show Deactivated (0)** button always display `0`, and clicking the button shows `"No positions found."` even when deactivated job positions exist. Furthermore, the toggle button currently only switches between *"All"* and *"Deactivated"* instead of acting as a clean **Active / Deactivated** list filter.
@@ -202,7 +202,7 @@ sequenceDiagram
 ### Phase 3: Regression, Edge-Case & Performance Verification
 **Step Branch:** `step-3-org-structure-regression-edge-and-perf-verification` (branched from `feature/org-structure-deactivated-filter-and-perf`)
 
-- [ ] **3.1 Backend Unit, Edge-Case & Performance Tests (`backend/Tests/OrganizationalStructure/`)**
+- [x] **3.1 Backend Unit, Edge-Case & Performance Tests (`backend/Tests/OrganizationalStructure/`)**
   - Create `DepartmentAndJobPositionServiceTests.cs` covering:
     - `GetAllAsync` default (`includeInactive = false`) excludes inactive Departments and Job Positions (preserving dropdown backwards compatibility).
     - `GetAllAsync` with `includeInactive = true` returns both active and deactivated Departments and Job Positions (including `GetByDepartmentAsync` with `includeInactive = true`).
@@ -210,14 +210,14 @@ sequenceDiagram
     - `ActivateAsync` restores inactive Department (with audit log) and inactive Job Position, blocks duplicate active name collisions, and blocks activating a Job Position whose parent Department is inactive.
     - `GetByIdAsync` direct projection returns accurate `UserCount` and `PositionCount` without hydrating entity collections.
     - **Performance Benchmark Test:** Seed 500 Departments / 1,000 Job Positions / 2,000 Users in test DB context and assert `GetAllAsync(includeInactive: true)` and `DeleteAsync` (`AnyAsync` check) complete well within latency thresholds (`< 100 ms` per query) with exact counts.
-- [ ] **3.2 Frontend Unit & Component Tests (`frontend/src/test/`)**
+- [x] **3.2 Frontend Unit & Component Tests (`frontend/src/test/`)**
   - Create `OrgStructureDeactivatedFilter.test.tsx` covering:
     - Manager `OrgStructureTab` requests `includeInactive=true&pageSize=100` for both Departments and Job Positions; Coordinator view does NOT request `includeInactive=true`.
     - **Job Positions tab:** defaults to Active-only list (hides deactivated rows from Active view), displays accurate `Active` and `Inactive` KPI counts, and toggling the Active/Deactivated filter button displays **only** deactivated records.
     - **Departments tab:** status filter (`All` / `Active` / `Inactive`) displays deactivated departments when `Inactive` is selected, and renders `Reactivate` action instead of `Deactivate` for inactive departments.
     - **Reactivation & Targeted Refresh:** clicking `Reactivate` calls `PATCH /api/Department/{id}/activate` or `PATCH /api/job-positions/{id}/activate` and triggers only 1 targeted refresh request (not `/api/user` or `/api/Team`).
     - **Error edge case:** attempting to reactivate a Job Position whose parent Department is inactive surfaces the backend error toast gracefully.
-- [ ] **3.3 Full Regression Suite**
+- [x] **3.3 Full Regression Suite**
   - Run full backend test suite (`dotnet test backend/Tests/Backend.Tests.csproj`) — verify 0 regressions across all existing modules.
   - Run full frontend test suite (`npm test`), TypeScript check (`npx tsc --noEmit`), and production build (`npm run build`).
   - Commit and merge `step-3-org-structure-regression-edge-and-perf-verification` into `feature/org-structure-deactivated-filter-and-perf`.
