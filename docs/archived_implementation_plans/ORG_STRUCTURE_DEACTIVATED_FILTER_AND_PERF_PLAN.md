@@ -228,7 +228,7 @@ sequenceDiagram
 - [x] **4.1** Verify all Phases 0–3 checklist items are complete and checked off.
 - [x] **4.2** Archive this completed plan from `docs/ORG_STRUCTURE_DEACTIVATED_FILTER_AND_PERF_PLAN.md` to `docs/archived_implementation_plans/ORG_STRUCTURE_DEACTIVATED_FILTER_AND_PERF_PLAN.md`.
 - [x] **4.3** Write a comprehensive verification & implementation report to `docs/reports/ORG_STRUCTURE_DEACTIVATED_FILTER_AND_PERF_REPORT.md` documenting all created/modified files, root causes resolved, test results, edge-case coverage, and performance benchmarks.
-- [ ] **4.4** Push `feature/org-structure-deactivated-filter-and-perf` and create a Pull Request into `origin/main` using `gh pr create` (with clean engineering language and **zero** AI/Claude attribution).
+- [x] **4.4** Push `feature/org-structure-deactivated-filter-and-perf` and create a Pull Request into `origin/main` using `gh pr create` (with clean engineering language and **zero** AI/Claude attribution).
 
 ---
 
