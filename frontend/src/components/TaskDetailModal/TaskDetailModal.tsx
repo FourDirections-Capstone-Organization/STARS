@@ -57,6 +57,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                             priority: d.priorityLevel === 3 ? 'Urgent' : d.priorityLevel === 2 ? 'High' : d.priorityLevel === 1 ? 'Medium' : 'Low',
                             dueAt: d.deadline || null,
                             taskStatus: d.status === 3 ? 'Completed' : d.status === 2 ? 'Done/Pending Review' : d.status === 1 ? 'In Progress' : 'Not Started',
+                            cancellationReason: d.cancellationReason || undefined,
                             assignedEmployee: d.assignments?.[0]?.assignedUser ? `${d.assignments[0].assignedUser.firstName} ${d.assignments[0].assignedUser.lastName}` : 'Unassigned',
                             createdByEmployee: d.createdByUser ? `${d.createdByUser.firstName} ${d.createdByUser.lastName}` : 'System',
                             assignedTo: d.assignments?.[0]?.assignedUser ? `${d.assignments[0].assignedUser.firstName} ${d.assignments[0].assignedUser.lastName}` : undefined,

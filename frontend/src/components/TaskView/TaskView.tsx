@@ -1617,8 +1617,17 @@ const TaskView: React.FC<TaskViewProps> = ({
         try {
             const res = await api.get<any>(`/api/dms-integration/tasks/${task.taskId}/delivery-details`);
             const data = res?.data?.data ?? res?.data;
-            if (data && (data.recipientName || data.dmsWaybillNo || data.syncStatus)) {
+            if (data && (data.recipientName || data.dmsWaybillNo || data.syncStatus || data.area || data.senderAddress || data.deliveryAddress || data.dmsFailureReason || data.dmsStatus)) {
                 const matchedPending: any = null;
+
+                const descText = task.taskDescription || '';
+                const descRecipientMatch = descText.match(/Recipient:\s*([^(\n]+)/i);
+                const descAddressMatch = descText.match(/Address:\s*([^\n]+)/i);
+                const descPackageMatch = descText.match(/Package:\s*([^\n]+)/i);
+                const descAreaMatch = descText.match(/Area(?:\s*\/\s*City)?:\s*([^\n]+)/i);
+                const descSenderMatch = descText.match(/Sender(?:\s*\/\s*Pickup)?(?:\s*Address)?:\s*([^\n]+)/i);
+                const descWeightMatch = descText.match(/Weight:\s*([^\n•]+)/i);
+                const descItemCountMatch = descText.match(/Item\s*Count:\s*(\d+)/i);
 
                 const taskDel = (task as any).deliveryDetails;
                 const cleanEmpId = sanitizeCourierField(data.courierEmployeeId);
@@ -1636,6 +1645,10 @@ const TaskView: React.FC<TaskViewProps> = ({
                 let itemCount = data.itemCount ?? taskDel?.itemCount ?? (task as any).itemCount;
                 if ((itemCount == null || itemCount <= 1) && matchedPending?.itemCount && matchedPending.itemCount > 1) {
                     itemCount = matchedPending.itemCount;
+                }
+                if ((itemCount == null || itemCount <= 1) && descItemCountMatch?.[1]) {
+                    const parsedCount = parseInt(descItemCountMatch[1], 10);
+                    if (!Number.isNaN(parsedCount) && parsedCount > 0) itemCount = parsedCount;
                 }
                 if (itemCount == null) itemCount = 1;
 
@@ -1655,11 +1668,14 @@ const TaskView: React.FC<TaskViewProps> = ({
                 if ((!weight || weight === '—' || weight === '1.0 kg') && matchedPending?.weight) {
                     weight = matchedPending.weight;
                 }
+                if ((!weight || weight === '—') && descWeightMatch?.[1]?.trim()) {
+                    weight = descWeightMatch[1].trim();
+                }
                 if (!weight) weight = '1.0 kg';
 
                 let resolvedFailureReason = data.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || matchedPending?.dmsFailureReason || matchedPending?.reason;
                 const combinedStatus = `${data.dmsStatus || ''} ${data.dmsRawStatus || ''}`.toLowerCase();
-                if (!resolvedFailureReason && (combinedStatus.includes('cancel') || combinedStatus.includes('fail'))) {
+                if (!resolvedFailureReason && (combinedStatus.includes('cancel') || combinedStatus.includes('fail') || (task.taskTitle || '').toLowerCase().includes('cancel'))) {
                     try {
                         const cRes = await api.get<any>(`/api/tasks/${task.taskId}/comments`);
                         const cList = cRes?.data?.data ?? cRes?.data;
@@ -1679,6 +1695,11 @@ const TaskView: React.FC<TaskViewProps> = ({
 
                 const enriched: TaskDeliveryDetailData = {
                     ...data,
+                    recipientName: data.recipientName || descRecipientMatch?.[1]?.trim() || data.recipientName,
+                    deliveryAddress: data.deliveryAddress || descAddressMatch?.[1]?.trim() || data.deliveryAddress,
+                    area: data.area || descAreaMatch?.[1]?.trim() || data.area,
+                    senderAddress: data.senderAddress || descSenderMatch?.[1]?.trim() || data.senderAddress,
+                    packageDescription: data.packageDescription || descPackageMatch?.[1]?.trim() || data.packageDescription,
                     courierEmployeeId: cleanEmpId,
                     courierFullName: resolvedCourierName,
                     dmsFailureReason: resolvedFailureReason || data.dmsFailureReason,
@@ -2749,19 +2770,6 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         </div>
                                                     </div>
                                                 )}
-
-                                                {/* Graph Routing Engine Assignment Card */}
-                                                <div className="tv-dms-followup-routing-banner">
-                                                    <div className="tv-dms-followup-routing-icon">
-                                                        <Zap size={15} />
-                                                    </div>
-                                                    <div className="tv-dms-followup-routing-info">
-                                                        <span className="tv-dms-followup-routing-label">GRAPH ROUTING ENGINE ASSIGNMENT</span>
-                                                        <p className="tv-dms-followup-routing-desc">
-                                                            Intercepted from DMS operational exception stream and automatically assigned to <strong>{task.assignees?.[0]?.fullName || task.assignedEmployee || task.assignedTo || 'Optimal Coordinator'}</strong> based on minimum active workload across Coordinators. Original delivery task status is preserved as Completed.
-                                                        </p>
-                                                    </div>
-                                                </div>
 
                                                 {/* Driver & Delivery Information Grid */}
                                                 <div className="tv-dms-followup-grid">

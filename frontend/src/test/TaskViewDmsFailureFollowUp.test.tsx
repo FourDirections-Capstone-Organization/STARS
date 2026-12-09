@@ -196,10 +196,8 @@ describe('STARS ↔ DMS Integration 4: Failed Pickup / Failed Delivery Follow-up
             expect(screen.getByText('SLA DEADLINE')).toBeInTheDocument();
             expect(screen.getByText('2 Business Days')).toBeInTheDocument();
 
-            // Graph Routing Information
-            expect(screen.getByText('GRAPH ROUTING ENGINE ASSIGNMENT')).toBeInTheDocument();
-            expect(screen.getByText(/based on minimum active workload across Coordinators/i)).toBeInTheDocument();
-            expect(screen.getByText(/Original delivery task status is preserved as Completed/i)).toBeInTheDocument();
+            // Graph Routing Engine Assignment card removed per UI defect fix
+            expect(screen.queryByText('GRAPH ROUTING ENGINE ASSIGNMENT')).not.toBeInTheDocument();
 
             // Driver & Recipient details
             expect(screen.getByText('Assigned Driver')).toBeInTheDocument();
