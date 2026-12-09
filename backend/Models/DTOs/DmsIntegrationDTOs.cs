@@ -393,6 +393,12 @@ public class DmsStatusWebhookDTO
     public string? PodImage { get; set; }
     public string? PotImage { get; set; }
 
+    /// <summary>
+    /// True when DMS holds a POD for this order even though the image was left out of the
+    /// payload. STARS then pulls it from DMS's M2M <c>/pod</c> endpoint.
+    /// </summary>
+    public bool? HasPod { get; set; }
+
     public string? PodImageUrl
     {
         get => PodUrl;
