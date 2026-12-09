@@ -7900,18 +7900,14 @@ export const ReportsTab: React.FC<{
                                             <span className="report-pill blue">{opReport.departmentSummaries.length} Teams</span>
                                         </div>
                                         <div className="report-table-scroll-wrapper">
-                                            <table className="table-card-data-table report-data-table" style={{ width: '100%', minWidth: 980 }}>
+                                            <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
                                                 <thead>
                                                     <tr>
                                                         <th>Department / Team</th>
-                                                        <th style={{ textAlign: 'center' }}>Total Tasks</th>
-                                                        <th style={{ textAlign: 'center' }}>Completed</th>
-                                                        <th style={{ textAlign: 'center' }}>Active</th>
-                                                        <th style={{ textAlign: 'center' }}>SLA Breached</th>
-                                                        <th style={{ textAlign: 'center' }}>SLA Hit Risk</th>
-                                                        <th style={{ textAlign: 'center' }}>On-Time Rate</th>
-                                                        <th style={{ textAlign: 'center' }}>Tasks / Member</th>
-                                                        <th style={{ textAlign: 'center' }}>Team Capacity Status</th>
+                                                        <th style={{ textAlign: 'center' }}>Task Volume</th>
+                                                        <th style={{ textAlign: 'center' }}>SLA &amp; Timeliness</th>
+                                                        <th style={{ textAlign: 'center' }}>Load / Member</th>
+                                                        <th style={{ textAlign: 'center' }}>Capacity Status</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
@@ -7924,21 +7920,26 @@ export const ReportsTab: React.FC<{
                                                         return (
                                                             <tr key={dept.departmentName} style={{ borderBottom: '1px solid var(--border)' }}>
                                                                 <td style={{ padding: '8px 10px', fontWeight: 600 }}>{dept.departmentName}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>{dept.totalTasks}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--status-active)', fontWeight: 600 }}>{dept.completedTasks}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 600 }}>{dept.activeTasks}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center', color: hasBreach ? 'var(--status-failed)' : 'var(--text-secondary)', fontWeight: 700 }}>
-                                                                    {dept.slaBreachedTasks}
+                                                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                                                                    <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                                                                        <span style={{ color: 'var(--status-active)' }}>{dept.completedTasks}</span>
+                                                                        <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}> / {dept.totalTasks}</span>
+                                                                    </div>
+                                                                    <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                                                        {dept.activeTasks} active
+                                                                    </div>
                                                                 </td>
                                                                 <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                    <span className={`report-pill ${hasBreach || isHighBreach ? 'danger' : dept.slaBreachRate > 0 ? 'warning' : 'success'}`}>
-                                                                        {hasBreach || isHighBreach
-                                                                            ? (dept.slaBreachedTasks > 0 ? `🚨 ${dept.slaBreachedTasks} SLA Breached` : `🚨 ${dept.slaBreachRate.toFixed(1)}% Breach Risk`)
-                                                                            : dept.slaBreachRate > 0 ? `⚠️ ${dept.slaBreachRate.toFixed(1)}% Watch` : '✅ SLA Healthy'}
-                                                                    </span>
-                                                                </td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--status-active)', fontWeight: 600 }}>
-                                                                    {dept.onTimeRate.toFixed(1)}%
+                                                                    <div>
+                                                                        <span className={`report-pill ${hasBreach || isHighBreach ? 'danger' : dept.slaBreachRate > 0 ? 'warning' : 'success'}`}>
+                                                                            {hasBreach || isHighBreach
+                                                                                ? (dept.slaBreachedTasks > 0 ? `🚨 ${dept.slaBreachedTasks} SLA Breached` : `🚨 ${dept.slaBreachRate.toFixed(1)}% Breach Risk`)
+                                                                                : dept.slaBreachRate > 0 ? `⚠️ ${dept.slaBreachRate.toFixed(1)}% Watch` : '✅ SLA Healthy'}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div style={{ fontSize: 11, color: 'var(--status-active)', fontWeight: 600, marginTop: 3 }}>
+                                                                        {dept.onTimeRate.toFixed(1)}% on-time
+                                                                    </div>
                                                                 </td>
                                                                 <td style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 600 }}>
                                                                     {dept.tasksPerMember.toFixed(1)}
@@ -7979,7 +7980,7 @@ export const ReportsTab: React.FC<{
                                         <span className="report-pill teal">{opReport.employeePerformanceSummary?.length || 0} Members</span>
                                     </div>
                                     <DataTable title=""
-                                        headers={['Employee', 'Assigned Load', 'Completed', 'Overdue / At Risk', 'Completion Rate', 'Workload & Capacity Status']}
+                                        headers={['Employee', 'Task Progress', 'Overdue / At Risk', 'Workload & Capacity']}
                                         loading={false} emptyMessage="No employee data for selected criteria."
                                         totalRecords={opReport.employeePerformanceSummary?.length || 0}
                                         currentPage={opEmpPage}
@@ -7993,12 +7994,18 @@ export const ReportsTab: React.FC<{
                                             return (
                                                 <tr key={ep.employeeName}>
                                                     <td style={{ fontWeight: 600 }}>{ep.employeeName}</td>
-                                                    <td style={{ textAlign: 'center', fontWeight: 700 }}>{ep.assigned}</td>
-                                                    <td style={{ textAlign: 'center', color: 'var(--status-active)', fontWeight: 600 }}>{ep.completed}</td>
+                                                    <td style={{ textAlign: 'center' }}>
+                                                        <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                                                            <span style={{ color: 'var(--status-active)' }}>{ep.completed}</span>
+                                                            <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}> / {ep.assigned}</span>
+                                                        </div>
+                                                        <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                                            {ep.completionRate.toFixed(1)}% done
+                                                        </div>
+                                                    </td>
                                                     <td style={{ textAlign: 'center', color: hasOverdue ? 'var(--status-failed)' : 'var(--text-secondary)', fontWeight: 700 }}>
                                                         {ep.overdue}
                                                     </td>
-                                                    <td style={{ textAlign: 'center', fontWeight: 600 }}>{ep.completionRate.toFixed(1)}%</td>
                                                     <td style={{ textAlign: 'center' }}>
                                                         <span className={`report-pill ${isOverloaded ? 'danger' : isModerate ? 'warning' : 'success'}`}>
                                                             {isOverloaded ? <><Flame size={12} /> Overloaded ({ep.assigned})</> : isModerate ? `⚠️ Moderate (${ep.assigned})` : `🌿 Balanced (${ep.assigned})`}
