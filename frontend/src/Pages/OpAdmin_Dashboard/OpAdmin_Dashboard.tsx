@@ -8123,8 +8123,8 @@ export const ReportsTab: React.FC<{
                                 {/* Part 2: The 5 KPIs Row or Single Employee Focus */}
                                 {selectedPrEmp ? (
                                     <div className="card" style={{ marginTop: 16, borderLeft: '4px solid #4318ff' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                                                 <button
                                                     className="btn btn-secondary btn-sm"
                                                     onClick={() => setSelectedPrEmpId('')}
@@ -8133,30 +8133,30 @@ export const ReportsTab: React.FC<{
                                                     <ArrowLeft size={14} /> All Employees Overview
                                                 </button>
                                                 <div>
-                                                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                        👤 {selectedPrEmp.employeeName}
-                                                        <span className="report-pill teal">{selectedPrEmp.role || 'Member'}</span>
-                                                        <span className="report-pill blue">{selectedPrEmp.department}</span>
-                                                    </h3>
-                                                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                                        Single Employee Performance History over {prData.period} Period ({prData.dateRangeStart?.split('T')[0]} to {prData.dateRangeEnd?.split('T')[0]})
-                                                    </span>
+                                                    {selectedPrEmp.completionRate >= 90 && selectedPrEmp.onTimeRate >= 90 ? (
+                                                        <span className="report-pill success" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                                                            🌟 Top Performer (Exceeding SLA)
+                                                        </span>
+                                                    ) : selectedPrEmp.slaBreachRate > 15 ? (
+                                                        <span className="report-pill danger" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                                                            ⚠️ High SLA Breach Risk (Needs Coaching)
+                                                        </span>
+                                                    ) : (
+                                                        <span className="report-pill blue" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                                                            👍 Reliable &amp; Consistent Output
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
                                             <div>
-                                                {selectedPrEmp.completionRate >= 90 && selectedPrEmp.onTimeRate >= 90 ? (
-                                                    <span className="report-pill success" style={{ padding: '5px 12px', fontSize: 12 }}>
-                                                        🌟 Top Performer (Exceeding SLA)
-                                                    </span>
-                                                ) : selectedPrEmp.slaBreachRate > 15 ? (
-                                                    <span className="report-pill danger" style={{ padding: '5px 12px', fontSize: 12 }}>
-                                                        ⚠️ High SLA Breach Risk (Needs Coaching)
-                                                    </span>
-                                                ) : (
-                                                    <span className="report-pill blue" style={{ padding: '5px 12px', fontSize: 12 }}>
-                                                        👍 Reliable &amp; Consistent Output
-                                                    </span>
-                                                )}
+                                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                                    <span>👤 {selectedPrEmp.employeeName}</span>
+                                                    <span className="report-pill teal">{selectedPrEmp.role || 'Member'}</span>
+                                                    <span className="report-pill blue">{selectedPrEmp.department}</span>
+                                                </h3>
+                                                <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginTop: 3 }}>
+                                                    Single Employee Performance History over {prData.period} Period ({prData.dateRangeStart?.split('T')[0]} to {prData.dateRangeEnd?.split('T')[0]})
+                                                </span>
                                             </div>
                                         </div>
 
@@ -8399,10 +8399,15 @@ export const ReportsTab: React.FC<{
                                                         const breachRate = kpi.slaBreachRate ?? 0;
                                                         const reworkRate = kpi.reworkRate ?? 0;
                                                         return (
-                                                            <tr key={kpi.employeeId} style={{
-                                                                borderBottom: '1px solid var(--border)',
-                                                                backgroundColor: isSelected ? 'rgba(67, 24, 255, 0.05)' : undefined
-                                                            }}>
+                                                            <tr
+                                                                key={kpi.employeeId}
+                                                                onClick={() => setSelectedPrEmpId(isSelected ? '' : kpi.employeeId)}
+                                                                style={{
+                                                                    cursor: 'pointer',
+                                                                    borderBottom: '1px solid var(--border)',
+                                                                    backgroundColor: isSelected ? 'rgba(67, 24, 255, 0.05)' : undefined
+                                                                }}
+                                                            >
                                                                 <td style={{ padding: '8px 10px' }}>
                                                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
                                                                         <UserCheck size={14} style={{ color: isSelected ? '#4318ff' : 'var(--text-secondary)', flexShrink: 0 }} />
@@ -8447,7 +8452,10 @@ export const ReportsTab: React.FC<{
                                                                             borderColor: isSelected ? 'var(--teal, #00A99D)' : undefined,
                                                                             color: isSelected ? '#fff' : undefined
                                                                         }}
-                                                                        onClick={() => setSelectedPrEmpId(isSelected ? '' : kpi.employeeId)}
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            setSelectedPrEmpId(isSelected ? '' : kpi.employeeId);
+                                                                        }}
                                                                     >
                                                                         {isSelected ? '✓ Viewing' : '🔍 Deep-Dive'}
                                                                     </button>

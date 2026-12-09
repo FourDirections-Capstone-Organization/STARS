@@ -2923,7 +2923,7 @@ input.emp-picker-checkbox {
 .report-two-col-right .stats-row-4,
 .report-two-col-right .stats-row-5 {
     display: grid !important;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)) !important;
     gap: 8px !important;
     margin-top: 0 !important;
     margin-bottom: 0 !important;
@@ -2970,6 +2970,20 @@ input.emp-picker-checkbox {
 .report-two-col-left .kpi .kpi-label,
 .report-two-col-right .kpi .kpi-label {
     font-size: 10px !important;
+    white-space: normal !important;
+    line-height: 1.25 !important;
+}
+
+.report-two-col-right .report-data-table th,
+.report-two-col-right .report-data-table td {
+    padding: 8px 8px !important;
+    font-size: 11.5px !important;
+}
+
+.report-two-col-right .report-data-table td:first-child,
+.report-two-col-right .report-data-table th:first-child {
+    white-space: normal !important;
+    min-width: 120px;
 }
 
 .report-two-col-left .report-charts-grid {
