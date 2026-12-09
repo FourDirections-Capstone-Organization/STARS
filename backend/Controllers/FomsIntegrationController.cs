@@ -315,7 +315,7 @@ public class FomsIntegrationController : ControllerBase
             ? rawItems
             : rawItems.Where(c => !FomsIntegrationService.IsTestMockFomsRecord(c.clientAccountId, c.clientName, c.invoiceNumber)).ToList();
 
-        var result = items.ToList();
+        var result = items.Cast<object>().ToList();
 
         // Also include any tasks with Collection Follow-up in title that don't yet have a TaskFomsCollectionDetail
         var existingCollectionTaskIds = rawItems.Select(i => i.starsTaskId).ToHashSet();
@@ -392,7 +392,120 @@ public class FomsIntegrationController : ControllerBase
             });
         }
 
+        // Also include overdue FomsClientFinancialStatuses that do not yet have a TaskFomsCollectionDetail (awaiting manual review)
+        var linkedInvoiceNumbers = result
+            .Select(r =>
+            {
+                var prop = r.GetType().GetProperty("invoiceNumber");
+                return (prop?.GetValue(r)?.ToString() ?? "").Trim().ToUpperInvariant();
+            })
+            .Where(inv => !string.IsNullOrEmpty(inv))
+            .ToHashSet();
+
+        var nowUtc = DateTime.UtcNow;
+        var pendingOverdueStatuses = await _db.FomsClientFinancialStatuses
+            .AsNoTracking()
+            .Where(fs => fs.OutstandingBalance > 0 &&
+                        (fs.CurrentStatus == "Overdue" || (fs.NextDueDate != null && fs.NextDueDate < nowUtc)) &&
+                        (showTest || (!fs.ClientName.Contains("[INTEGRATION-TEST]") && !fs.InvoiceNumber.StartsWith("PROBE-"))))
+            .OrderByDescending(fs => fs.NextDueDate ?? fs.LastUpdatedFromFoms)
+            .ToListAsync();
+
+        var clientLookup = await _db.FomsClientAccounts
+            .AsNoTracking()
+            .ToListAsync();
+        var clientMap = clientLookup
+            .Where(c => !string.IsNullOrWhiteSpace(c.ClientAccountId))
+            .GroupBy(c => c.ClientAccountId.Trim().ToUpperInvariant())
+            .ToDictionary(g => g.Key, g => g.First());
+
+        foreach (var statusItem in pendingOverdueStatuses)
+        {
+            var invKey = (statusItem.InvoiceNumber ?? "").Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(invKey) || linkedInvoiceNumbers.Contains(invKey))
+                continue;
+
+            if (!showTest && FomsIntegrationService.IsTestMockFomsRecord(statusItem.ClientAccountId, statusItem.ClientName, statusItem.InvoiceNumber))
+                continue;
+
+            var daysOverdue = statusItem.NextDueDate.HasValue
+                ? Math.Max(0, (int)Math.Floor((nowUtc - statusItem.NextDueDate.Value).TotalDays))
+                : 0;
+            var aging = !string.IsNullOrWhiteSpace(statusItem.AgingBucket)
+                ? statusItem.AgingBucket
+                : (daysOverdue >= 90 ? "90+" : daysOverdue >= 61 ? "61-90" : daysOverdue >= 31 ? "31-60" : "1-30");
+
+            clientMap.TryGetValue((statusItem.ClientAccountId ?? "").Trim().ToUpperInvariant(), out var clientProfile);
+
+            result.Add(new
+            {
+                id = $"pending-ar-{statusItem.Id}",
+                invoiceNumber = statusItem.InvoiceNumber,
+                clientAccountId = statusItem.ClientAccountId,
+                clientName = statusItem.ClientName,
+                clientContactPerson = clientProfile?.ContactPerson,
+                clientContactNumber = clientProfile?.ContactNumber,
+                clientAddress = clientProfile?.Address,
+                amountDue = statusItem.OutstandingBalance,
+                dueDate = statusItem.NextDueDate,
+                daysOverdue = daysOverdue,
+                agingStatus = aging,
+                alertTimestamp = statusItem.LastUpdatedFromFoms,
+                remarks = "Awaiting manual review before STARS collection task creation.",
+                starsTaskId = (Guid?)null,
+                starsTaskNumber = (string?)null,
+                assignedCoordinatorName = (string?)null,
+                taskStatus = "Awaiting Task",
+                priorityLevel = daysOverdue >= 30 ? "Urgent" : "High",
+                workloadAtRouting = 0,
+                routingStatus = "Awaiting Manual Review"
+            });
+            linkedInvoiceNumbers.Add(invKey);
+        }
+
         return Ok(ApiResponseDTO<object>.Success(result));
+    }
+
+    /// <summary>
+    /// Explicitly links a manually reviewed STARS task to an overdue FOMS collection alert.
+    /// </summary>
+    [HttpPost("api/foms-integration/tasks/link-collection")]
+    [Authorize]
+    public async Task<IActionResult> LinkTaskToCollection([FromBody] LinkCollectionTaskDTO dto)
+    {
+        if (dto.TaskId == Guid.Empty || string.IsNullOrWhiteSpace(dto.InvoiceNumber))
+            return BadRequest(ApiResponseDTO<object>.Failure("TaskId and InvoiceNumber are required."));
+
+        var cleanInv = dto.InvoiceNumber.Trim();
+        var task = await _db.Tasks.FindAsync(dto.TaskId);
+        if (task == null)
+            return NotFound(ApiResponseDTO<object>.Failure("Task not found."));
+
+        var existing = await _db.TaskFomsCollectionDetails
+            .FirstOrDefaultAsync(c => c.InvoiceNumber == cleanInv && c.TaskId == dto.TaskId);
+
+        if (existing == null)
+        {
+            var detail = new TaskFomsCollectionDetail
+            {
+                TaskId = dto.TaskId,
+                InvoiceNumber = cleanInv,
+                ClientAccountId = string.IsNullOrWhiteSpace(dto.ClientAccountId) ? "CLI-FOMS" : dto.ClientAccountId.Trim(),
+                ClientName = string.IsNullOrWhiteSpace(dto.ClientName) ? task.Title : dto.ClientName.Trim(),
+                AmountDue = dto.AmountDue ?? 0m,
+                DaysOverdue = dto.DaysOverdue ?? 0,
+                AgingStatus = string.IsNullOrWhiteSpace(dto.AgingStatus) ? "1-30" : dto.AgingStatus.Trim(),
+                DueDate = dto.DueDate.HasValue ? DateTime.SpecifyKind(dto.DueDate.Value, DateTimeKind.Utc) : null,
+                ClientContactPerson = dto.ClientContactPerson?.Trim(),
+                ClientContactNumber = dto.ClientContactNumber?.Trim(),
+                ClientAddress = dto.ClientAddress?.Trim(),
+                RoutedAt = DateTime.UtcNow
+            };
+            _db.TaskFomsCollectionDetails.Add(detail);
+            await _db.SaveChangesAsync();
+        }
+
+        return Ok(ApiResponseDTO<object>.Success(new { taskId = dto.TaskId, invoiceNumber = cleanInv }, "Collection task linked successfully."));
     }
 
     /// <summary>
@@ -1045,4 +1158,19 @@ public class LinkLiquidationTaskDTO
     public string? LiquidationStatus { get; set; }
     public string? CorrectionReason { get; set; }
     public decimal? Amount { get; set; }
+}
+
+public class LinkCollectionTaskDTO
+{
+    public Guid TaskId { get; set; }
+    public string InvoiceNumber { get; set; } = string.Empty;
+    public string? ClientAccountId { get; set; }
+    public string? ClientName { get; set; }
+    public decimal? AmountDue { get; set; }
+    public int? DaysOverdue { get; set; }
+    public string? AgingStatus { get; set; }
+    public DateTime? DueDate { get; set; }
+    public string? ClientContactPerson { get; set; }
+    public string? ClientContactNumber { get; set; }
+    public string? ClientAddress { get; set; }
 }

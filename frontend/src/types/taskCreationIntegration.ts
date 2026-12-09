@@ -1,5 +1,5 @@
 import type { DmsPendingOrder } from '../components/PreDeliveryTab/PreDeliveryTab';
-import type { FomsEndorsementItem } from '../components/FomsFinancialMetrics/types';
+import type { FomsEndorsementItem, FomsOverdueAlertItem } from '../components/FomsFinancialMetrics/types';
 import type { LiquidationTaskItem } from '../components/LiquidationCorrections/types';
 import type { FomsClientAccount } from '../components/ClientManagement/types';
 
@@ -20,4 +20,8 @@ export type TaskCreationIntegrationContext =
           source: 'foms_client';
           client: FomsClientAccount;
           availableClients?: FomsClientAccount[];
+      }
+    | {
+          source: 'foms_collection';
+          item: FomsOverdueAlertItem;
       };

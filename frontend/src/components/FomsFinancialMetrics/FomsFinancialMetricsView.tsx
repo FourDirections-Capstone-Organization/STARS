@@ -966,6 +966,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                 <FomsGraphRoutingPanel
                     onOpenTask={onOpenTask}
                     onViewClientTasks={onViewClientTasks}
+                    onNavigateToCreateTask={onNavigateToCreateTask}
                 />
             ) : (
                 <>

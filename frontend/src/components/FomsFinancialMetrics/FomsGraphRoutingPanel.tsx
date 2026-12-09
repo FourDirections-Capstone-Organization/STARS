@@ -29,9 +29,11 @@ import {
     GitBranch,
     FileCheck,
     Loader2,
+    Plus,
 } from 'lucide-react';
 import api from '../../api';
 import { FomsOverdueAlertItem, CoordinatorWorkloadItem } from './types';
+import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
 import FormModal from '../FormModal/FormModal';
 import { useToast } from '../Toast/Toast';
 import { ActionsDropdown } from '../ui/DataTable';
@@ -44,11 +46,13 @@ const DEFAULT_COORDINATORS: CoordinatorWorkloadItem[] = [];
 export interface FomsGraphRoutingPanelProps {
     onOpenTask?: (taskId: string) => void;
     onViewClientTasks?: (clientName: string, accountId: string) => void;
+    onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
 }
 
 export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
     onOpenTask,
     onViewClientTasks,
+    onNavigateToCreateTask,
 }) => {
     const [alerts, setAlerts] = useState<FomsOverdueAlertItem[]>([]);
     const [coordinators, setCoordinators] = useState<CoordinatorWorkloadItem[]>(DEFAULT_COORDINATORS);
@@ -675,65 +679,101 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
 
                                             {/* STARS Task Reference */}
                                             <td>
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                        <span className="foms-task-num-badge">
-                                                            #{alert.starsTaskNumber || 'TK-PENDING'}
-                                                        </span>
-                                                        <span className={`foms-status-pill ${alert.priorityLevel === 'Urgent' ? 'urgent' : 'pending'}`}>
-                                                            {alert.priorityLevel || 'High'}
+                                                {alert.starsTaskId ? (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                            <span className="foms-task-num-badge">
+                                                                #{alert.starsTaskNumber || 'TK-PENDING'}
+                                                            </span>
+                                                            <span className={`foms-status-pill ${alert.priorityLevel === 'Urgent' ? 'urgent' : 'pending'}`}>
+                                                                {alert.priorityLevel || 'High'}
+                                                            </span>
+                                                        </div>
+                                                        <span className="foms-task-title-sub">
+                                                            [Collection Follow-up]
                                                         </span>
                                                     </div>
-                                                    <span className="foms-task-title-sub">
-                                                        [Collection Follow-up]
-                                                    </span>
-                                                </div>
+                                                ) : (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                        <span className="foms-status-pill pending" style={{ alignSelf: 'flex-start' }}>
+                                                            Awaiting Manual Review
+                                                        </span>
+                                                        <span className="foms-task-title-sub">
+                                                            Not yet created in STARS
+                                                        </span>
+                                                    </div>
+                                                )}
                                             </td>
 
                                             {/* Graph Routed Coordinator */}
                                             <td>
-                                                <div className="foms-routed-coord-cell">
-                                                    <div className="foms-coord-avatar-sm">
-                                                        {(alert.assignedCoordinatorName || 'C').substring(0, 2).toUpperCase()}
-                                                    </div>
-                                                    <div>
-                                                        <div className="foms-coord-name-text">
-                                                            {alert.assignedCoordinatorName || 'Optimal Coordinator'}
+                                                {alert.starsTaskId ? (
+                                                    <div className="foms-routed-coord-cell">
+                                                        <div className="foms-coord-avatar-sm">
+                                                            {(alert.assignedCoordinatorName || 'C').substring(0, 2).toUpperCase()}
                                                         </div>
-                                                        <div className="foms-coord-match-badge">
-                                                            <Sparkles size={10} /> Optimal Workload Match
+                                                        <div>
+                                                            <div className="foms-coord-name-text">
+                                                                {alert.assignedCoordinatorName || 'Optimal Coordinator'}
+                                                            </div>
+                                                            <div className="foms-coord-match-badge">
+                                                                <Sparkles size={10} /> Optimal Workload Match
+                                                            </div>
                                                         </div>
                                                     </div>
-                                                </div>
+                                                ) : (
+                                                    <span style={{ fontSize: '0.8rem', color: 'var(--tt, #6B7280)' }}>
+                                                        Assign during review
+                                                    </span>
+                                                )}
                                             </td>
 
                                             {/* Actions */}
                                             <td style={{ textAlign: 'right' }}>
-                                                <ActionsDropdown
-                                                    actions={[
-                                                        {
-                                                            label: 'View STARS Task',
-                                                            icon: <ExternalLink size={13} />,
-                                                            onClick: () => {
-                                                                if (alert.starsTaskId && onOpenTask) {
-                                                                    onOpenTask(alert.starsTaskId);
-                                                                } else {
-                                                                    setInspectAlert(alert);
-                                                                }
+                                                {!alert.starsTaskId ? (
+                                                    <button
+                                                        type="button"
+                                                        className="foms-btn-sync"
+                                                        style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                                        data-testid={`collection-create-task-${alert.invoiceNumber}`}
+                                                        onClick={() => {
+                                                            if (onNavigateToCreateTask) {
+                                                                onNavigateToCreateTask({ source: 'foms_collection', item: alert });
+                                                            } else {
+                                                                setInspectAlert(alert);
                                                             }
-                                                        },
-                                                        {
-                                                            label: 'Trace Routing Decision',
-                                                            icon: <Sparkles size={13} />,
-                                                            onClick: () => setInspectAlert(alert)
-                                                        },
-                                                        {
-                                                            label: 'Record Collection Outcome',
-                                                            icon: <FileCheck size={13} />,
-                                                            onClick: () => handleOpenOutcomeModal(alert)
-                                                        }
-                                                    ]}
-                                                />
+                                                        }}
+                                                    >
+                                                        <Plus size={13} />
+                                                        Create Task
+                                                    </button>
+                                                ) : (
+                                                    <ActionsDropdown
+                                                        actions={[
+                                                            {
+                                                                label: 'View STARS Task',
+                                                                icon: <ExternalLink size={13} />,
+                                                                onClick: () => {
+                                                                    if (alert.starsTaskId && onOpenTask) {
+                                                                        onOpenTask(alert.starsTaskId);
+                                                                    } else {
+                                                                        setInspectAlert(alert);
+                                                                    }
+                                                                }
+                                                            },
+                                                            {
+                                                                label: 'Trace Routing Decision',
+                                                                icon: <Sparkles size={13} />,
+                                                                onClick: () => setInspectAlert(alert)
+                                                            },
+                                                            {
+                                                                label: 'Record Collection Outcome',
+                                                                icon: <FileCheck size={13} />,
+                                                                onClick: () => handleOpenOutcomeModal(alert)
+                                                            }
+                                                        ]}
+                                                    />
+                                                )}
                                             </td>
                                         </tr>
                                     );

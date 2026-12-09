@@ -367,6 +367,42 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
             return;
         }
 
+        if (initialIntegration.source === 'foms_collection') {
+            const item = initialIntegration.item;
+            const amountStr = item.amountDue
+                ? `₱${Number(item.amountDue).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : '₱0.00';
+            const dueDateOnly = item.dueDate
+                ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
+                : 'N/A';
+            const effectiveDue = formatDateForInput(new Date(Date.now() + 3 * 86400000));
+            const isUrgent = Number(item.daysOverdue || 0) >= 30 || item.priorityLevel === 'Urgent';
+
+            setForm({
+                taskTitle: `[Collection Follow-up] Invoice ${item.invoiceNumber} - ${item.clientName}`,
+                taskDescription: [
+                    `Manual collection follow-up review from FOMS overdue invoice.`,
+                    `Invoice: ${item.invoiceNumber}`,
+                    `Amount Due: ${amountStr}`,
+                    `Aging: ${item.agingStatus || '1-30'} (${item.daysOverdue ?? 0} days overdue)`,
+                    `Due Date: ${dueDateOnly}`,
+                    `Client Account: ${item.clientAccountId} (${item.clientName})`,
+                    `Contact: ${item.clientContactPerson || 'N/A'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}`,
+                    `Email: ${item.clientEmail || 'N/A'}`,
+                    `Address: ${item.clientAddress || 'N/A'}`,
+                    `Remarks: ${item.remarks || 'Overdue invoice follow-up'}`,
+                ].join('\n'),
+                dueAt: effectiveDue,
+                priority: isUrgent ? 'Urgent' : 'High',
+                classification: 1,
+                category: 'Financial Operations',
+                isConfidential: false,
+            });
+            setIncludeEndorsementDetails(false);
+            setLiquidationMeta(null);
+            return;
+        }
+
         setStep('form');
         setFormError('');
         setErrors({});
@@ -447,6 +483,42 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
             return;
         }
 
+        if (initialIntegration.source === 'foms_collection') {
+            const item = initialIntegration.item;
+            const amountStr = item.amountDue
+                ? `₱${Number(item.amountDue).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : '₱0.00';
+            const dueDateOnly = item.dueDate
+                ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
+                : 'N/A';
+            const effectiveDue = formatDateForInput(new Date(Date.now() + 3 * 86400000));
+            const isUrgent = Number(item.daysOverdue || 0) >= 30 || item.priorityLevel === 'Urgent';
+
+            setForm({
+                taskTitle: `[Collection Follow-up] Invoice ${item.invoiceNumber} - ${item.clientName}`,
+                taskDescription: [
+                    `Manual collection follow-up review from FOMS overdue invoice.`,
+                    `Invoice: ${item.invoiceNumber}`,
+                    `Amount Due: ${amountStr}`,
+                    `Aging: ${item.agingStatus || '1-30'} (${item.daysOverdue ?? 0} days overdue)`,
+                    `Due Date: ${dueDateOnly}`,
+                    `Client Account: ${item.clientAccountId} (${item.clientName})`,
+                    `Contact: ${item.clientContactPerson || 'N/A'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}`,
+                    `Email: ${item.clientEmail || 'N/A'}`,
+                    `Address: ${item.clientAddress || 'N/A'}`,
+                    `Remarks: ${item.remarks || 'Overdue invoice follow-up'}`,
+                ].join('\n'),
+                dueAt: effectiveDue,
+                priority: isUrgent ? 'Urgent' : 'High',
+                classification: 1,
+                category: 'Financial Operations',
+                isConfidential: false,
+            });
+            setIncludeEndorsementDetails(false);
+            setLiquidationMeta(null);
+            return;
+        }
+
         // All FOMS integrations keep DMS delivery disabled so DMS & FOMS stay strictly separate
         setEnableDelivery(false);
         setDmsMeta(null);
@@ -493,6 +565,42 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                 documentUrl: item.invoiceDocumentUrl || 'Attached in FOMS',
                 remarks: item.deliveryRemarks || '',
             });
+            setLiquidationMeta(null);
+            return;
+        }
+
+        if (initialIntegration.source === 'foms_collection') {
+            const item = initialIntegration.item;
+            const amountStr = item.amountDue
+                ? `₱${Number(item.amountDue).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : '₱0.00';
+            const dueDateOnly = item.dueDate
+                ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
+                : 'N/A';
+            const effectiveDue = formatDateForInput(new Date(Date.now() + 3 * 86400000));
+            const isUrgent = Number(item.daysOverdue || 0) >= 30 || item.priorityLevel === 'Urgent';
+
+            setForm({
+                taskTitle: `[Collection Follow-up] Invoice ${item.invoiceNumber} - ${item.clientName}`,
+                taskDescription: [
+                    `Manual collection follow-up review from FOMS overdue invoice.`,
+                    `Invoice: ${item.invoiceNumber}`,
+                    `Amount Due: ${amountStr}`,
+                    `Aging: ${item.agingStatus || '1-30'} (${item.daysOverdue ?? 0} days overdue)`,
+                    `Due Date: ${dueDateOnly}`,
+                    `Client Account: ${item.clientAccountId} (${item.clientName})`,
+                    `Contact: ${item.clientContactPerson || 'N/A'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}`,
+                    `Email: ${item.clientEmail || 'N/A'}`,
+                    `Address: ${item.clientAddress || 'N/A'}`,
+                    `Remarks: ${item.remarks || 'Overdue invoice follow-up'}`,
+                ].join('\n'),
+                dueAt: effectiveDue,
+                priority: isUrgent ? 'Urgent' : 'High',
+                classification: 1,
+                category: 'Financial Operations',
+                isConfidential: false,
+            });
+            setIncludeEndorsementDetails(false);
             setLiquidationMeta(null);
             return;
         }
@@ -1311,6 +1419,26 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                     set.add(String(taskId));
                     if (item.requestId) set.add(item.requestId);
                     localStorage.setItem('stars_created_liquidations', JSON.stringify(Array.from(set)));
+                } catch { }
+            }
+
+            // Link FOMS Collection Follow-up if created from Collection Alerts manual review
+            if (taskId && initialIntegration?.source === 'foms_collection') {
+                const item = initialIntegration.item;
+                try {
+                    await api.post('/api/foms-integration/tasks/link-collection', {
+                        taskId,
+                        invoiceNumber: item.invoiceNumber,
+                        clientAccountId: item.clientAccountId,
+                        clientName: item.clientName,
+                        amountDue: item.amountDue,
+                        daysOverdue: item.daysOverdue,
+                        agingStatus: item.agingStatus,
+                        dueDate: item.dueDate || null,
+                        clientContactPerson: item.clientContactPerson || null,
+                        clientContactNumber: item.clientContactNumber || null,
+                        clientAddress: item.clientAddress || null,
+                    });
                 } catch { }
             }
 
