@@ -1349,6 +1349,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                         courierEmployeeId: deliveryForm.courierEmployeeId?.trim() || null,
                         ...(dmsMeta?.dmsOrderId ? { dmsOrderId: dmsMeta.dmsOrderId } : {}),
                         ...(dmsMeta?.dmsWaybillNo ? { dmsWaybillNo: dmsMeta.dmsWaybillNo } : {}),
+                        ...(dmsMeta?.dmsStatus ? { dmsStatus: dmsMeta.dmsStatus } : {}),
                         ...(dmsMeta?.taskType ? { taskType: dmsMeta.taskType } : {}),
                         ...(dmsMeta?.packageType ? { packageType: dmsMeta.packageType } : {}),
                         ...(dmsMeta?.weight !== undefined && dmsMeta?.weight !== null ? { weight: dmsMeta.weight } : {}),
@@ -2756,12 +2757,20 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                             <input value={dmsMeta.dmsStatus || '—'} readOnly style={{ background: '#f1f5f9' }} />
                                         </div>
                                         <div className="ai-field">
-                                            <label>Task / Package Type</label>
-                                            <input value={[dmsMeta.taskType, dmsMeta.packageType].filter(Boolean).join(' • ') || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                            <label>Task Type</label>
+                                            <input value={dmsMeta.taskType || '—'} readOnly style={{ background: '#f1f5f9' }} />
                                         </div>
                                         <div className="ai-field">
-                                            <label>Weight / Item Count</label>
-                                            <input value={`${dmsMeta.weight ?? '—'} kg • ${dmsMeta.itemCount ?? '—'} item(s)`} readOnly style={{ background: '#f1f5f9' }} />
+                                            <label>Package Type</label>
+                                            <input value={dmsMeta.packageType || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Weight</label>
+                                            <input value={dmsMeta.weight ? `${dmsMeta.weight} kg` : '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Item Count</label>
+                                            <input value={dmsMeta.itemCount !== undefined && dmsMeta.itemCount !== null ? `${dmsMeta.itemCount} item(s)` : '—'} readOnly style={{ background: '#f1f5f9' }} />
                                         </div>
                                         {dmsMeta.courierFullName && (
                                             <div className="ai-field">

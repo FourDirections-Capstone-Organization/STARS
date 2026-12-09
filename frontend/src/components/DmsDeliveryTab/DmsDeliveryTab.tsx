@@ -1731,10 +1731,12 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     </div>
                 )}
 
-                {/* ── Comprehensive Details Grid (3 Polished Cards) ── */}
+                {/* ── Comprehensive Details Grid (3 Columns: Recipient + Telemetry | Logistics | POD) ── */}
                 <div className="dms-detail-grid">
-                    {/* Card 1: Recipient & Destination */}
-                    <div className="dms-detail-card">
+                    {/* Column 1: Recipient & Destination + Live Telemetry & Tracking */}
+                    <div className="dms-detail-col-stack">
+                        {/* Card 1: Recipient & Destination */}
+                        <div className="dms-detail-card">
                         <div className="dms-detail-card-header">
                             <MapPin size={16} className="dms-detail-card-icon" />
                             <h5>Recipient & Destination</h5>
@@ -1773,7 +1775,67 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                         </div>
                     </div>
 
-                    {/* Card 2: Logistics & Dispatch Operations */}
+                    {/* Card 3: Real-Time Telemetry & Tracking (under Recipient & Destination) */}
+                    <div className="dms-detail-card">
+                        <div className="dms-detail-card-header">
+                            <Activity size={16} className="dms-detail-card-icon" />
+                            <h5>Live Telemetry & Tracking</h5>
+                        </div>
+                        <div className="dms-detail-card-body">
+                            <div className="dms-detail-row">
+                                <span className="dms-detail-label">Current Status</span>
+                                <span className="dms-detail-val">
+                                    <strong>{formatDeliveryStatus(selectedDelivery.dmsStatus)}</strong>
+                                    {selectedDelivery.dmsRawStatus && formatDeliveryStatus(selectedDelivery.dmsRawStatus) !== formatDeliveryStatus(selectedDelivery.dmsStatus) && (
+                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginLeft: 4 }}>
+                                            ({selectedDelivery.dmsRawStatus})
+                                        </span>
+                                    )}
+                                </span>
+                            </div>
+                            <div className="dms-detail-row">
+                                <span className="dms-detail-label">Cloud Sync State</span>
+                                <span className="dms-detail-val">
+                                    <span className={`dms-sync-badge ${selectedDelivery.syncStatus?.toLowerCase() || ''}`}>
+                                        {selectedDelivery.syncStatus || 'Synced'}
+                                    </span>
+                                </span>
+                            </div>
+                            <div className="dms-detail-row dms-detail-row-full">
+                                <span className="dms-detail-label">Live GPS Coordinates</span>
+                                <span className="dms-detail-val">
+                                    {selectedDelivery.dmsLatitude && selectedDelivery.dmsLongitude ? (
+                                        <a
+                                            href={`https://www.google.com/maps?q=${selectedDelivery.dmsLatitude},${selectedDelivery.dmsLongitude}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="dms-detail-gps-link"
+                                        >
+                                            <Navigation size={13} />
+                                            <span>{selectedDelivery.dmsLatitude.toFixed(4)}, {selectedDelivery.dmsLongitude.toFixed(4)}</span>
+                                            <ExternalLink size={12} />
+                                        </a>
+                                    ) : (
+                                        <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>No GPS ping recorded</span>
+                                    )}
+                                </span>
+                            </div>
+                            <div className="dms-detail-row dms-detail-row-full">
+                                <span className="dms-detail-label">Last Synced Ping</span>
+                                <span className="dms-detail-val">
+                                    {selectedDelivery.dmsLastSyncedAt ? (
+                                        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                            <Clock size={12} color="var(--sidebar-text)" />
+                                            {new Date(selectedDelivery.dmsLastSyncedAt).toLocaleString()}
+                                        </span>
+                                    ) : '—'}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                    </div>
+
+                    {/* Column 2: Logistics & Dispatch Operations */}
                     <div className="dms-detail-card">
                         <div className="dms-detail-card-header">
                             <Truck size={16} className="dms-detail-card-icon" />
@@ -1911,66 +1973,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                         </div>
                     </div>
 
-                    {/* Card 3: Real-Time Telemetry & Tracking */}
-                    <div className="dms-detail-card">
-                        <div className="dms-detail-card-header">
-                            <Activity size={16} className="dms-detail-card-icon" />
-                            <h5>Live Telemetry & Tracking</h5>
-                        </div>
-                        <div className="dms-detail-card-body">
-                            <div className="dms-detail-row">
-                                <span className="dms-detail-label">Current Status</span>
-                                <span className="dms-detail-val">
-                                    <strong>{formatDeliveryStatus(selectedDelivery.dmsStatus)}</strong>
-                                    {selectedDelivery.dmsRawStatus && formatDeliveryStatus(selectedDelivery.dmsRawStatus) !== formatDeliveryStatus(selectedDelivery.dmsStatus) && (
-                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginLeft: 4 }}>
-                                            ({selectedDelivery.dmsRawStatus})
-                                        </span>
-                                    )}
-                                </span>
-                            </div>
-                            <div className="dms-detail-row">
-                                <span className="dms-detail-label">Cloud Sync State</span>
-                                <span className="dms-detail-val">
-                                    <span className={`dms-sync-badge ${selectedDelivery.syncStatus?.toLowerCase() || ''}`}>
-                                        {selectedDelivery.syncStatus || 'Synced'}
-                                    </span>
-                                </span>
-                            </div>
-                            <div className="dms-detail-row dms-detail-row-full">
-                                <span className="dms-detail-label">Live GPS Coordinates</span>
-                                <span className="dms-detail-val">
-                                    {selectedDelivery.dmsLatitude && selectedDelivery.dmsLongitude ? (
-                                        <a
-                                            href={`https://www.google.com/maps?q=${selectedDelivery.dmsLatitude},${selectedDelivery.dmsLongitude}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="dms-detail-gps-link"
-                                        >
-                                            <Navigation size={13} />
-                                            <span>{selectedDelivery.dmsLatitude.toFixed(4)}, {selectedDelivery.dmsLongitude.toFixed(4)}</span>
-                                            <ExternalLink size={12} />
-                                        </a>
-                                    ) : (
-                                        <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>No GPS ping recorded</span>
-                                    )}
-                                </span>
-                            </div>
-                            <div className="dms-detail-row dms-detail-row-full">
-                                <span className="dms-detail-label">Last Synced Ping</span>
-                                <span className="dms-detail-val">
-                                    {selectedDelivery.dmsLastSyncedAt ? (
-                                        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                            <Clock size={12} color="var(--sidebar-text)" />
-                                            {new Date(selectedDelivery.dmsLastSyncedAt).toLocaleString()}
-                                        </span>
-                                    ) : '—'}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Card 4: Proof of Delivery (POD) */}
+                    {/* Column 3: Proof of Delivery (POD) */}
                     <div className="dms-detail-card dms-pod-card" data-testid="dms-pod-card">
                         <div className="dms-detail-card-header">
                             <FileCheck size={16} className="dms-detail-card-icon" />
