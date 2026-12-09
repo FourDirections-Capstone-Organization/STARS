@@ -32,6 +32,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     onNavigateToCreateTask,
 }) => {
     const [clients, setClients] = useState<FomsClientAccount[]>([]);
+    const [hasFetched, setHasFetched] = useState<boolean>(false);
     const [loading, setLoading] = useState<boolean>(true);
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     const isCoordinator = effectiveRole.toLowerCase() === 'coordinator';
 
     // Fetch Role-Scoped Clients from Backend (GET /api/foms-integration/clients)
-    const fetchClients = useCallback(async (silent = false) => {
+    const fetchClients = useCallback(async (silent = false, forceSync = false) => {
         if (!silent) setLoading(true);
         else setRefreshing(true);
 
@@ -62,6 +63,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
             const queryParams: Record<string, string> = {};
             if (effectiveRole) queryParams.role = effectiveRole;
             if (effectiveUserId) queryParams.coordinatorId = effectiveUserId;
+            if (forceSync) queryParams.forceSync = 'true';
 
             // api.get(url, params) already wraps the 2nd argument in { params }
             const res = await api.get('/api/foms-integration/clients', queryParams);
@@ -86,6 +88,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                 }
                 const deduped = Array.from(dedupedMap.values());
                 setClients(deduped);
+                setHasFetched(true);
                 setError(null);
 
                 // If initialClientAccountId was passed (e.g. from notification click), auto-select it
@@ -120,8 +123,8 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     };
 
     const effectiveClients = useMemo(
-        () => (clients.length > 0 ? clients : fallbackClients),
-        [clients, fallbackClients]
+        () => (hasFetched || clients.length > 0 ? clients : fallbackClients),
+        [hasFetched, clients, fallbackClients]
     );
 
     // KPI Metrics calculation
@@ -153,7 +156,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                         <button
                             type="button"
                             className="btn-client-action"
-                            onClick={() => fetchClients(false)}
+                            onClick={() => fetchClients(false, true)}
                             disabled={loading || refreshing}
                             title="Refresh from STARS reference database"
                         >

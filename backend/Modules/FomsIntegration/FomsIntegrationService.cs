@@ -29,6 +29,7 @@ public class FomsIntegrationService : IFomsIntegrationService
     private readonly IMemoryCache? _cache;
 
     private const string FomsArSyncCooldownKey = "foms_ar_sync_cooldown";
+    private const string FomsClientsSyncCooldownKey = "foms_clients_sync_cooldown";
     private static readonly TimeSpan FomsSyncCooldown = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan FomsSyncFailureCooldown = TimeSpan.FromSeconds(15);
 
@@ -2500,8 +2501,163 @@ public class FomsIntegrationService : IFomsIntegrationService
     /// <summary>
     /// Integration 4 (STARS Internal): Retrieves client accounts with role-based scoping (Manager sees all, Coordinator sees assigned).
     /// </summary>
-    public async Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(UserRole role, Guid? userId, bool includeTestData = false)
+    public async Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(UserRole role, Guid? userId, bool includeTestData = false, bool forceSync = false)
     {
+        var shouldSyncFoms = IsConfigured && (forceSync || _cache == null || !_cache.TryGetValue(FomsClientsSyncCooldownKey, out _));
+        if (shouldSyncFoms)
+        {
+            var syncSucceeded = false;
+            try
+            {
+                var httpClient = _http.CreateClient(HttpClientName);
+                httpClient.Timeout = TimeSpan.FromSeconds(8);
+                var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/clients";
+                using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
+                req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+                var res = await httpClient.SendAsync(req);
+                if (res.IsSuccessStatusCode)
+                {
+                    syncSucceeded = true;
+                    var content = await res.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(content);
+                    JsonElement arrayEl = default;
+                    bool hasArray = false;
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        arrayEl = doc.RootElement;
+                        hasArray = true;
+                    }
+                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var propName in new[] { "data", "items", "records", "result", "clients" })
+                        {
+                            if (doc.RootElement.TryGetProperty(propName, out var inner) && inner.ValueKind == JsonValueKind.Array)
+                            {
+                                arrayEl = inner;
+                                hasArray = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (hasArray)
+                    {
+                        var existingClients = await _db.FomsClientAccounts.ToListAsync();
+                        var existingByAccountId = existingClients
+                            .Where(c => !string.IsNullOrWhiteSpace(c.ClientAccountId))
+                            .GroupBy(c => NormalizeClientAccountId(c.ClientAccountId), StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+                        var usersByEmpNo = await _db.Users
+                            .AsNoTracking()
+                            .Where(u => !string.IsNullOrWhiteSpace(u.EmployeeNumber))
+                            .Select(u => new { u.Id, u.EmployeeNumber })
+                            .ToListAsync();
+                        var userMap = usersByEmpNo
+                            .GroupBy(u => u.EmployeeNumber.Trim(), StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+
+                        var nowUtc = DateTime.UtcNow;
+                        var hasChanges = false;
+
+                        foreach (var el in arrayEl.EnumerateArray())
+                        {
+                            var rawAccId = el.TryGetProperty("clientAccountId", out var pAcc) ? pAcc.GetString()
+                                : (el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString()
+                                : (el.TryGetProperty("id", out var pId) ? pId.ToString() : null));
+                            var rawName = el.TryGetProperty("clientName", out var pName) ? pName.GetString()
+                                : (el.TryGetProperty("name", out var pN) ? pN.GetString() : null);
+
+                            if (string.IsNullOrWhiteSpace(rawAccId) || string.IsNullOrWhiteSpace(rawName))
+                                continue;
+
+                            var cleanId = NormalizeClientAccountId(rawAccId);
+                            var contactPerson = el.TryGetProperty("contactPerson", out var pCp) && pCp.ValueKind == JsonValueKind.String ? pCp.GetString() : null;
+                            var contactNumber = el.TryGetProperty("contactNumber", out var pCn) && pCn.ValueKind == JsonValueKind.String ? pCn.GetString() : null;
+                            var email = el.TryGetProperty("email", out var pEm) && pEm.ValueKind == JsonValueKind.String ? pEm.GetString() : null;
+                            var address = el.TryGetProperty("address", out var pAddr) && pAddr.ValueKind == JsonValueKind.String ? pAddr.GetString() : null;
+                            var handlerEmp = el.TryGetProperty("accountHandler", out var pAh) && pAh.ValueKind == JsonValueKind.String
+                                ? pAh.GetString()?.Trim()
+                                : (el.TryGetProperty("accountHandlerEmployeeNumber", out var pAh2) && pAh2.ValueKind == JsonValueKind.String ? pAh2.GetString()?.Trim() : null);
+                            var status = el.TryGetProperty("status", out var pSt) && pSt.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(pSt.GetString())
+                                ? pSt.GetString()!.Trim()
+                                : "Active";
+
+                            DateTime? lastUpdated = null;
+                            if (el.TryGetProperty("lastUpdatedTimestamp", out var pLu) && pLu.ValueKind == JsonValueKind.String && DateTime.TryParse(pLu.GetString(), out var parsedLu))
+                                lastUpdated = ToUtc(parsedLu);
+                            else if (el.TryGetProperty("updatedAt", out var pUa) && pUa.ValueKind == JsonValueKind.String && DateTime.TryParse(pUa.GetString(), out var parsedUa))
+                                lastUpdated = ToUtc(parsedUa);
+
+                            Guid? matchedHandlerId = !string.IsNullOrWhiteSpace(handlerEmp) && userMap.TryGetValue(handlerEmp, out var uid)
+                                ? uid
+                                : null;
+
+                            var syncDto = new FomsClientSyncDTO
+                            {
+                                ClientAccountId = cleanId,
+                                ClientName = rawName.Trim(),
+                                ContactPerson = contactPerson,
+                                ContactNumber = contactNumber,
+                                Email = email,
+                                Address = address,
+                                AccountHandler = handlerEmp,
+                                Status = status,
+                                LastUpdatedTimestamp = lastUpdated
+                            };
+
+                            if (existingByAccountId.TryGetValue(cleanId, out var existing))
+                            {
+                                ApplyClientSyncUpdate(existing, syncDto, handlerEmp, matchedHandlerId, status, lastUpdated ?? nowUtc, nowUtc);
+                                hasChanges = true;
+                            }
+                            else
+                            {
+                                var created = new FomsClientAccount
+                                {
+                                    Id = Guid.NewGuid(),
+                                    ClientAccountId = cleanId,
+                                    ClientName = rawName.Trim(),
+                                    ContactPerson = contactPerson?.Trim(),
+                                    ContactNumber = contactNumber?.Trim(),
+                                    Email = email?.Trim(),
+                                    Address = address?.Trim(),
+                                    AccountHandlerEmployeeNumber = handlerEmp,
+                                    AccountHandlerUserId = matchedHandlerId,
+                                    Status = status,
+                                    AssignedCoordinatorId = null,
+                                    LastSyncedAt = lastUpdated ?? nowUtc,
+                                    CreatedAt = nowUtc,
+                                    UpdatedAt = nowUtc
+                                };
+                                _db.FomsClientAccounts.Add(created);
+                                existingByAccountId[cleanId] = created;
+                                hasChanges = true;
+                            }
+                        }
+
+                        if (hasChanges)
+                        {
+                            await _db.SaveChangesAsync();
+                        }
+                    }
+                }
+                else
+                {
+                    _logger.LogWarning("FOMS client accounts pull returned status {StatusCode}", (int)res.StatusCode);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to pull live client accounts from FOMS; falling back to local cache.");
+            }
+            finally
+            {
+                _cache?.Set(FomsClientsSyncCooldownKey, true, syncSucceeded ? FomsSyncCooldown : FomsSyncFailureCooldown);
+            }
+        }
+
         var query = _db.FomsClientAccounts.AsNoTracking();
 
         if (!includeTestData)

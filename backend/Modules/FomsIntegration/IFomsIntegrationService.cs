@@ -100,7 +100,7 @@ public interface IFomsIntegrationService
     /// <summary>
     /// Integration 4 (STARS Internal): Retrieves client accounts with role-based scoping (Manager sees all, Coordinator sees assigned).
     /// </summary>
-    Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(Backend.Models.Enums.UserRole role, Guid? userId, bool includeTestData = false);
+    Task<ApiResponseDTO<List<FomsClientAccountResponseDTO>>> GetClientAccountsAsync(Backend.Models.Enums.UserRole role, Guid? userId, bool includeTestData = false, bool forceSync = false);
 
     /// <summary>
     /// Integration 4 (STARS Internal): Retrieves a single client account with role-based scoping.

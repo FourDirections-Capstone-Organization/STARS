@@ -420,7 +420,7 @@ public class FomsIntegrationController : ControllerBase
     /// </summary>
     [HttpGet("api/foms-integration/clients")]
     [AllowAnonymous]
-    public async Task<IActionResult> GetClientAccounts([FromQuery] string? role = null, [FromQuery] Guid? coordinatorId = null, [FromQuery] bool includeTestData = false)
+    public async Task<IActionResult> GetClientAccounts([FromQuery] string? role = null, [FromQuery] Guid? coordinatorId = null, [FromQuery] bool includeTestData = false, [FromQuery] bool forceSync = false)
     {
         var apiKey = Request.Headers[FomsIntegrationService.ApiKeyHeaderName].FirstOrDefault();
         bool hasApiKey = FomsIntegrationService.ValidateApiKey(apiKey, _settings.InboundApiKey);
@@ -456,7 +456,7 @@ public class FomsIntegrationController : ControllerBase
 
         var hasValidApiKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
         var showTest = includeTestData || hasValidApiKey;
-        var result = await _fomsService.GetClientAccountsAsync(userRole, userId, showTest);
+        var result = await _fomsService.GetClientAccountsAsync(userRole, userId, showTest, forceSync);
         return Ok(result);
     }
 
