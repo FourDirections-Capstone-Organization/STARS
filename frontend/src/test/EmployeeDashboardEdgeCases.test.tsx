@@ -365,7 +365,7 @@ describe('EmployeeDashboard Edge Cases & Access Guards (Step 9)', () => {
             });
 
             expect(screen.getByText('Access Restricted')).toBeInTheDocument();
-            expect(screen.getByText(/only managers can access this organizational overview/i)).toBeInTheDocument();
+            expect(screen.getByText(/only managers or the assigned coordinator can access this organizational overview/i)).toBeInTheDocument();
 
             // Clicking Return to Org Structure button calls onBack
             const backBtn = screen.getByTestId('employee-dashboard-unauthorized-back-btn');
