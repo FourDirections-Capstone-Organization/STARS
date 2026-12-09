@@ -2,6 +2,8 @@
 
 .dt-root {
   width: 100%;
+  padding: 0 16px;
+  box-sizing: border-box;
   font-family: var(--fb, var(--font-sans, 'Inter', sans-serif));
   position: relative;
 }
@@ -659,6 +661,16 @@
   padding: 7px 10px;
   color: var(--ts, #374151);
   vertical-align: middle;
+}
+
+.dt-th:first-child,
+.dt-td:first-child {
+  padding-left: 16px;
+}
+
+.dt-th:last-child,
+.dt-td:last-child {
+  padding-right: 16px;
 }
 
 .dt-td--check { width: 40px; }
