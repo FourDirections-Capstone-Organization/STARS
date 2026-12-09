@@ -693,7 +693,7 @@ export default function TaskManager({
     onTabChange: controlledTabChange,
     onViewModeChange,
 }: TMProps) {
-    const [viewMode, setViewMode] = useState<'table' | 'board' | 'calendar'>('table');
+    const [viewMode, setViewMode] = useState<'table' | 'board' | 'calendar'>('board');
     const handleViewModeChange = (mode: 'table' | 'board' | 'calendar') => {
         setViewMode(mode);
         onViewModeChange?.(mode);

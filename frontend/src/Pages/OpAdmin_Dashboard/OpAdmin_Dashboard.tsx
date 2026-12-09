@@ -10805,7 +10805,7 @@ export default function OpsAdminDashboard() {
     const [taskTotalRecords, setTaskTotalRecords] = useState(0);
     const [taskPageSize, setTaskPageSize] = useState(8);
     const [taskTab, setTaskTab] = useState<'active' | 'on_hold' | 'completed' | 'bin'>('active');
-    const [taskViewMode, setTaskViewMode] = useState<'table' | 'board' | 'calendar'>('table');
+    const [taskViewMode, setTaskViewMode] = useState<'table' | 'board' | 'calendar'>('board');
     const [taskFilterPrio, setTaskFilterPrio] = useState('');
     const [taskFilterStatus, setTaskFilterStatus] = useState('');
     const [taskFilterClassification, setTaskFilterClassification] = useState('');
