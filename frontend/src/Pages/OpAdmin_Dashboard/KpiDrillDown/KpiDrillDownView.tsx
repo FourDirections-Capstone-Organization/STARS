@@ -633,121 +633,59 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                     </div>
                 </div>
             )}
-            {/* Two-Column Dashboard Grid */}
-            <div className="kpi-two-col-grid">
-                {/* Left Column: Filters + Overall Banner + 2x2 Metric Cards + Trend */}
-                <div className="kpi-two-col-left">
-                    <KpiScopeControls
-                        filters={filters}
-                        searchQuery={searchQuery}
-                        departments={departments}
-                        teams={availableTeams}
-                        configurations={configOptions}
-                        isLoading={loading}
-                        onFilterChange={handleFilterChange}
-                        onSearchChange={setSearchQuery}
-                        onRefresh={() => fetchScopeData(filters, true)}
-                        onDepartmentSelect={handleDepartmentSelect}
-                        onTeamSelect={availableTeams.length > 0 ? handleTeamSelect : undefined}
-                        onTemplateSelect={handleTemplateSelect}
-                    />
+            {/* Full-Width Scope & Filter Card (matches other Reports subtabs) */}
+            <KpiScopeControls
+                filters={filters}
+                searchQuery={searchQuery}
+                departments={departments}
+                teams={availableTeams}
+                configurations={configOptions}
+                isLoading={loading}
+                onFilterChange={handleFilterChange}
+                onSearchChange={setSearchQuery}
+                onRefresh={() => fetchScopeData(filters, true)}
+                onDepartmentSelect={handleDepartmentSelect}
+                onTeamSelect={availableTeams.length > 0 ? handleTeamSelect : undefined}
+                onTemplateSelect={handleTemplateSelect}
+            />
 
-                    {/* Error Message */}
-                    {apiError && (
-                        <div className="kpi-error-alert" role="alert" data-testid="kpi-error-banner">
-                            <AlertCircle size={18} />
-                            <div className="kpi-error-content">
-                                <strong>Evaluation Error:</strong>
-                                <span>{apiError}</span>
-                            </div>
-                            <button
-                                type="button"
-                                className="kpi-retry-btn"
-                                onClick={() => fetchScopeData(filters, true)}
-                            >
-                                Retry
-                            </button>
-                        </div>
-                    )}
-
-                    {/* Loading Indicator */}
-                    {loading && (
-                        <div className="kpi-loading-indicator" data-testid="kpi-loading-state">
-                            <Loader2 size={28} className="kpi-spin" />
-                            <span>Calculating hierarchical KPI metrics...</span>
-                        </div>
-                    )}
-
-                    {!loading && data && (
-                        <>
-                            <KpiMetricCards data={data} />
-
-                            {/* Performance Trend Card */}
-                            <div className="kpi-trend-card">
-                                <div className="kpi-trend-header">
-                                    <div className="kpi-trend-title-group">
-                                        <TrendingUp size={16} className="kpi-trend-icon" />
-                                        <div>
-                                            <h4 className="kpi-trend-title">Performance Trend</h4>
-                                            <p className="kpi-trend-subtitle">Track KPI performance throughout the reporting period</p>
-                                        </div>
-                                    </div>
-                                    <div className="kpi-trend-tabs" role="group" aria-label="Trend Metric">
-                                        {trendTabs.map(tab => (
-                                            <button
-                                                key={tab.key}
-                                                type="button"
-                                                className={`kpi-trend-tab-btn${trendTab === tab.key ? ' active' : ''}`}
-                                                onClick={() => setTrendTab(tab.key)}
-                                                aria-pressed={trendTab === tab.key}
-                                                title={tab.isCustom ? `${tab.label} (custom formula)` : tab.label}
-                                                data-testid={`kpi-trend-tab-${tab.key.toLowerCase()}`}
-                                            >
-                                                {tab.label}
-                                                {tab.isCustom && <span className="kpi-trend-tab-custom" aria-hidden="true">ƒ</span>}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                                <div className="kpi-trend-chart-box">
-                                    <ResponsiveContainer width="100%" height="100%">
-                                        <AreaChart data={trendData} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
-                                            <defs>
-                                                <linearGradient id="kpiTrendGrad" x1="0" y1="0" x2="0" y2="1">
-                                                    <stop offset="5%" stopColor="#00A99D" stopOpacity={0.22} />
-                                                    <stop offset="95%" stopColor="#00A99D" stopOpacity={0.01} />
-                                                </linearGradient>
-                                            </defs>
-                                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                            <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#64748b' }} />
-                                            <YAxis
-                                                domain={isPercentTrend ? [0, 100] : [0, 'auto']}
-                                                tick={{ fontSize: 11, fill: '#64748b' }}
-                                                unit={trendUnitSuffix || undefined}
-                                            />
-                                            <Tooltip formatter={(val: any) => [`${val}${trendUnitSuffix}`, trendSeriesLabel]} />
-                                            <Area
-                                                type="monotone"
-                                                dataKey="value"
-                                                stroke="#00A99D"
-                                                strokeWidth={2.2}
-                                                fillOpacity={1}
-                                                fill="url(#kpiTrendGrad)"
-                                                dot={{ r: 3.5, fill: '#00A99D', strokeWidth: 2, stroke: '#fff' }}
-                                                activeDot={{ r: 5 }}
-                                            />
-                                        </AreaChart>
-                                    </ResponsiveContainer>
-                                </div>
-                            </div>
-                        </>
-                    )}
+            {/* Error Message */}
+            {apiError && (
+                <div className="kpi-error-alert" role="alert" data-testid="kpi-error-banner">
+                    <AlertCircle size={18} />
+                    <div className="kpi-error-content">
+                        <strong>Evaluation Error:</strong>
+                        <span>{apiError}</span>
+                    </div>
+                    <button
+                        type="button"
+                        className="kpi-retry-btn"
+                        onClick={() => fetchScopeData(filters, true)}
+                    >
+                        Retry
+                    </button>
                 </div>
+            )}
 
-                {/* Right Column: Management Insights + Drill-Down Table */}
-                <div className="kpi-two-col-right">
-                    {!loading && data && (
-                        <>
+            {/* Loading Indicator */}
+            {loading && (
+                <div className="kpi-loading-indicator" data-testid="kpi-loading-state">
+                    <Loader2 size={28} className="kpi-spin" />
+                    <span>Calculating hierarchical KPI metrics...</span>
+                </div>
+            )}
+
+            {!loading && data && (
+                <>
+                    {/* Two-Column Dashboard Grid */}
+                    <div className="kpi-two-col-grid">
+                        {/* Left Column: Overall Banner + Metric Cards */}
+                        <div className="kpi-two-col-left">
+                            <KpiMetricCards data={data} />
+                        </div>
+
+                        {/* Right Column: Management Insights + Drill-Down Table */}
+                        <div className="kpi-two-col-right">
                             <div className={`kpi-insights-card ${data.overallRating === 'Red' ? 'critical' : data.overallRating === 'Amber' ? 'warning' : 'healthy'}`}>
                                 <div className="kpi-insights-header">
                                     <div className="kpi-insights-title-group">
@@ -782,10 +720,69 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                                 onDrillToTeam={handleDrillToTeam}
                                 onDrillToEmployee={handleDrillToEmployee}
                             />
-                        </>
-                    )}
-                </div>
-            </div>
+                        </div>
+                    </div>
+
+                    {/* Full-Width Performance Trend Card */}
+                    <div className="kpi-trend-card">
+                        <div className="kpi-trend-header">
+                            <div className="kpi-trend-title-group">
+                                <TrendingUp size={16} className="kpi-trend-icon" />
+                                <div>
+                                    <h4 className="kpi-trend-title">Performance Trend</h4>
+                                    <p className="kpi-trend-subtitle">Track KPI performance throughout the reporting period</p>
+                                </div>
+                            </div>
+                            <div className="kpi-trend-tabs" role="group" aria-label="Trend Metric">
+                                {trendTabs.map(tab => (
+                                    <button
+                                        key={tab.key}
+                                        type="button"
+                                        className={`kpi-trend-tab-btn${trendTab === tab.key ? ' active' : ''}`}
+                                        onClick={() => setTrendTab(tab.key)}
+                                        aria-pressed={trendTab === tab.key}
+                                        title={tab.isCustom ? `${tab.label} (custom formula)` : tab.label}
+                                        data-testid={`kpi-trend-tab-${tab.key.toLowerCase()}`}
+                                    >
+                                        {tab.label}
+                                        {tab.isCustom && <span className="kpi-trend-tab-custom" aria-hidden="true">ƒ</span>}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="kpi-trend-chart-box">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <AreaChart data={trendData} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+                                    <defs>
+                                        <linearGradient id="kpiTrendGrad" x1="0" y1="0" x2="0" y2="1">
+                                            <stop offset="5%" stopColor="#00A99D" stopOpacity={0.22} />
+                                            <stop offset="95%" stopColor="#00A99D" stopOpacity={0.01} />
+                                        </linearGradient>
+                                    </defs>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                    <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#64748b' }} />
+                                    <YAxis
+                                        domain={isPercentTrend ? [0, 100] : [0, 'auto']}
+                                        tick={{ fontSize: 11, fill: '#64748b' }}
+                                        unit={trendUnitSuffix || undefined}
+                                    />
+                                    <Tooltip formatter={(val: any) => [`${val}${trendUnitSuffix}`, trendSeriesLabel]} />
+                                    <Area
+                                        type="monotone"
+                                        dataKey="value"
+                                        stroke="#00A99D"
+                                        strokeWidth={2.2}
+                                        fillOpacity={1}
+                                        fill="url(#kpiTrendGrad)"
+                                        dot={{ r: 3.5, fill: '#00A99D', strokeWidth: 2, stroke: '#fff' }}
+                                        activeDot={{ r: 5 }}
+                                    />
+                                </AreaChart>
+                            </ResponsiveContainer>
+                        </div>
+                    </div>
+                </>
+            )}
         </div>
     );
 };

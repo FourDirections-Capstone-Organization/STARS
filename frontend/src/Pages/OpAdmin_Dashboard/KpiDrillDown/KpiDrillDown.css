@@ -14,7 +14,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
     gap: 14px;
-    align-items: stretch;
+    align-items: start;
     width: 100%;
 }
 
@@ -24,15 +24,6 @@
     flex-direction: column;
     gap: 12px;
     min-width: 0;
-    height: 100%;
-}
-
-.kpi-two-col-left > .kpi-trend-card,
-.kpi-two-col-right > .kpi-drilldown-table-card,
-.kpi-two-col-right > .kpi-table-card {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
 }
 
 @media (max-width: 1120px) {
@@ -225,16 +216,18 @@
     letter-spacing: 0.5px;
 }
 
-/* ─── Controls & Scope Filter Bar ─── */
+/* ─── Controls & Scope Filter Bar (Aligned with Reports Filter Cards) ─── */
 .kpi-controls-card {
     background: var(--bg-card, #ffffff);
     border: 1px solid var(--border, #e2e8f0);
     border-radius: var(--r-md, 12px);
-    padding: 12px 14px;
+    padding: 14px 18px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    gap: 12px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    width: 100%;
+    box-sizing: border-box;
 }
 
 .kpi-controls-top-row {
@@ -242,24 +235,24 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
 }
 
 .kpi-controls-period-group {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
     flex: 1 1 auto;
     min-width: 0;
 }
 
 .kpi-controls-bottom-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
     align-items: end;
-    padding-top: 10px;
+    padding-top: 12px;
     border-top: 1px solid var(--border, #e2e8f0);
 }
 
@@ -361,23 +354,29 @@
     gap: 4px;
     font-size: 12.5px;
     min-width: 0;
+    overflow: hidden;
 }
 
 .kpi-filter-label-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 4px 6px;
     min-height: 18px;
+    min-width: 0;
 }
 
 .kpi-filter-item label {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 11px;
-    font-weight: 600;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
     color: var(--text-secondary, #64748b);
+    white-space: nowrap;
 }
 
 .kpi-filter-item select {
@@ -387,7 +386,7 @@
     font-size: 12.5px;
     border: 1px solid var(--border, #cbd5e1);
     border-radius: 6px;
-    background: var(--s1, #f8fafc);
+    background: var(--bg-main, #f8fafc);
     color: var(--text-primary, #0f172a);
     outline: none;
     text-overflow: ellipsis;
@@ -606,8 +605,8 @@
 /* ─── Metric Cards Grid ─── */
 .kpi-metrics-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
 }
 
 @media (max-width: 580px) {
@@ -1569,10 +1568,13 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 3px 8px;
-    font-size: 11px;
+    padding: 2px 8px;
+    font-size: 10.5px;
     font-weight: 600;
     white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--teal, #00A99D);
     background: var(--teal-bg, rgba(0, 169, 157, 0.08));
     border-radius: 9999px;
