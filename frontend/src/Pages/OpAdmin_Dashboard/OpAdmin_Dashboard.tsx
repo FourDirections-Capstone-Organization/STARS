@@ -8381,19 +8381,14 @@ export const ReportsTab: React.FC<{
                                 {prData.employeeBreakdown && prData.employeeBreakdown.length > 0 ? (
                                     <>
                                         <div className="report-table-scroll-wrapper">
-                                            <table className="table-card-data-table report-data-table" style={{ width: '100%', minWidth: 980 }}>
+                                            <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
                                                 <thead>
                                                     <tr>
-                                                        <th>Employee</th>
-                                                        <th>Department</th>
-                                                        <th>Role</th>
-                                                        <th style={{ textAlign: 'center' }}>Assigned</th>
-                                                        <th style={{ textAlign: 'center' }}>Completed</th>
-                                                        <th style={{ textAlign: 'center' }}>Completion Rate</th>
-                                                        <th style={{ textAlign: 'center' }}>On-Time Rate</th>
-                                                        <th style={{ textAlign: 'center' }}>SLA Breach Rate</th>
+                                                        <th>Employee &amp; Role</th>
+                                                        <th style={{ textAlign: 'center' }}>Task Completion</th>
+                                                        <th style={{ textAlign: 'center' }}>On-Time &amp; SLA</th>
                                                         <th style={{ textAlign: 'center' }}>Rework Rate</th>
-                                                        <th style={{ textAlign: 'center' }}>Individual Deep-Dive</th>
+                                                        <th style={{ textAlign: 'center' }}>Action</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
@@ -8408,30 +8403,35 @@ export const ReportsTab: React.FC<{
                                                                 borderBottom: '1px solid var(--border)',
                                                                 backgroundColor: isSelected ? 'rgba(67, 24, 255, 0.05)' : undefined
                                                             }}>
-                                                                <td style={{ padding: '8px 10px', fontWeight: 600 }}>
-                                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                                                        <UserCheck size={14} style={{ color: isSelected ? '#4318ff' : 'var(--text-secondary)' }} />
-                                                                        {kpi.employeeName}
-                                                                    </span>
-                                                                </td>
-                                                                <td style={{ padding: '8px 10px', color: 'var(--text-secondary)', fontSize: 12 }}>{kpi.department}</td>
-                                                                <td style={{ padding: '8px 10px', fontSize: 12 }}>{kpi.role}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 600 }}>{kpi.totalAssigned}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--status-active)', fontWeight: 600 }}>{kpi.totalCompleted}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                    <span className={`report-pill ${completionRate >= 80 ? 'success' : 'warning'}`}>
-                                                                        {completionRate}%
-                                                                    </span>
+                                                                <td style={{ padding: '8px 10px' }}>
+                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                                                                        <UserCheck size={14} style={{ color: isSelected ? '#4318ff' : 'var(--text-secondary)', flexShrink: 0 }} />
+                                                                        <span>{kpi.employeeName}</span>
+                                                                    </div>
+                                                                    <div style={{ fontSize: 11, color: 'var(--text-secondary)', paddingLeft: 20 }}>
+                                                                        {kpi.role}{kpi.department ? ` · ${kpi.department}` : ''}
+                                                                    </div>
                                                                 </td>
                                                                 <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                    <span className={`report-pill ${onTimeRate >= 80 ? 'success' : onTimeRate >= 50 ? 'warning' : 'danger'}`}>
-                                                                        {onTimeRate}%
-                                                                    </span>
+                                                                    <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                                                                        <span style={{ color: 'var(--status-active)' }}>{kpi.totalCompleted}</span>
+                                                                        <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}> / {kpi.totalAssigned}</span>
+                                                                    </div>
+                                                                    <div style={{ marginTop: 3 }}>
+                                                                        <span className={`report-pill ${completionRate >= 80 ? 'success' : 'warning'}`}>
+                                                                            {completionRate}%
+                                                                        </span>
+                                                                    </div>
                                                                 </td>
                                                                 <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                    <span className={`report-pill ${breachRate > 0 ? 'danger' : 'neutral'}`}>
-                                                                        {breachRate}%
-                                                                    </span>
+                                                                    <div>
+                                                                        <span className={`report-pill ${onTimeRate >= 80 ? 'success' : onTimeRate >= 50 ? 'warning' : 'danger'}`}>
+                                                                            {onTimeRate}% On-Time
+                                                                        </span>
+                                                                    </div>
+                                                                    <div style={{ fontSize: 11, color: breachRate > 0 ? 'var(--status-failed)' : 'var(--text-secondary)', fontWeight: breachRate > 0 ? 600 : 500, marginTop: 3 }}>
+                                                                        SLA Breach: {breachRate}%
+                                                                    </div>
                                                                 </td>
                                                                 <td style={{ padding: '8px 10px', textAlign: 'center' }}>
                                                                     <span className={`report-pill ${reworkRate > 0 ? 'warning' : 'neutral'}`}>
