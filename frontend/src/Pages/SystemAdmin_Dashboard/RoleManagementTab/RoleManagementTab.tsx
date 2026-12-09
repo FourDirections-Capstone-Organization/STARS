@@ -483,7 +483,7 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
     const [deptDetailTab, setDeptDetailTab] = useState<'overview' | 'positions' | 'teams'>('overview');
 
     const [posSearch, setPosSearch] = useState(''); const [posPage, setPosPage] = useState(1);
-    const [posFilter, setPosFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [posFilter, setPosFilter] = useState<'all' | 'active' | 'inactive'>('active');
     const [selectedPosId, setSelectedPosId] = useState<string>('');
     const [posDetailTab, setPosDetailTab] = useState<'details' | 'hierarchy'>('details');
 
@@ -651,7 +651,8 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         setDeptsLoading(true);
         const mock = getLocalMockRoleData();
         try {
-            const res = await api.get('/api/Department', { pageNumber: 1, pageSize: 100 });
+            // includeInactive: this management screen lists deactivated departments so they can be reactivated.
+            const res = await api.get('/api/Department', { pageNumber: 1, pageSize: 100, includeInactive: true });
             const data = res.data;
             const normalize = (d: any): DepartmentResponseDTO => ({
                 departmentId: d.departmentId ?? d.DepartmentId ?? d.id ?? d.Id,
@@ -685,7 +686,7 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         setPosLoading(true);
         const mock = getLocalMockRoleData();
         try {
-            const res = await api.get('/api/job-positions?pageSize=100');
+            const res = await api.get('/api/job-positions?pageNumber=1&pageSize=100&includeInactive=true');
             const data = res.data;
             const normalize = (p: any): JobPositionResponseDTO => ({
                 jobPositionId: p.jobPositionId ?? p.JobPositionId ?? p.id ?? p.Id,
@@ -1046,7 +1047,9 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         } else if (!/^[a-zA-Z0-9 ]+$/.test(deptForm.name.trim())) {
             errors.name = 'Name may only contain letters, numbers, and spaces.';
         } else {
+            // Only active departments reserve a name (matches the API); a deactivated one can be recreated.
             const existing = departments.find(d =>
+                (d.status === 'Active' || d.isActive !== false) &&
                 d.name.toLowerCase() === deptForm.name.trim().toLowerCase() &&
                 d.departmentId !== (editingDept?.departmentId ?? ''));
             if (existing) errors.name = 'A department with this name already exists.';
@@ -1131,13 +1134,14 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                 setActionLoading(true);
                 try {
                     if (activate) {
-                        toastError('Activation requires backend support. Use the Edit function to update department details.');
+                        await api.patch(`/api/Department/${dept.departmentId}/activate`);
+                        toastSuccess('Department activated.');
                     } else {
-                        const res = await api.delete(`/api/Department/${dept.departmentId}`);
+                        await api.delete(`/api/Department/${dept.departmentId}`);
                         toastSuccess(`Department deactivated.`);
                     }
                     setConfirmModal(CONFIRM_CLOSED); fetchDepartments();
-                } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to deactivate.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
+                } catch (e: any) { toastError(e.response?.data?.message || e.message || (activate ? 'Failed to activate.' : 'Failed to deactivate.')); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });
     };
@@ -1173,7 +1177,9 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
         } else if (posForm.name.trim().length > 100) {
             errors.name = 'Title must not exceed 100 characters.';
         } else {
+            // Only active positions reserve a name within a department (matches the API).
             const existing = positions.find(p =>
+                (p.status === 'Active' || p.isActive !== false) &&
                 p.name.toLowerCase() === posForm.name.trim().toLowerCase() &&
                 p.departmentId === posForm.departmentId &&
                 p.jobPositionId !== (editingPos?.jobPositionId ?? ''));
@@ -1263,16 +1269,17 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                 setActionLoading(true);
                 try {
                     if (activate) {
-                        toastError('Activation requires backend support. Use the Edit function to update position details.');
+                        await api.patch(`/api/job-positions/${pos.jobPositionId}/activate`);
+                        toastSuccess('Position activated.');
                     } else {
                         await api.delete(`/api/job-positions/${pos.jobPositionId}`);
-                        setPositions(prev => prev.filter(p => p.jobPositionId !== pos.jobPositionId));
-                        if (selectedPosId === pos.jobPositionId) setSelectedPosId('');
                         toastSuccess(`Position deactivated.`);
                     }
+                    // The position moves to the other status filter, so drop the stale selection.
+                    if (selectedPosId === pos.jobPositionId) setSelectedPosId('');
                     setConfirmModal(CONFIRM_CLOSED);
                     await fetchPositions();
-                } catch (e: any) { toastError(e.response?.data?.message || e.message || 'Failed to deactivate.'); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
+                } catch (e: any) { toastError(e.response?.data?.message || e.message || (activate ? 'Failed to activate.' : 'Failed to deactivate.')); setConfirmModal(CONFIRM_CLOSED); } finally { setActionLoading(false); }
             },
         });
     };
@@ -1660,7 +1667,8 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                 onChange={e => handleTeamDeptChange(e.target.value)}
                             >
                                 <option value="">— Select Department —</option>
-                                {departments.map(d => (
+                                {/* Active departments only; keep an edited team's current department selectable. */}
+                                {departments.filter(d => d.status === 'Active' || d.isActive !== false || d.departmentId === teamForm.departmentId).map(d => (
                                     <option key={d.departmentId} value={d.departmentId}>
                                         {d.name} {d.code ? `(${d.code})` : ''}
                                     </option>
@@ -2622,12 +2630,13 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                                 <ActiveStatusBadge isActive={isActive} />
                                             </div>
                                             <div className="rm2-detail-actions">
-                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => openCreateTeamForDept(selectedDept)}><Users size={12} /> Create Team</button>
-                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => openEditDept(selectedDept)}><Pencil size={12} /> Edit</button>
+                                                {/* Inactive departments can only be reactivated: the API rejects edits, team creation and a second deactivation. */}
+                                                {isActive && <button type="button" className="rm2-btn-outline-sm" onClick={() => openCreateTeamForDept(selectedDept)}><Users size={12} /> Create Team</button>}
+                                                {isActive && <button type="button" className="rm2-btn-outline-sm" onClick={() => openEditDept(selectedDept)}><Pencil size={12} /> Edit</button>}
                                                 <button type="button" className="rm2-btn-outline-sm" onClick={() => confirmToggleDeptStatus(selectedDept)}>
                                                     {isActive ? <ToggleLeft size={12} /> : <ToggleRight size={12} />} {isActive ? 'Deactivate' : 'Activate'}
                                                 </button>
-                                                <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" onClick={() => confirmDeleteDept(selectedDept)} title="Delete department"><Trash2 size={12} /></button>
+                                                {isActive && <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" onClick={() => confirmDeleteDept(selectedDept)} title="Delete department"><Trash2 size={12} /></button>}
                                             </div>
                                         </div>
 
@@ -2892,24 +2901,24 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                     </div>
                                 </div>
                                 <div className="rm2-master-controls">
-                                    <select className="rm2-filter-select" value={posFilter} onChange={e => { setPosFilter(e.target.value as any); setPosPage(1); }}>
-                                        <option value="all">Filter: All</option>
-                                        <option value="active">Active</option>
-                                        <option value="inactive">Inactive</option>
+                                    <select aria-label="Filter positions by status" className="rm2-filter-select" value={posFilter} onChange={e => { setPosFilter(e.target.value as any); setPosPage(1); }}>
+                                        <option value="all">Filter: All ({positions.length})</option>
+                                        <option value="active">Active ({activePositions})</option>
+                                        <option value="inactive">Deactivated ({positions.length - activePositions})</option>
                                     </select>
                                     <button
                                         type="button"
                                         className={posFilter === 'inactive' ? 'rm2-btn-primary-sm' : 'rm2-btn-ghost-sm'}
                                         onClick={() => {
-                                            setPosFilter(prev => prev === 'inactive' ? 'all' : 'inactive');
+                                            setPosFilter(prev => prev === 'inactive' ? 'active' : 'inactive');
                                             setPosPage(1);
                                         }}
                                         aria-pressed={posFilter === 'inactive'}
                                         data-testid="rm-positions-show-deactivated-btn"
-                                        title="Toggle deactivated job positions"
+                                        title="Switch between active and deactivated job positions"
                                     >
-                                        <XCircle size={13} />
-                                        <span>{posFilter === 'inactive' ? 'Showing Deactivated' : `Show Deactivated (${positions.length - activePositions})`}</span>
+                                        {posFilter === 'inactive' ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                                        <span>{posFilter === 'inactive' ? `Show Active (${activePositions})` : `Show Deactivated (${positions.length - activePositions})`}</span>
                                     </button>
                                     <button type="button" className="rm2-btn-primary-sm" onClick={openCreatePos}><Plus size={13} /> Add</button>
                                 </div>
@@ -2970,11 +2979,11 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                                 <ActiveStatusBadge isActive={isActive} />
                                             </div>
                                             <div className="rm2-detail-actions">
-                                                <button type="button" className="rm2-btn-outline-sm" onClick={() => openEditPos(selectedPos)}><Pencil size={12} /> Edit</button>
+                                                {isActive && <button type="button" className="rm2-btn-outline-sm" onClick={() => openEditPos(selectedPos)}><Pencil size={12} /> Edit</button>}
                                                 <button type="button" className="rm2-btn-outline-sm" onClick={() => confirmTogglePosStatus(selectedPos)}>
                                                     {isActive ? <ToggleLeft size={12} /> : <ToggleRight size={12} />} {isActive ? 'Deactivate' : 'Activate'}
                                                 </button>
-                                                <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" onClick={() => confirmDeletePos(selectedPos)} title="Delete position"><Trash2 size={12} /></button>
+                                                {isActive && <button type="button" className="rm2-btn-outline-sm rm2-btn-outline-sm--danger" onClick={() => confirmDeletePos(selectedPos)} title="Delete position"><Trash2 size={12} /></button>}
                                             </div>
                                         </div>
 

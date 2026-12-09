@@ -1,6 +1,6 @@
 # Implementation Plan: Deactivated Departments & Job Positions Filter Fix, Reactivation Lifecycle & Query Performance Optimization
 
-**Status:** IN PROGRESS (Phases 0–1 complete)  
+**Status:** IN PROGRESS (Phases 0–2 complete)  
 **Problem Statement:**  
 In STARS Organizational Structure (`OrgStructureTab`) and Role Management (`RoleManagementTab`), deactivating a **Department** or **Job Position** causes the record to disappear completely from the UI:
 1. In **Job Positions** (`OrgStructureTab` → `Job Positions`), the **Inactive** KPI card and **Show Deactivated (0)** button always display `0`, and clicking the button shows `"No positions found."` even when deactivated job positions exist. Furthermore, the toggle button currently only switches between *"All"* and *"Deactivated"* instead of acting as a clean **Active / Deactivated** list filter.
@@ -170,12 +170,12 @@ sequenceDiagram
 ### Phase 2: Frontend — Deactivated Filters, Active/Deactivated Toggle, Reactivation UI & Targeted Refresh
 **Step Branch:** `step-2-frontend-org-deactivated-filters-and-targeted-refresh` (branched from `feature/org-structure-deactivated-filter-and-perf`)
 
-- [ ] **2.1 Update Data Fetching & Targeted Refresh in `OrgStructureTab.tsx`**
+- [x] **2.1 Update Data Fetching & Targeted Refresh in `OrgStructureTab.tsx`**
   - In `fetchAll()`:
     - When Manager view (`!isCoordinatorView`), fetch `/api/Department?pageNumber=1&pageSize=100&includeInactive=true` and `/api/job-positions?pageNumber=1&pageSize=100&includeInactive=true`.
     - When Coordinator Org Chart view (`isCoordinatorView`), keep active-only (`/api/Department?pageNumber=1&pageSize=100` and `/api/job-positions?pageNumber=1&pageSize=100`).
   - Add lightweight `refreshDepartments()` and `refreshPositions()` helpers so Department/Position create/edit/deactivate/reactivate actions only re-fetch their own endpoint (1 request instead of 4), while `DepartmentAssignmentModal` / `TransfersView` / `HierarchyMappingView` keep calling `fetchAll()`.
-- [ ] **2.2 Fix `PositionsView` (Job Positions Tab) in `OrgStructureTab.tsx`**
+- [x] **2.2 Fix `PositionsView` (Job Positions Tab) in `OrgStructureTab.tsx`**
   - Replace the mixed-list `showDeactivatedOnly` boolean with an explicit **`statusFilter: 'active' | 'deactivated'`** (default `'active'`), so:
     - Active view shows **only active** job positions.
     - Clicking the **Active / Deactivated** filter button (`data-testid="positions-show-deactivated-btn"`) cleanly switches to show **only deactivated** job positions (displaying accurate counts for both Active and Deactivated).
@@ -183,18 +183,18 @@ sequenceDiagram
   - Update row actions:
     - Active position: `View Members`, `Edit`, `Deactivate`.
     - Deactivated position: `View Members`, `Reactivate` (calls `PATCH /api/job-positions/${p.id}/activate` with confirmation modal and surfaces backend error if parent department is inactive).
-- [ ] **2.3 Fix `DepartmentsView` & `OrgChartView` in `OrgStructureTab.tsx`**
+- [x] **2.3 Fix `DepartmentsView` & `OrgChartView` in `OrgStructureTab.tsx`**
   - In `DepartmentsView`:
     - Ensure the status filter (`All` / `Active` / `Deactivated`) cleanly filters active and deactivated departments, and display an accurate inactive count indicator (e.g., subtext on `Active Departments` card or quick toggle badge showing deactivated count).
     - Update selected department header actions: for inactive departments, hide `Edit` / `Assign` / `Deactivate` and show a **Reactivate** button calling `PATCH /api/Department/${selectedDept.id}/activate` with confirmation modal.
     - In `DepartmentsView` KPI cards, display active operational positions count (`positions.filter(p => p.isActive).length`) so inactive positions don't inflate operational totals.
   - In `OrgChartView`:
     - Count only active positions (`positions.filter(p => p.isActive).length`) in the `Total Positions` KPI card.
-- [ ] **2.4 Align `RoleManagementTab.tsx` (Connected Fullstack Consistency)**
+- [x] **2.4 Align `RoleManagementTab.tsx` (Connected Fullstack Consistency)**
   - Update `fetchDepartments()` to pass `includeInactive: true` (`{ pageNumber: 1, pageSize: 100, includeInactive: true }`) and `fetchPositions()` to call `/api/job-positions?pageNumber=1&pageSize=100&includeInactive=true`.
   - Wire `confirmToggleDeptStatus` and `confirmTogglePosStatus` activation branches (replacing the `'Activation requires backend support.'` placeholder toast) to `api.patch('/api/Department/${dept.departmentId}/activate')` and `api.patch('/api/job-positions/${pos.jobPositionId}/activate')`.
   - Update `posFilter` button in `RoleManagementTab.tsx` so toggling between Active and Deactivated works cleanly and matches `OrgStructureTab`.
-- [ ] **2.5 Typecheck, Build & Merge Step 2**
+- [x] **2.5 Typecheck, Build & Merge Step 2**
   - Run `npx tsc --noEmit`, `npm run build`, and `npx vitest run src/test/OrgStructureNavigation.test.tsx`; commit and merge `step-2-frontend-org-deactivated-filters-and-targeted-refresh` into `feature/org-structure-deactivated-filter-and-perf`.
 
 ---
