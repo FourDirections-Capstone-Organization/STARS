@@ -86,7 +86,7 @@ const TermsAndConditions: React.FC = () => {
             alignItems: 'center',
             justifyContent: 'center',
             background: '#f4f7fe',
-            fontFamily: "'Montserrat', 'Inter', sans-serif",
+            fontFamily: "var(--fb, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)",
             padding: '32px 16px',
             boxSizing: 'border-box'
         }}>
