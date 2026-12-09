@@ -7635,12 +7635,16 @@ export const ReportsTab: React.FC<{
                                                     const isCompleted = task.status === 'Completed';
                                                     const isOverdue = !isCompleted && !task.isOnTime;
                                                     const normalizedStatus = (task.status || '').toLowerCase().replace(/[\s_-]+/g, '');
+                                                    const displayStatus =
+                                                        normalizedStatus === 'todo' || normalizedStatus === 'notstarted'
+                                                            ? 'In Progress'
+                                                            : formatStatus(task.status);
                                                     const statusPillClass =
                                                         normalizedStatus === 'completed' ? 'success'
                                                         : normalizedStatus === 'cancelled' || normalizedStatus === 'rejected' ? 'danger'
-                                                        : normalizedStatus === 'inprogress' ? 'blue'
+                                                        : normalizedStatus === 'inprogress' || normalizedStatus === 'todo' || normalizedStatus === 'notstarted' ? 'blue'
                                                         : normalizedStatus === 'pendingreview' || normalizedStatus === 'revisionrequested' || normalizedStatus === 'onhold' ? 'warning'
-                                                        : normalizedStatus === 'todo' || normalizedStatus === 'archived' ? 'neutral'
+                                                        : normalizedStatus === 'archived' ? 'neutral'
                                                         : 'teal';
                                                     return (
                                                         <tr key={task.taskId} style={{ borderBottom: '1px solid var(--border)' }}>
@@ -7687,7 +7691,7 @@ export const ReportsTab: React.FC<{
                                                                 </span>
                                                             </td>
                                                             <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                <span className={`report-pill ${statusPillClass}`}>{formatStatus(task.status)}</span>
+                                                                <span className={`report-pill ${statusPillClass}`}>{displayStatus}</span>
                                                             </td>
                                                         </tr>
                                                     );
