@@ -87,6 +87,7 @@ import { formatStatus, getStatusBadgeClass } from '../../utils/statusUtils';
 import EmptyState from '../../components/ui/EmptyState';
 import Pagination from '../../components/ui/Pagination';
 import SubTabNav from '../../components/ui/SubTabNav';
+import ExportDropdown from '../../components/ui/ExportDropdown';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import DateRangePicker from '../../components/ui/DateRangePicker';
 import TaskManager, { TMTask } from '../../components/TaskManager/TaskManager';
@@ -7437,22 +7438,20 @@ export const ReportsTab: React.FC<{
                                 <div className="report-filter-actions-right">
                                     <button className="btn" onClick={handleTcReset} title="Reset Filters"><RotateCcw size={14} /> Reset</button>
                                     {tcReport && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <select
-                                                className="report-select"
-                                                value={tcExportFormat}
-                                                onChange={e => setTcExportFormat(e.target.value as 'Excel' | 'Pdf' | 'Csv')}
-                                                style={{ width: 130, height: 34, fontSize: 12.5 }}
-                                            >
-                                                <option value="Excel">📊 Excel (.xlsx)</option>
-                                                <option value="Pdf">📄 PDF (.pdf)</option>
-                                                <option value="Csv">📝 CSV (.csv)</option>
-                                            </select>
-                                            <button className="btn" onClick={() => handleTcExport(tcExportFormat)} disabled={tcExporting} title={`Export as ${tcExportFormat}`} style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                                {tcExporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
-                                                <span>{tcExporting ? 'Exporting...' : 'Export'}</span>
-                                            </button>
-                                        </div>
+                                        <ExportDropdown
+                                            label="Export"
+                                            isExporting={tcExporting}
+                                            onExportPdf={() => handleTcExport('Pdf')}
+                                            onExportExcel={() => handleTcExport('Excel')}
+                                            onExportCsv={() => handleTcExport('Csv')}
+                                            pdfTitle="Export PDF"
+                                            pdfDesc="Formatted task completion report"
+                                            excelTitle="Export Excel"
+                                            excelDesc="Task completion workbook (.xlsx)"
+                                            csvTitle="Export CSV"
+                                            csvDesc="Raw task completion logs (.csv)"
+                                            triggerTestId="tc-export-trigger-btn"
+                                        />
                                     )}
                                     <button className="btn btn-teal" onClick={handleTcGenerate} disabled={tcLoading} style={{ height: 34 }}>
                                         {tcLoading ? <Loader2 size={14} className="spin" /> : <Filter size={14} />}
@@ -7773,22 +7772,20 @@ export const ReportsTab: React.FC<{
                                 <div className="report-filter-actions-right">
                                     <button className="btn" onClick={handleOpReset} title="Reset Filters"><RotateCcw size={14} /> Reset</button>
                                     {opReport && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <select
-                                                className="report-select"
-                                                value={opFilter.reportFormat}
-                                                onChange={e => setOpFilter(p => ({ ...p, reportFormat: e.target.value as any }))}
-                                                style={{ width: 130, height: 34, fontSize: 12.5 }}
-                                            >
-                                                <option value="PDF">📄 PDF (.pdf)</option>
-                                                <option value="EXCEL">📊 Excel (.xlsx)</option>
-                                                <option value="CSV">📝 CSV (.csv)</option>
-                                            </select>
-                                            <button className="btn" onClick={() => handleOpDownload()} disabled={opDownloading} title={`Download as ${opFilter.reportFormat}`} style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                                {opDownloading ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
-                                                <span>{opDownloading ? 'Downloading...' : 'Export'}</span>
-                                            </button>
-                                        </div>
+                                        <ExportDropdown
+                                            label="Export"
+                                            isExporting={opDownloading}
+                                            onExportPdf={() => handleOpDownload('PDF')}
+                                            onExportExcel={() => handleOpDownload('EXCEL')}
+                                            onExportCsv={() => handleOpDownload('CSV')}
+                                            pdfTitle="Export PDF"
+                                            pdfDesc="Formatted operational summary"
+                                            excelTitle="Export Excel"
+                                            excelDesc="Operational summary workbook (.xlsx)"
+                                            csvTitle="Export CSV"
+                                            csvDesc="Operational summary data (.csv)"
+                                            triggerTestId="op-export-trigger-btn"
+                                        />
                                     )}
                                     <button className="btn btn-teal" onClick={handleOpGenerate} disabled={opLoading} style={{ height: 34 }}>
                                         {opLoading ? <Loader2 size={14} className="spin" /> : <Filter size={14} />}
@@ -8077,22 +8074,20 @@ export const ReportsTab: React.FC<{
                                 </div>
                                 <div className="report-filter-actions-right">
                                     {prData && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <select
-                                                className="report-select"
-                                                value={prExportFormat}
-                                                onChange={e => setPrExportFormat(e.target.value as 'Excel' | 'Pdf' | 'Csv')}
-                                                style={{ width: 130, height: 34, fontSize: 12.5 }}
-                                            >
-                                                <option value="Excel">📊 Excel (.xlsx)</option>
-                                                <option value="Pdf">📄 PDF (.pdf)</option>
-                                                <option value="Csv">📝 CSV (.csv)</option>
-                                            </select>
-                                            <button className="btn" onClick={() => handlePrExport(prExportFormat)} disabled={prExporting} title={`Export as ${prExportFormat}`} style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                                {prExporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
-                                                <span>{prExporting ? 'Exporting...' : 'Export'}</span>
-                                            </button>
-                                        </div>
+                                        <ExportDropdown
+                                            label="Export"
+                                            isExporting={prExporting}
+                                            onExportPdf={() => handlePrExport('Pdf')}
+                                            onExportExcel={() => handlePrExport('Excel')}
+                                            onExportCsv={() => handlePrExport('Csv')}
+                                            pdfTitle="Export PDF"
+                                            pdfDesc="Formatted performance report"
+                                            excelTitle="Export Excel"
+                                            excelDesc="Performance workbook (.xlsx)"
+                                            csvTitle="Export CSV"
+                                            csvDesc="Performance metrics data (.csv)"
+                                            triggerTestId="pr-export-trigger-btn"
+                                        />
                                     )}
                                     <button className="btn btn-teal" onClick={handlePrGenerate} disabled={prLoading} style={{ height: 34 }}>
                                         {prLoading ? <><Loader2 size={14} className="spin" /> Generating...</> : <><Filter size={14} /> Generate Report</>}
@@ -8556,24 +8551,16 @@ export const ReportsTab: React.FC<{
                                     <span>{dmsPerfLoading ? 'Syncing...' : 'Refresh Sync'}</span>
                                 </button>
                                 {dmsPerfData?.records && dmsPerfData.records.length > 0 && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <select
-                                            className="report-select"
-                                            value={dmsExportFormat}
-                                            onChange={e => setDmsExportFormat(e.target.value as 'Csv' | 'Excel')}
-                                            style={{ width: 130, height: 34, fontSize: 12.5 }}
-                                        >
-                                            <option value="Csv">📝 CSV (.csv)</option>
-                                            <option value="Excel">📊 Excel (.xlsx)</option>
-                                        </select>
-                                        <button
-                                            className="btn"
-                                            onClick={() => handleDmsPerfExport(dmsExportFormat)}
-                                            style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                                        >
-                                            <Download size={14} /> Export
-                                        </button>
-                                    </div>
+                                    <ExportDropdown
+                                        label="Export"
+                                        onExportExcel={() => handleDmsPerfExport('Excel')}
+                                        onExportCsv={() => handleDmsPerfExport('Csv')}
+                                        excelTitle="Export Excel"
+                                        excelDesc="Delivery analytics workbook (.xlsx)"
+                                        csvTitle="Export CSV"
+                                        csvDesc="Delivery analytics records (.csv)"
+                                        triggerTestId="dms-export-trigger-btn"
+                                    />
                                 )}
                             </div>
                         </div>
@@ -9123,35 +9110,29 @@ export const ReportsTab: React.FC<{
 
                                 <div className="report-filter-actions-right" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
                                     {financialReport && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <select
-                                                className="report-select"
-                                                value={fomsExportFormat}
-                                                onChange={e => setFomsExportFormat(e.target.value as 'Excel' | 'Pdf' | 'Csv' | 'TasksCsv')}
-                                                style={{ width: 165, height: 34, fontSize: 12.5 }}
-                                            >
-                                                <option value="Excel">📊 Excel (.xlsx)</option>
-                                                <option value="Pdf">📄 PDF (.pdf)</option>
-                                                <option value="Csv">📝 CSV (.csv)</option>
-                                                <option value="TasksCsv">📋 Field Tasks CSV</option>
-                                            </select>
-                                            <button
-                                                className="btn"
-                                                onClick={() => {
-                                                    if (fomsExportFormat === 'TasksCsv') {
-                                                        handleLegacyFomsTaskExport();
-                                                    } else {
-                                                        handleFinancialExport(fomsExportFormat);
-                                                    }
-                                                }}
-                                                disabled={financialExporting}
-                                                style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                                                title="Export Financial Report"
-                                            >
-                                                {financialExporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
-                                                <span>{financialExporting ? 'Exporting...' : 'Export'}</span>
-                                            </button>
-                                        </div>
+                                        <ExportDropdown
+                                            label="Export"
+                                            isExporting={financialExporting}
+                                            onExportPdf={() => handleFinancialExport('Pdf')}
+                                            onExportExcel={() => handleFinancialExport('Excel')}
+                                            onExportCsv={() => handleFinancialExport('Csv')}
+                                            pdfTitle="Export PDF"
+                                            pdfDesc="Formatted financial report"
+                                            excelTitle="Export Excel"
+                                            excelDesc="Financial report workbook (.xlsx)"
+                                            csvTitle="Export CSV"
+                                            csvDesc="Financial report data (.csv)"
+                                            extraItems={[
+                                                {
+                                                    key: 'tasks-csv',
+                                                    title: 'Field Tasks CSV',
+                                                    desc: 'Legacy FOMS field tasks export',
+                                                    iconVariant: 'csv',
+                                                    onClick: () => handleLegacyFomsTaskExport(),
+                                                },
+                                            ]}
+                                            triggerTestId="foms-export-trigger-btn"
+                                        />
                                     )}
                                     <button className="btn btn-teal" onClick={handleFinancialGenerate} disabled={financialLoading} style={{ height: 34 }}>
                                         {financialLoading ? <><Loader2 size={14} className="spin" /> Generating...</> : <><Filter size={14} /> Generate Report</>}

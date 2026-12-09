@@ -100,6 +100,11 @@
     color: #059669;
 }
 
+.stars-export-icon-box.csv {
+    background: rgba(2, 132, 199, 0.1);
+    color: #0284c7;
+}
+
 .stars-export-text {
     display: flex;
     flex-direction: column;
