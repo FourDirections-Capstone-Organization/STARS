@@ -3598,23 +3598,6 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         : (fomsLiquidation.dueDate ? new Date(fomsLiquidation.dueDate).toLocaleDateString() : 'Next Business Day')}
                                                 </span>
                                             </div>
-
-                                            <div className="tv-foms-stat-group">
-                                                <span className="tv-foms-stat-label">FOMS CALLBACK SYNC</span>
-                                                {(liquidationDetail?.fomsSyncStatus === 'CallbackSuccess' || effectiveStatus === 'Completed') ? (
-                                                    <span className="liq-sync-pill liq-sync-success" data-testid="sync-success-pill">
-                                                        <CheckCircle2 size={11} /> CallbackSuccess
-                                                    </span>
-                                                ) : liquidationDetail?.fomsSyncStatus === 'Failed' ? (
-                                                    <span className="liq-sync-pill liq-sync-failed" data-testid="sync-failed-pill">
-                                                        <AlertTriangle size={11} /> Failed
-                                                    </span>
-                                                ) : (
-                                                    <span className="liq-sync-pill liq-sync-pending" data-testid="sync-pending-pill">
-                                                        <Clock size={11} /> Pending
-                                                    </span>
-                                                )}
-                                            </div>
                                         </div>
 
                                         {/* Requester & Delivery Metadata Drawer */}

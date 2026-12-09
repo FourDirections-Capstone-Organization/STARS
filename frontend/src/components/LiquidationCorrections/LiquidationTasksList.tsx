@@ -45,6 +45,7 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
 
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [statusFilter, setStatusFilter] = useState<string>('all');
+    const [taskStatusFilter, setTaskStatusFilter] = useState<'active' | 'completed' | 'all'>('active');
     const [syncFilter, setSyncFilter] = useState<string>('all');
     const [priorityFilter, setPriorityFilter] = useState<string>('all');
 
@@ -70,10 +71,22 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
         }
     };
 
+    const isCompletedTask = (task: LiquidationTaskItem): boolean => {
+        const ts = (task.taskStatus || '').toLowerCase();
+        const cs = (task.correctionStatus || '').toLowerCase();
+        return ts === 'completed' || ts === 'done' || cs === 'completed';
+    };
+
     // Filtered tasks
     const filteredTasks = useMemo(() => {
         const query = searchQuery.trim().toLowerCase();
         return tasks.filter(task => {
+            // Task completion status filter (in Active Tasks tab, separate Completed from Active)
+            if (!isAwaitingTask && taskStatusFilter !== 'all') {
+                const completed = isCompletedTask(task);
+                if (taskStatusFilter === 'active' && completed) return false;
+                if (taskStatusFilter === 'completed' && !completed) return false;
+            }
             // Search query filter
             if (query) {
                 const matchReq = (task.requestId || '').toLowerCase().includes(query);
@@ -115,7 +128,7 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
 
             return true;
         });
-    }, [tasks, searchQuery, statusFilter, syncFilter, priorityFilter]);
+    }, [tasks, searchQuery, statusFilter, taskStatusFilter, isAwaitingTask, syncFilter, priorityFilter]);
 
     // Handle Open Attach Receipts
     const handleOpenAttachModal = (task: LiquidationTaskItem) => {
@@ -231,6 +244,40 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {!isAwaitingTask && (
+                            <div
+                                data-testid="liquidation-task-status-filter"
+                                style={{ display: 'inline-flex', borderRadius: 8, border: '1px solid var(--border, #e2e8f0)', overflow: 'hidden', background: '#fff' }}
+                            >
+                                {([
+                                    { key: 'active', label: 'Active' },
+                                    { key: 'completed', label: 'Completed' },
+                                    { key: 'all', label: 'All' },
+                                ] as const).map(opt => {
+                                    const active = taskStatusFilter === opt.key;
+                                    return (
+                                        <button
+                                            key={opt.key}
+                                            type="button"
+                                            data-testid={`task-status-${opt.key}-btn`}
+                                            onClick={() => setTaskStatusFilter(opt.key)}
+                                            style={{
+                                                padding: '6px 10px',
+                                                fontSize: '0.78rem',
+                                                fontWeight: 600,
+                                                border: 'none',
+                                                cursor: 'pointer',
+                                                background: active ? 'var(--teal, #00A99D)' : 'transparent',
+                                                color: active ? '#fff' : 'var(--text-secondary, #64748b)',
+                                            }}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+
                         <select
                             className="dt-filter-select"
                             value={statusFilter}

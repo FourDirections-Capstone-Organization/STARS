@@ -28,6 +28,7 @@ import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabi
 import { useToast } from '../Toast/Toast';
 import StatusCard from '../StatusCard/StatusCard';
 import './LiquidationCorrections.css';
+import '../PreDeliveryTab/PreDeliveryTab.css';
 
 export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProps> = ({
     showHeader = true,
@@ -676,27 +677,27 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                 </div>
             )}
 
-            {/* Sub-Tabs: Awaiting STARS Task vs Active Tasks */}
-            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+            {/* Sub-Tabs: Awaiting STARS Task vs Active Tasks (matching Invoice Endorsement) */}
+            <div className="pre-delivery-nav-tabs" style={{ marginBottom: 16 }}>
                 <button
                     type="button"
-                    className={`liq-btn ${activeSubTab === 'pending' ? 'liq-btn-primary' : 'liq-btn-outline'}`}
-                    style={activeSubTab === 'pending' ? { background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' } : {}}
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'pending' ? 'active' : ''}`}
                     onClick={() => { setHasManualTabSwitch(true); setActiveSubTab('pending'); }}
                     data-testid="liquidation-awaiting-tab"
                 >
-                    <Clock size={14} />
-                    <span>Awaiting STARS Task ({pendingLiquidations.length})</span>
+                    <Clock size={16} />
+                    Awaiting STARS Task
+                    <span className="pre-delivery-tab-count">{pendingLiquidations.length}</span>
                 </button>
                 <button
                     type="button"
-                    className={`liq-btn ${activeSubTab === 'active' ? 'liq-btn-primary' : 'liq-btn-outline'}`}
-                    style={activeSubTab === 'active' ? { background: 'var(--teal, #00A99D)', color: '#fff', borderColor: 'var(--teal, #00A99D)' } : {}}
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'active' ? 'active' : ''}`}
                     onClick={() => { setHasManualTabSwitch(true); setActiveSubTab('active'); }}
                     data-testid="liquidation-active-tab"
                 >
-                    <CheckSquare size={14} />
-                    <span>Active Tasks ({activeLiquidations.length})</span>
+                    <CheckSquare size={16} />
+                    Active Tasks
+                    <span className="pre-delivery-tab-count">{activeLiquidations.length}</span>
                 </button>
             </div>
 
