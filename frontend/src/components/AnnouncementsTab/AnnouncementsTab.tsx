@@ -479,7 +479,7 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
             if (filterPriority === 'Urgent') matchesFilter = a.priority === 'Urgent';
             else if (filterPriority === 'Important') matchesFilter = a.priority === 'Important';
             else if (filterPriority === 'Normal') matchesFilter = a.priority === 'Normal';
-            else if (filterPriority === 'Public') matchesFilter = a.isPublic;
+            else if (filterPriority === 'Public') matchesFilter = Boolean(a.isPublic || !a.targetRoles || a.targetRoles.includes('All'));
             else if (filterPriority === 'Acknowledged') matchesFilter = a.isAcknowledged;
             else if (filterPriority === 'Archived') matchesFilter = true;
 
