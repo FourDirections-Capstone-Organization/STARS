@@ -58,6 +58,9 @@ public class AppDbContext : DbContext
             entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
             entity.Property(e => e.Description).HasMaxLength(500);
 
+            // Equality filter first, sort column second: serves WHERE IsActive ... ORDER BY Name.
+            entity.HasIndex(e => new { e.IsActive, e.Name });
+
             // One-to-many - Department -> JobPositions
             entity.HasMany(d => d.JobPositions)
                 .WithOne(jp => jp.Department)
@@ -76,6 +79,11 @@ public class AppDbContext : DbContext
         {
            entity.HasKey(e => e.Id);
            entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
+
+           // Equality filter columns first, sort column last: serves the all-positions and
+           // per-department listings (WHERE [DepartmentId AND] IsActive ... ORDER BY Name).
+           entity.HasIndex(e => new { e.IsActive, e.Name });
+           entity.HasIndex(e => new { e.DepartmentId, e.IsActive, e.Name });
 
            // One-to-many - JobPosition -> User
            entity.HasMany(jp => jp.Users)

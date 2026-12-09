@@ -397,6 +397,8 @@ namespace Backend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("IsActive", "Name");
+
                     b.ToTable("Departments");
                 });
 
@@ -806,7 +808,9 @@ namespace Backend.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DepartmentId");
+                    b.HasIndex("IsActive", "Name");
+
+                    b.HasIndex("DepartmentId", "IsActive", "Name");
 
                     b.ToTable("JobPositions");
                 });

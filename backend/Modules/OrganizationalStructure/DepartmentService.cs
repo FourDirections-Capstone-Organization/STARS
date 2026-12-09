@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Backend.Data;
 using Backend.Models;
@@ -19,39 +20,49 @@ public class DepartmentService : IDepartmentService
         "Forwarding Team"
     };
 
+    // Shared SQL projection: active member / position counts are translated to COUNT subqueries.
+    private static readonly Expression<Func<Department, DepartmentResponseDTO>> ToResponseDto = d => new DepartmentResponseDTO
+    {
+        Id = d.Id,
+        Name = d.Name,
+        Description = d.Description,
+        IsActive = d.IsActive,
+        CreatedAt = d.CreatedAt,
+        UserCount = d.Users.Count(u => u.IsActive && !u.IsDeactivated),
+        PositionCount = d.JobPositions.Count(jp => jp.IsActive)
+    };
+
     public DepartmentService(AppDbContext db, IAuditLogService auditLogService)
     {
         _db = db;
         _auditLogService = auditLogService;
     }
 
-    public async Task<ApiResponseDTO<PaginatedResponseDTO<DepartmentResponseDTO>>> GetAllAsync(int pageNumber = 1, int pageSize = 10)
+    public async Task<ApiResponseDTO<PaginatedResponseDTO<DepartmentResponseDTO>>> GetAllAsync(
+        int pageNumber = 1,
+        int pageSize = 10,
+        bool includeInactive = false,
+        CancellationToken cancellationToken = default)
     {
         pageNumber = Math.Max(1, pageNumber);
         pageSize = Math.Clamp(pageSize, 1, 100);
 
-        var query = _db.Departments
-            .Where(d => d.IsActive)
-            .Include(d => d.Users)
-            .Include(d => d.JobPositions);
+        // Projection-only query: no Include() (EF Core ignores it under Select) and no tracking.
+        var query = _db.Departments.AsNoTracking();
+        if (!includeInactive)
+            query = query.Where(d => d.IsActive);
 
-        var totalCount = await query.CountAsync();
+        var totalCount = await query.CountAsync(cancellationToken);
 
-        var departments = await query
-            .OrderBy(d => d.Name)
+        var ordered = includeInactive
+            ? query.OrderByDescending(d => d.IsActive).ThenBy(d => d.Name)
+            : query.OrderBy(d => d.Name);
+
+        var departments = await ordered
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
-            .Select(d => new DepartmentResponseDTO
-            {
-                Id = d.Id,
-                Name = d.Name,
-                Description = d.Description,
-                IsActive = d.IsActive,
-                CreatedAt = d.CreatedAt,
-                UserCount = d.Users.Count(u => u.IsActive && !u.IsDeactivated),
-                PositionCount = d.JobPositions.Count(jp => jp.IsActive)
-            })
-            .ToListAsync();
+            .Select(ToResponseDto)
+            .ToListAsync(cancellationToken);
 
         var paginatedResult = new PaginatedResponseDTO<DepartmentResponseDTO>
         {
@@ -64,26 +75,17 @@ public class DepartmentService : IDepartmentService
         return ApiResponseDTO<PaginatedResponseDTO<DepartmentResponseDTO>>.Success(paginatedResult);
     }
 
-    public async Task<ApiResponseDTO<DepartmentResponseDTO>> GetByIdAsync(Guid id)
+    public async Task<ApiResponseDTO<DepartmentResponseDTO>> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var department = await _db.Departments
-            .Include(d => d.Users)
-            .Include(d => d.JobPositions)
-            .FirstOrDefaultAsync(d => d.Id == id && d.IsActive);
+        // Counts are computed in SQL; the Users / JobPositions collections are never materialized.
+        var response = await _db.Departments
+            .AsNoTracking()
+            .Where(d => d.Id == id && d.IsActive)
+            .Select(ToResponseDto)
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (department is null)
+        if (response is null)
             return ApiResponseDTO<DepartmentResponseDTO>.Failure("Department not found");
-
-        var response = new DepartmentResponseDTO
-        {
-            Id = department.Id,
-            Name = department.Name,
-            Description = department.Description,
-            IsActive = department.IsActive,
-            CreatedAt = department.CreatedAt,
-            UserCount = department.Users.Count(u => u.IsActive && !u.IsDeactivated),
-            PositionCount = department.JobPositions.Count(jp => jp.IsActive)
-        };
 
         return ApiResponseDTO<DepartmentResponseDTO>.Success(response);
     }
@@ -184,15 +186,14 @@ public class DepartmentService : IDepartmentService
         return ApiResponseDTO<DepartmentResponseDTO>.Success(response, "Department updated successfully");
     }
 
-    public async Task<ApiResponseDTO<bool>> DeleteAsync(Guid id, Guid managerUserId)
+    public async Task<ApiResponseDTO<bool>> DeleteAsync(Guid id, Guid managerUserId, CancellationToken cancellationToken = default)
     {
-        var manager = await _db.Users.FindAsync(managerUserId);
+        var manager = await _db.Users.FindAsync(new object[] { managerUserId }, cancellationToken);
         if (manager is null || manager.Role != UserRole.Manager)
             return ApiResponseDTO<bool>.Failure("Only Managers are allowed to modify department groupings");
 
         var department = await _db.Departments
-            .Include(d => d.Users)
-            .FirstOrDefaultAsync(d => d.Id == id);
+            .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
 
         if (department is null)
             return ApiResponseDTO<bool>.Failure("Department not found");
@@ -200,14 +201,16 @@ public class DepartmentService : IDepartmentService
         if (!department.IsActive)
             return ApiResponseDTO<bool>.Failure("Department is already inactive");
 
-        var hasActiveUsers = department.Users.Any(u => u.IsActive && !u.IsDeactivated);
+        // SQL EXISTS: short-circuits on the first active member instead of loading every user.
+        var hasActiveUsers = await _db.Users
+            .AnyAsync(u => u.DepartmentId == id && u.IsActive && !u.IsDeactivated, cancellationToken);
         if (hasActiveUsers)
             return ApiResponseDTO<bool>.Failure("Cannot deactivate department with active users. Assign or transfer users first.");
 
         department.IsActive = false;
         department.UpdatedAt = DateTime.UtcNow;
 
-        await _db.SaveChangesAsync();
+        await _db.SaveChangesAsync(cancellationToken);
 
         await _auditLogService.LogAsync(
             managerUserId,
@@ -219,6 +222,51 @@ public class DepartmentService : IDepartmentService
             "Department Management");
 
         return ApiResponseDTO<bool>.Success(true, "Department deactivated successfully");
+    }
+
+    public async Task<ApiResponseDTO<DepartmentResponseDTO>> ActivateAsync(Guid id, Guid managerUserId, CancellationToken cancellationToken = default)
+    {
+        var manager = await _db.Users.FindAsync(new object[] { managerUserId }, cancellationToken);
+        if (manager is null || manager.Role != UserRole.Manager)
+            return ApiResponseDTO<DepartmentResponseDTO>.Failure("Only Managers are allowed to modify department groupings");
+
+        var department = await _db.Departments
+            .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+
+        if (department is null)
+            return ApiResponseDTO<DepartmentResponseDTO>.Failure("Department not found");
+
+        if (department.IsActive)
+            return ApiResponseDTO<DepartmentResponseDTO>.Failure("Department is already active");
+
+        // A department created after this one was deactivated may now own the name.
+        var nameConflict = await _db.Departments
+            .AnyAsync(d => d.Id != id && d.IsActive && d.Name.ToLower() == department.Name.ToLower(), cancellationToken);
+
+        if (nameConflict)
+            return ApiResponseDTO<DepartmentResponseDTO>.Failure("Cannot activate department because an active department with this name already exists.");
+
+        department.IsActive = true;
+        department.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await _auditLogService.LogAsync(
+            managerUserId,
+            AuditActionType.Update,
+            "Department",
+            department.Id,
+            null,
+            $"Department '{department.Name}' reactivated by Manager",
+            "Department Management");
+
+        var response = await _db.Departments
+            .AsNoTracking()
+            .Where(d => d.Id == id)
+            .Select(ToResponseDto)
+            .FirstAsync(cancellationToken);
+
+        return ApiResponseDTO<DepartmentResponseDTO>.Success(response, "Department reactivated successfully");
     }
 
     public async Task<ApiResponseDTO<DepartmentRosterDTO>> AssignEmployeeDepartmentAsync(AssignDepartmentDTO dto, Guid managerUserId)

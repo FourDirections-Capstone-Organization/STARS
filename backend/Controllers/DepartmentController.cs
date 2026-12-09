@@ -23,16 +23,18 @@ public class DepartmentController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetAll(
         [FromQuery] int pageNumber = 1,
-        [FromQuery] int pageSize = 10)
+        [FromQuery] int pageSize = 10,
+        [FromQuery] bool includeInactive = false,
+        CancellationToken cancellationToken = default)
     {
-        var result = await _departmentService.GetAllAsync(pageNumber, pageSize);
+        var result = await _departmentService.GetAllAsync(pageNumber, pageSize, includeInactive, cancellationToken);
         return Ok(result);
     }
 
     [HttpGet("{id:guid}")]
-    public async Task<IActionResult> GetById(Guid id)
+    public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken = default)
     {
-        var result = await _departmentService.GetByIdAsync(id);
+        var result = await _departmentService.GetByIdAsync(id, cancellationToken);
         if (!result.IsSuccess)
             return NotFound(result);
 
@@ -93,13 +95,33 @@ public class DepartmentController : ControllerBase
 
     [HttpDelete("{id:guid}")]
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
-    public async Task<IActionResult> Delete(Guid id)
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken = default)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var requestUserId))
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
 
-        var result = await _departmentService.DeleteAsync(id, requestUserId);
+        var result = await _departmentService.DeleteAsync(id, requestUserId, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            if (result.Message.Contains("not found"))
+                return NotFound(result);
+
+            return BadRequest(result);
+        }
+
+        return Ok(result);
+    }
+
+    [HttpPatch("{id:guid}/activate")]
+    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    public async Task<IActionResult> Activate(Guid id, CancellationToken cancellationToken = default)
+    {
+        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var requestUserId))
+            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        var result = await _departmentService.ActivateAsync(id, requestUserId, cancellationToken);
         if (!result.IsSuccess)
         {
             if (result.Message.Contains("not found"))
