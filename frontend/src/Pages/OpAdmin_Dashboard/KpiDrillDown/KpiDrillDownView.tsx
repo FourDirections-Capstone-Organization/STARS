@@ -486,7 +486,7 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                 });
             }
         });
-        return list.slice(0, 3);
+        return list;
     }, [data]);
 
     // Trend tabs follow the active configuration: Overall + every configured/custom metric.
@@ -679,12 +679,39 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                 <>
                     {/* Two-Column Dashboard Grid */}
                     <div className="kpi-two-col-grid">
-                        {/* Left Column: Overall Banner + Metric Cards */}
+                        {/* Left Column: Overall Banner + Metric Cards + Management Insights */}
                         <div className="kpi-two-col-left">
                             <KpiMetricCards data={data} />
+
+                            <div className={`kpi-insights-card ${data.overallRating === 'Red' ? 'critical' : data.overallRating === 'Amber' ? 'warning' : 'healthy'}`}>
+                                <div className="kpi-insights-header">
+                                    <div className="kpi-insights-title-group">
+                                        <div className="kpi-insights-icon">
+                                            <Lightbulb size={16} />
+                                        </div>
+                                        <h4 className="kpi-insights-title">Management Insights</h4>
+                                    </div>
+                                    <span className="kpi-insights-badge">
+                                        {data.overallRating === 'Green' ? 'Healthy' : data.overallRating === 'Amber' ? 'Watch' : 'Action Needed'}
+                                    </span>
+                                </div>
+                                <div className="kpi-insights-list">
+                                    {insights.map((item, idx) => (
+                                        <div key={idx} className={`kpi-insight-row ${item.type}`}>
+                                            <div className="kpi-insight-row-icon">
+                                                {item.type === 'critical' ? <AlertCircle size={15} /> : item.type === 'warning' ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
+                                            </div>
+                                            <div className="kpi-insight-row-text">
+                                                <div className="kpi-insight-row-title">{item.title}</div>
+                                                <div className="kpi-insight-row-detail">{item.detail}</div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
                         </div>
 
-                        {/* Right Column: Performance Trend + Management Insights */}
+                        {/* Right Column: Performance Trend + Drill-Down Table */}
                         <div className="kpi-two-col-right">
                             <div className="kpi-trend-card">
                                 <div className="kpi-trend-header">
@@ -744,43 +771,15 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                                 </div>
                             </div>
 
-                            <div className={`kpi-insights-card ${data.overallRating === 'Red' ? 'critical' : data.overallRating === 'Amber' ? 'warning' : 'healthy'}`}>
-                                <div className="kpi-insights-header">
-                                    <div className="kpi-insights-title-group">
-                                        <div className="kpi-insights-icon">
-                                            <Lightbulb size={16} />
-                                        </div>
-                                        <h4 className="kpi-insights-title">Management Insights</h4>
-                                    </div>
-                                    <span className="kpi-insights-badge">
-                                        {data.overallRating === 'Green' ? 'Healthy' : data.overallRating === 'Amber' ? 'Watch' : 'Action Needed'}
-                                    </span>
-                                </div>
-                                <div className="kpi-insights-list">
-                                    {insights.map((item, idx) => (
-                                        <div key={idx} className={`kpi-insight-row ${item.type}`}>
-                                            <div className="kpi-insight-row-icon">
-                                                {item.type === 'critical' ? <AlertCircle size={15} /> : item.type === 'warning' ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
-                                            </div>
-                                            <div className="kpi-insight-row-text">
-                                                <div className="kpi-insight-row-title">{item.title}</div>
-                                                <div className="kpi-insight-row-detail">{item.detail}</div>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
+                            <KpiDrillDownTable
+                                data={data}
+                                searchQuery={searchQuery}
+                                onDrillToDepartment={handleDrillToDepartment}
+                                onDrillToTeam={handleDrillToTeam}
+                                onDrillToEmployee={handleDrillToEmployee}
+                            />
                         </div>
                     </div>
-
-                    {/* Full-Width Drill-Down Table (Departments / Teams / Employees) */}
-                    <KpiDrillDownTable
-                        data={data}
-                        searchQuery={searchQuery}
-                        onDrillToDepartment={handleDrillToDepartment}
-                        onDrillToTeam={handleDrillToTeam}
-                        onDrillToEmployee={handleDrillToEmployee}
-                    />
                 </>
             )}
         </div>
