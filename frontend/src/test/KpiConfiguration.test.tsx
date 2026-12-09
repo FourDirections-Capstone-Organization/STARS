@@ -337,6 +337,7 @@ describe('KpiConfigurationTab', () => {
         fireEvent.click(screen.getByTestId('edit-config-btn-22222222-2222-2222-2222-222222222222'));
 
         expect(screen.getByTestId('versioning-notice')).toHaveTextContent('version 2');
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
         fireEvent.change(screen.getByTestId('param-grace-window-input'), { target: { value: '15' } });
         fireEvent.click(screen.getByTestId('save-kpi-config-btn'));
 
@@ -611,11 +612,14 @@ describe('KpiConfigurationEditor', () => {
         expect(screen.getByTestId('versioning-notice')).toHaveTextContent('version 3');
         expect(screen.getByTestId('config-role-select')).toBeDisabled();
         expect(screen.getByTestId('config-department-select')).toBeDisabled();
-        // Edit mode shows every section at once (no wizard).
+        // Edit mode uses the same 3-step wizard as Create mode.
+        expect(screen.getByRole('tablist', { name: /KPI configuration steps/i })).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
         expect(screen.getByTestId('calculation-parameters-panel')).toBeInTheDocument();
-        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(2);
-
         fireEvent.change(screen.getByTestId('param-min-tasks-input'), { target: { value: '5' } });
+
+        fireEvent.click(screen.getByTestId('kpi-wizard-next-btn'));
+        expect(screen.getAllByTestId(/^kpi-item-row-/)).toHaveLength(2);
         fireEvent.change(screen.getByTestId('item-weight-input-0'), { target: { value: '70' } });
         fireEvent.change(screen.getByTestId('item-weight-input-1'), { target: { value: '30' } });
         fireEvent.click(screen.getByTestId('save-kpi-config-btn'));

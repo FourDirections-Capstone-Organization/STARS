@@ -489,9 +489,8 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                 </div>
             </div>
 
-            {/* Step-by-step Wizard Stepper (Create Mode) */}
-            {isCreateMode && (
-                <div className="kpi-wizard-stepper" role="tablist" aria-label="KPI configuration steps">
+            {/* Step-by-step Wizard Stepper */}
+            <div className="kpi-wizard-stepper" role="tablist" aria-label="KPI configuration steps">
                     {[
                         { step: 1 as const, title: '1. Role & Period' },
                         { step: 2 as const, title: '2. Thresholds & Rules' },
@@ -530,7 +529,6 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                         );
                     })}
                 </div>
-            )}
 
             {!isCreateMode && (
                 <div className="kpi-weight-valid-alert" style={{ background: 'var(--teal-bg)', color: 'var(--teal)', border: '1px solid var(--teal-ring)' }} data-testid="versioning-notice">
@@ -556,10 +554,10 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                 </div>
             )}
 
-            <div className={!isCreateMode ? 'kpi-editor-two-col' : undefined}>
-                <div className={!isCreateMode ? 'kpi-editor-col-left' : undefined}>
+            <div>
+                <div>
             {/* Step 1: Role, Scope & Validity Period */}
-            {(!isCreateMode || currentStep === 1) && (
+            {currentStep === 1 && (
                 <>
                     <div>
                         <h4 style={{ margin: '0 0 8px', fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
@@ -681,7 +679,7 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
             )}
 
             {/* Step 2: Overall Thresholds + Shared Calculation Parameters */}
-            {(!isCreateMode || currentStep === 2) && (
+            {currentStep === 2 && (
                 <>
                     <div>
                         <div style={{ marginBottom: 8 }}>
@@ -861,12 +859,11 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
             )}
 
                 </div>
-                <div className={!isCreateMode ? 'kpi-editor-col-right' : undefined}>
-            {/* Step 3: KPI Selection, Weights & Thresholds */}
-            {(!isCreateMode || currentStep === 3) && (
                 <div>
-                    {isCreateMode && (
-                        <div className="kpi-wizard-summary-strip" style={{ marginBottom: 10 }}>
+            {/* Step 3: KPI Selection, Weights & Thresholds */}
+            {currentStep === 3 && (
+                <div>
+                    <div className="kpi-wizard-summary-strip" style={{ marginBottom: 10 }}>
                             <span>
                                 Config: <strong>{formData.title || 'Untitled'}</strong>
                                 {formData.targetRole ? ` • Role: ${getRoleDisplayLabel(formData.targetRole)}` : ''}
@@ -876,7 +873,6 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                                 Tiers: <strong>≥{formData.overallGreenThreshold}%</strong> / <strong>≥{formData.overallAmberThreshold}%</strong> / <strong>&lt;{formData.overallAmberThreshold}%</strong>
                             </span>
                         </div>
-                    )}
 
                     <div style={{ marginBottom: 8 }}>
                         <h4 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
@@ -1216,7 +1212,7 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                 >
                     <X size={14} /> Cancel
                 </button>
-                {isCreateMode && currentStep > 1 && (
+                {currentStep > 1 && (
                     <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -1226,7 +1222,7 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                         <ChevronLeft size={14} /> Back
                     </button>
                 )}
-                {isCreateMode && currentStep < 3 ? (
+                {currentStep < 3 ? (
                     <button
                         type="button"
                         className="btn btn-teal btn-sm"
