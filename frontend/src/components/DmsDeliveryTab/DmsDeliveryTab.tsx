@@ -250,6 +250,26 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         };
     };
 
+    // True once the selected delivery has a POD (on the row itself or loaded for this task).
+    const podLoadedForSelected = Boolean(
+        selectedDelivery?.podUrl ||
+        (podData && podData.taskId === selectedDelivery?.taskId && (podData.podUrl || podData.hasPod || podData.downloadUrl))
+    );
+    const selectedPodEligible = isPodEligibleStatus(selectedDelivery?.dmsStatus, selectedDelivery?.dmsRawStatus);
+
+    // Re-run the detail/POD fetch when an already-selected delivery turns Delivered/Completed
+    // while its POD is still missing (the selection itself did not change, so taskId alone would not re-trigger).
+    const [podRefreshTick, setPodRefreshTick] = useState(0);
+    const prevPodEligibilityRef = useRef<{ taskId?: string; eligible: boolean }>({ eligible: false });
+    useEffect(() => {
+        const prev = prevPodEligibilityRef.current;
+        const taskId = selectedDelivery?.taskId;
+        prevPodEligibilityRef.current = { taskId, eligible: selectedPodEligible };
+        if (taskId && prev.taskId === taskId && !prev.eligible && selectedPodEligible && !podLoadedForSelected) {
+            setPodRefreshTick(t => t + 1);
+        }
+    }, [selectedDelivery?.taskId, selectedPodEligible]);
+
     // Fetch POD data & delivery details when a delivery is selected
     useEffect(() => {
         let active = true;
@@ -362,7 +382,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         return () => {
             active = false;
         };
-    }, [selectedDelivery?.taskId]);
+    }, [selectedDelivery?.taskId, podRefreshTick]);
 
     const effectivePod = useMemo(() => {
         const rawPod = podData && (podData.hasPod || podData.podUrl || podData.downloadUrl) ? podData : null;
@@ -495,19 +515,25 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         }
     };
 
-    // 6-second auto-polling for active in-flight delivery with in-flight guard & backoff (halts on terminal status)
+    // 6-second auto-polling for active in-flight delivery with in-flight guard & backoff (halts on terminal status).
+    // Exception: Delivered/Completed without a POD yet keeps a short bounded poll so the POD shows up
+    // without a page refresh or a manual Sync click; it stops as soon as the POD arrives.
     const syncInFlightRef = useRef(false);
+    const POD_RETRY_LIMIT = 5;
+    const POD_RETRY_DELAY_MS = 3000;
 
     useEffect(() => {
         if (!selectedDelivery?.taskId || selectedDelivery.taskId === '00000000-0000-0000-0000-000000000000') return;
         if (isLocalMockDeliveryEnabled() && selectedDelivery.taskId.startsWith('mock-del-')) return;
         const s = (selectedDelivery.dmsStatus || selectedDelivery.dmsRawStatus || '').toLowerCase();
         const isTerminal = !s.includes('pending') && (s.includes('delivered') || s.includes('completed') || s.includes('cancel'));
-        if (isTerminal) return;
+        const awaitingPod = isTerminal && !s.includes('cancel') && !podLoadedForSelected;
+        if (isTerminal && !awaitingPod) return;
 
         let cancelled = false;
         let timeoutId: ReturnType<typeof setTimeout> | null = null;
-        let currentDelay = 6000;
+        let podPolls = 0;
+        let currentDelay = awaitingPod ? POD_RETRY_DELAY_MS : 6000;
         const nextBackoff = (delay: number) => (delay < 15000 ? 15000 : 30000);
 
         const scheduleNext = (delay: number) => {
@@ -579,7 +605,13 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             } finally {
                 syncInFlightRef.current = false;
                 if (!cancelled) {
-                    scheduleNext(syncSucceeded ? 6000 : currentDelay);
+                    if (awaitingPod) {
+                        // Bounded budget: a POD that arrives later still shows up on the next selection or manual sync.
+                        podPolls += 1;
+                        if (podPolls < POD_RETRY_LIMIT) scheduleNext(POD_RETRY_DELAY_MS);
+                    } else {
+                        scheduleNext(syncSucceeded ? 6000 : currentDelay);
+                    }
                 }
             }
         };
@@ -590,7 +622,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             cancelled = true;
             if (timeoutId) clearTimeout(timeoutId);
         };
-    }, [selectedDelivery?.taskId, selectedDelivery?.dmsStatus, selectedDelivery?.dmsRawStatus]);
+    }, [selectedDelivery?.taskId, selectedDelivery?.dmsStatus, selectedDelivery?.dmsRawStatus, podLoadedForSelected]);
 
     // Fetch Performance Summary from Backend
     const fetchPerformance = useCallback(async () => {

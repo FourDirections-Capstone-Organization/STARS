@@ -1147,24 +1147,42 @@ const TaskView: React.FC<TaskViewProps> = ({
         );
     };
 
-    const isFollowUpApproved = useMemo(() => {
-        if (decisionSuccess != null && decisionSuccess.includes("'Approved'")) {
-            return true;
+    // Resolve Follow-up answers a DMS redelivery request, so it is offered only while DMS has an
+    // unanswered [Recipient Redelivery Request Received] on an open, non-cancelled follow-up.
+    // DmsIntegrationService.ProcessCoordinatorDecisionAsync enforces the same rule on the server.
+    //   closed           -> task/order cancelled, completed, returned, delivered, or attempt >= 3
+    //   decided          -> the latest request has already been answered
+    //   awaiting-request -> failed, but DMS has not sent a (new) redelivery request yet
+    //   pending          -> show the Resolve Follow-up card
+    const resolveFollowUpState = useMemo<'closed' | 'decided' | 'awaiting-request' | 'pending'>(() => {
+        const taskSt = (task.taskStatus || '').trim().toLowerCase();
+        const isClosedDmsStatus = (value?: string) => {
+            const s = (value || '').trim().toLowerCase();
+            return s.includes('cancel') || s === 'returned' || s === 'delivered' || s === 'completed';
+        };
+        const orderCancelled = followUpComments.some(c => (c.content || c.message || '').includes('[Order Cancelled in DMS]'));
+        if (
+            taskSt === 'cancelled' || taskSt === 'completed' ||
+            isClosedDmsStatus(deliveryDetail?.dmsStatus) || isClosedDmsStatus(deliveryDetail?.dmsRawStatus) ||
+            orderCancelled || effectiveAttemptCount >= 3
+        ) {
+            return 'closed';
         }
-        let lastTriggerIdx = -1;
+        if (decisionSuccess != null) return 'decided';
+
+        // Comments arrive oldest first, so timeline order is chronological.
+        let lastRequestIdx = -1;
         let lastDecisionIdx = -1;
+        let lastFailureIdx = -1;
         timelineEvents.forEach((e, idx) => {
-            if (e.type === 'failure' || e.type === 'failure-update' || e.type === 'recipient-request') {
-                lastTriggerIdx = idx;
-            } else if (e.type === 'decision') {
-                lastDecisionIdx = idx;
-            }
+            if (e.type === 'recipient-request') lastRequestIdx = idx;
+            else if (e.type === 'decision') lastDecisionIdx = idx;
+            else if (e.type === 'failure' || e.type === 'failure-update') lastFailureIdx = idx;
         });
-        return (
-            lastDecisionIdx > lastTriggerIdx &&
-            timelineEvents[lastDecisionIdx]?.badge?.toLowerCase() === 'approved'
-        );
-    }, [timelineEvents, decisionSuccess]);
+        if (lastRequestIdx > lastDecisionIdx) return 'pending';
+        return lastDecisionIdx > lastFailureIdx ? 'decided' : 'awaiting-request';
+    }, [task.taskStatus, deliveryDetail?.dmsStatus, deliveryDetail?.dmsRawStatus, followUpComments, effectiveAttemptCount, decisionSuccess, timelineEvents]);
+    const canShowResolveFollowUp = resolveFollowUpState === 'pending';
 
     // ─── FOMS Collection Follow-up (Integration 3) ──────────────────────────────
     const fomsCollection = parseFomsCollection(task.taskTitle, task.taskDescription);
@@ -2826,8 +2844,48 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     </div>
                                                 </div>
 
-                                                {/* ── Resolve Follow-up Action Card (Section A) ── */}
-                                                {!isFollowUpApproved && (
+                                                {/* ── Resolve Follow-up status when no DMS request is pending ── */}
+                                                {!canShowResolveFollowUp && (
+                                                    <div
+                                                        className={`tv-dms-resolve-status state-${resolveFollowUpState}`}
+                                                        data-testid="tv-dms-resolve-awaiting-request"
+                                                        data-state={resolveFollowUpState}
+                                                        role="status"
+                                                    >
+                                                        <div className="tv-dms-resolve-status-title">
+                                                            {resolveFollowUpState === 'closed' ? (
+                                                                <XCircle size={14} />
+                                                            ) : resolveFollowUpState === 'decided' ? (
+                                                                <CheckCircle2 size={14} />
+                                                            ) : (
+                                                                <Clock size={14} />
+                                                            )}
+                                                            <span>
+                                                                {resolveFollowUpState === 'closed'
+                                                                    ? 'Order Cancelled / Closed'
+                                                                    : resolveFollowUpState === 'decided'
+                                                                        ? 'Decision Recorded'
+                                                                        : 'Awaiting redelivery request from DMS'}
+                                                            </span>
+                                                        </div>
+                                                        <div className="tv-dms-resolve-status-text">
+                                                            {resolveFollowUpState === 'closed'
+                                                                ? 'Redelivery actions are unavailable for this follow-up.'
+                                                                : resolveFollowUpState === 'decided'
+                                                                    ? 'The latest redelivery request has been answered. Resolve Follow-up options will reappear if DMS sends a new request.'
+                                                                    : 'Resolve Follow-up options will appear once DMS submits a recipient redelivery request.'}
+                                                        </div>
+                                                        {decisionSuccess && (
+                                                            <div className="tv-dms-resolve-success" data-testid="decision-success-message">
+                                                                <CheckCircle2 size={14} />
+                                                                <span>{decisionSuccess}</span>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {/* ── Resolve Follow-up Action Card (Section A): only for a pending DMS request ── */}
+                                                {canShowResolveFollowUp && (
                                                     <div className="tv-dms-resolve-card" data-testid="tv-dms-resolve-card">
                                                         <div className="tv-dms-resolve-header">
                                                             <div className="tv-dms-resolve-title">
@@ -2940,13 +2998,6 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                                 <div className="tv-dms-resolve-error" data-testid="decision-error-message">
                                                                     <AlertCircle size={14} />
                                                                     <span>{decisionError}</span>
-                                                                </div>
-                                                            )}
-
-                                                            {decisionSuccess && (
-                                                                <div className="tv-dms-resolve-success" data-testid="decision-success-message">
-                                                                    <CheckCircle2 size={14} />
-                                                                    <span>{decisionSuccess}</span>
                                                                 </div>
                                                             )}
 
