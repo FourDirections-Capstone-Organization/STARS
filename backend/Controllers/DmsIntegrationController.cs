@@ -171,6 +171,20 @@ public class DmsIntegrationController : ControllerBase
         if (fileResult == null || fileResult.Value.FileBytes == null)
             return NotFound(ApiResponseDTO<object>.Failure("Proof of Delivery file not found or access denied"));
 
+        // RFC 9110/9111: private keeps the POD in this user's browser only; the ETag lets repeat
+        // previews revalidate with a 304 instead of downloading the image again.
+        var etag = fileResult.Value.ETag;
+        Response.Headers.ETag = etag;
+        Response.Headers.CacheControl = "private, max-age=300";
+
+        // If-None-Match uses the weak comparison, so a W/ prefix still matches.
+        var ifNoneMatch = Request.Headers.IfNoneMatch.ToString();
+        if (!string.IsNullOrEmpty(ifNoneMatch) &&
+            ifNoneMatch.Split(',').Select(t => t.Trim()).Any(t => t == "*" || t == etag || t == "W/" + etag))
+        {
+            return StatusCode(StatusCodes.Status304NotModified);
+        }
+
         if (inline)
         {
             return File(fileResult.Value.FileBytes, fileResult.Value.ContentType);

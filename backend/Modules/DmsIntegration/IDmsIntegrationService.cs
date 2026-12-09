@@ -87,7 +87,7 @@ public interface IDmsIntegrationService
     /// <summary>
     /// Download or proxy the Proof of Delivery (POD) file with RBAC enforcement.
     /// </summary>
-    Task<(byte[]? FileBytes, string ContentType, string FileName)?> DownloadTaskPodAsync(Guid taskId, Guid requestUserId, UserRole requestUserRole);
+    Task<(byte[]? FileBytes, string ContentType, string FileName, string ETag)?> DownloadTaskPodAsync(Guid taskId, Guid requestUserId, UserRole requestUserRole);
 
     /// <summary>
     /// Integration 4: Handles incoming failed delivery / failed pickup event from DMS.

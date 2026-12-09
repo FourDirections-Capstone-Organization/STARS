@@ -2593,6 +2593,39 @@
     color: #991b1b;
 }
 
+.tv-dms-resolve-status {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.tv-dms-resolve-status-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0369a1;
+}
+
+.tv-dms-resolve-status.state-closed .tv-dms-resolve-status-title {
+    color: #991b1b;
+}
+
+.tv-dms-resolve-status.state-decided .tv-dms-resolve-status-title {
+    color: #166534;
+}
+
+.tv-dms-resolve-status-text {
+    font-size: 11px;
+    color: #475569;
+    line-height: 1.45;
+}
+
 .tv-dms-resolve-options {
     display: grid;
     grid-template-columns: repeat(3, 1fr);

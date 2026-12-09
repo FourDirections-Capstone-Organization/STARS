@@ -39,9 +39,27 @@ vi.mock('../components/Toast/Toast', () => ({
     }),
 }));
 
+const REDELIVERY_REQUEST = '[Recipient Redelivery Request Received] Requested Date: 2099-11-27. Contact: 0917-555-0199.';
+const FAILURE_LOGGED = '[Failure Follow-up Logged] Type: Failed Delivery | Attempt #1 | Reason: Customer Unreachable | Driver: Juan Dela Cruz (DRV-001)';
+
+/** Serves the follow-up task's comments (oldest first, like the API); every other GET resolves empty. */
+const mockFollowUpComments = (contents: string[]) => {
+    const items = contents.map((content, i) => ({
+        id: `fu-comment-${i}`,
+        content,
+        createdAt: new Date(Date.now() - (contents.length - i) * 60000).toISOString(),
+    }));
+    (api.get as any).mockImplementation((url: string) =>
+        url.endsWith('/comments')
+            ? Promise.resolve({ data: { isSuccess: true, data: { items } } })
+            : Promise.resolve(undefined)
+    );
+};
+
 describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Timeline', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        (api.get as any).mockReset();
         localStorage.clear();
         localStorage.setItem('userRole', 'Coordinator');
         localStorage.setItem('employeeName', 'Coordinator Juan Cruz');
@@ -135,12 +153,18 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
     });
 
     describe('2. Coordinator Redelivery Decision Action (Resolve Follow-up Card)', () => {
-        it('renders Resolve Follow-up card with 3 decision options when viewing follow-up task', () => {
+        // The card only appears once DMS has sent a recipient redelivery request.
+        beforeEach(() => {
+            mockFollowUpComments([FAILURE_LOGGED, REDELIVERY_REQUEST]);
+        });
+
+        it('renders Resolve Follow-up card with 3 decision options when DMS has sent a redelivery request', async () => {
             render(<TaskView task={mockFollowUpTask} />);
 
             // Check Resolve Follow-up card exists
-            const resolveCard = screen.getByTestId('tv-dms-resolve-card');
+            const resolveCard = await screen.findByTestId('tv-dms-resolve-card');
             expect(resolveCard).toBeInTheDocument();
+            expect(screen.queryByTestId('tv-dms-resolve-awaiting-request')).not.toBeInTheDocument();
             expect(screen.getByText('Resolve Follow-up')).toBeInTheDocument();
             expect(screen.getByText('Coordinator Decision')).toBeInTheDocument();
 
@@ -157,7 +181,7 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
         it('disables date selection of today or past dates via min attribute and validates date boundary on submit', async () => {
             render(<TaskView task={mockFollowUpTask} />);
 
-            const approveBtn = screen.getByTestId('decision-option-approve');
+            const approveBtn = await screen.findByTestId('decision-option-approve');
             fireEvent.click(approveBtn);
 
             const datePicker = screen.getByTestId('redelivery-date-picker') as HTMLInputElement;
@@ -202,7 +226,7 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
             render(<TaskView task={mockFollowUpTask} />);
 
             // Select Approve Redelivery
-            fireEvent.click(screen.getByTestId('decision-option-approve'));
+            fireEvent.click(await screen.findByTestId('decision-option-approve'));
 
             // Set date to 2099-11-27 (strictly after today)
             const datePicker = screen.getByTestId('redelivery-date-picker');
@@ -232,6 +256,13 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
             expect(mockToastSuccess).toHaveBeenCalledWith(
                 expect.stringContaining("Redelivery decision 'Approved' processed and dispatched to DMS.")
             );
+
+            // The request is answered: the card closes and the recorded decision is shown read-only.
+            await waitFor(() => {
+                expect(screen.queryByTestId('tv-dms-resolve-card')).not.toBeInTheDocument();
+            });
+            expect(screen.getByTestId('tv-dms-resolve-awaiting-request')).toHaveAttribute('data-state', 'decided');
+            expect(screen.getByTestId('decision-success-message')).toHaveTextContent(/'Approved' processed/);
         });
 
         it('submits Option 2: Reject Redelivery with valid payload and updates task status', async () => {
@@ -251,7 +282,7 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
             render(<TaskView task={mockFollowUpTask} onUpdate={onUpdateMock} />);
 
             // Click Reject Redelivery
-            fireEvent.click(screen.getByTestId('decision-option-reject'));
+            fireEvent.click(await screen.findByTestId('decision-option-reject'));
 
             // Redelivery date picker should not be shown for Reject
             expect(screen.queryByTestId('redelivery-date-picker')).not.toBeInTheDocument();
@@ -300,7 +331,7 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
             render(<TaskView task={mockFollowUpTask} onUpdate={onUpdateMock} />);
 
             // Click Return to Sender
-            fireEvent.click(screen.getByTestId('decision-option-rts'));
+            fireEvent.click(await screen.findByTestId('decision-option-rts'));
 
             // Redelivery date picker should not be shown for Return to Sender
             expect(screen.queryByTestId('redelivery-date-picker')).not.toBeInTheDocument();
@@ -334,7 +365,9 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
     });
 
     describe('3. Attempt Count >= 3 Prohibition & Timeline Display', () => {
-        it('displays exact Return to Sender warning string when Attempt Count >= 3 and disables Approve option', () => {
+        it('displays exact Return to Sender warning string when Attempt Count >= 3 and offers no Resolve Follow-up / Approve', async () => {
+            // Even a lingering redelivery request cannot reopen a terminal (attempt >= 3) follow-up.
+            mockFollowUpComments([REDELIVERY_REQUEST]);
             render(<TaskView task={mockAttempt3Task} />);
 
             // Expected exact string from Section B:
@@ -345,17 +378,10 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
                 '[Return to Sender] Attempt #3 reached maximum failure limit. Redelivery prohibited. Result set to Return to Sender in DMS.'
             );
 
-            // In Resolve Follow-up card: Approve Redelivery must be disabled
-            const approveBtn = screen.getByTestId('decision-option-approve');
-            expect(approveBtn).toBeDisabled();
-
-            // Notice about redelivery prohibition is visible
-            expect(screen.getByTestId('resolve-rts-prohibited-notice')).toHaveTextContent(
-                /Redelivery prohibited \(maximum failure limit reached: 3 attempts\)/i
-            );
-
-            // Default option is Return to Sender
-            expect(screen.getByTestId('decision-option-rts')).toHaveClass('active-rts');
+            await screen.findAllByText('Recipient Redelivery Request Received');
+            expect(screen.queryByTestId('tv-dms-resolve-card')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('decision-option-approve')).not.toBeInTheDocument();
+            expect(screen.getByTestId('tv-dms-resolve-awaiting-request')).toHaveAttribute('data-state', 'closed');
         });
 
         it('renders Failure Timeline displaying progression of failure and redelivery events', () => {
@@ -369,6 +395,108 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
             expect(screen.getByText('Initial Failure Follow-up Logged')).toBeInTheDocument();
             expect(screen.getAllByText(/Customer Unreachable/i).length).toBeGreaterThanOrEqual(1);
             expect(screen.getAllByText(/Juan Dela Cruz \(DRV-001\)/i).length).toBeGreaterThanOrEqual(1);
+        });
+    });
+
+    describe('3b. Resolve Follow-up appears only for a pending DMS redelivery request', () => {
+        const waitForComments = () =>
+            waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/tasks/task-followup-wb-001/comments'));
+
+        const expectNoResolveActions = (state: string) => {
+            expect(screen.queryByTestId('tv-dms-resolve-card')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('decision-option-approve')).not.toBeInTheDocument();
+            expect(screen.getByTestId('tv-dms-resolve-awaiting-request')).toHaveAttribute('data-state', state);
+        };
+
+        it('hides Resolve Follow-up and Approve on a failed follow-up when DMS has sent no request', async () => {
+            mockFollowUpComments([FAILURE_LOGGED]);
+            render(<TaskView task={mockFollowUpTask} />);
+            await waitForComments();
+
+            expectNoResolveActions('awaiting-request');
+            expect(screen.getByTestId('tv-dms-resolve-awaiting-request')).toHaveTextContent(
+                /Awaiting redelivery request from DMS/i
+            );
+        });
+
+        it('hides Resolve Follow-up on a Cancelled task even with a prior redelivery request', async () => {
+            mockFollowUpComments([FAILURE_LOGGED, REDELIVERY_REQUEST]);
+            render(<TaskView task={{ ...mockFollowUpTask, taskStatus: 'Cancelled' }} />);
+            await screen.findAllByText('Recipient Redelivery Request Received');
+
+            expectNoResolveActions('closed');
+            expect(screen.getByTestId('tv-dms-resolve-awaiting-request')).toHaveTextContent(/Order Cancelled \/ Closed/i);
+        });
+
+        it('hides Resolve Follow-up when the DMS delivery is Cancelled even with a prior redelivery request', async () => {
+            mockFollowUpComments([FAILURE_LOGGED, REDELIVERY_REQUEST]);
+            const cancelledDelivery = {
+                ...mockFollowUpTask,
+                deliveryDetails: { dmsWaybillNo: 'WB-2026-000001', dmsStatus: 'Cancelled', dmsRawStatus: 'Cancelled' },
+            } as TaskViewTask;
+            render(<TaskView task={cancelledDelivery} />);
+            await screen.findAllByText('Recipient Redelivery Request Received');
+
+            expectNoResolveActions('closed');
+        });
+
+        it('hides Resolve Follow-up when an [Order Cancelled in DMS] remark follows the request', async () => {
+            mockFollowUpComments([
+                FAILURE_LOGGED,
+                REDELIVERY_REQUEST,
+                '[Order Cancelled in DMS] Waybill: WB-2026-000001 | Reason: Customer request | Cancelled By: Ops',
+            ]);
+            render(<TaskView task={mockFollowUpTask} />);
+            await screen.findAllByText('Recipient Redelivery Request Received');
+
+            expectNoResolveActions('closed');
+        });
+
+        it('hides Resolve Follow-up once a Coordinator decision answers the request', async () => {
+            mockFollowUpComments([
+                FAILURE_LOGGED,
+                REDELIVERY_REQUEST,
+                '[Coordinator Decision: Approved] Recorded by Coordinator Juan Cruz. Scheduled Date: 2099-11-27.',
+            ]);
+            render(<TaskView task={mockFollowUpTask} />);
+            await screen.findAllByText('Coordinator Decision: Approved');
+
+            expectNoResolveActions('decided');
+        });
+
+        it('waits for a new request after Attempt #2 fails, then shows Resolve Follow-up again', async () => {
+            const answeredCycle = [
+                FAILURE_LOGGED,
+                REDELIVERY_REQUEST,
+                '[Coordinator Decision: Approved] Recorded by Coordinator Juan Cruz. Scheduled Date: 2099-11-27.',
+                '[Failure Follow-up Update] Type: Failed Delivery | Attempt #2 | Reason: Customer Unreachable | Driver: N/A',
+            ];
+
+            mockFollowUpComments(answeredCycle);
+            const { unmount } = render(<TaskView task={mockFollowUpTask} />);
+            await screen.findAllByText('Failure Follow-up Update');
+            expectNoResolveActions('awaiting-request');
+            unmount();
+
+            mockFollowUpComments([...answeredCycle, '[Recipient Redelivery Request Received] Requested Date: 2099-12-01.']);
+            render(<TaskView task={mockFollowUpTask} />);
+
+            expect(await screen.findByTestId('tv-dms-resolve-card')).toBeInTheDocument();
+            expect(screen.getByTestId('decision-option-approve')).not.toBeDisabled();
+            expect(screen.getByTestId('decision-option-reject')).toBeInTheDocument();
+            expect(screen.getByTestId('decision-option-rts')).toBeInTheDocument();
+        });
+
+        it('hides Resolve Follow-up once a third failed attempt is logged, despite a pending request', async () => {
+            mockFollowUpComments([
+                FAILURE_LOGGED,
+                '[Failure Follow-up Update] Type: Failed Delivery | Attempt #3 | Reason: Consignee Refused | Driver: N/A',
+                REDELIVERY_REQUEST,
+            ]);
+            render(<TaskView task={mockFollowUpTask} />);
+            await screen.findAllByText('Recipient Redelivery Request Received');
+
+            expectNoResolveActions('closed');
         });
     });
 

@@ -65,6 +65,8 @@ public class DmsIntegrationService : IDmsIntegrationService
     }
 
     private static string GetPodMissCacheKey(Guid taskId) => $"dms_pod_miss:{taskId}";
+    // Short on purpose: a POD that lands right after a miss must not stay hidden for long.
+    private static readonly TimeSpan PodMissTtl = TimeSpan.FromSeconds(5);
 
     private static bool IsPlaceholderDriverValue(string? value, string? employeeId = null)
     {
@@ -995,6 +997,12 @@ public class DmsIntegrationService : IDmsIntegrationService
                     .FirstOrDefaultAsync();
             }
 
+            // DMS says it holds a POD but sent no image: pull it now so this response already carries podUrl.
+            if (podAttachment == null && dmsHasPod == true)
+            {
+                podAttachment = await GetOrFetchPodAttachmentAsync(taskId, detail.DmsWaybillNo ?? waybillNo, force: true);
+            }
+
             bool hasMaterialChange =
                 podCreated ||
                 !string.Equals(prevWaybillNo, detail.DmsWaybillNo, StringComparison.Ordinal) ||
@@ -1307,6 +1315,14 @@ public class DmsIntegrationService : IDmsIntegrationService
         }
 
         await _db.SaveChangesAsync();
+
+        // The webhook says DMS holds a POD but carried no image (status-only retry): hydrate it from
+        // DMS's M2M /pod endpoint now instead of waiting for someone to open the delivery.
+        if (string.IsNullOrWhiteSpace(podCandidate) && dto.HasPod == true)
+        {
+            _cache?.Remove(GetPodMissCacheKey(detail.TaskId));
+            await GetOrFetchPodAttachmentAsync(detail.TaskId, detail.DmsWaybillNo ?? dto.WaybillNo, force: true);
+        }
 
         await _auditLogService.LogAsync(
             null,
@@ -2560,7 +2576,7 @@ public class DmsIntegrationService : IDmsIntegrationService
         return ApiResponseDTO<TaskPodResponseDTO>.Success(dto);
     }
 
-    public async Task<(byte[]? FileBytes, string ContentType, string FileName)?> DownloadTaskPodAsync(
+    public async Task<(byte[]? FileBytes, string ContentType, string FileName, string ETag)?> DownloadTaskPodAsync(
         Guid taskId, Guid requestUserId, UserRole requestUserRole)
     {
         var task = await _db.Tasks
@@ -2592,6 +2608,8 @@ public class DmsIntegrationService : IDmsIntegrationService
         var filePath = attachment.FilePath;
         var fileName = attachment.FileName;
         var contentType = GetContentType(fileName);
+        // Strong validator: UpsertPodAttachmentAsync bumps CreatedAt whenever the POD content changes.
+        var etag = $"\"{attachment.Id:N}-{attachment.CreatedAt.Ticks}\"";
 
         // 1. Data URI / base64
         if (filePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
@@ -2605,7 +2623,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 if (mimeMatch.Success) contentType = mimeMatch.Groups[1].Value;
 
                 var bytes = Convert.FromBase64String(base64Data);
-                return (bytes, contentType, fileName);
+                return (bytes, contentType, fileName, etag);
             }
         }
 
@@ -2613,7 +2631,7 @@ public class DmsIntegrationService : IDmsIntegrationService
         if (File.Exists(filePath))
         {
             var bytes = await File.ReadAllBytesAsync(filePath);
-            return (bytes, contentType, fileName);
+            return (bytes, contentType, fileName, etag);
         }
 
         // 3. Remote URL or relative DMS path
@@ -2655,7 +2673,7 @@ public class DmsIntegrationService : IDmsIntegrationService
                 contentType = mediaType;
             }
 
-            return (bytes, contentType, fileName);
+            return (bytes, contentType, fileName, etag);
         }
         catch (Exception ex)
         {
@@ -2664,7 +2682,12 @@ public class DmsIntegrationService : IDmsIntegrationService
         }
     }
 
-    private async Task<TaskAttachment?> GetOrFetchPodAttachmentAsync(Guid taskId, string? waybillNo = null)
+    /// <summary>
+    /// Returns the task's stored POD, or pulls it from DMS when there is none yet.
+    /// <paramref name="force"/> is for callers that already know DMS holds a POD (<c>hasPod: true</c>):
+    /// it skips the negative cache and the status gate.
+    /// </summary>
+    private async Task<TaskAttachment?> GetOrFetchPodAttachmentAsync(Guid taskId, string? waybillNo = null, bool force = false)
     {
         var attachment = await _db.TaskAttachments
             .Include(a => a.UploadedBy)
@@ -2676,17 +2699,15 @@ public class DmsIntegrationService : IDmsIntegrationService
 
         if (!IsConfigured) return null;
 
-        if (_cache != null && _cache.TryGetValue(GetPodMissCacheKey(taskId), out bool _))
+        if (!force && _cache != null && _cache.TryGetValue(GetPodMissCacheKey(taskId), out bool _))
             return null;
 
         var detail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == taskId);
         if (string.IsNullOrWhiteSpace(waybillNo))
             waybillNo = detail?.DmsWaybillNo;
 
-        if (string.IsNullOrWhiteSpace(waybillNo)) return null;
-
         // Gate outbound DMS calls to POD-eligible statuses
-        if (detail != null)
+        if (!force && detail != null)
         {
             var normStatus = (detail.DmsRawStatus ?? detail.DmsStatus ?? "").Trim().ToLowerInvariant();
             if (!string.IsNullOrEmpty(normStatus) &&
@@ -2701,67 +2722,50 @@ public class DmsIntegrationService : IDmsIntegrationService
         try
         {
             var client = _http.CreateClient(HttpClientName);
-            client.Timeout = TimeSpan.FromSeconds(10);
-            using var request = new HttpRequestMessage(
-                HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/delivery-orders/track?waybill={Uri.EscapeDataString(waybillNo)}");
-            request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+            // Per-call budget instead of mutating HttpClient.Timeout, which throws once a client has sent a request.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-            var response = await client.SendAsync(request);
-            if (!response.IsSuccessStatusCode)
-            {
-                _cache?.Set(GetPodMissCacheKey(taskId), true, TimeSpan.FromSeconds(30));
-                return null;
-            }
-
-            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-            var root = doc.RootElement;
+            // 1. Claim-check pull from DMS's authenticated M2M endpoint (raw image bytes, no OTP redaction).
+            var podQuery = new List<string>();
+            if (detail?.DmsOrderId is > 0)
+                podQuery.Add($"orderId={detail.DmsOrderId.Value}");
+            if (!string.IsNullOrWhiteSpace(waybillNo))
+                podQuery.Add($"waybillNo={Uri.EscapeDataString(waybillNo.Trim())}");
+            var podQueryString = podQuery.Count > 0 ? "?" + string.Join("&", podQuery) : "";
 
             string? podImage = null;
-            foreach (var propName in new[] { "podImage", "podUrl", "potImage", "podImageUrl", "proofOfDelivery", "proofOfDeliveryUrl" })
+            using (var podRequest = new HttpRequestMessage(
+                HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/delivery-orders/{taskId}/pod{podQueryString}"))
             {
-                if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
+                podRequest.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+                using var podResponse = await client.SendAsync(podRequest, timeout.Token);
+
+                if (podResponse.IsSuccessStatusCode)
                 {
-                    var val = prop.GetString();
-                    if (!string.IsNullOrWhiteSpace(val))
+                    var bytes = await podResponse.Content.ReadAsByteArrayAsync(timeout.Token);
+                    if (bytes.Length > 0)
                     {
-                        podImage = val;
-                        break;
+                        var mime = podResponse.Content.Headers.ContentType?.MediaType;
+                        if (string.IsNullOrWhiteSpace(mime) || mime == "application/octet-stream")
+                            mime = "image/jpeg";
+                        podImage = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
                     }
+                }
+                else if (podResponse.StatusCode != HttpStatusCode.NotFound &&
+                         podResponse.StatusCode != HttpStatusCode.MethodNotAllowed)
+                {
+                    _cache?.Set(GetPodMissCacheKey(taskId), true, PodMissTtl);
+                    return null;
                 }
             }
 
-            // Backfill missing courier info if DMS returned it
-            if (detail != null)
-            {
-                string? dmsDriverId = null;
-                foreach (var propName in new[] { "driverId", "courierEmployeeId", "driverEmployeeId" })
-                {
-                    if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
-                    {
-                        var val = prop.GetString();
-                        if (!IsPlaceholderDriverValue(val)) { dmsDriverId = val!.Trim(); break; }
-                    }
-                }
-
-                string? dmsDriverName = null;
-                foreach (var propName in new[] { "driverName", "courierFullName", "courierName", "driverFullName" })
-                {
-                    if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
-                    {
-                        var val = prop.GetString();
-                        if (!IsPlaceholderDriverValue(val, dmsDriverId ?? detail.CourierEmployeeId)) { dmsDriverName = val!.Trim(); break; }
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(dmsDriverId) && IsPlaceholderDriverValue(detail.CourierEmployeeId))
-                    detail.CourierEmployeeId = dmsDriverId;
-                if (!string.IsNullOrWhiteSpace(dmsDriverName) && IsPlaceholderDriverValue(detail.CourierFullName, detail.CourierEmployeeId))
-                    detail.CourierFullName = dmsDriverName;
-            }
+            // 2. Older DMS deployments without /pod (404/405): legacy public tracking lookup.
+            if (string.IsNullOrWhiteSpace(podImage) && !string.IsNullOrWhiteSpace(waybillNo))
+                podImage = await FetchPodFromTrackAsync(client, waybillNo, detail, timeout.Token);
 
             if (string.IsNullOrWhiteSpace(podImage))
             {
-                _cache?.Set(GetPodMissCacheKey(taskId), true, TimeSpan.FromSeconds(30));
+                _cache?.Set(GetPodMissCacheKey(taskId), true, PodMissTtl);
                 return null;
             }
 
@@ -2785,6 +2789,68 @@ public class DmsIntegrationService : IDmsIntegrationService
             _logger.LogWarning(ex, "Failed to fetch POD on-demand from DMS for task {TaskId} / waybill {WaybillNo}", taskId, waybillNo);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Legacy POD lookup through DMS's public tracking endpoint, kept for DMS builds that predate
+    /// the M2M <c>/pod</c> route. Also backfills placeholder courier fields from the response.
+    /// </summary>
+    private async Task<string?> FetchPodFromTrackAsync(HttpClient client, string waybillNo, TaskDeliveryDetail? detail, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/delivery-orders/track?waybill={Uri.EscapeDataString(waybillNo)}");
+        request.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+        using var response = await client.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) return null;
+
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var root = doc.RootElement;
+
+        string? podImage = null;
+        foreach (var propName in new[] { "podImage", "podUrl", "potImage", "podImageUrl", "proofOfDelivery", "proofOfDeliveryUrl" })
+        {
+            if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
+            {
+                var val = prop.GetString();
+                if (!string.IsNullOrWhiteSpace(val))
+                {
+                    podImage = val;
+                    break;
+                }
+            }
+        }
+
+        // Backfill missing courier info if DMS returned it
+        if (detail != null)
+        {
+            string? dmsDriverId = null;
+            foreach (var propName in new[] { "driverId", "courierEmployeeId", "driverEmployeeId" })
+            {
+                if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
+                {
+                    var val = prop.GetString();
+                    if (!IsPlaceholderDriverValue(val)) { dmsDriverId = val!.Trim(); break; }
+                }
+            }
+
+            string? dmsDriverName = null;
+            foreach (var propName in new[] { "driverName", "courierFullName", "courierName", "driverFullName" })
+            {
+                if (root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
+                {
+                    var val = prop.GetString();
+                    if (!IsPlaceholderDriverValue(val, dmsDriverId ?? detail.CourierEmployeeId)) { dmsDriverName = val!.Trim(); break; }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(dmsDriverId) && IsPlaceholderDriverValue(detail.CourierEmployeeId))
+                detail.CourierEmployeeId = dmsDriverId;
+            if (!string.IsNullOrWhiteSpace(dmsDriverName) && IsPlaceholderDriverValue(detail.CourierFullName, detail.CourierEmployeeId))
+                detail.CourierFullName = dmsDriverName;
+        }
+
+        return podImage;
     }
 
     private static string ExtractFileName(string pathOrUrl, string defaultName)
@@ -3333,6 +3399,11 @@ public class DmsIntegrationService : IDmsIntegrationService
                 .OrderByDescending(t => t.CreatedAt)
                 .FirstOrDefaultAsync();
 
+        // Server-side state-machine guard (OWASP API6): never trust UI visibility alone.
+        var blockReason = await GetRedeliveryDecisionBlockReasonAsync(task, detail);
+        if (blockReason != null)
+            return ApiResponseDTO<StarsRedeliveryDecisionResponseDTO>.Failure(blockReason);
+
         if (task != null)
         {
             var comment = new TaskComment
@@ -3384,6 +3455,66 @@ public class DmsIntegrationService : IDmsIntegrationService
             DmsNotified = notified,
             Message = $"Decision '{dto.Decision}' processed and dispatched to DMS (Success: {notified})."
         }, $"Decision '{dto.Decision}' processed successfully.");
+    }
+
+    public const string NoPendingRedeliveryRequestMessage =
+        "Cannot submit redelivery decision: no pending redelivery request has been received from DMS.";
+
+    private const string RedeliveryRequestMarker = "[Recipient Redelivery Request Received]";
+    private const string CoordinatorDecisionMarker = "[Coordinator Decision:";
+    private const string OrderCancelledMarker = "[Order Cancelled in DMS]";
+
+    /// <summary>
+    /// A coordinator decision answers a DMS redelivery request. It is allowed only on an open follow-up
+    /// task whose delivery is not cancelled, returned or delivered, and whose latest
+    /// <c>[Recipient Redelivery Request Received]</c> came after the latest <c>[Coordinator Decision: ...]</c>.
+    /// Returns the reason the decision is refused, or null when it may proceed.
+    /// </summary>
+    private async Task<string?> GetRedeliveryDecisionBlockReasonAsync(Backend.Models.Task? task, TaskDeliveryDetail? detail)
+    {
+        if (task == null)
+            return NoPendingRedeliveryRequestMessage;
+
+        if (task.Status == Backend.Models.Enums.TaskStatus.Cancelled ||
+            task.Status == Backend.Models.Enums.TaskStatus.Completed)
+        {
+            return $"Cannot submit redelivery decision: the follow-up task is already {task.Status}.";
+        }
+
+        static bool IsClosedDeliveryStatus(string? s)
+        {
+            var n = (s ?? "").Trim().ToLowerInvariant();
+            return n is "cancelled" or "canceled" or "returned" or "delivered" or "completed";
+        }
+
+        if (detail != null && (IsClosedDeliveryStatus(detail.DmsStatus) || IsClosedDeliveryStatus(detail.DmsRawStatus)))
+            return $"Cannot submit redelivery decision: the delivery order is {detail.DmsStatus ?? detail.DmsRawStatus} in DMS.";
+
+        var markers = await _db.TaskComments
+            .AsNoTracking()
+            .Where(c => c.TaskId == task.Id &&
+                        (c.Content.StartsWith(RedeliveryRequestMarker) ||
+                         c.Content.StartsWith(CoordinatorDecisionMarker) ||
+                         c.Content.StartsWith(OrderCancelledMarker)))
+            .Select(c => new { c.Content, c.CreatedAt })
+            .ToListAsync();
+
+        if (markers.Any(m => m.Content.StartsWith(OrderCancelledMarker)))
+            return "Cannot submit redelivery decision: the delivery order was cancelled in DMS.";
+
+        var lastRequestAt = markers
+            .Where(m => m.Content.StartsWith(RedeliveryRequestMarker))
+            .Select(m => (DateTime?)m.CreatedAt)
+            .Max();
+        var lastDecisionAt = markers
+            .Where(m => m.Content.StartsWith(CoordinatorDecisionMarker))
+            .Select(m => (DateTime?)m.CreatedAt)
+            .Max();
+
+        if (lastRequestAt == null || (lastDecisionAt != null && lastDecisionAt >= lastRequestAt))
+            return NoPendingRedeliveryRequestMessage;
+
+        return null;
     }
 
     /// <summary>
