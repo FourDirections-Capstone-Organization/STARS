@@ -7618,10 +7618,10 @@ export const ReportsTab: React.FC<{
                             {tcReport.tasks && tcReport.tasks.length > 0 ? (
                                 <>
                                     <div className="report-table-scroll-wrapper">
-                                        <table className="table-card-data-table report-data-table" style={{ width: '100%', minWidth: 960 }}>
+                                        <table className="table-card-data-table report-data-table" style={{ width: '100%', minWidth: 780 }}>
                                             <thead>
                                                 <tr>
-                                                    <th>Task Ref &amp; Title</th>
+                                                    <th style={{ maxWidth: 220, width: 220 }}>Task Ref &amp; Title</th>
                                                     <th>Assigned / Completed By</th>
                                                     <th>Department</th>
                                                     <th style={{ textAlign: 'center' }}>Priority</th>
@@ -7635,11 +7635,30 @@ export const ReportsTab: React.FC<{
                                                 {pagedTcTasks.map((task) => {
                                                     const isCompleted = task.status === 'Completed';
                                                     const isOverdue = !isCompleted && !task.isOnTime;
+                                                    const normalizedStatus = (task.status || '').toLowerCase().replace(/[\s_-]+/g, '');
+                                                    const statusPillClass =
+                                                        normalizedStatus === 'completed' ? 'success'
+                                                        : normalizedStatus === 'cancelled' || normalizedStatus === 'rejected' ? 'danger'
+                                                        : normalizedStatus === 'inprogress' ? 'blue'
+                                                        : normalizedStatus === 'pendingreview' || normalizedStatus === 'revisionrequested' || normalizedStatus === 'onhold' ? 'warning'
+                                                        : normalizedStatus === 'todo' || normalizedStatus === 'archived' ? 'neutral'
+                                                        : 'teal';
                                                     return (
                                                         <tr key={task.taskId} style={{ borderBottom: '1px solid var(--border)' }}>
-                                                            <td style={{ padding: '8px 10px', fontWeight: 600 }}>
-                                                                <div>{task.title}</div>
-                                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>Ref: {task.taskReferenceNumber}</div>
+                                                            <td style={{ padding: '8px 10px', fontWeight: 600, maxWidth: 220, width: 220 }}>
+                                                                <div
+                                                                    title={task.title}
+                                                                    style={{
+                                                                        whiteSpace: 'nowrap',
+                                                                        overflow: 'hidden',
+                                                                        textOverflow: 'ellipsis',
+                                                                    }}
+                                                                >
+                                                                    {task.title}
+                                                                </div>
+                                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontFamily: 'monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                                    Ref: {task.taskReferenceNumber}
+                                                                </div>
                                                             </td>
                                                             <td style={{ padding: '8px 10px' }}>
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
@@ -7669,7 +7688,7 @@ export const ReportsTab: React.FC<{
                                                                 </span>
                                                             </td>
                                                             <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                <span className="report-pill teal">{formatStatus(task.status)}</span>
+                                                                <span className={`report-pill ${statusPillClass}`}>{formatStatus(task.status)}</span>
                                                             </td>
                                                         </tr>
                                                     );
