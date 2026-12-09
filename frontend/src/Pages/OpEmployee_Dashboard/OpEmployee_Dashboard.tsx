@@ -2353,8 +2353,10 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
             </div>
 
             <div className="profile-grid">
-                {/* Basic Information */}
-                <div className="card">
+                {/* Left Column: Basic Information + Recommendation History */}
+                <div className="profile-col-stack">
+                    {/* Basic Information */}
+                    <div className="card">
                     <div className="card-header-layout">
                         <h3>Basic Information</h3>
                         {editMode && (
@@ -2445,10 +2447,15 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                             )}
                         </div>
                     </div>
+                    </div>
+
+                    {/* Recommendation History — archived recommendations from the assignee's tasks */}
+                    <RecommendationHistoryCard />
                 </div>
 
-                {/* Account & Security */}
-                <div className="card">
+                {/* Right Column: Account & Security */}
+                <div className="profile-col-stack">
+                    <div className="card">
                     <div className="card-header-layout"><h3>Account & Security</h3></div>
                     <div className="account-info">
                         <div className="info-field">
@@ -2550,10 +2557,6 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                     <AuthenticatorSetupCard />
                     <TrustedDevicesCard />
                 </div>
-
-                {/* Recommendation History — archived recommendations from the assignee's tasks */}
-                <div className="profile-grid-span-full">
-                    <RecommendationHistoryCard />
                 </div>
             </div>
         </div>
