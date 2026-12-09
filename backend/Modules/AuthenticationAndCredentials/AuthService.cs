@@ -214,13 +214,26 @@ public class AuthService : IAuthService
             // lockout checks above, so the cookie can only ever replace the second factor (EC-07, EC-08).
             var trustedDevice = await EvaluateTrustedDeviceAsync(user, trustedDeviceToken, deviceInfo, ipAddress, now);
             if (trustedDevice.Device is not null)
-                return await CompleteTrustedDeviceLoginAsync(user, trustedDevice.Device, deviceInfo, ipAddress, location, fullName, now);
+                return await CompleteTrustedDeviceLoginAsync(
+                    user, trustedDevice.Device, deviceInfo, ipAddress, location, fullName, now,
+                    trustedDeviceToken, trustedDevice.UpdatedCookieValue);
 
             // Any revocation staged by the evaluation is saved together with the challenge
             var challengeResult = await IssueMfaChallengeAsync(user, deviceInfo, ipAddress, location, now);
             // On the rare failed save the revocation is already in the cache, so the next attempt clears the cookie
-            if (trustedDevice.ClearCookie && challengeResult.Data is not null)
-                challengeResult.Data.ClearTrustedDeviceCookie = true;
+            if (challengeResult.Data is not null)
+            {
+                if (trustedDevice.ClearCookie)
+                {
+                    challengeResult.Data.ClearTrustedDeviceCookie = true;
+                }
+                else if (trustedDevice.UpdatedCookieValue is not null)
+                {
+                    // Dead tokens leave the shared cookie; the other accounts' tokens are written back unchanged
+                    challengeResult.Data.IssuedTrustedDeviceCookieValue = trustedDevice.UpdatedCookieValue;
+                    challengeResult.Data.IssuedTrustedDeviceCookieExpiresAt = TrustedDeviceJarHorizon(now);
+                }
+            }
 
             return challengeResult;
         }
@@ -1808,6 +1821,7 @@ public class AuthService : IAuthService
             CacheTrustedDevice(issued.Device);
             response.TrustedDeviceExpiresAt = DateTime.SpecifyKind(issued.Device.ExpiresAt, DateTimeKind.Utc);
             response.IssuedTrustedDeviceCookieValue = issued.CookieValue;
+            response.IssuedTrustedDeviceCookieExpiresAt = SharedJarCookieExpiresAt(issued.CookieValue, now);
         }
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
@@ -2468,23 +2482,29 @@ public class AuthService : IAuthService
     private const string TrustedDeviceModule = "Authentication";
 
     /// <summary>
-    /// Outcome of checking a trusted-device cookie at sign-in: <see cref="Device"/> is set when the second
-    /// factor may be skipped; <see cref="ClearCookie"/> asks the controller to delete a dead cookie.
+    /// Outcome of checking a trusted-device cookie jar at sign-in: <see cref="Device"/> is set when the second
+    /// factor may be skipped; <see cref="ClearCookie"/> asks the controller to delete a cookie with no live token
+    /// left. <see cref="UpdatedCookieValue"/> is the jar without its dead tokens: with a device, the jar the rotated
+    /// token is written into; without one, set only when the jar changed and other tokens remain.
     /// </summary>
-    private readonly record struct TrustedDeviceEvaluation(TrustedDevice? Device, bool ClearCookie)
+    private readonly record struct TrustedDeviceEvaluation(TrustedDevice? Device, bool ClearCookie, string? UpdatedCookieValue = null)
     {
-        /// <summary>No usable cookie, or another user's trust on a shared browser: leave it in place.</summary>
+        /// <summary>No usable cookie, or only other users' trust on a shared browser: leave it in place.</summary>
         public static TrustedDeviceEvaluation Ignore => default;
 
-        /// <summary>Malformed, unknown, revoked, expired or compromised: delete the cookie.</summary>
+        /// <summary>Malformed, unknown, revoked, expired or compromised, with nothing else left: delete the cookie.</summary>
         public static TrustedDeviceEvaluation Reject => new(null, true);
     }
 
     private sealed record IssuedTrustedDevice(TrustedDevice Device, string CookieValue, IReadOnlyList<TrustedDevice> Evicted);
 
     /// <summary>
-    /// Validates the cookie against the cache, then the database. Mismatches revoke the device and stage a
-    /// security alert; the caller's SaveChanges persists them. Never modifies anything for a valid device.
+    /// Validates the browser's cookie jar (one token per account that trusts this browser). Pass 1 settles every
+    /// token it can from <see cref="ITrustedDeviceCache"/> without PostgreSQL: other users' live tokens are skipped,
+    /// this user's revoked or expired ones are marked dead. Pass 2 loads all remaining selectors in one indexed
+    /// query (Npgsql: WHERE "Selector" = ANY(@p) on IX_TrustedDevices_Selector), so k tokens never cost k queries.
+    /// Mismatches revoke the device and stage a security alert; the caller's SaveChanges persists them. Dead tokens
+    /// leave the jar one by one; other accounts' live tokens are never touched (RC-1, RC-2).
     /// </summary>
     private async Task<TrustedDeviceEvaluation> EvaluateTrustedDeviceAsync(
         User user, string? trustedDeviceToken, ParsedDeviceInfo deviceInfo, string? ipAddress, DateTime now)
@@ -2499,66 +2519,131 @@ public class AuthService : IAuthService
             return TrustedDeviceEvaluation.Ignore;
         }
 
-        // EC-16: malformed or tampered values are dropped before any cache or database work
-        if (!TrustedDeviceTokenHelper.TryParseCookieValue(trustedDeviceToken, out var selector, out var validator))
+        // EC-16 / EC-MA11: malformed or tampered segments are dropped before any cache or database work
+        var maxTokens = _trustedDeviceSettings.EffectiveMaxTokensPerBrowser;
+        var entries = TrustedDeviceTokenHelper.ParseCookieJar(trustedDeviceToken, maxTokens, out _);
+        if (entries.Count == 0)
         {
             LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.MalformedCookie, user.Id, null);
             return TrustedDeviceEvaluation.Reject;
         }
 
-        // EC-17: revoked, expired and other users' selectors are settled from memory, without PostgreSQL
-        if (_trustedDeviceCache is not null && _trustedDeviceCache.TryGet(selector, out var cached))
+        HashSet<string>? dead = null;
+        List<string>? lookup = null;
+        var crossUser = false;
+
+        // Pass 1, newest token first. EC-17: revoked, expired and other users' selectors are settled from memory
+        for (var i = entries.Count - 1; i >= 0; i--)
         {
-            if (cached.UserId != user.Id)
+            var selector = entries[i].Selector;
+            if (_trustedDeviceCache is not null && _trustedDeviceCache.TryGet(selector, out var cached))
             {
-                LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.CrossUser, user.Id, null);
-                return TrustedDeviceEvaluation.Ignore;
+                // EC-05: another user's token on a shared browser is skipped and their trust is left intact
+                if (cached.UserId != user.Id)
+                {
+                    crossUser = true;
+                    continue;
+                }
+
+                if (cached.IsRevoked)
+                {
+                    LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.CacheRevoked, user.Id, cached.DeviceId);
+                    (dead ??= new HashSet<string>(StringComparer.Ordinal)).Add(selector);
+                    continue;
+                }
+
+                if (cached.ExpiresAt <= now)
+                {
+                    LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.CacheExpired, user.Id, cached.DeviceId);
+                    (dead ??= new HashSet<string>(StringComparer.Ordinal)).Add(selector);
+                    continue;
+                }
             }
 
-            if (cached.IsRevoked)
-            {
-                LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.CacheRevoked, user.Id, cached.DeviceId);
-                return TrustedDeviceEvaluation.Reject;
-            }
+            (lookup ??= new List<string>(entries.Count)).Add(selector);
+        }
 
-            if (cached.ExpiresAt <= now)
+        // Pass 2: at most one query, and none when the cache settled every token
+        TrustedDevice? matched = null;
+        if (lookup is not null)
+        {
+            var rows = lookup.Count == 1
+                ? await _db.TrustedDevices.Where(d => d.Selector == lookup[0]).ToListAsync()
+                : await _db.TrustedDevices.Where(d => lookup.Contains(d.Selector)).ToListAsync();
+            var rowsBySelector = rows.ToDictionary(d => d.Selector, StringComparer.Ordinal);
+
+            foreach (var selector in lookup)
             {
-                LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.CacheExpired, user.Id, cached.DeviceId);
-                return TrustedDeviceEvaluation.Reject;
+                if (!rowsBySelector.TryGetValue(selector, out var device))
+                {
+                    _trustedDeviceCache?.MarkRevoked(selector, user.Id);
+                    LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.NotFound, user.Id, null);
+                    (dead ??= new HashSet<string>(StringComparer.Ordinal)).Add(selector);
+                    continue;
+                }
+
+                if (device.UserId != user.Id)
+                {
+                    if (device.RevokedAt is null && device.ExpiresAt > now)
+                        CacheTrustedDevice(device);
+                    crossUser = true;
+                    continue;
+                }
+
+                if (device.RevokedAt.HasValue)
+                {
+                    _trustedDeviceCache?.MarkRevoked(device.Selector, device.UserId, device.ExpiresAt);
+                    LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.DbRevoked, user.Id, device.Id);
+                    (dead ??= new HashSet<string>(StringComparer.Ordinal)).Add(selector);
+                    continue;
+                }
+
+                // EC-04 / EC-MA12: the 30-day lifetime is absolute; use (by anyone on this browser) never extends it
+                if (device.ExpiresAt <= now)
+                {
+                    LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.DbExpired, user.Id, device.Id);
+                    (dead ??= new HashSet<string>(StringComparer.Ordinal)).Add(selector);
+                    continue;
+                }
+
+                // The newest valid token of this user wins; an older one of the same user is left as it is
+                if (matched is not null)
+                    continue;
+
+                var validator = entries.First(e => e.Selector == selector).Validator;
+                if (ValidateOwnTrustedDevice(user, device, validator, deviceInfo, ipAddress, now))
+                    matched = device;
+                else
+                    (dead ??= new HashSet<string>(StringComparer.Ordinal)).Add(selector);
             }
         }
 
-        var device = await _db.TrustedDevices.FirstOrDefaultAsync(d => d.Selector == selector);
-        if (device is null)
-        {
-            _trustedDeviceCache?.MarkRevoked(selector, user.Id);
-            LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.NotFound, user.Id, null);
-            return TrustedDeviceEvaluation.Reject;
-        }
+        // Only dead tokens leave the jar; every other account's token stays where it is
+        var remaining = dead is null ? entries : entries.Where(e => !dead.Contains(e.Selector)).ToList();
+        var normalizedJar = TrustedDeviceTokenHelper.FormatCookieJar(remaining, maxTokens);
 
-        // EC-05: another user's cookie on a shared browser is ignored and their trust is left intact
-        if (device.UserId != user.Id)
-        {
-            if (device.RevokedAt is null && device.ExpiresAt > now)
-                CacheTrustedDevice(device);
+        if (matched is not null)
+            return new TrustedDeviceEvaluation(matched, false, normalizedJar);
+
+        if (crossUser)
             LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.CrossUser, user.Id, null);
-            return TrustedDeviceEvaluation.Ignore;
-        }
 
-        if (device.RevokedAt.HasValue)
-        {
-            _trustedDeviceCache?.MarkRevoked(device.Selector, device.UserId, device.ExpiresAt);
-            LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.DbRevoked, user.Id, device.Id);
+        if (normalizedJar is null)
             return TrustedDeviceEvaluation.Reject;
-        }
 
-        // EC-04: the 30-day lifetime is absolute; use never extends it
-        if (device.ExpiresAt <= now)
-        {
-            LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.DbExpired, user.Id, device.Id);
-            return TrustedDeviceEvaluation.Reject;
-        }
+        // Unchanged jar (e.g. only other users' live tokens): no Set-Cookie at all
+        return string.Equals(normalizedJar, trustedDeviceToken, StringComparison.Ordinal)
+            ? TrustedDeviceEvaluation.Ignore
+            : new TrustedDeviceEvaluation(null, false, normalizedJar);
+    }
 
+    /// <summary>
+    /// Checks one live device of <paramref name="user"/> against the presented validator and the browser binding.
+    /// On a mismatch the device is revoked (alert staged, the caller saves) and false is returned.
+    /// </summary>
+    private bool ValidateOwnTrustedDevice(
+        User user, TrustedDevice device, string validator, ParsedDeviceInfo deviceInfo, string? ipAddress, DateTime now)
+    {
         // EC-03: a known selector with the wrong validator is a replayed (already rotated) or forged cookie.
         // EC-E01 / EC-E02: the immediately preceding validator stays valid for the short rotation grace
         // window, so a lost Set-Cookie or a second tab does not self-revoke the device. Anything else, or
@@ -2571,7 +2656,7 @@ public class AuthService : IAuthService
                 device, TrustedDeviceRevokedReasons.TokenMismatch, "authn_trusted_device_mismatch",
                 "presented an invalid or previously used token", ipAddress, now);
             LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.TokenMismatch, user.Id, device.Id, LogLevel.Warning);
-            return TrustedDeviceEvaluation.Reject;
+            return false;
         }
 
         // EC-06 / EC-E05: the cookie was copied to another browser family or operating system (also inside the grace window)
@@ -2582,7 +2667,7 @@ public class AuthService : IAuthService
                 $"was presented from a different browser or operating system ({deviceInfo.Browser} on {deviceInfo.OperatingSystem})",
                 ipAddress, now);
             LogTrustedDeviceDiagnostic(TrustedDeviceDiagnosticReasons.DeviceMismatch, user.Id, device.Id, LogLevel.Warning);
-            return TrustedDeviceEvaluation.Reject;
+            return false;
         }
 
         if (matchedGrace)
@@ -2592,8 +2677,21 @@ public class AuthService : IAuthService
                 device.Id, TrustedDeviceDiagnosticReasons.GraceRetrySuccess);
         }
 
-        return new TrustedDeviceEvaluation(device, false);
+        return true;
     }
+
+    /// <summary>
+    /// Expiry of a cookie jar that holds other accounts' tokens: the newest trust horizon any of them can have
+    /// (now + the clamped trust duration, at most 30 days). Each device's server-side ExpiresAt stays absolute.
+    /// </summary>
+    private DateTime TrustedDeviceJarHorizon(DateTime now) =>
+        DateTime.SpecifyKind(now.AddDays(_trustedDeviceSettings.EffectiveTrustDurationDays), DateTimeKind.Utc);
+
+    /// <summary>The jar horizon when <paramref name="cookieValue"/> holds more than one token; null keeps the device's own expiry.</summary>
+    private DateTime? SharedJarCookieExpiresAt(string? cookieValue, DateTime now) =>
+        cookieValue is not null && cookieValue.Contains(TrustedDeviceTokenHelper.JarSeparator)
+            ? TrustedDeviceJarHorizon(now)
+            : null;
 
     /// <summary>
     /// True when <paramref name="validator"/> is the immediately preceding (rotated-out) validator and its
@@ -2663,11 +2761,12 @@ public class AuthService : IAuthService
 
     /// <summary>
     /// EC-02: signs in without a second factor, rotating the validator (the absolute ExpiresAt is kept)
-    /// and creating the session in one SaveChanges.
+    /// and creating the session in one SaveChanges. EC-MA01 / EC-MA02: the rotated token replaces the old one
+    /// inside <paramref name="normalizedJar"/> as the most recently used entry; other accounts' tokens stay.
     /// </summary>
     private async Task<ApiResponseDTO<AuthResponseDTO>> CompleteTrustedDeviceLoginAsync(
         User user, TrustedDevice device, ParsedDeviceInfo deviceInfo, string? ipAddress, string location,
-        string fullName, DateTime now)
+        string fullName, DateTime now, string? presentedCookie = null, string? normalizedJar = null)
     {
         string? rotatedCookieValue = null;
         if (_trustedDeviceSettings.RotateTokenOnUse)
@@ -2687,7 +2786,14 @@ public class AuthService : IAuthService
             }
 
             device.ValidatorHash = rotated.ValidatorHash;
-            rotatedCookieValue = rotated.CookieValue;
+            rotatedCookieValue = TrustedDeviceTokenHelper.UpsertToken(
+                normalizedJar, rotated.CookieValue, _trustedDeviceSettings.EffectiveMaxTokensPerBrowser);
+        }
+        else if (normalizedJar is not null && !string.IsNullOrEmpty(presentedCookie)
+                 && !string.Equals(normalizedJar, presentedCookie, StringComparison.Ordinal))
+        {
+            // Nothing rotates, but dead or malformed tokens still leave the jar
+            rotatedCookieValue = normalizedJar;
         }
 
         device.LastUsedAt = now;
@@ -2735,6 +2841,7 @@ public class AuthService : IAuthService
         response.TrustedDeviceUsed = true;
         response.TrustedDeviceExpiresAt = DateTime.SpecifyKind(device.ExpiresAt, DateTimeKind.Utc);
         response.IssuedTrustedDeviceCookieValue = rotatedCookieValue;
+        response.IssuedTrustedDeviceCookieExpiresAt = SharedJarCookieExpiresAt(rotatedCookieValue, now);
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
     }
@@ -2742,18 +2849,56 @@ public class AuthService : IAuthService
     /// <summary>
     /// Stages a new trusted device for the browser that completed <paramref name="challenge"/>. EC-14: at the
     /// cap, the least recently used devices are revoked in the same save. The caller saves and, afterwards,
-    /// updates the cache for the device and the evicted ones. EC-E09: when the browser already holds a valid
-    /// cookie of an active device of the same user, that row is renewed in place instead (no duplicate, no eviction).
+    /// updates the cache for the device and the evicted ones. EC-E09 / EC-MA09: when the browser already holds a
+    /// valid token of an active device of the same user, that row is renewed in place instead (no duplicate, no
+    /// eviction). EC-MA01 / EC-MA03 / EC-MA04: the issued token joins the browser's cookie jar as the most recently
+    /// used entry; other accounts' tokens are kept and only the oldest leaves past the per-browser cap.
     /// </summary>
     private async Task<IssuedTrustedDevice> AddTrustedDeviceAsync(
         User user, MfaChallenge challenge, string? ipAddress, DateTime now, string? existingTrustedDeviceToken = null)
     {
         var maxDevices = _trustedDeviceSettings.EffectiveMaxDevicesPerUser;
         var trustDays = _trustedDeviceSettings.EffectiveTrustDurationDays;
+        var maxTokens = _trustedDeviceSettings.EffectiveMaxTokensPerBrowser;
 
-        var renewed = await TryRenewExistingTrustedDeviceAsync(user, challenge, ipAddress, now, trustDays, existingTrustedDeviceToken);
-        if (renewed is not null)
-            return renewed;
+        // One indexed query tells which jar tokens are this user's (to renew or replace) and which are unknown
+        var jar = TrustedDeviceTokenHelper.ParseCookieJar(existingTrustedDeviceToken, maxTokens, out _);
+        var replacedSelectors = new HashSet<string>(StringComparer.Ordinal);
+        TrustedDevice? renewable = null;
+        if (jar.Count > 0)
+        {
+            var selectors = jar.Select(e => e.Selector).ToList();
+            var rows = (await _db.TrustedDevices.Where(d => selectors.Contains(d.Selector)).ToListAsync())
+                .ToDictionary(d => d.Selector, StringComparer.Ordinal);
+
+            for (var i = jar.Count - 1; i >= 0; i--)
+            {
+                var entry = jar[i];
+                if (!rows.TryGetValue(entry.Selector, out var row))
+                {
+                    replacedSelectors.Add(entry.Selector); // unknown: dead weight in the cookie
+                    continue;
+                }
+
+                if (row.UserId != user.Id)
+                    continue; // another account's trust on this browser is left alone
+
+                // Every token of this user leaves the jar; the renewed or new one is appended as the newest
+                replacedSelectors.Add(entry.Selector);
+                if (renewable is null && IsRenewable(row, entry.Validator, now))
+                    renewable = row;
+            }
+        }
+
+        if (renewable is not null)
+        {
+            var renewed = RenewTrustedDevice(user, renewable, challenge, ipAddress, now, trustDays);
+            return renewed with
+            {
+                CookieValue = TrustedDeviceTokenHelper.UpsertToken(
+                    existingTrustedDeviceToken, renewed.CookieValue, maxTokens, replacedSelectors)
+            };
+        }
 
         var active = await _db.TrustedDevices
             .Where(d => d.UserId == user.Id && d.RevokedAt == null && d.ExpiresAt > now)
@@ -2799,28 +2944,28 @@ public class AuthService : IAuthService
                 : string.Empty),
             TrustedDeviceModule);
 
-        return new IssuedTrustedDevice(device, token.CookieValue, evicted);
+        var cookieValue = TrustedDeviceTokenHelper.UpsertToken(
+            existingTrustedDeviceToken, token.CookieValue, maxTokens, replacedSelectors);
+        return new IssuedTrustedDevice(device, cookieValue, evicted);
     }
 
     /// <summary>
-    /// Renews the browser's own active device after a fresh MFA ceremony: new validator for the same selector,
-    /// a new 30-day lifetime from now and no grace validator. Only a cookie whose validator matches (current, or
-    /// previous within the grace window) and whose device belongs to <paramref name="user"/> qualifies; anything
-    /// else falls back to a new row, so a bare or foreign selector can never take over a device.
+    /// Only an active device whose validator matches (current, or previous within the grace window) may be renewed;
+    /// anything else falls back to a new row, so a bare or forged selector can never take over a device.
     /// </summary>
-    private async Task<IssuedTrustedDevice?> TryRenewExistingTrustedDeviceAsync(
-        User user, MfaChallenge challenge, string? ipAddress, DateTime now, int trustDays, string? existingTrustedDeviceToken)
+    private bool IsRenewable(TrustedDevice device, string validator, DateTime now) =>
+        device.RevokedAt is null
+        && device.ExpiresAt > now
+        && (TrustedDeviceTokenHelper.ValidatorMatches(validator, device.ValidatorHash)
+            || MatchesPreviousValidatorWithinGrace(device, validator, now));
+
+    /// <summary>
+    /// Renews the browser's own active device of <paramref name="user"/> after a fresh MFA ceremony: new validator
+    /// for the same selector, a new 30-day lifetime from now and no grace validator. The caller saves.
+    /// </summary>
+    private IssuedTrustedDevice RenewTrustedDevice(
+        User user, TrustedDevice device, MfaChallenge challenge, string? ipAddress, DateTime now, int trustDays)
     {
-        if (!TrustedDeviceTokenHelper.TryParseCookieValue(existingTrustedDeviceToken, out var selector, out var validator))
-            return null;
-
-        var device = await _db.TrustedDevices.FirstOrDefaultAsync(d =>
-            d.Selector == selector && d.UserId == user.Id && d.RevokedAt == null && d.ExpiresAt > now);
-        if (device is null
-            || !(TrustedDeviceTokenHelper.ValidatorMatches(validator, device.ValidatorHash)
-                 || MatchesPreviousValidatorWithinGrace(device, validator, now)))
-            return null;
-
         var rotated = TrustedDeviceTokenHelper.GenerateRotatedValidator(device.Selector);
         device.ValidatorHash = rotated.ValidatorHash;
         device.PreviousValidatorHash = null;
@@ -2880,9 +3025,11 @@ public class AuthService : IAuthService
     public async Task<ApiResponseDTO<TrustedDevicesListResponseDTO>> GetTrustedDevicesAsync(Guid userId, string? currentDeviceToken = null)
     {
         var now = DateTime.UtcNow;
-        var currentSelector = TrustedDeviceTokenHelper.TryParseCookieValue(currentDeviceToken, out var selector, out _)
-            ? selector
-            : null;
+        // EC-MA08: every account that trusts this browser sees "This device" on its own row
+        var currentSelectors = TrustedDeviceTokenHelper
+            .ParseCookieJar(currentDeviceToken, _trustedDeviceSettings.EffectiveMaxTokensPerBrowser, out _)
+            .Select(e => e.Selector)
+            .ToList();
 
         var devices = await _db.TrustedDevices
             .AsNoTracking()
@@ -2900,7 +3047,7 @@ public class AuthService : IAuthService
                 CreatedAt = d.CreatedAt,
                 LastUsedAt = d.LastUsedAt,
                 ExpiresAt = d.ExpiresAt,
-                IsCurrentDevice = currentSelector != null && d.Selector == currentSelector
+                IsCurrentDevice = currentSelectors.Contains(d.Selector)
             })
             .ToListAsync();
 
@@ -2913,7 +3060,8 @@ public class AuthService : IAuthService
     }
 
     public async Task<ApiResponseDTO<bool>> RevokeTrustedDeviceAsync(
-        Guid userId, Guid deviceId, string? ipAddress = null, string? currentDeviceToken = null)
+        Guid userId, Guid deviceId, string? ipAddress = null, string? currentDeviceToken = null,
+        TrustedDeviceCookieMutation? cookieMutation = null)
     {
         var now = DateTime.UtcNow;
         var device = await _db.TrustedDevices
@@ -2922,8 +3070,9 @@ public class AuthService : IAuthService
         if (device is null || device.ExpiresAt <= now)
             return ApiResponseDTO<bool>.Failure("Trusted device not found or already removed.", TrustedDeviceCodeNotFound);
 
-        var isCurrentDevice = TrustedDeviceTokenHelper.TryParseCookieValue(currentDeviceToken, out var selector, out _)
-            && selector == device.Selector;
+        var isCurrentDevice = TrustedDeviceTokenHelper
+            .ParseCookieJar(currentDeviceToken, _trustedDeviceSettings.EffectiveMaxTokensPerBrowser, out _)
+            .Exists(e => e.Selector == device.Selector);
 
         TrustedDeviceRevocation.Revoke(device, _trustedDeviceCache, TrustedDeviceRevokedReasons.UserRevoked, now);
 
@@ -2939,15 +3088,41 @@ public class AuthService : IAuthService
         await _db.SaveChangesAsync();
         _sessionStateCache?.BumpSessionsVersion(userId);
 
+        // EC-MA07: only this device's token leaves the cookie
+        if (isCurrentDevice && cookieMutation is not null)
+            StageTrustedDeviceCookieRemoval(cookieMutation, currentDeviceToken, new HashSet<string>(StringComparer.Ordinal) { device.Selector }, now);
+
         return ApiResponseDTO<bool>.Success(isCurrentDevice,
             "Trusted device removed. Signing in from it will require a verification code again.");
     }
 
-    public async Task<ApiResponseDTO<int>> RevokeAllTrustedDevicesAsync(Guid userId, string? ipAddress = null)
+    public async Task<ApiResponseDTO<int>> RevokeAllTrustedDevicesAsync(
+        Guid userId, string? ipAddress = null, string? currentDeviceToken = null,
+        TrustedDeviceCookieMutation? cookieMutation = null)
     {
         var now = DateTime.UtcNow;
         var revoked = await TrustedDeviceRevocation.RevokeAllActiveAsync(
             _db, _trustedDeviceCache, userId, TrustedDeviceRevokedReasons.UserRevokedAll, now);
+
+        // EC-MA07: only this user's tokens leave the cookie; another account's trust on this browser stays
+        if (cookieMutation is not null)
+        {
+            var jarSelectors = TrustedDeviceTokenHelper
+                .ParseCookieJar(currentDeviceToken, _trustedDeviceSettings.EffectiveMaxTokensPerBrowser, out _)
+                .Select(e => e.Selector)
+                .ToList();
+            if (jarSelectors.Count > 0)
+            {
+                var ownSelectors = await _db.TrustedDevices
+                    .AsNoTracking()
+                    .Where(d => d.UserId == userId && jarSelectors.Contains(d.Selector))
+                    .Select(d => d.Selector)
+                    .ToListAsync();
+                if (ownSelectors.Count > 0)
+                    StageTrustedDeviceCookieRemoval(
+                        cookieMutation, currentDeviceToken, new HashSet<string>(ownSelectors, StringComparer.Ordinal), now);
+            }
+        }
 
         if (revoked > 0)
         {
@@ -2968,6 +3143,25 @@ public class AuthService : IAuthService
             revoked > 0
                 ? "All trusted devices removed. Every browser will require a verification code at the next sign-in."
                 : "You have no trusted devices.");
+    }
+
+    /// <summary>
+    /// Tells the controller to write the jar back without <paramref name="selectors"/>, or to delete the cookie
+    /// when no token is left (RC-2: a revocation never wipes another account's trust on the same browser).
+    /// </summary>
+    private void StageTrustedDeviceCookieRemoval(
+        TrustedDeviceCookieMutation mutation, string? currentJar, IReadOnlySet<string> selectors, DateTime now)
+    {
+        var remaining = TrustedDeviceTokenHelper.RemoveSelectors(
+            currentJar, selectors, _trustedDeviceSettings.EffectiveMaxTokensPerBrowser);
+        if (remaining is null)
+        {
+            mutation.ClearCookie = true;
+            return;
+        }
+
+        mutation.UpdatedCookieValue = remaining;
+        mutation.ExpiresAtUtc = TrustedDeviceJarHorizon(now);
     }
 
     // ---- Authenticator app (RFC 6238 TOTP) enrollment ----

@@ -23,6 +23,14 @@ public class TrustedDeviceSettings
     public const int MaxRotationGraceWindowSeconds = 300;
 
     /// <summary>
+    /// Bounds of the multi-account cookie jar. At the limit of 20 the cookie is 23 + 20 × 66 + 19 = 1,362 bytes,
+    /// a third of the 4,096-byte name + value ceiling of IETF RFC 6265bis §5.3 that Chromium and Edge enforce by
+    /// dropping (not truncating) oversized cookies.
+    /// </summary>
+    public const int MinTokensPerBrowser = 1;
+    public const int MaxTokensPerBrowserLimit = 20;
+
+    /// <summary>
     /// RFC 6265bis §4.1.3.2: the __Host- prefix requires Secure, Path=/ and no Domain attribute,
     /// which locks the cookie to the exact host. Used on HTTPS.
     /// </summary>
@@ -49,6 +57,13 @@ public class TrustedDeviceSettings
     /// </summary>
     public int RotationGraceWindowSeconds { get; set; } = 60;
 
+    /// <summary>
+    /// How many accounts can keep "Remember this device" on one browser at the same time. Their tokens share
+    /// the one cookie; past the cap the least recently used account's token leaves the cookie (692 bytes at
+    /// the default 10). Read <see cref="EffectiveMaxTokensPerBrowser"/>.
+    /// </summary>
+    public int MaxTokensPerBrowser { get; set; } = 10;
+
     /// <summary>Clamped to 1..30 days.</summary>
     public int EffectiveTrustDurationDays => Math.Clamp(TrustDurationDays, MinTrustDurationDays, MaxTrustDurationDays);
 
@@ -58,4 +73,8 @@ public class TrustedDeviceSettings
     /// <summary>Clamped to 0..300 seconds (0 disables the grace window).</summary>
     public int EffectiveRotationGraceWindowSeconds =>
         Math.Clamp(RotationGraceWindowSeconds, MinRotationGraceWindowSeconds, MaxRotationGraceWindowSeconds);
+
+    /// <summary>Clamped to 1..20 tokens in the browser's cookie jar.</summary>
+    public int EffectiveMaxTokensPerBrowser =>
+        Math.Clamp(MaxTokensPerBrowser, MinTokensPerBrowser, MaxTokensPerBrowserLimit);
 }

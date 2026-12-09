@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import TrustedDevicesCard from '../components/TrustedDevicesCard/TrustedDevicesCard';
 import api from '../api';
+import { authCookieConfig } from '../utils/authCookieConfig';
 
 const cookieConfig = { baseURL: '', withCredentials: true };
 
@@ -123,5 +124,76 @@ describe('TrustedDevicesCard', () => {
 
         await waitFor(() => expect(postSpy).toHaveBeenCalledWith('/api/Auth/trusted-devices/revoke-all', undefined, cookieConfig));
         expect(await screen.findByTestId('trusted-devices-empty')).toBeInTheDocument();
+    });
+
+    // Shared-browser cookie jar: one HttpOnly cookie holds a token per account that trusts this browser.
+    // The server reads it and rewrites it surgically, so every call must stay same-origin with credentials.
+    describe('multi-account cookie jar', () => {
+        it('authCookieConfig is same-origin with credentials, so the HttpOnly jar is always sent', () => {
+            expect(authCookieConfig).toEqual(cookieConfig);
+        });
+
+        it('sends the jar on every list, remove and revoke-all call, including the reloads', async () => {
+            const getSpy = vi.spyOn(api, 'get')
+                .mockResolvedValueOnce(listRes([device({ id: 'a', isCurrentDevice: true }), device({ id: 'b' })]) as any)
+                .mockResolvedValueOnce(listRes([device({ id: 'b' })]) as any)
+                .mockResolvedValueOnce(listRes([]) as any);
+            const delSpy = vi.spyOn(api, 'delete').mockResolvedValue({ data: { isSuccess: true } } as any);
+            const postSpy = vi.spyOn(api, 'post').mockResolvedValue({ data: { isSuccess: true } } as any);
+
+            render(<TrustedDevicesCard />);
+            await screen.findByTestId('trusted-device-current');
+
+            fireEvent.click(screen.getAllByRole('button', { name: 'Remove Chrome on Windows' })[0]);
+            fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Remove$/ }));
+            await waitFor(() => expect(screen.getAllByTestId('trusted-device-item')).toHaveLength(1));
+
+            fireEvent.click(screen.getByRole('button', { name: /Revoke All Trusted Devices/i }));
+            fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Revoke All$/ }));
+            expect(await screen.findByTestId('trusted-devices-empty')).toBeInTheDocument();
+
+            expect(delSpy).toHaveBeenCalledTimes(1);
+            expect(delSpy.mock.calls[0][1]).toBe(authCookieConfig);
+            expect(postSpy).toHaveBeenCalledTimes(1);
+            expect(postSpy.mock.calls[0][2]).toBe(authCookieConfig);
+            expect(getSpy).toHaveBeenCalledTimes(3);
+            for (const call of getSpy.mock.calls) expect(call[2]).toBe(authCookieConfig);
+        });
+
+        it('shows "This device" for each signed-in account whose token is in the shared jar', async () => {
+            // Account A and Account B both trust this browser; each sees the pill on its own row only
+            const accountA = [device({ id: 'a-here', isCurrentDevice: true }), device({ id: 'a-laptop', deviceName: 'Edge on Windows' })];
+            const accountB = [device({ id: 'b-phone', deviceName: 'Safari on iPhone' }), device({ id: 'b-here', deviceName: 'Edge on Windows', isCurrentDevice: true })];
+
+            for (const devices of [accountA, accountB]) {
+                vi.spyOn(api, 'get').mockResolvedValueOnce(listRes(devices) as any);
+                const view = render(<TrustedDevicesCard />);
+                const pills = await screen.findAllByTestId('trusted-device-current');
+                expect(pills).toHaveLength(1);
+                const items = screen.getAllByTestId('trusted-device-item');
+                const currentIndex = devices.findIndex((d) => d.isCurrentDevice);
+                expect(within(items[currentIndex]).getByTestId('trusted-device-current')).toHaveTextContent('This device');
+                expect(screen.queryByTestId('trusted-devices-origin-note')).not.toBeInTheDocument();
+                view.unmount();
+            }
+        });
+
+        it('keeps the list when another account still trusts this browser after a removal', async () => {
+            // The server pruned only this account's selector from the jar; the reload reflects this account only
+            vi.spyOn(api, 'get')
+                .mockResolvedValueOnce(listRes([device({ id: 'a', isCurrentDevice: true }), device({ id: 'b', deviceName: 'Firefox on Linux' })]) as any)
+                .mockResolvedValueOnce(listRes([device({ id: 'b', deviceName: 'Firefox on Linux' })]) as any);
+            vi.spyOn(api, 'delete').mockResolvedValue({ data: { isSuccess: true } } as any);
+
+            render(<TrustedDevicesCard />);
+            await screen.findByTestId('trusted-device-current');
+
+            fireEvent.click(screen.getByRole('button', { name: 'Remove Chrome on Windows' }));
+            fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Remove$/ }));
+
+            await waitFor(() => expect(screen.queryByTestId('trusted-device-current')).not.toBeInTheDocument());
+            expect(screen.getAllByTestId('trusted-device-item')).toHaveLength(1);
+            expect(screen.getByTestId('trusted-devices-origin-note')).toBeInTheDocument();
+        });
     });
 });

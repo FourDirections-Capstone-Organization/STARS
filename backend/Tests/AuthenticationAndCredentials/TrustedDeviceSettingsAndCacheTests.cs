@@ -117,6 +117,280 @@ public class TrustedDeviceSettingsAndCacheTests
         Assert.Equal(60, settings.RotationGraceWindowSeconds);
     }
 
+    // ---------------- Multi-account cookie jar: settings ----------------
+
+    [Fact]
+    public void TrustedDeviceSettings_MaxTokensPerBrowser_DefaultsToTen()
+    {
+        var settings = new TrustedDeviceSettings();
+
+        Assert.Equal(10, settings.MaxTokensPerBrowser);
+        Assert.Equal(10, settings.EffectiveMaxTokensPerBrowser);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(-5, 1)]
+    [InlineData(int.MinValue, 1)]
+    [InlineData(1, 1)]
+    [InlineData(10, 10)]
+    [InlineData(20, 20)]
+    [InlineData(21, 20)] // RFC 6265bis §5.3: the jar must stay far below the 4,096-byte cookie limit
+    [InlineData(int.MaxValue, 20)]
+    public void TrustedDeviceSettings_MaxTokensPerBrowser_IsClampedTo1Through20(int configured, int expected)
+    {
+        Assert.Equal(expected, new TrustedDeviceSettings { MaxTokensPerBrowser = configured }.EffectiveMaxTokensPerBrowser);
+    }
+
+    [Fact]
+    public void TrustedDeviceSettings_MaxTokensPerBrowser_BindsFromConfigurationAndAppSettings()
+    {
+        var bound = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["TrustedDeviceSettings:MaxTokensPerBrowser"] = "50" })
+            .Build()
+            .GetSection(TrustedDeviceSettings.SectionName).Get<TrustedDeviceSettings>()!;
+        Assert.Equal(50, bound.MaxTokensPerBrowser);
+        Assert.Equal(20, bound.EffectiveMaxTokensPerBrowser);
+
+        var appSettings = new ConfigurationBuilder().AddJsonFile(FindBackendFile("appsettings.json"), optional: false).Build()
+            .GetSection(TrustedDeviceSettings.SectionName).Get<TrustedDeviceSettings>()!;
+        Assert.Equal(10, appSettings.MaxTokensPerBrowser);
+    }
+
+    [Theory]
+    [InlineData(10, 692)]   // default cap
+    [InlineData(20, 1362)]  // clamp limit
+    public void CookieJar_AtTheCap_StaysFarBelowTheBrowserCookieSizeLimit(int tokens, int expectedBytes)
+    {
+        var jar = Jar(tokens);
+
+        var bytes = Encoding.ASCII.GetByteCount(TrustedDeviceSettings.CookieName) + Encoding.ASCII.GetByteCount(jar);
+
+        Assert.Equal(expectedBytes, bytes);
+        Assert.True(bytes < 4096 / 2);
+    }
+
+    // ---------------- Multi-account cookie jar: TrustedDeviceTokenHelper ----------------
+
+    private static TrustedDeviceToken[] Tokens(int count) =>
+        Enumerable.Range(0, count).Select(_ => TrustedDeviceTokenHelper.GenerateToken()).ToArray();
+
+    private static string Jar(int count) =>
+        string.Join(TrustedDeviceTokenHelper.JarSeparator, Tokens(count).Select(t => t.CookieValue));
+
+    private static string[] Selectors(string? jar, int max = TrustedDeviceSettings.MaxTokensPerBrowserLimit) =>
+        TrustedDeviceTokenHelper.ParseCookieJar(jar, max, out _).Select(e => e.Selector).ToArray();
+
+    [Fact]
+    public void JarSeparator_IsACookieOctetOutsideBase64UrlAndDistinctFromTheTokenSeparator()
+    {
+        const char separator = TrustedDeviceTokenHelper.JarSeparator;
+
+        Assert.Equal('~', separator);
+        Assert.NotEqual(TrustedDeviceTokenHelper.Separator, separator);
+        Assert.False(char.IsAsciiLetterOrDigit(separator) || separator is '-' or '_');
+        // RFC 6265 §4.1.1 cookie-octet: %x21 / %x23-2B / %x2D-3A / %x3C-5B / %x5D-7E
+        Assert.InRange(separator, '\x5D', '\x7E');
+        Assert.Equal("~", Uri.EscapeDataString("~")); // ASP.NET Core writes it without percent-encoding
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void ParseCookieJar_EmptyCookie_HasNoEntriesAndIsNotMalformed(string? raw)
+    {
+        Assert.Empty(TrustedDeviceTokenHelper.ParseCookieJar(raw, 10, out var hasMalformed));
+        Assert.False(hasMalformed);
+    }
+
+    [Fact]
+    public void ParseCookieJar_LegacySingleToken_IsAJarOfOne()
+    {
+        var token = TrustedDeviceTokenHelper.GenerateToken();
+
+        var entry = Assert.Single(TrustedDeviceTokenHelper.ParseCookieJar(token.CookieValue, 10, out var hasMalformed));
+
+        Assert.False(hasMalformed);
+        Assert.Equal(new ParsedTrustedDeviceToken(token.Selector, token.Validator, token.CookieValue), entry);
+        Assert.Equal(token.CookieValue, TrustedDeviceTokenHelper.FormatCookieJar(new[] { entry }, 10));
+    }
+
+    [Fact]
+    public void ParseCookieJar_RoundTripsSeveralTokensInOrder()
+    {
+        var tokens = Tokens(3);
+        var jar = string.Join('~', tokens.Select(t => t.CookieValue));
+
+        var entries = TrustedDeviceTokenHelper.ParseCookieJar(jar, 10, out var hasMalformed);
+
+        Assert.False(hasMalformed);
+        Assert.Equal(tokens.Select(t => t.Selector), entries.Select(e => e.Selector));
+        Assert.Equal(tokens.Select(t => t.Validator), entries.Select(e => e.Validator));
+        Assert.Equal(jar, TrustedDeviceTokenHelper.FormatCookieJar(entries, 10));
+    }
+
+    public static TheoryData<string> JarsWithMalformedSegments()
+    {
+        var valid = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
+        return new TheoryData<string>
+        {
+            $"garbage~{valid}",
+            $"{valid}~garbage",
+            $"{valid}~",
+            $"~{valid}",
+            $"{valid}~~",
+            $"{valid[..^1]}=~{valid}",
+            $"{valid},{valid}~{valid}"
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(JarsWithMalformedSegments))]
+    public void ParseCookieJar_DropsMalformedSegments_AndKeepsValidOnes(string raw)
+    {
+        var entries = TrustedDeviceTokenHelper.ParseCookieJar(raw, 10, out var hasMalformed);
+
+        Assert.True(hasMalformed);
+        var entry = Assert.Single(entries);
+        Assert.Equal(TrustedDeviceTokenHelper.CookieValueLength, entry.RawToken.Length);
+    }
+
+    [Theory]
+    [InlineData("garbage")]
+    [InlineData("~")]
+    [InlineData("a~b~c")]
+    public void ParseCookieJar_EntirelyMalformed_HasNoEntries(string raw)
+    {
+        Assert.Empty(TrustedDeviceTokenHelper.ParseCookieJar(raw, 10, out var hasMalformed));
+        Assert.True(hasMalformed);
+    }
+
+    [Fact]
+    public void ParseCookieJar_DuplicateSelector_KeepsTheNewestOccurrence()
+    {
+        var a = TrustedDeviceTokenHelper.GenerateToken();
+        var b = TrustedDeviceTokenHelper.GenerateToken();
+        var aRotated = TrustedDeviceTokenHelper.GenerateRotatedValidator(a.Selector);
+
+        var entries = TrustedDeviceTokenHelper.ParseCookieJar($"{a.CookieValue}~{b.CookieValue}~{aRotated.CookieValue}", 10, out _);
+
+        Assert.Equal(new[] { b.Selector, a.Selector }, entries.Select(e => e.Selector));
+        Assert.Equal(aRotated.Validator, entries[1].Validator);
+    }
+
+    [Fact]
+    public void ParseCookieJar_OverTheCap_KeepsTheNewestTokens()
+    {
+        var tokens = Tokens(12);
+        var jar = string.Join('~', tokens.Select(t => t.CookieValue));
+
+        var entries = TrustedDeviceTokenHelper.ParseCookieJar(jar, 10, out var hasMalformed);
+
+        Assert.False(hasMalformed);
+        Assert.Equal(tokens.Skip(2).Select(t => t.Selector), entries.Select(e => e.Selector));
+    }
+
+    [Fact]
+    public void FormatCookieJar_EmptyIsNull_AndTrimsTheOldestPastTheCap()
+    {
+        Assert.Null(TrustedDeviceTokenHelper.FormatCookieJar(Array.Empty<ParsedTrustedDeviceToken>(), 10));
+
+        var entries = TrustedDeviceTokenHelper.ParseCookieJar(Jar(5), 10, out _);
+        var formatted = TrustedDeviceTokenHelper.FormatCookieJar(entries, 3);
+
+        Assert.Equal(entries.Skip(2).Select(e => e.Selector), Selectors(formatted));
+    }
+
+    [Fact]
+    public void UpsertToken_IntoEmptyCookie_IsTheSingleLegacyToken()
+    {
+        var token = TrustedDeviceTokenHelper.GenerateToken();
+
+        Assert.Equal(token.CookieValue, TrustedDeviceTokenHelper.UpsertToken(null, token.CookieValue, 10));
+        Assert.Equal(token.CookieValue, TrustedDeviceTokenHelper.UpsertToken("garbage", token.CookieValue, 10));
+    }
+
+    [Fact]
+    public void UpsertToken_AppendsAsMostRecentlyUsed_AndKeepsOtherAccounts()
+    {
+        var a = TrustedDeviceTokenHelper.GenerateToken();
+        var b = TrustedDeviceTokenHelper.GenerateToken();
+
+        var jar = TrustedDeviceTokenHelper.UpsertToken(a.CookieValue, b.CookieValue, 10);
+
+        Assert.Equal($"{a.CookieValue}~{b.CookieValue}", jar);
+    }
+
+    [Fact]
+    public void UpsertToken_SameSelector_ReplacesTheOldValidatorAndMovesItToTheEnd()
+    {
+        var a = TrustedDeviceTokenHelper.GenerateToken();
+        var b = TrustedDeviceTokenHelper.GenerateToken();
+        var aRotated = TrustedDeviceTokenHelper.GenerateRotatedValidator(a.Selector);
+
+        var jar = TrustedDeviceTokenHelper.UpsertToken($"{a.CookieValue}~{b.CookieValue}", aRotated.CookieValue, 10);
+
+        Assert.Equal($"{b.CookieValue}~{aRotated.CookieValue}", jar);
+        Assert.DoesNotContain(a.Validator, jar);
+    }
+
+    [Fact]
+    public void UpsertToken_RemovesRequestedSelectors()
+    {
+        var tokens = Tokens(3);
+        var fresh = TrustedDeviceTokenHelper.GenerateToken();
+        var jar = string.Join('~', tokens.Select(t => t.CookieValue));
+
+        var updated = TrustedDeviceTokenHelper.UpsertToken(jar, fresh.CookieValue, 10, new HashSet<string> { tokens[1].Selector });
+
+        Assert.Equal(new[] { tokens[0].Selector, tokens[2].Selector, fresh.Selector }, Selectors(updated));
+    }
+
+    [Fact]
+    public void UpsertToken_AtTheCap_EvictsTheLeastRecentlyUsed()
+    {
+        var tokens = Tokens(10);
+        var eleventh = TrustedDeviceTokenHelper.GenerateToken();
+        var jar = string.Join('~', tokens.Select(t => t.CookieValue));
+
+        var updated = TrustedDeviceTokenHelper.UpsertToken(jar, eleventh.CookieValue, 10);
+
+        Assert.Equal(tokens.Skip(1).Select(t => t.Selector).Append(eleventh.Selector), Selectors(updated));
+        Assert.True(TrustedDeviceSettings.CookieName.Length + updated.Length <= 692);
+    }
+
+    [Fact]
+    public void UpsertToken_DropsMalformedSegments()
+    {
+        var a = TrustedDeviceTokenHelper.GenerateToken();
+        var b = TrustedDeviceTokenHelper.GenerateToken();
+
+        Assert.Equal($"{a.CookieValue}~{b.CookieValue}", TrustedDeviceTokenHelper.UpsertToken($"bad~{a.CookieValue}~~", b.CookieValue, 10));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("garbage")]
+    public void UpsertToken_RejectsAnInvalidNewToken(string? newToken)
+    {
+        Assert.Throws<ArgumentException>(() => TrustedDeviceTokenHelper.UpsertToken(null, newToken!, 10));
+    }
+
+    [Fact]
+    public void RemoveSelectors_StripsOnlyThoseSelectors_AndIsNullWhenNothingIsLeft()
+    {
+        var a = TrustedDeviceTokenHelper.GenerateToken();
+        var b = TrustedDeviceTokenHelper.GenerateToken();
+        var jar = $"{a.CookieValue}~{b.CookieValue}";
+
+        Assert.Equal(a.CookieValue, TrustedDeviceTokenHelper.RemoveSelectors(jar, new HashSet<string> { b.Selector }, 10));
+        Assert.Equal(b.CookieValue, TrustedDeviceTokenHelper.RemoveSelectors(jar, new HashSet<string> { a.Selector }, 10));
+        Assert.Equal(jar, TrustedDeviceTokenHelper.RemoveSelectors(jar, new HashSet<string> { "unknown" }, 10));
+        Assert.Null(TrustedDeviceTokenHelper.RemoveSelectors(jar, new HashSet<string> { a.Selector, b.Selector }, 10));
+        Assert.Null(TrustedDeviceTokenHelper.RemoveSelectors(null, new HashSet<string> { a.Selector }, 10));
+    }
+
     [Fact]
     public void TrustedDeviceSettings_CookieNames_UseHostPrefixOnHttps()
     {
@@ -632,11 +906,13 @@ public class TrustedDeviceSettingsAndCacheTests
             TrustedDeviceUsed = true,
             TrustedDeviceExpiresAt = DateTime.UtcNow.AddDays(30),
             IssuedTrustedDeviceCookieValue = token.CookieValue,
+            IssuedTrustedDeviceCookieExpiresAt = DateTime.UtcNow.AddDays(30),
             ClearTrustedDeviceCookie = true
         };
 
         var json = JsonSerializer.Serialize(dto, WebJson);
 
+        Assert.DoesNotContain("issuedTrustedDeviceCookieExpiresAt", json);
         Assert.DoesNotContain(token.CookieValue, json);
         Assert.DoesNotContain(token.Validator, json);
         Assert.DoesNotContain(token.Selector, json);
