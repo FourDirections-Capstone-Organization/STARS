@@ -1,8 +1,7 @@
 ﻿@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap');
 
-.locked-page,
-.locked-page * {
-    font-family: 'Montserrat', sans-serif !important;
+.locked-page {
+    font-family: var(--fb, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
 }
 
 /* ══════════════════════════════
@@ -11,7 +10,7 @@
 .locked-page {
     display: flex;
     min-height: 100vh;
-    font-family: 'Montserrat', sans-serif;
+    font-family: var(--fb, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
     overflow: hidden;
 }
 
