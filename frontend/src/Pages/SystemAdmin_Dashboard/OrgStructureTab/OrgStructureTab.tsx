@@ -2645,6 +2645,7 @@ export interface OrgCoordinatorScope {
     allowedEmployeeIds?: string[];
     allowedEmployeeNumbers?: string[];
     allowedDepartmentIds?: string[];
+    coordinatorId?: string;
 }
 
 export default function OrgStructureTab({
@@ -2726,11 +2727,33 @@ export default function OrgStructureTab({
                     t.members?.forEach(m => { if (m.userId) teamMemberIds.add(m.userId.toLowerCase()); });
                 });
 
+                const getAuthUserId = () => {
+                    if (coordinatorScope.coordinatorId) return coordinatorScope.coordinatorId.toLowerCase();
+                    try {
+                        const token = getTabAuthItem('authToken');
+                        if (token && token.includes('.')) {
+                            const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+                            const padded = b64.padEnd(b64.length + (4 - (b64.length % 4)) % 4, '=');
+                            const payload = JSON.parse(atob(padded));
+                            const id = payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'] || payload.sub || payload.nameid;
+                            if (id) return String(id).toLowerCase();
+                        }
+                    } catch { /* ignore */ }
+                    return (getTabAuthItem('userId') || '').toLowerCase();
+                };
+                const currentCoordId = getAuthUserId();
+                const currentCoordEmpNum = (getTabAuthItem('employeeId') || '').toLowerCase();
+
                 nextEmps = nextEmps.filter(e => {
+                    const isManager = toDisplayRole(e.role) === 'Manager' && e.isActive && !e.isDeactivated;
+                    const isSelf = Boolean(
+                        (currentCoordId && e.id && e.id.toLowerCase() === currentCoordId) ||
+                        (currentCoordEmpNum && e.employeeNumber && e.employeeNumber.toLowerCase() === currentCoordEmpNum)
+                    );
                     const idMatch = e.id && (allowedEmpIds.has(e.id.toLowerCase()) || teamMemberIds.has(e.id.toLowerCase()));
                     const numMatch = e.employeeNumber && allowedEmpNums.has(e.employeeNumber.toLowerCase());
                     const deptMatch = e.departmentId && allowedDeptIds.has(e.departmentId.toLowerCase());
-                    return Boolean(idMatch || numMatch || deptMatch);
+                    return Boolean(isManager || isSelf || idMatch || numMatch || deptMatch);
                 });
 
                 const scopedDeptIds = new Set<string>(allowedDeptIds);
@@ -2836,8 +2859,10 @@ export default function OrgStructureTab({
     }
 
     return (
-        <div className="org-root">
-            <SubTabNav tabs={SUB_TABS} activeTab={subTab} onTabChange={t => handleSubTabChange(t as SubTab)} />
+        <div className={isCoordinatorView ? 'org-root org-root--coordinator' : 'org-root'}>
+            {!isCoordinatorView && (
+                <SubTabNav tabs={SUB_TABS} activeTab={subTab} onTabChange={t => handleSubTabChange(t as SubTab)} />
+            )}
 
             {subTab === 'org-chart' && (
                 selectedEmployeeId ? (

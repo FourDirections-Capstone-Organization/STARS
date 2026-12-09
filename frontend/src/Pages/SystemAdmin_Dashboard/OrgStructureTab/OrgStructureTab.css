@@ -6,6 +6,10 @@
   gap: 10px;
 }
 
+.org-root.org-root--coordinator {
+  padding: 0;
+}
+
 .org-content {
   display: flex;
   flex-direction: column;
