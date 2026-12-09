@@ -459,7 +459,8 @@
   }
 
   /* When inside dashboard layout, nav-bar should be full-width */
-  .main-area .nav-bar {
+  .main-area .nav-bar,
+  .main-viewport .nav-bar {
     max-width: none;
     margin: 0;
     padding: 0;
