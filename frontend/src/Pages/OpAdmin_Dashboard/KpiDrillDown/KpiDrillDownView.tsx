@@ -684,8 +684,66 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                             <KpiMetricCards data={data} />
                         </div>
 
-                        {/* Right Column: Management Insights + Drill-Down Table */}
+                        {/* Right Column: Performance Trend + Management Insights */}
                         <div className="kpi-two-col-right">
+                            <div className="kpi-trend-card">
+                                <div className="kpi-trend-header">
+                                    <div className="kpi-trend-title-group">
+                                        <TrendingUp size={16} className="kpi-trend-icon" />
+                                        <div>
+                                            <h4 className="kpi-trend-title">Performance Trend</h4>
+                                            <p className="kpi-trend-subtitle">Track KPI performance throughout the reporting period</p>
+                                        </div>
+                                    </div>
+                                    <div className="kpi-trend-tabs" role="group" aria-label="Trend Metric">
+                                        {trendTabs.map(tab => (
+                                            <button
+                                                key={tab.key}
+                                                type="button"
+                                                className={`kpi-trend-tab-btn${trendTab === tab.key ? ' active' : ''}`}
+                                                onClick={() => setTrendTab(tab.key)}
+                                                aria-pressed={trendTab === tab.key}
+                                                title={tab.isCustom ? `${tab.label} (custom formula)` : tab.label}
+                                                data-testid={`kpi-trend-tab-${tab.key.toLowerCase()}`}
+                                            >
+                                                {tab.label}
+                                                {tab.isCustom && <span className="kpi-trend-tab-custom" aria-hidden="true">ƒ</span>}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="kpi-trend-chart-box">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <AreaChart data={trendData} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+                                            <defs>
+                                                <linearGradient id="kpiTrendGrad" x1="0" y1="0" x2="0" y2="1">
+                                                    <stop offset="5%" stopColor="#00A99D" stopOpacity={0.22} />
+                                                    <stop offset="95%" stopColor="#00A99D" stopOpacity={0.01} />
+                                                </linearGradient>
+                                            </defs>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                            <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#64748b' }} />
+                                            <YAxis
+                                                domain={isPercentTrend ? [0, 100] : [0, 'auto']}
+                                                tick={{ fontSize: 11, fill: '#64748b' }}
+                                                unit={trendUnitSuffix || undefined}
+                                            />
+                                            <Tooltip formatter={(val: any) => [`${val}${trendUnitSuffix}`, trendSeriesLabel]} />
+                                            <Area
+                                                type="monotone"
+                                                dataKey="value"
+                                                stroke="#00A99D"
+                                                strokeWidth={2.2}
+                                                fillOpacity={1}
+                                                fill="url(#kpiTrendGrad)"
+                                                dot={{ r: 3.5, fill: '#00A99D', strokeWidth: 2, stroke: '#fff' }}
+                                                activeDot={{ r: 5 }}
+                                            />
+                                        </AreaChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </div>
+
                             <div className={`kpi-insights-card ${data.overallRating === 'Red' ? 'critical' : data.overallRating === 'Amber' ? 'warning' : 'healthy'}`}>
                                 <div className="kpi-insights-header">
                                     <div className="kpi-insights-title-group">
@@ -712,75 +770,17 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                                     ))}
                                 </div>
                             </div>
-
-                            <KpiDrillDownTable
-                                data={data}
-                                searchQuery={searchQuery}
-                                onDrillToDepartment={handleDrillToDepartment}
-                                onDrillToTeam={handleDrillToTeam}
-                                onDrillToEmployee={handleDrillToEmployee}
-                            />
                         </div>
                     </div>
 
-                    {/* Full-Width Performance Trend Card */}
-                    <div className="kpi-trend-card">
-                        <div className="kpi-trend-header">
-                            <div className="kpi-trend-title-group">
-                                <TrendingUp size={16} className="kpi-trend-icon" />
-                                <div>
-                                    <h4 className="kpi-trend-title">Performance Trend</h4>
-                                    <p className="kpi-trend-subtitle">Track KPI performance throughout the reporting period</p>
-                                </div>
-                            </div>
-                            <div className="kpi-trend-tabs" role="group" aria-label="Trend Metric">
-                                {trendTabs.map(tab => (
-                                    <button
-                                        key={tab.key}
-                                        type="button"
-                                        className={`kpi-trend-tab-btn${trendTab === tab.key ? ' active' : ''}`}
-                                        onClick={() => setTrendTab(tab.key)}
-                                        aria-pressed={trendTab === tab.key}
-                                        title={tab.isCustom ? `${tab.label} (custom formula)` : tab.label}
-                                        data-testid={`kpi-trend-tab-${tab.key.toLowerCase()}`}
-                                    >
-                                        {tab.label}
-                                        {tab.isCustom && <span className="kpi-trend-tab-custom" aria-hidden="true">ƒ</span>}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="kpi-trend-chart-box">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <AreaChart data={trendData} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
-                                    <defs>
-                                        <linearGradient id="kpiTrendGrad" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="#00A99D" stopOpacity={0.22} />
-                                            <stop offset="95%" stopColor="#00A99D" stopOpacity={0.01} />
-                                        </linearGradient>
-                                    </defs>
-                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                    <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#64748b' }} />
-                                    <YAxis
-                                        domain={isPercentTrend ? [0, 100] : [0, 'auto']}
-                                        tick={{ fontSize: 11, fill: '#64748b' }}
-                                        unit={trendUnitSuffix || undefined}
-                                    />
-                                    <Tooltip formatter={(val: any) => [`${val}${trendUnitSuffix}`, trendSeriesLabel]} />
-                                    <Area
-                                        type="monotone"
-                                        dataKey="value"
-                                        stroke="#00A99D"
-                                        strokeWidth={2.2}
-                                        fillOpacity={1}
-                                        fill="url(#kpiTrendGrad)"
-                                        dot={{ r: 3.5, fill: '#00A99D', strokeWidth: 2, stroke: '#fff' }}
-                                        activeDot={{ r: 5 }}
-                                    />
-                                </AreaChart>
-                            </ResponsiveContainer>
-                        </div>
-                    </div>
+                    {/* Full-Width Drill-Down Table (Departments / Teams / Employees) */}
+                    <KpiDrillDownTable
+                        data={data}
+                        searchQuery={searchQuery}
+                        onDrillToDepartment={handleDrillToDepartment}
+                        onDrillToTeam={handleDrillToTeam}
+                        onDrillToEmployee={handleDrillToEmployee}
+                    />
                 </>
             )}
         </div>
