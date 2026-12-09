@@ -1553,6 +1553,25 @@
     }
   }
 
+  /* ── sm & md: Mobile + Tablet (<= 768px) ── */
+  @media (max-width: 768px) {
+    .table-card-scroll,
+    .dt-table-wrap,
+    .report-table-scroll-wrapper,
+    .dms-table-container {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      max-width: 100%;
+    }
+
+    table th,
+    table .badge,
+    table .status-badge,
+    table .report-pill {
+      white-space: nowrap;
+    }
+  }
+
   /* ── md: Tablet (481px – 768px) ── */
   @media (min-width: 481px) and (max-width: 768px) {
 

@@ -1560,15 +1560,27 @@
 }
 
 @media (max-width: 768px) {
-    .dt-table-wrap {
+    .dt-table-wrap,
+    .table-card-scroll {
+        overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         max-width: 100%;
     }
     .dt-table {
-        min-width: 680px;
+        min-width: 720px;
+        table-layout: auto;
     }
     .table-card-data-table {
-        min-width: 640px;
+        min-width: 680px;
+        table-layout: auto;
+    }
+    .dt-table th,
+    .table-card-data-table th,
+    .dt-table .badge,
+    .dt-table .status-badge,
+    .table-card-data-table .badge,
+    .table-card-data-table .status-badge {
+        white-space: nowrap;
     }
     .dt-toolbar {
         flex-direction: column;

@@ -221,7 +221,7 @@
 
 .dms-table {
     width: 100%;
-    min-width: 780px;
+    min-width: 840px;
     table-layout: fixed;
     border-collapse: collapse;
     font-size: 13px;
@@ -238,6 +238,19 @@
     letter-spacing: 0.05em;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+    .dms-table-container .dms-table {
+        min-width: 840px;
+        table-layout: auto;
+    }
+    .dms-table-container .dms-table th,
+    .dms-table-container .dms-table .dms-waybill-badge,
+    .dms-table-container .dms-table .dms-status-badge,
+    .dms-table-container .dms-table .dms-driver-chip {
+        white-space: nowrap;
+    }
 }
 
 .dms-table td {
