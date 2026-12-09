@@ -3052,8 +3052,10 @@ input.emp-picker-checkbox {
 
 .reports-dashboard-content .report-filter-fields > .field .report-select,
 .reports-dashboard-content .report-filter-fields > .field .report-input,
+.reports-dashboard-content .report-filter-fields > .field .drp-container,
 .reports-dashboard-content .report-filter-fields > .field .drp-trigger {
     width: 100%;
+    min-width: 0;
 }
 
 .reports-dashboard-content .report-filter-fields .field label {
@@ -3063,7 +3065,8 @@ input.emp-picker-checkbox {
 
 .reports-dashboard-content .report-filter-card .report-input,
 .reports-dashboard-content .report-filter-card .report-select,
-.reports-dashboard-content .report-filter-card .searchable-select-trigger {
+.reports-dashboard-content .report-filter-card .searchable-select-trigger,
+.reports-dashboard-content .report-filter-card .drp-trigger {
     height: 32px !important;
     min-height: 32px !important;
     padding: 0 9px !important;
