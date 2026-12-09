@@ -745,6 +745,8 @@ public class TrustedDeviceAuthTests : IDisposable
     [InlineData("")]
     [InlineData("AAAAAAAAAAAAAAAAAAAAAA.not+base64url/validator=====================")]
     [InlineData("AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    [InlineData("garbage~junk")]   // EC-MA11: an entirely malformed jar is cleared
+    [InlineData("~~")]
     public async Task EC16_MalformedCookie_FallsBackToMfa(string cookie)
     {
         await SeedUserAsync();
@@ -1013,11 +1015,13 @@ public class TrustedDeviceAuthTests : IDisposable
         var service = new Mock<IAuthService>();
         service.Setup(s => s.GetTrustedDevicesAsync(userId, incoming))
             .ReturnsAsync(ApiResponseDTO<TrustedDevicesListResponseDTO>.Success(new TrustedDevicesListResponseDTO()));
-        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, deviceId, It.IsAny<string?>(), incoming))
+        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, deviceId, It.IsAny<string?>(), incoming, It.IsAny<TrustedDeviceCookieMutation?>()))
+            .Callback<Guid, Guid, string?, string?, TrustedDeviceCookieMutation?>((_, _, _, _, m) => m!.ClearCookie = true)
             .ReturnsAsync(ApiResponseDTO<bool>.Success(true));
-        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.Is<Guid>(g => g != deviceId), It.IsAny<string?>(), incoming))
+        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.Is<Guid>(g => g != deviceId), It.IsAny<string?>(), incoming, It.IsAny<TrustedDeviceCookieMutation?>()))
             .ReturnsAsync(ApiResponseDTO<bool>.Success(false));
-        service.Setup(s => s.RevokeAllTrustedDevicesAsync(userId, It.IsAny<string?>()))
+        service.Setup(s => s.RevokeAllTrustedDevicesAsync(userId, It.IsAny<string?>(), incoming, It.IsAny<TrustedDeviceCookieMutation?>()))
+            .Callback<Guid, string?, string?, TrustedDeviceCookieMutation?>((_, _, _, m) => m!.ClearCookie = true)
             .ReturnsAsync(ApiResponseDTO<int>.Success(2));
 
         var list = CreateController(service.Object, cookieHeader: cookieHeader, userId: userId);
@@ -1042,7 +1046,7 @@ public class TrustedDeviceAuthTests : IDisposable
     {
         var userId = Guid.NewGuid();
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>()))
+        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<TrustedDeviceCookieMutation?>()))
             .ReturnsAsync(ApiResponseDTO<bool>.Failure("missing", AuthService.TrustedDeviceCodeNotFound));
 
         var controller = CreateController(service.Object, userId: userId);
@@ -1300,8 +1304,14 @@ public class TrustedDeviceAuthTests : IDisposable
         var withForged = await RetrustWithExistingCookieAsync(auth, forged);
         var withForeign = await RetrustWithExistingCookieAsync(auth, foreign);
 
-        Assert.NotEqual(SelectorOf(mine), SelectorOf(withForged.Data!.IssuedTrustedDeviceCookieValue!));
-        Assert.NotEqual(SelectorOf(foreign), SelectorOf(withForeign.Data!.IssuedTrustedDeviceCookieValue!));
+        // The forged token of this user is replaced; the foreign token stays in the jar next to the new one (EC-MA01)
+        var forgedJar = JarSelectors(withForged.Data!.IssuedTrustedDeviceCookieValue!);
+        var newSelector = Assert.Single(forgedJar);
+        Assert.NotEqual(SelectorOf(mine), newSelector);
+        var foreignJar = JarSelectors(withForeign.Data!.IssuedTrustedDeviceCookieValue!);
+        Assert.Equal(2, foreignJar.Count);
+        Assert.Equal(SelectorOf(foreign), foreignJar[0]);
+        Assert.NotEqual(SelectorOf(foreign), foreignJar[1]);
         Assert.Equal(3, await ActiveDeviceCountAsync(user.Id));
         Assert.Equal(mineBefore.ValidatorHash, (await ReloadDeviceAsync(mine)).ValidatorHash);
         AssertBypassed(await LoginWithCookieAsync(auth, foreign, LinuxFirefox, "TD-0002"));
@@ -1373,9 +1383,9 @@ public class TrustedDeviceAuthTests : IDisposable
         var service = new Mock<IAuthService>();
         service.Setup(s => s.GetTrustedDevicesAsync(userId, It.IsAny<string?>()))
             .ReturnsAsync(ApiResponseDTO<TrustedDevicesListResponseDTO>.Success(new TrustedDevicesListResponseDTO()));
-        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>()))
+        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<TrustedDeviceCookieMutation?>()))
             .ReturnsAsync(ApiResponseDTO<bool>.Success(false));
-        service.Setup(s => s.RevokeAllTrustedDevicesAsync(userId, It.IsAny<string?>()))
+        service.Setup(s => s.RevokeAllTrustedDevicesAsync(userId, It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<TrustedDeviceCookieMutation?>()))
             .ReturnsAsync(ApiResponseDTO<int>.Success(0));
 
         var list = CreateController(service.Object, userId: userId);
@@ -1412,6 +1422,438 @@ public class TrustedDeviceAuthTests : IDisposable
 
         service.Verify(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), incoming, EdgeSecChUa, WindowsPlatform), Times.Once);
         service.Verify(s => s.VerifyMfaOtpAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), true, incoming), Times.Once);
+    }
+
+    // ══ Multi-account cookie jar: EC-MA01 .. EC-MA12 (docs/MFA_MULTI_ACCOUNT_TRUSTED_DEVICE_PERSISTENCE_PLAN.md) ══
+
+    private const string AccountA = "TD-0001";
+    private const string AccountB = "TD-0002";
+
+    private async Task<(User A, User B)> SeedTwoAccountsAsync() =>
+        (await SeedUserAsync(AccountA), await SeedUserAsync(AccountB, "angela.reyes@speedex.test"));
+
+    private static List<string> JarSelectors(string? jar) =>
+        TrustedDeviceTokenHelper.ParseCookieJar(jar, TrustedDeviceSettings.MaxTokensPerBrowserLimit, out _)
+            .Select(e => e.Selector)
+            .ToList();
+
+    /// <summary>What a browser holds after the response: a written value, nothing after a delete, otherwise the old jar.</summary>
+    private static string? ApplySetCookie(string? jar, AuthResponseDTO? data) =>
+        data is null ? jar
+        : !string.IsNullOrEmpty(data.IssuedTrustedDeviceCookieValue) ? data.IssuedTrustedDeviceCookieValue
+        : data.ClearTrustedDeviceCookie ? null
+        : jar;
+
+    private static string? ApplySetCookie(string? jar, TrustedDeviceCookieMutation mutation) =>
+        !string.IsNullOrEmpty(mutation.UpdatedCookieValue) ? mutation.UpdatedCookieValue
+        : mutation.ClearCookie ? null
+        : jar;
+
+    /// <summary>
+    /// One browser: the password step with the jar, then MFA with "Trust this device" while sending the jar again
+    /// (as the controller does), applying each Set-Cookie. Returns the browser's jar afterwards.
+    /// </summary>
+    private async Task<string> RememberOnBrowserAsync(AuthService auth, string? jar, string employeeNumber, string userAgent = WindowsChrome)
+    {
+        var login = await auth.LoginAsync(Credentials(employeeNumber), Ip, userAgent, jar);
+        Assert.True(login.IsSuccess, login.Message);
+        Assert.True(login.Data!.RequiresMfa);
+        jar = ApplySetCookie(jar, login.Data);
+
+        var id = login.Data.MfaChallengeId!.Value;
+        var token = login.Data.MfaChallengeToken!;
+        Assert.True((await auth.SendMfaEmailOtpAsync(id, token, Ip)).IsSuccess);
+        var verify = await auth.VerifyMfaOtpAsync(id, token, _queue.LastOtp, Ip, MfaMethods.Email, rememberDevice: true, jar);
+        Assert.True(verify.IsSuccess, verify.Message);
+        return ApplySetCookie(jar, verify.Data)!;
+    }
+
+    /// <summary>EC-MA01 setup: Account A remembers the browser, then Account B remembers the same browser.</summary>
+    private async Task<(string Jar, string SelectorA, string SelectorB)> BothAccountsRememberTheBrowserAsync(AuthService auth)
+    {
+        var jar = await RememberOnBrowserAsync(auth, null, AccountA);
+        var selectorA = Assert.Single(JarSelectors(jar));
+        jar = await RememberOnBrowserAsync(auth, jar, AccountB);
+
+        var selectors = JarSelectors(jar);
+        Assert.Equal(2, selectors.Count);
+        Assert.Equal(selectorA, selectors[0]);
+        return (jar, selectorA, selectors[1]);
+    }
+
+    [Fact]
+    public async Task ECMA01_AccountARemembers_ThenAccountBRemembers_AccountAStillSkipsMfa_AndBKeepsItsToken()
+    {
+        var (a, _) = await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, selectorA, selectorB) = await BothAccountsRememberTheBrowserAsync(auth);
+        var deviceA = await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorA);
+
+        var login = await LoginWithCookieAsync(auth, jar, employeeNumber: AccountA);
+
+        AssertBypassed(login);
+        var rotated = login.Data!.IssuedTrustedDeviceCookieValue!;
+        Assert.Equal(new[] { selectorB, selectorA }, JarSelectors(rotated));                    // S_B.V_B1~S_A.V_A2
+        Assert.Contains(jar.Split('~')[1], rotated);                                             // B's token untouched
+        Assert.DoesNotContain(jar.Split('~')[0], rotated);                                       // A's validator rotated
+        Assert.Equal(deviceA.ExpiresAt, login.Data.TrustedDeviceExpiresAt!.Value, TimeSpan.FromSeconds(1)); // JSON stays A's absolute expiry
+        Assert.InRange(login.Data.IssuedTrustedDeviceCookieExpiresAt!.Value, DateTime.UtcNow.AddDays(30).AddMinutes(-1), DateTime.UtcNow.AddDays(30).AddMinutes(1));
+        Assert.Equal(0, await _db.TrustedDevices.CountAsync(d => d.RevokedAt != null));
+        Assert.Equal(1, await ActiveDeviceCountAsync(a.Id));
+    }
+
+    [Fact]
+    public async Task ECMA02_AccountBLogsInRightAfterAccountA_AlsoSkipsMfa_AndAKeepsItsToken()
+    {
+        await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, selectorA, selectorB) = await BothAccountsRememberTheBrowserAsync(auth);
+        jar = (await LoginWithCookieAsync(auth, jar, employeeNumber: AccountA)).Data!.IssuedTrustedDeviceCookieValue!;
+
+        var login = await LoginWithCookieAsync(auth, jar, employeeNumber: AccountB);
+
+        AssertBypassed(login);
+        jar = login.Data!.IssuedTrustedDeviceCookieValue!;
+        Assert.Equal(new[] { selectorA, selectorB }, JarSelectors(jar));                         // S_A.V_A2~S_B.V_B2
+
+        // And the ping-pong of RC-1 is gone: each account keeps skipping MFA in turn
+        for (var round = 0; round < 3; round++)
+        {
+            foreach (var account in new[] { AccountA, AccountB })
+            {
+                var next = await LoginWithCookieAsync(auth, jar, employeeNumber: account);
+                AssertBypassed(next);
+                jar = next.Data!.IssuedTrustedDeviceCookieValue!;
+            }
+        }
+
+        Assert.Equal(0, await _db.TrustedDevices.CountAsync(d => d.RevokedAt != null));
+    }
+
+    private async Task<List<string>> SeedAccountsAsync(int count)
+    {
+        var accounts = new List<string>();
+        for (var i = 0; i < count; i++)
+        {
+            var employeeNumber = $"TD-1{i:000}";
+            await SeedUserAsync(employeeNumber, $"jar.user{i}@speedex.test");
+            accounts.Add(employeeNumber);
+        }
+
+        return accounts;
+    }
+
+    [Fact]
+    public async Task ECMA03_TenAccountsRememberTheSameBrowser_AllStayRemembered_Within692Bytes()
+    {
+        var accounts = await SeedAccountsAsync(10);
+        var auth = CreateAuthService();
+        string? jar = null;
+        foreach (var account in accounts)
+            jar = await RememberOnBrowserAsync(auth, jar, account);
+
+        Assert.Equal(10, JarSelectors(jar).Count);
+        Assert.Equal(692, TrustedDeviceSettings.CookieName.Length + jar!.Length);
+
+        foreach (var account in accounts)
+        {
+            var login = await LoginWithCookieAsync(auth, jar, employeeNumber: account);
+            AssertBypassed(login);
+            jar = login.Data!.IssuedTrustedDeviceCookieValue!;
+            Assert.Equal(10, JarSelectors(jar).Count);
+            Assert.Equal(692, TrustedDeviceSettings.CookieName.Length + jar.Length);
+        }
+    }
+
+    [Fact]
+    public async Task ECMA04_EleventhAccount_EvictsTheLeastRecentlyUsedToken_AndTheNewestTenStay()
+    {
+        var accounts = await SeedAccountsAsync(11);
+        var auth = CreateAuthService();
+        string? jar = null;
+        foreach (var account in accounts.Take(10))
+            jar = await RememberOnBrowserAsync(auth, jar, account);
+        var oldest = JarSelectors(jar)[0];
+
+        jar = await RememberOnBrowserAsync(auth, jar, accounts[10]);
+
+        var selectors = JarSelectors(jar);
+        Assert.Equal(10, selectors.Count);
+        Assert.DoesNotContain(oldest, selectors);
+        Assert.Equal(692, TrustedDeviceSettings.CookieName.Length + jar.Length);
+
+        // The evicted account verifies again; its jar-less row is not revoked and nobody else is disturbed
+        var evicted = await LoginWithCookieAsync(auth, jar, employeeNumber: accounts[0]);
+        AssertMfaRequired(evicted, clearCookie: false);
+        Assert.Null((await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == oldest)).RevokedAt);
+        AssertBypassed(await LoginWithCookieAsync(auth, jar, employeeNumber: accounts[1]));
+        AssertBypassed(await LoginWithCookieAsync(auth, jar, employeeNumber: accounts[10]));
+    }
+
+    [Fact]
+    public async Task ECMA05_LegacySingleTokenCookie_SkipsMfa_AndKeepsTheDeviceExpiryAsCookieExpiry()
+    {
+        await SeedUserAsync();
+        var auth = CreateAuthService();
+        var legacy = await TrustBrowserAsync(auth);
+        Assert.DoesNotContain(TrustedDeviceTokenHelper.JarSeparator, legacy);
+
+        var login = await LoginWithCookieAsync(auth, legacy);
+
+        AssertBypassed(login);
+        Assert.DoesNotContain(TrustedDeviceTokenHelper.JarSeparator, login.Data!.IssuedTrustedDeviceCookieValue!);
+        Assert.Null(login.Data.IssuedTrustedDeviceCookieExpiresAt); // single token: the controller uses TrustedDeviceExpiresAt
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ECMA06_AccountARevokedRemotely_RequiresMfa_AndOnlyItsTokenLeavesTheJar(bool cacheWarm)
+    {
+        var (a, b) = await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, selectorA, selectorB) = await BothAccountsRememberTheBrowserAsync(auth);
+        var deviceA = await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorA);
+        Assert.True((await auth.RevokeTrustedDeviceAsync(a.Id, deviceA.Id, Ip)).IsSuccess); // from another browser
+        if (!cacheWarm)
+        {
+            _trustedCache.InvalidateUser(a.Id);
+            _trustedCache.InvalidateUser(b.Id);
+        }
+
+        var login = await LoginWithCookieAsync(auth, jar, employeeNumber: AccountA);
+
+        Assert.True(login.Data!.RequiresMfa);
+        Assert.False(login.Data.TrustedDeviceUsed);
+        Assert.False(login.Data.ClearTrustedDeviceCookie);
+        Assert.Equal(jar.Split('~')[1], login.Data.IssuedTrustedDeviceCookieValue);   // only B's token is written back
+        Assert.NotNull(login.Data.IssuedTrustedDeviceCookieExpiresAt);
+        Assert.Null(login.Data.TrustedDeviceExpiresAt);
+
+        AssertBypassed(await LoginWithCookieAsync(auth, login.Data.IssuedTrustedDeviceCookieValue, employeeNumber: AccountB));
+        Assert.Null((await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorB)).RevokedAt);
+    }
+
+    [Fact]
+    public async Task ECMA07_AccountBRemovesThisDevice_OnlyBsTokenLeavesTheCookie()
+    {
+        var (_, b) = await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, _, selectorB) = await BothAccountsRememberTheBrowserAsync(auth);
+        var deviceB = await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorB);
+        var mutation = new TrustedDeviceCookieMutation();
+
+        var result = await auth.RevokeTrustedDeviceAsync(b.Id, deviceB.Id, Ip, jar, mutation);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.True(result.Data);
+        Assert.False(mutation.ClearCookie);
+        Assert.Equal(jar.Split('~')[0], mutation.UpdatedCookieValue);
+        Assert.InRange(mutation.ExpiresAtUtc!.Value, DateTime.UtcNow.AddDays(30).AddMinutes(-1), DateTime.UtcNow.AddDays(30).AddMinutes(1));
+        AssertBypassed(await LoginWithCookieAsync(auth, ApplySetCookie(jar, mutation), employeeNumber: AccountA));
+    }
+
+    [Fact]
+    public async Task ECMA07_AccountBRevokesAll_OnlyBsTokensLeaveTheCookie_AndAnEmptyJarIsDeleted()
+    {
+        var (a, b) = await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, _, _) = await BothAccountsRememberTheBrowserAsync(auth);
+        await TrustBrowserAsync(auth, LinuxFirefox, AccountB); // another browser of B, not in this jar
+
+        var mutation = new TrustedDeviceCookieMutation();
+        var result = await auth.RevokeAllTrustedDevicesAsync(b.Id, Ip, jar, mutation);
+
+        Assert.Equal(2, result.Data);
+        Assert.False(mutation.ClearCookie);
+        Assert.Equal(jar.Split('~')[0], mutation.UpdatedCookieValue);
+        var loginA = await LoginWithCookieAsync(auth, ApplySetCookie(jar, mutation), employeeNumber: AccountA);
+        AssertBypassed(loginA);
+        var remaining = loginA.Data!.IssuedTrustedDeviceCookieValue;
+
+        // B holds no token here any more: revoke-all leaves A's token alone
+        var untouched = new TrustedDeviceCookieMutation();
+        await auth.RevokeAllTrustedDevicesAsync(b.Id, Ip, remaining, untouched);
+        Assert.False(untouched.HasMutation);
+
+        // A revokes all: the jar is now empty and the cookie is deleted
+        var cleared = new TrustedDeviceCookieMutation();
+        Assert.Equal(1, (await auth.RevokeAllTrustedDevicesAsync(a.Id, Ip, remaining, cleared)).Data);
+        Assert.True(cleared.ClearCookie);
+        Assert.Null(cleared.UpdatedCookieValue);
+    }
+
+    [Fact]
+    public async Task ECMA07_Controller_RevokeEndpoints_WriteTheRemainingJar_InsteadOfDeletingTheCookie()
+    {
+        var userId = Guid.NewGuid();
+        var other = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
+        var mine = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
+        var jar = $"{other}~{mine}";
+        var cookieHeader = $"{TrustedDeviceSettings.CookieName}={jar}";
+        var service = new Mock<IAuthService>();
+        service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.IsAny<Guid>(), It.IsAny<string?>(), jar, It.IsAny<TrustedDeviceCookieMutation?>()))
+            .Callback<Guid, Guid, string?, string?, TrustedDeviceCookieMutation?>((_, _, _, _, m) =>
+            {
+                m!.UpdatedCookieValue = other;
+                m.ExpiresAtUtc = DateTime.UtcNow.AddDays(30);
+            })
+            .ReturnsAsync(ApiResponseDTO<bool>.Success(true));
+        service.Setup(s => s.RevokeAllTrustedDevicesAsync(userId, It.IsAny<string?>(), jar, It.IsAny<TrustedDeviceCookieMutation?>()))
+            .Callback<Guid, string?, string?, TrustedDeviceCookieMutation?>((_, _, _, m) =>
+            {
+                m!.UpdatedCookieValue = other;
+                m.ExpiresAtUtc = DateTime.UtcNow.AddDays(30);
+            })
+            .ReturnsAsync(ApiResponseDTO<int>.Success(1));
+
+        var revoke = CreateController(service.Object, cookieHeader: cookieHeader, userId: userId);
+        Assert.IsType<OkObjectResult>(await revoke.RevokeTrustedDevice(Guid.NewGuid()));
+        var revokeAll = CreateController(service.Object, cookieHeader: cookieHeader, userId: userId);
+        Assert.IsType<OkObjectResult>(await revokeAll.RevokeAllTrustedDevices());
+
+        foreach (var controller in new[] { revoke, revokeAll })
+        {
+            var header = SetCookie(controller);
+            Assert.StartsWith($"{TrustedDeviceSettings.CookieName}={other};", header);
+            Assert.DoesNotContain("1970", header);
+            Assert.Contains("httponly", header, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("max-age=", header, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task ECMA07_Controller_Login_WritesSharedJar_WithItsOwnExpiry()
+    {
+        var jar = $"{TrustedDeviceTokenHelper.GenerateToken().CookieValue}~{TrustedDeviceTokenHelper.GenerateToken().CookieValue}";
+        var service = new Mock<IAuthService>();
+        service.Setup(s => s.LoginAsync(It.IsAny<LoginDTO>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .ReturnsAsync(ApiResponseDTO<AuthResponseDTO>.Success(new AuthResponseDTO
+            {
+                RequiresMfa = true,
+                IssuedTrustedDeviceCookieValue = jar,
+                IssuedTrustedDeviceCookieExpiresAt = DateTime.UtcNow.AddDays(30)
+            }));
+        var controller = CreateController(service.Object);
+
+        await controller.Login(new LoginDTO());
+
+        var header = SetCookie(controller);
+        Assert.StartsWith($"{TrustedDeviceSettings.CookieName}={jar};", header); // '~' needs no percent-encoding
+        Assert.Contains("max-age=", header, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ECMA08_BothAccountsSeeThisDevice_OnTheirOwnRow()
+    {
+        var (a, b) = await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, selectorA, selectorB) = await BothAccountsRememberTheBrowserAsync(auth);
+        await TrustBrowserAsync(auth, LinuxFirefox, AccountA);
+
+        var listA = (await auth.GetTrustedDevicesAsync(a.Id, jar)).Data!.Devices;
+        var listB = (await auth.GetTrustedDevicesAsync(b.Id, jar)).Data!.Devices;
+
+        Assert.Equal(2, listA.Count);
+        var currentA = Assert.Single(listA, d => d.IsCurrentDevice);
+        Assert.Equal((await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorA)).Id, currentA.Id);
+        var currentB = Assert.Single(listB, d => d.IsCurrentDevice);
+        Assert.Equal((await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorB)).Id, currentB.Id);
+        Assert.DoesNotContain(selectorA, JsonSerializer.Serialize(listA));
+    }
+
+    [Fact]
+    public async Task ECMA09_AccountARetrustsAfterMfa_RenewsItsRowInPlace_AndKeepsB()
+    {
+        var (a, _) = await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, selectorA, selectorB) = await BothAccountsRememberTheBrowserAsync(auth);
+        var original = await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorA);
+
+        // The password step went without the cookie; MFA then carries the shared jar
+        var retrust = await RetrustWithExistingCookieAsync(auth, jar);
+
+        Assert.True(retrust.IsSuccess, retrust.Message);
+        var renewedJar = retrust.Data!.IssuedTrustedDeviceCookieValue!;
+        Assert.Equal(new[] { selectorB, selectorA }, JarSelectors(renewedJar));
+        Assert.Contains(jar.Split('~')[1], renewedJar);
+        Assert.Equal(1, await _db.TrustedDevices.CountAsync(d => d.UserId == a.Id));
+        var renewed = await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorA);
+        Assert.Equal(original.Id, renewed.Id);
+        Assert.NotEqual(original.ValidatorHash, renewed.ValidatorHash);
+        Assert.NotNull(retrust.Data.IssuedTrustedDeviceCookieExpiresAt);
+
+        AssertBypassed(await LoginWithCookieAsync(auth, renewedJar, employeeNumber: AccountA));
+        AssertBypassed(await LoginWithCookieAsync(auth, renewedJar, employeeNumber: AccountB));
+    }
+
+    [Fact]
+    public async Task ECMA10_TwoTabsOfAccountA_WithASharedJar_BothSkipMfa_AndNobodyIsRevoked()
+    {
+        await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, _, _) = await BothAccountsRememberTheBrowserAsync(auth);
+
+        var tab1 = await LoginWithCookieAsync(auth, jar, employeeNumber: AccountA);
+        var tab2 = await LoginWithCookieAsync(auth, jar, employeeNumber: AccountA); // rotation grace window
+
+        AssertBypassed(tab1);
+        AssertBypassed(tab2);
+        Assert.Equal(0, await _db.TrustedDevices.CountAsync(d => d.RevokedAt != null));
+        AssertBypassed(await LoginWithCookieAsync(auth, tab1.Data!.IssuedTrustedDeviceCookieValue, employeeNumber: AccountB));
+        AssertBypassed(await LoginWithCookieAsync(auth, tab2.Data!.IssuedTrustedDeviceCookieValue, employeeNumber: AccountA));
+    }
+
+    [Fact]
+    public async Task ECMA11_MalformedSegmentNextToAValidToken_StillWorks_AndIsCleanedOut()
+    {
+        await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var tokenB = await TrustBrowserAsync(auth, employeeNumber: AccountB);
+        var jar = $"bad~{tokenB}";
+
+        // Account B: the valid token still skips MFA, and the rewritten jar drops the junk
+        var loginB = await LoginWithCookieAsync(auth, jar, employeeNumber: AccountB);
+        AssertBypassed(loginB);
+        Assert.Equal(TrustedDeviceTokenHelper.CookieValueLength, loginB.Data!.IssuedTrustedDeviceCookieValue!.Length);
+        Assert.Equal(new[] { SelectorOf(tokenB) }, JarSelectors(loginB.Data.IssuedTrustedDeviceCookieValue));
+
+        // Account A on the same jar: verification required, B's token is written back without the junk
+        var cleanB = loginB.Data.IssuedTrustedDeviceCookieValue!;
+        var loginA = await LoginWithCookieAsync(auth, $"bad~{cleanB}~", employeeNumber: AccountA);
+        Assert.True(loginA.Data!.RequiresMfa);
+        Assert.False(loginA.Data.ClearTrustedDeviceCookie);
+        Assert.Equal(cleanB, loginA.Data.IssuedTrustedDeviceCookieValue);
+
+        // An unchanged jar of other accounts' live tokens produces no Set-Cookie at all
+        AssertMfaRequired(await LoginWithCookieAsync(auth, cleanB, employeeNumber: AccountA), clearCookie: false);
+    }
+
+    [Fact]
+    public async Task ECMA12_AccountAsAbsoluteExpiryPasses_AIsPrunedAndPrompted_WhileBStaysTrusted_AndAIsNotExtended()
+    {
+        var (a, b) = await SeedTwoAccountsAsync();
+        var auth = CreateAuthService();
+        var (jar, selectorA, selectorB) = await BothAccountsRememberTheBrowserAsync(auth);
+
+        // B keeps signing in on this browser; that never extends A's absolute window (EC-04)
+        jar = (await LoginWithCookieAsync(auth, jar, employeeNumber: AccountB)).Data!.IssuedTrustedDeviceCookieValue!;
+        var deviceA = await _db.TrustedDevices.SingleAsync(d => d.Selector == selectorA);
+        var expiredAt = DateTime.UtcNow.AddMinutes(-1);
+        deviceA.ExpiresAt = expiredAt;
+        await _db.SaveChangesAsync();
+        _trustedCache.InvalidateUser(a.Id);
+
+        jar = (await LoginWithCookieAsync(auth, jar, employeeNumber: AccountB)).Data!.IssuedTrustedDeviceCookieValue!;
+        Assert.Equal(expiredAt, (await _db.TrustedDevices.AsNoTracking().SingleAsync(d => d.Selector == selectorA)).ExpiresAt, TimeSpan.FromMilliseconds(1));
+
+        var loginA = await LoginWithCookieAsync(auth, jar, employeeNumber: AccountA);
+        Assert.True(loginA.Data!.RequiresMfa);
+        Assert.False(loginA.Data.ClearTrustedDeviceCookie);
+        Assert.Equal(new[] { selectorB }, JarSelectors(loginA.Data.IssuedTrustedDeviceCookieValue));
+
+        AssertBypassed(await LoginWithCookieAsync(auth, loginA.Data.IssuedTrustedDeviceCookieValue, employeeNumber: AccountB));
+        Assert.Equal(1, await ActiveDeviceCountAsync(b.Id));
     }
 
     /// <summary>Collects formatted log messages so tests can assert reason codes and the absence of secrets.</summary>
