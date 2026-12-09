@@ -561,7 +561,7 @@ export const AnnouncementsTab: React.FC<AnnouncementsTabProps> = ({ canCreate })
                             { key: 'Normal', label: 'Standard' },
                             { key: 'Public', label: 'Public' },
                             { key: 'Acknowledged', label: 'Acknowledged' },
-                            { key: 'Archived', label: `Archived${archivedAnnouncements.length > 0 ? ` (${archivedAnnouncements.length})` : ''}`, className: 'archived' },
+                            ...(canCreate ? [{ key: 'Archived', label: `Archived${archivedAnnouncements.length > 0 ? ` (${archivedAnnouncements.length})` : ''}`, className: 'archived' }] : []),
                         ].map(tab => (
                             <button
                                 key={tab.key}
