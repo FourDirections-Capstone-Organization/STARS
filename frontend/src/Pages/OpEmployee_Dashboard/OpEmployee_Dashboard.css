@@ -1795,7 +1795,7 @@ body {
 .profile-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    gap: 12px;
     align-items: start;
     width: 100%;
 }
@@ -1803,7 +1803,7 @@ body {
 .profile-col-stack {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
     min-width: 0;
 }
 
@@ -1811,9 +1811,18 @@ body {
 .profile-col-stack > .card {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 0;
     min-width: 0;
     margin: 0;
+    padding: 16px 18px;
+}
+
+.profile-grid .card-header-layout {
+    margin-bottom: 10px;
+}
+
+.profile-grid .info-fields {
+    gap: 10px;
 }
 
 .profile-grid > .profile-grid-span-full {

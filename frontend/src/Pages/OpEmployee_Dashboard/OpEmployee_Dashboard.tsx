@@ -2629,7 +2629,7 @@ const RecommendationHistoryCard: React.FC = () => {
     useEffect(() => { fetchHistory(); }, [fetchHistory]);
 
     return (
-        <div className="card" style={{ marginTop: 20 }}>
+        <div className="card">
             <div className="card-header-layout">
                 <h3 style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Lightbulb size={15} /> Recommendation History</h3>
                 {totalCount > 0 && <span className="badge badge-blue">{totalCount} entries</span>}
@@ -2641,7 +2641,7 @@ const RecommendationHistoryCard: React.FC = () => {
             ) : records.length === 0 ? (
                 <div className="empty-state"><Lightbulb size={22} /><p>No recommendations yet. Recommendations from your Coordinator or Manager will appear here after task review.</p></div>
             ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 330, overflowY: 'auto', padding: '2px 4px 2px 0' }}>
                     {records.map(r => (
                         <div key={r.recommendationId} style={{ padding: '12px 14px', background: 'var(--bg-main)', borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
