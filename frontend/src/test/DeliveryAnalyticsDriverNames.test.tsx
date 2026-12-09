@@ -397,11 +397,17 @@ describe('Delivery Analytics - Driver Full Names, Search/Filter, Charts & CSV Ex
                 fireEvent.click(dmsPerfBtn);
             });
 
-            // Click Export button
+            // Open Export dropdown and click Export CSV
             await waitFor(() => {
                 const exportBtn = screen.getByRole('button', { name: /export/i });
                 expect(exportBtn).toBeInTheDocument();
                 fireEvent.click(exportBtn);
+            });
+
+            await waitFor(() => {
+                const exportCsvItem = screen.getByRole('menuitem', { name: /export csv/i });
+                expect(exportCsvItem).toBeInTheDocument();
+                fireEvent.click(exportCsvItem);
             });
 
             expect(mockToastSuccess).toHaveBeenCalledWith(expect.stringContaining('exported successfully'));
