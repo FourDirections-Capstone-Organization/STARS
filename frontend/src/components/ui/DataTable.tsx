@@ -78,6 +78,7 @@ interface DataTableProps<T> {
     currentPage?: number;
     totalPages?: number;
     onPageChange?: (page: number) => void;
+    hidePagination?: boolean;
 
     // Results info
     totalRecords?: number;
@@ -151,7 +152,7 @@ export default function DataTable<T extends Record<string, any>>({
     filterElements,
     actionButton,
     loading = false, emptyMessage = 'No items found', emptyIcon = <Package size={20} />,
-    currentPage = 1, totalPages = 1, onPageChange,
+    currentPage = 1, totalPages = 1, onPageChange, hidePagination = false,
     totalRecords, totalResults,
 
     densityToggle = false,
@@ -658,7 +659,7 @@ export default function DataTable<T extends Record<string, any>>({
                 </table>
             </div>
 
-            {renderPagination()}
+            {!hidePagination && renderPagination()}
         </div>
     );
 }

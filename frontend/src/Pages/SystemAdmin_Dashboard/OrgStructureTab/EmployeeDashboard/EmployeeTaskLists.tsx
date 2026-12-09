@@ -677,6 +677,7 @@ export default function EmployeeTaskLists({
                     emptyMessage={emptyMessage}
                     emptyIcon={emptyIcon}
                     onRowClick={onTaskClick}
+                    hidePagination
                     searchQuery={searchQuery}
                     onSearchChange={handleSearchChange}
                     searchPlaceholder="Search by title or description..."
