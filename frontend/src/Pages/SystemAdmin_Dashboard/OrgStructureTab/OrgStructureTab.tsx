@@ -3,7 +3,7 @@ import {
     Building2, Briefcase, Users, ArrowRight, Loader2, AlertCircle, CheckCircle2,
     Plus, Pencil, Trash2, X, Search, RefreshCw, GitBranch, UserCircle2,
     Shield, Mail, Phone, Hash, XCircle, Eye, EyeOff, Lock, Download, Check, Layers, ChevronRight, ChevronDown, UserPlus,
-    Filter, List
+    Filter, List, RotateCcw
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -614,7 +614,7 @@ function OrgChartView({ departments, positions, employees, teams, onOpenMap, onS
         <div className="org-content">
             <div className="org-stats-grid">
                 <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={activeDeptsList.length} subtext="Active units" variant="teal" />
-                <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext="Defined roles" variant="info" />
+                <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.filter(p => p.isActive).length} subtext="Defined roles" variant="info" />
                 <StatusCard icon={<Users size={18} />} label="Total Employees" value={baseActiveEmps.length} subtext={`${dispManagers.length} mgr · ${dispCoordinators.length} coord`} variant="success" />
                 <StatusCard icon={<Layers size={18} />} label="Teams & Levels" value={teams.length || 3} subtext="3 hierarchy tiers" variant="warning" />
             </div>
@@ -1671,8 +1671,14 @@ function DepartmentAssignmentModal({
 
 // ─── Departments Table & Management View ──────────────────────────────────────
 
-function DepartmentsView({ departments, employees, positions, onRefresh }: {
-    departments: DeptDTO[]; employees: EmployeeDTO[]; positions: PosDTO[]; onRefresh: () => void;
+function DepartmentsView({ departments, employees, positions, onRefresh, onDepartmentsChanged, onPositionsChanged }: {
+    departments: DeptDTO[]; employees: EmployeeDTO[]; positions: PosDTO[];
+    /** Full reload, for flows that move employees between departments. */
+    onRefresh: () => void;
+    /** Re-fetches only the department list. */
+    onDepartmentsChanged: () => void;
+    /** Re-fetches only the position list (positions show their department's name). */
+    onPositionsChanged: () => void;
 }) {
     const { success, error } = useToast();
     const [search, setSearch] = useState('');
@@ -1699,6 +1705,8 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
         return d.name.toLowerCase().includes(q) || (d.description || '').toLowerCase().includes(q);
     });
     const activeDepts = departments.filter(d => d.isActive).length;
+    const inactiveDepts = departments.length - activeDepts;
+    const activePositionCount = positions.filter(p => p.isActive).length;
     const selectedDept = filtered.find(d => d.id === selectedDeptId) ?? filtered[0] ?? null;
 
     const toggleExpandDept = (id: string) => {
@@ -1725,7 +1733,9 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
             }
             success(editing ? 'Department grouping updated.' : 'Department grouping created.');
             setShowForm(false);
-            onRefresh();
+            onDepartmentsChanged();
+            // A rename changes the department name shown on each of its positions.
+            if (editing && editing.name !== name) onPositionsChanged();
         } catch (err: any) {
             setApiErr(err.response?.data?.message || err.response?.data?.Message || 'Failed to save department.');
         } finally {
@@ -1751,9 +1761,28 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
                     await api.delete(`/api/Department/${d.id}`);
                     success('Department deactivated.');
                     setConfirm(CONFIRM_CLOSED);
-                    onRefresh();
+                    onDepartmentsChanged();
                 } catch (err: any) {
                     error(err.response?.data?.message || err.response?.data?.Message || 'Failed.');
+                    setConfirm(CONFIRM_CLOSED);
+                }
+            },
+        });
+    };
+
+    const handleReactivate = (d: DeptDTO) => {
+        setConfirm({
+            isOpen: true, variant: 'success', title: 'Reactivate Department?',
+            description: <>Reactivate <strong>{d.name}</strong>? It becomes available again for assignments and new job positions.</>,
+            confirmLabel: 'Reactivate',
+            onConfirm: async () => {
+                try {
+                    await api.patch(`/api/Department/${d.id}/activate`);
+                    success('Department reactivated.');
+                    setConfirm(CONFIRM_CLOSED);
+                    onDepartmentsChanged();
+                } catch (err: any) {
+                    error(err.response?.data?.message || err.response?.data?.Message || 'Failed to reactivate department.');
                     setConfirm(CONFIRM_CLOSED);
                 }
             },
@@ -1773,9 +1802,9 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
         <div className="org-content">
             <div className="org-stats-grid">
                 <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={departments.length} subtext="Corporate units" variant="teal" />
-                <StatusCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext="Currently operational" variant="success" />
+                <StatusCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext={inactiveDepts > 0 ? `${inactiveDepts} deactivated` : 'Currently operational'} variant="success" />
                 <StatusCard icon={<Users size={18} />} label="Total Employees" value={totalActiveEmps} subtext="Assigned personnel" variant="info" />
-                <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext="Across departments" variant="warning" />
+                <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={activePositionCount} subtext="Active, across departments" variant="warning" />
             </div>
 
             <div className="org-split-layout">
@@ -1802,11 +1831,13 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
                         <select
                             value={statusFilter}
                             onChange={e => setStatusFilter(e.target.value as any)}
+                            aria-label="Filter departments by status"
+                            data-testid="departments-status-filter"
                             style={{ height: 32, borderRadius: 8, border: '1px solid var(--border, #e2e8f0)', background: '#f8fafc', fontSize: 11, fontWeight: 600, padding: '0 6px', color: 'var(--text-primary)' }}
                         >
-                            <option value="all">All</option>
-                            <option value="active">Active</option>
-                            <option value="inactive">Inactive</option>
+                            <option value="all">All ({departments.length})</option>
+                            <option value="active">Active ({activeDepts})</option>
+                            <option value="inactive">Deactivated ({inactiveDepts})</option>
                         </select>
                     </div>
 
@@ -1882,18 +1913,31 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
                                     </div>
                                 </div>
                                 <div className="org-chart-panel-actions">
-                                    <button type="button" className="org-action-btn" onClick={() => openEdit(selectedDept)}>
-                                        <Pencil size={12} /> Edit
-                                    </button>
-                                    <button type="button" className="org-action-btn" onClick={() => setViewDept(selectedDept)}>
-                                        <Eye size={12} /> Roster
-                                    </button>
-                                    <button type="button" className="org-action-btn org-action-btn--primary" onClick={() => setShowAssignModal(true)}>
-                                        <UserPlus size={12} /> Assign
-                                    </button>
-                                    <button type="button" className="org-action-btn" style={{ color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }} onClick={() => handleDelete(selectedDept)} title="Deactivate department">
-                                        <Trash2 size={12} />
-                                    </button>
+                                    {selectedDept.isActive ? (
+                                        <>
+                                            <button type="button" className="org-action-btn" onClick={() => openEdit(selectedDept)}>
+                                                <Pencil size={12} /> Edit
+                                            </button>
+                                            <button type="button" className="org-action-btn" onClick={() => setViewDept(selectedDept)}>
+                                                <Eye size={12} /> Roster
+                                            </button>
+                                            <button type="button" className="org-action-btn org-action-btn--primary" onClick={() => setShowAssignModal(true)}>
+                                                <UserPlus size={12} /> Assign
+                                            </button>
+                                            <button type="button" className="org-action-btn" style={{ color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }} onClick={() => handleDelete(selectedDept)} title="Deactivate department">
+                                                <Trash2 size={12} />
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <button type="button" className="org-action-btn" onClick={() => setViewDept(selectedDept)}>
+                                                <Eye size={12} /> Roster
+                                            </button>
+                                            <button type="button" className="org-action-btn org-action-btn--primary" onClick={() => handleReactivate(selectedDept)} data-testid="department-reactivate-btn">
+                                                <RotateCcw size={12} /> Reactivate
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             </div>
 
@@ -2076,14 +2120,16 @@ function DepartmentsView({ departments, employees, positions, onRefresh }: {
 
 // ─── Positions Table ──────────────────────────────────────────────────────────
 
-function PositionsView({ positions, departments, employees, onRefresh }: {
-    positions: PosDTO[]; departments: DeptDTO[]; employees: EmployeeDTO[]; onRefresh: () => void;
+function PositionsView({ positions, departments, employees, onPositionsChanged }: {
+    positions: PosDTO[]; departments: DeptDTO[]; employees: EmployeeDTO[];
+    /** Re-fetches only the position list. */
+    onPositionsChanged: () => void;
 }) {
     const { success, error } = useToast();
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [filterDept, setFilterDept] = useState('');
-    const [showDeactivatedOnly, setShowDeactivatedOnly] = useState(false);
+    const [statusFilter, setStatusFilter] = useState<'active' | 'deactivated'>('active');
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState<PosDTO | null>(null);
     const [formName, setFormName] = useState('');
@@ -2093,8 +2139,9 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
     const [confirm, setConfirm] = useState<ConfirmState>(CONFIRM_CLOSED);
     const [viewPos, setViewPos] = useState<PosDTO | null>(null);
 
+    const showingDeactivated = statusFilter === 'deactivated';
     const filtered = positions.filter(p => {
-        if (showDeactivatedOnly && p.isActive) return false;
+        if (p.isActive === showingDeactivated) return false;
         if (filterDept && p.departmentId !== filterDept) return false;
         if (!search) return true;
         const q = search.toLowerCase();
@@ -2103,6 +2150,8 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
     const paged = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
     const totalPages = Math.ceil(filtered.length / PER_PAGE) || 1;
     const activePositions = positions.filter(p => p.isActive).length;
+    const inactivePositions = positions.length - activePositions;
+    const activeDepartments = departments.filter(d => d.isActive);
 
     const openCreate = () => { setEditing(null); setFormName(''); setFormDeptId(''); setApiErr(''); setShowForm(true); };
     const openEdit = (p: PosDTO) => { setEditing(p); setFormName(p.name); setFormDeptId(p.departmentId); setApiErr(''); setShowForm(true); };
@@ -2118,7 +2167,7 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
             }
             success(editing ? 'Position updated.' : 'Position created.');
             setShowForm(false);
-            onRefresh();
+            onPositionsChanged();
         } catch (err: any) {
             setApiErr(err.response?.data?.message || err.response?.data?.Message || 'Failed to save position.');
         } finally {
@@ -2144,9 +2193,29 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
                     await api.delete(`/api/job-positions/${p.id}`);
                     success('Position deactivated.');
                     setConfirm(CONFIRM_CLOSED);
-                    onRefresh();
+                    onPositionsChanged();
                 } catch (err: any) {
                     error(err.response?.data?.message || err.response?.data?.Message || 'Failed.');
+                    setConfirm(CONFIRM_CLOSED);
+                }
+            },
+        });
+    };
+
+    const handleReactivate = (p: PosDTO) => {
+        setConfirm({
+            isOpen: true, variant: 'success', title: 'Reactivate Position?',
+            description: <>Reactivate <strong>{p.name}</strong>{p.departmentName ? <> in <strong>{p.departmentName}</strong></> : null}? It becomes available again for employee assignments.</>,
+            confirmLabel: 'Reactivate',
+            onConfirm: async () => {
+                try {
+                    await api.patch(`/api/job-positions/${p.id}/activate`);
+                    success('Position reactivated.');
+                    setConfirm(CONFIRM_CLOSED);
+                    onPositionsChanged();
+                } catch (err: any) {
+                    // e.g. the parent department is inactive, or an active position already uses this name.
+                    error(err.response?.data?.message || err.response?.data?.Message || 'Failed to reactivate position.');
                     setConfirm(CONFIRM_CLOSED);
                 }
             },
@@ -2160,16 +2229,18 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
             <div className="org-stats-grid">
                 <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={positions.length} subtext="Across all departments" variant='teal' />
                 <StatusCard icon={<CheckCircle2 size={18} />} label="Active" value={activePositions} subtext="Currently operational" variant="success" />
-                <StatusCard icon={<XCircle size={18} />} label="Inactive" value={positions.length - activePositions} subtext="Deactivated" variant="warning" />
-                <StatusCard icon={<Building2 size={18} />} label="Departments" value={departments.length} subtext="Available" variant='teal' />
+                <StatusCard icon={<XCircle size={18} />} label="Inactive" value={inactivePositions} subtext="Deactivated" variant="warning" />
+                <StatusCard icon={<Building2 size={18} />} label="Departments" value={activeDepartments.length} subtext="Active" variant='teal' />
             </div>
 
             <DataTable
-                title="Job Positions" totalResults={filtered.length}
+                title={showingDeactivated ? 'Deactivated Job Positions' : 'Job Positions'} totalResults={filtered.length}
                 searchQuery={search} setSearchQuery={v => { setSearch(v); setPage(1); }}
                 searchPlaceholder="Search by name or department…"
                 headers={['Position', 'Department', 'Status', 'Users', 'Actions']}
-                loading={false} emptyMessage="No positions found." emptyIcon={<Briefcase size={20} />}
+                loading={false}
+                emptyMessage={showingDeactivated ? 'No deactivated positions found.' : 'No active positions found.'}
+                emptyIcon={<Briefcase size={20} />}
                 actionButton={{ label: 'Add Position', icon: <Plus size={14} />, onClick: openCreate }}
                 currentPage={page} totalPages={totalPages} onPageChange={setPage}
                 filterElements={
@@ -2179,19 +2250,26 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
                             onChange={val => { setFilterDept(val); setPage(1); }}
                             placeholder="All Departments"
                             searchPlaceholder="Search departments..."
-                            options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
+                            // Deactivated positions can belong to deactivated departments, so list every department there.
+                            options={(showingDeactivated ? departments : activeDepartments).map(d => ({ value: d.id, label: d.name }))}
                             width={180}
                         />
                         <button
                             type="button"
-                            className={`btn ${showDeactivatedOnly ? 'btn-primary' : 'btn-outline'}`}
-                            onClick={() => { setShowDeactivatedOnly(prev => !prev); setPage(1); }}
-                            aria-pressed={showDeactivatedOnly}
+                            className={`btn ${showingDeactivated ? 'btn-primary' : 'btn-outline'}`}
+                            onClick={() => {
+                                const next = showingDeactivated ? 'active' : 'deactivated';
+                                if (next === 'active' && filterDept && !activeDepartments.some(d => d.id === filterDept)) setFilterDept('');
+                                setStatusFilter(next);
+                                setPage(1);
+                            }}
+                            aria-pressed={showingDeactivated}
+                            aria-label={showingDeactivated ? 'Show active positions' : 'Show deactivated positions'}
                             data-testid="positions-show-deactivated-btn"
                             style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, whiteSpace: 'nowrap' }}
                         >
-                            <XCircle size={14} />
-                            <span>{showDeactivatedOnly ? 'Showing Deactivated' : 'Show Deactivated'} ({positions.length - activePositions})</span>
+                            {showingDeactivated ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                            <span>{showingDeactivated ? `Show Active (${activePositions})` : `Show Deactivated (${inactivePositions})`}</span>
                         </button>
                     </div>
                 }
@@ -2212,10 +2290,13 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
                         <td><StatusBadge status={p.isActive ? 'Active' : 'Inactive'} /></td>
                         <td><span style={{ fontWeight: 500, fontSize: 13 }}>{p.userCount}</span></td>
                         <td>
-                            <ActionsDropdown actions={[
+                            <ActionsDropdown actions={p.isActive ? [
                                 { label: 'View Members', icon: <Eye size={13} />, onClick: () => setViewPos(p) },
                                 { label: 'Edit', icon: <Pencil size={13} />, onClick: () => openEdit(p) },
                                 { label: 'Deactivate', icon: <Trash2 size={13} />, onClick: () => handleDelete(p), variant: 'danger' },
+                            ] : [
+                                { label: 'View Members', icon: <Eye size={13} />, onClick: () => setViewPos(p) },
+                                { label: 'Reactivate', icon: <RotateCcw size={13} />, onClick: () => handleReactivate(p) },
                             ]} />
                         </td>
                     </tr>
@@ -2243,7 +2324,7 @@ function PositionsView({ positions, departments, employees, onRefresh }: {
                             onChange={val => setFormDeptId(val)}
                             placeholder="Select department"
                             searchPlaceholder="Search departments..."
-                            options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
+                            options={activeDepartments.map(d => ({ value: d.id, label: d.name }))}
                             width="100%"
                         />
                     </div>
@@ -2635,6 +2716,12 @@ const isLocalMockOrgEnabled = (): boolean =>
         import.meta.env.VITE_LOCAL_MOCK_ORG_STRUCTURE === 'true'
     );
 
+// API list responses arrive as ApiResponse<PagedResult<T>>, ApiResponse<T[]> or a bare array.
+const unwrapList = (res: { data: any }) => {
+    const d = res.data?.data ?? res.data;
+    return d?.items ?? d ?? null;
+};
+
 const getLocalMockOrgData = () => {
     if (!isLocalMockOrgEnabled()) return null;
     const mods = (import.meta as any).glob('./orgStructureLocalMockData.ts', { eager: true }) as Record<string, any>;
@@ -2686,20 +2773,39 @@ export default function OrgStructureTab({
             { key: 'transfers', label: 'Transfers' },
         ];
 
+    // Managers see deactivated departments/positions so they can filter and reactivate them;
+    // the Coordinator org chart stays active-only. pageSize=100 avoids the API's default page of 10.
+    const listQuery = `pageNumber=1&pageSize=100${isCoordinatorView ? '' : '&includeInactive=true'}`;
+    const departmentsUrl = `/api/Department?${listQuery}`;
+    const positionsUrl = `/api/job-positions?${listQuery}`;
+
+    // Targeted refreshes: a department/position mutation re-fetches only its own list
+    // instead of all four org endpoints. On failure the current list is kept.
+    const refreshDepartments = async () => {
+        try {
+            const depts = unwrapList(await api.get<DeptDTO[]>(departmentsUrl)) as DeptDTO[] | null;
+            if (Array.isArray(depts)) setDepartments(depts);
+        } catch { /* keep current list */ }
+    };
+
+    const refreshPositions = async () => {
+        try {
+            const pos = unwrapList(await api.get<PosDTO[]>(positionsUrl)) as PosDTO[] | null;
+            if (Array.isArray(pos)) setPositions(pos);
+        } catch { /* keep current list */ }
+    };
+
     const fetchAll = async () => {
         setLoading(true);
         const mock = getLocalMockOrgData();
         try {
             const [deptRes, posRes, empRes, teamRes] = await Promise.all([
-                api.get<DeptDTO[]>('/api/Department'),
-                api.get<PosDTO[]>('/api/job-positions?pageSize=100'),
+                api.get<DeptDTO[]>(departmentsUrl),
+                api.get<PosDTO[]>(positionsUrl),
                 api.get<EmployeeDTO[]>('/api/user'),
                 api.get('/api/Team?pageNumber=1&pageSize=200').catch(() => ({ data: null })),
             ]);
-            const fromResponse = (res: { data: any }) => {
-                const d = res.data?.data ?? res.data;
-                return d?.items ?? d ?? null;
-            };
+            const fromResponse = unwrapList;
             const depts = fromResponse(deptRes) as DeptDTO[] | null;
             const pos = fromResponse(posRes) as PosDTO[] | null;
             const emps = fromResponse(empRes) as EmployeeDTO[] | null;
@@ -2761,11 +2867,11 @@ export default function OrgStructureTab({
                 nextTeams.forEach(t => { if (t.departmentId) scopedDeptIds.add(t.departmentId.toLowerCase()); });
 
                 if (scopedDeptIds.size > 0) {
-                    nextDepts = nextDepts.filter(d => scopedDeptIds.has(d.departmentId.toLowerCase()));
+                    nextDepts = nextDepts.filter(d => Boolean(d.id) && scopedDeptIds.has(d.id.toLowerCase()));
                     const scopedPosIds = new Set(nextEmps.map(e => e.jobPositionId?.toLowerCase()).filter(Boolean) as string[]);
                     nextPos = nextPos.filter(p =>
                         (p.departmentId && scopedDeptIds.has(p.departmentId.toLowerCase())) ||
-                        scopedPosIds.has(p.jobPositionId.toLowerCase())
+                        (Boolean(p.id) && scopedPosIds.has(p.id.toLowerCase()))
                     );
                 }
             }
@@ -2902,9 +3008,11 @@ export default function OrgStructureTab({
                     employees={employees}
                     positions={positions}
                     onRefresh={fetchAll}
+                    onDepartmentsChanged={refreshDepartments}
+                    onPositionsChanged={refreshPositions}
                 />
             )}
-            {!isCoordinatorView && subTab === 'positions' && <PositionsView positions={positions} departments={departments} employees={employees} onRefresh={fetchAll} />}
+            {!isCoordinatorView && subTab === 'positions' && <PositionsView positions={positions} departments={departments} employees={employees} onPositionsChanged={refreshPositions} />}
             {!isCoordinatorView && subTab === 'transfers' && <TransfersView employees={employees} departments={departments} positions={positions} onRefresh={fetchAll} />}
         </div>
     );
