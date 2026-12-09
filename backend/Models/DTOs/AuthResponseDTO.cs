@@ -62,6 +62,15 @@ public class AuthResponseDTO
     [JsonIgnore]
     public string? IssuedTrustedDeviceCookieValue { get; set; }
 
+    /// <summary>
+    /// Cookie expiry when <see cref="IssuedTrustedDeviceCookieValue"/> carries other accounts' tokens too (or no token
+    /// of this user): the newest possible trust horizon, so the shared cookie never dies with the oldest account's
+    /// trust. Each device's own expiry stays absolute on the server. When null, <see cref="TrustedDeviceExpiresAt"/>
+    /// is used. Never serialized.
+    /// </summary>
+    [JsonIgnore]
+    public DateTime? IssuedTrustedDeviceCookieExpiresAt { get; set; }
+
     /// <summary>Tells AuthController to delete a revoked, expired or tampered trusted-device cookie. Never serialized.</summary>
     [JsonIgnore]
     public bool ClearTrustedDeviceCookie { get; set; }

@@ -469,14 +469,14 @@ public class AuthController : ControllerBase
         if (!userId.HasValue)
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
 
-        var result = await _authService.RevokeTrustedDeviceAsync(userId.Value, deviceId, GetIpAddress(), ReadTrustedDeviceCookie());
+        var cookieMutation = new TrustedDeviceCookieMutation();
+        var result = await _authService.RevokeTrustedDeviceAsync(
+            userId.Value, deviceId, GetIpAddress(), ReadTrustedDeviceCookie(), cookieMutation);
         if (!result.IsSuccess)
             return NotFound(result);
 
-        // Data is true when the removed device is this browser
-        if (result.Data)
-            ClearTrustedDeviceCookie();
-
+        // When the removed device is this browser only its token leaves the cookie; other accounts keep theirs
+        ApplyTrustedDeviceCookieMutation(cookieMutation);
         return Ok(result);
     }
 
@@ -489,8 +489,10 @@ public class AuthController : ControllerBase
         if (!userId.HasValue)
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
 
-        var result = await _authService.RevokeAllTrustedDevicesAsync(userId.Value, GetIpAddress());
-        ClearTrustedDeviceCookie();
+        var cookieMutation = new TrustedDeviceCookieMutation();
+        var result = await _authService.RevokeAllTrustedDevicesAsync(
+            userId.Value, GetIpAddress(), ReadTrustedDeviceCookie(), cookieMutation);
+        ApplyTrustedDeviceCookieMutation(cookieMutation);
         return Ok(result);
     }
 
@@ -578,9 +580,20 @@ public class AuthController : ControllerBase
         if (data is null)
             return;
 
-        if (!string.IsNullOrEmpty(data.IssuedTrustedDeviceCookieValue) && data.TrustedDeviceExpiresAt.HasValue)
-            SetTrustedDeviceCookie(data.IssuedTrustedDeviceCookieValue, data.TrustedDeviceExpiresAt.Value);
+        // A jar shared with other accounts carries its own (newest) expiry; a single token uses the device's
+        var expiresAt = data.IssuedTrustedDeviceCookieExpiresAt ?? data.TrustedDeviceExpiresAt;
+        if (!string.IsNullOrEmpty(data.IssuedTrustedDeviceCookieValue) && expiresAt.HasValue)
+            SetTrustedDeviceCookie(data.IssuedTrustedDeviceCookieValue, expiresAt.Value);
         else if (data.ClearTrustedDeviceCookie)
+            ClearTrustedDeviceCookie();
+    }
+
+    /// <summary>Writes the cookie that is left after a revocation, deletes it when empty, or leaves it untouched.</summary>
+    private void ApplyTrustedDeviceCookieMutation(TrustedDeviceCookieMutation mutation)
+    {
+        if (!string.IsNullOrEmpty(mutation.UpdatedCookieValue) && mutation.ExpiresAtUtc.HasValue)
+            SetTrustedDeviceCookie(mutation.UpdatedCookieValue, mutation.ExpiresAtUtc.Value);
+        else if (mutation.ClearCookie)
             ClearTrustedDeviceCookie();
     }
 

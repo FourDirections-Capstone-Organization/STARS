@@ -50,9 +50,38 @@ public interface IAuthService
     // Trusted devices ("Remember this device"): self-service view and revocation
     Task<ApiResponseDTO<TrustedDevicesListResponseDTO>> GetTrustedDevicesAsync(Guid userId, string? currentDeviceToken = null);
 
-    /// <summary>Revokes one of the user's trusted devices. On success, Data is true when it was the device that made the request.</summary>
-    Task<ApiResponseDTO<bool>> RevokeTrustedDeviceAsync(Guid userId, Guid deviceId, string? ipAddress = null, string? currentDeviceToken = null);
+    /// <summary>
+    /// Revokes one of the user's trusted devices. On success, Data is true when it was the device that made the request;
+    /// <paramref name="cookieMutation"/> then receives the cookie without that token (other accounts' tokens stay).
+    /// </summary>
+    Task<ApiResponseDTO<bool>> RevokeTrustedDeviceAsync(
+        Guid userId, Guid deviceId, string? ipAddress = null, string? currentDeviceToken = null,
+        TrustedDeviceCookieMutation? cookieMutation = null);
 
-    /// <summary>Revokes every trusted device of the user. On success, Data is the number revoked.</summary>
-    Task<ApiResponseDTO<int>> RevokeAllTrustedDevicesAsync(Guid userId, string? ipAddress = null);
+    /// <summary>
+    /// Revokes every trusted device of the user. On success, Data is the number revoked. <paramref name="cookieMutation"/>
+    /// receives the cookie without this user's tokens; other accounts' tokens on the same browser stay.
+    /// </summary>
+    Task<ApiResponseDTO<int>> RevokeAllTrustedDevicesAsync(
+        Guid userId, string? ipAddress = null, string? currentDeviceToken = null,
+        TrustedDeviceCookieMutation? cookieMutation = null);
+}
+
+/// <summary>
+/// How the controller must rewrite the multi-account trusted-device cookie after a revocation: write
+/// <see cref="UpdatedCookieValue"/> when other accounts' tokens remain, delete the cookie when none do, or leave it
+/// alone. Holds a raw cookie value, so it is never serialized into a response body (SEC-06) nor logged (SEC-18).
+/// </summary>
+public sealed class TrustedDeviceCookieMutation
+{
+    /// <summary>The remaining "{selector}.{validator}~..." jar to write back.</summary>
+    public string? UpdatedCookieValue { get; set; }
+
+    /// <summary>Expiry for <see cref="UpdatedCookieValue"/>.</summary>
+    public DateTime? ExpiresAtUtc { get; set; }
+
+    /// <summary>No token is left: delete the cookie.</summary>
+    public bool ClearCookie { get; set; }
+
+    public bool HasMutation => ClearCookie || !string.IsNullOrEmpty(UpdatedCookieValue);
 }
