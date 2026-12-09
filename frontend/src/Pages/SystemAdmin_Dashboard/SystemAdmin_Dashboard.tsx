@@ -3768,8 +3768,10 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
     return (
         <div className="dashboard-content">
             <div className="mgr-profile-grid">
-                {/* ── ID Card Profile ── */}
-                <div className="card" style={{ overflow: 'hidden', padding: 0 }}>
+                {/* ── Left Column: ID Card Profile + Account Overview ── */}
+                <div className="mgr-profile-side-stack">
+                    {/* ── ID Card Profile ── */}
+                    <div className="card" style={{ overflow: 'hidden', padding: 0 }}>
                     <div className="mgr-profile-hero">
                         <div className="mgr-profile-avatar">{avatarInitial}</div>
                         <h2 className="mgr-profile-name">{displayName}</h2>
@@ -3828,7 +3830,26 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                     </div>
                 </div>
 
-                {/* ── Right Column: Security + Account Overview ── */}
+                    {/* ── Account Overview ── */}
+                    <div className="card">
+                        <div className="card-header-layout"><h3>Account Overview</h3></div>
+                        <div className="system-status-list">
+                            {[
+                                { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
+                                { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
+                                { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
+                            ].map(({ icon: Icon, bg, name, detail }) => (
+                                <div key={name} className="system-status-item">
+                                    <div className={`system-icon ${bg}`}><Icon size={16} /></div>
+                                    <div className="system-info"><span className="system-name">{name}</span><span className="system-detail">{detail}</span></div>
+                                    <span className="mgr-status-pill mgr-status-pill--navy">Full Access</span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+
+                {/* ── Right Column: Security ── */}
                 <div className="mgr-profile-side-stack">
                     {/* ── Security Settings ── */}
                     <div className="card">
@@ -3864,24 +3885,6 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                         )}
                         <AuthenticatorSetupCard />
                         <TrustedDevicesCard />
-                    </div>
-
-                    {/* ── Account Overview ── */}
-                    <div className="card">
-                        <div className="card-header-layout"><h3>Account Overview</h3></div>
-                        <div className="system-status-list">
-                            {[
-                                { icon: Users, bg: 'bg-primary', name: 'Manage Employees', detail: 'Register, edit, and deactivate accounts' },
-                                { icon: Truck, bg: 'bg-warning', name: 'Delivery Oversight', detail: 'View and manage all deliveries' },
-                                { icon: BarChart3, bg: 'bg-success', name: 'Analytics & Reports', detail: 'Access system-wide reports' },
-                            ].map(({ icon: Icon, bg, name, detail }) => (
-                                <div key={name} className="system-status-item">
-                                    <div className={`system-icon ${bg}`}><Icon size={16} /></div>
-                                    <div className="system-info"><span className="system-name">{name}</span><span className="system-detail">{detail}</span></div>
-                                    <span className="mgr-status-pill mgr-status-pill--navy">Full Access</span>
-                                </div>
-                            ))}
-                        </div>
                     </div>
                 </div>
             </div>
