@@ -3291,8 +3291,8 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                     </div>
                                 </div>
 
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                                    <div className="ai-emp-search" style={{ flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
+                                    <div className="ai-emp-search" style={{ flex: '0 1 320px', maxWidth: 320, width: '100%' }}>
                                         <Search size={14} className="ai-search-icon" />
                                         <input
                                             type="text"
@@ -3321,7 +3321,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                         {[1, 2, 3].map(i => <div key={i} className="ai-skeleton-row" />)}
                                     </div>
                                 ) : filteredEmployees.length > 0 ? (
-                                    <div className="ai-emp-list" style={{ maxHeight: 240, overflowY: 'auto', marginTop: 8 }}>
+                                    <div className="ai-emp-list" style={{ maxHeight: 380, overflowY: 'auto', marginTop: 8 }}>
                                         {/* Option to keep scope as Whole Team or Whole Dept */}
                                         <div
                                             className={`ai-emp-row${!selectedEmployeeId ? ' selected' : ''}`}
