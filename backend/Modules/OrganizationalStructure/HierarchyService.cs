@@ -244,6 +244,31 @@ public class HierarchyService : IHierarchyService
         if (emp is null)
             return ApiResponseDTO<EmployeeDashboardDTO>.Failure("Employee not found");
 
+        if (requestUserRole == UserRole.Coordinator && employeeId != requestUserId)
+        {
+            var coordinator = await _db.Users
+                .AsNoTracking()
+                .Select(u => new { u.Id, u.DepartmentId })
+                .FirstOrDefaultAsync(u => u.Id == requestUserId);
+
+            var isInCoordinatorTeam = await _db.TeamMembers
+                .AsNoTracking()
+                .AnyAsync(tm => tm.UserId == employeeId
+                    && tm.Team != null
+                    && tm.Team.IsActive
+                    && tm.Team.TeamLeaderId == requestUserId);
+
+            var isInCoordinatorDepartment = coordinator?.DepartmentId != null
+                && emp.DepartmentId == coordinator.DepartmentId
+                && emp.Role != UserRole.Manager;
+
+            if (!isInCoordinatorTeam && !isInCoordinatorDepartment)
+            {
+                throw new UnauthorizedAccessException(
+                    "You do not have permission to view this employee dashboard. Only Managers or the assigned Coordinator can access this employee's overview.");
+            }
+        }
+
         var reportsTo = await ResolveSupervisorAsync(emp);
 
         var presenceStatus = emp.LastActivityAt.HasValue

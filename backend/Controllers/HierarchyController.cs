@@ -39,7 +39,7 @@ public class HierarchyController : ControllerBase
     }
 
     [HttpGet("employee/{id:guid}/dashboard")]
-    [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
+    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> GetEmployeeDashboard(Guid id)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -51,11 +51,18 @@ public class HierarchyController : ControllerBase
         if (!Enum.TryParse<UserRole>(userRoleStr, true, out var requestUserRole))
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid role"));
 
-        var result = await _hierarchyService.GetEmployeeDashboardAsync(id, requestUserId, requestUserRole);
-        if (!result.IsSuccess)
-            return NotFound(result);
+        try
+        {
+            var result = await _hierarchyService.GetEmployeeDashboardAsync(id, requestUserId, requestUserRole);
+            if (!result.IsSuccess)
+                return NotFound(result);
 
-        return Ok(result);
+            return Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, ApiResponseDTO<object>.Failure(ex.Message));
+        }
     }
 
 

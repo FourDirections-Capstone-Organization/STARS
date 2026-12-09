@@ -185,7 +185,7 @@ export default function EmployeeDashboard({
                 setIsUnauthorized(true);
                 setError(
                     status === 403 || /forbidden|permission/i.test(message)
-                        ? 'You do not have permission to view this employee dashboard. Only Managers can access this organizational overview.'
+                        ? 'You do not have permission to view this employee dashboard. Only Managers or the assigned Coordinator can access this organizational overview.'
                         : 'Your session has expired or you are unauthorized. Please log in again.'
                 );
             } else if (status === 400 || /guid|uuid|invalid\s*(guid|id|identifier|format)|malformed/i.test(message)) {
@@ -242,7 +242,7 @@ export default function EmployeeDashboard({
                     </div>
                     <h2 className="ed-state-title">Access Restricted</h2>
                     <p className="ed-state-description">
-                        {error || 'You do not have permission to view this employee dashboard. Only Managers can access this organizational overview.'}
+                        {error || 'You do not have permission to view this employee dashboard. Only Managers or the assigned Coordinator can access this organizational overview.'}
                     </p>
                     <div className="ed-state-actions">
                         {onBack && (

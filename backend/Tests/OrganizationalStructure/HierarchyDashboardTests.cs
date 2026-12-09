@@ -581,4 +581,113 @@ public class HierarchyDashboardTests
         Assert.Equal(staff.Id, apiResponse.Data.EmployeeId);
         Assert.Equal("Dick Grayson", apiResponse.Data.FullName);
     }
+
+    [Fact]
+    public async Task HierarchyController_GetEmployeeDashboard_CoordinatorTeamMember_ReturnsOk()
+    {
+        using var db = CreateDbContext();
+        var service = CreateHierarchyService(db);
+        var controller = new HierarchyController(service);
+
+        var dept = new Department { Id = Guid.NewGuid(), Name = "Dispatch", IsActive = true };
+        var coordinator = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-COORD-010",
+            Email = "coord10@speedex.com",
+            PasswordHash = "hash",
+            FirstName = "Clark",
+            LastName = "Kent",
+            Role = UserRole.Coordinator,
+            DepartmentId = dept.Id,
+            IsActive = true
+        };
+        var member = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-STAFF-010",
+            Email = "staff10@speedex.com",
+            PasswordHash = "hash",
+            FirstName = "Jimmy",
+            LastName = "Olsen",
+            Role = UserRole.Courier,
+            IsActive = true
+        };
+        var team = new Team
+        {
+            Id = Guid.NewGuid(),
+            Name = "Alpha Dispatch",
+            TeamLeaderId = coordinator.Id,
+            DepartmentId = dept.Id,
+            IsActive = true
+        };
+        var membership = new TeamMember
+        {
+            Id = Guid.NewGuid(),
+            TeamId = team.Id,
+            UserId = member.Id
+        };
+
+        db.Departments.Add(dept);
+        db.Users.AddRange(coordinator, member);
+        db.Teams.Add(team);
+        db.TeamMembers.Add(membership);
+        await db.SaveChangesAsync();
+
+        controller.ControllerContext = CreateControllerContext(coordinator.Id, "Coordinator");
+
+        var response = await controller.GetEmployeeDashboard(member.Id);
+
+        var okResult = Assert.IsType<OkObjectResult>(response);
+        var apiResponse = Assert.IsAssignableFrom<ApiResponseDTO<EmployeeDashboardDTO>>(okResult.Value);
+        Assert.True(apiResponse.IsSuccess);
+        Assert.Equal(member.Id, apiResponse.Data!.EmployeeId);
+        Assert.Equal("Jimmy Olsen", apiResponse.Data.FullName);
+    }
+
+    [Fact]
+    public async Task HierarchyController_GetEmployeeDashboard_CoordinatorOutOfScope_Returns403()
+    {
+        using var db = CreateDbContext();
+        var service = CreateHierarchyService(db);
+        var controller = new HierarchyController(service);
+
+        var deptA = new Department { Id = Guid.NewGuid(), Name = "Dispatch", IsActive = true };
+        var deptB = new Department { Id = Guid.NewGuid(), Name = "Finance", IsActive = true };
+        var coordinator = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-COORD-011",
+            Email = "coord11@speedex.com",
+            PasswordHash = "hash",
+            FirstName = "Diana",
+            LastName = "Prince",
+            Role = UserRole.Coordinator,
+            DepartmentId = deptA.Id,
+            IsActive = true
+        };
+        var otherEmployee = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "EMP-STAFF-011",
+            Email = "staff11@speedex.com",
+            PasswordHash = "hash",
+            FirstName = "Barry",
+            LastName = "Allen",
+            Role = UserRole.Encoder,
+            DepartmentId = deptB.Id,
+            IsActive = true
+        };
+
+        db.Departments.AddRange(deptA, deptB);
+        db.Users.AddRange(coordinator, otherEmployee);
+        await db.SaveChangesAsync();
+
+        controller.ControllerContext = CreateControllerContext(coordinator.Id, "Coordinator");
+
+        var response = await controller.GetEmployeeDashboard(otherEmployee.Id);
+
+        var statusResult = Assert.IsType<ObjectResult>(response);
+        Assert.Equal(403, statusResult.StatusCode);
+    }
 }
