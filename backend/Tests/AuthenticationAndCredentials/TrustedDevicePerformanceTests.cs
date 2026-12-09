@@ -171,6 +171,113 @@ public class TrustedDevicePerformanceTests
         Assert.True(p50 < BudgetMs, $"p50 was {p50:F4} ms, expected < {BudgetMs} ms");
     }
 
+    [Fact]
+    public void CookieJar_ParseAndUpsertWithTenAccounts_P50UnderFiftyMicroseconds()
+    {
+        const int maxTokens = 10;
+        var accounts = Enumerable.Range(0, maxTokens).Select(_ => TrustedDeviceTokenHelper.GenerateToken()).ToArray();
+        var jar = string.Join(TrustedDeviceTokenHelper.JarSeparator, accounts.Select(a => a.CookieValue));
+        var eleventh = TrustedDeviceTokenHelper.GenerateToken();
+
+        // EC-MA03 / EC-MA04: a full jar stays at 10 tokens; the 11th account evicts the oldest one only
+        string Cycle()
+        {
+            var entries = TrustedDeviceTokenHelper.ParseCookieJar(jar, maxTokens, out var malformed);
+            Assert.Equal(maxTokens, entries.Count);
+            Assert.False(malformed);
+            return TrustedDeviceTokenHelper.UpsertToken(jar, eleventh.CookieValue, maxTokens);
+        }
+
+        var updated = Cycle();
+        var parsed = TrustedDeviceTokenHelper.ParseCookieJar(updated, maxTokens, out _);
+        Assert.Equal(maxTokens, parsed.Count);
+        Assert.Equal(eleventh.Selector, parsed[^1].Selector);
+        Assert.DoesNotContain(parsed, e => e.Selector == accounts[0].Selector);
+        Assert.Equal(accounts[1].Selector, parsed[0].Selector);
+        // 10 x 66-char tokens + 9 separators, plus the 23-byte cookie name: 692 bytes, far below 4,096
+        Assert.Equal(maxTokens * TrustedDeviceTokenHelper.CookieValueLength + (maxTokens - 1), updated.Length);
+
+        for (var i = 0; i < 200; i++)
+            _ = Cycle();
+
+        var samples = new double[Iterations];
+        for (var i = 0; i < Iterations; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            _ = Cycle();
+            samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        Array.Sort(samples);
+        var p50 = samples[Iterations / 2];
+        var p99 = samples[(int)(Iterations * 0.99)];
+        _output.WriteLine($"ParseCookieJar + UpsertToken (10 accounts, {updated.Length}-char jar) over {Iterations} runs: p50 {p50 * 1000:F2} us, p99 {p99 * 1000:F2} us");
+        Assert.True(p50 < 0.05, $"p50 was {p50:F5} ms, expected < 0.05 ms");
+    }
+
+    [Theory]
+    [InlineData("revoked")]
+    [InlineData("expired")]
+    [InlineData("crossUser")]
+    public async Task MultiAccountJar_CacheFirstRejection_UnderHalfMillisecondWithZeroDatabaseAccess(string scenario)
+    {
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var cache = new MemoryTrustedDeviceCache(memory);
+        var user = NewUser();
+        var now = DateTime.UtcNow;
+
+        // Nine other accounts trust this browser and are live in the cache
+        var foreign = Enumerable.Range(0, 9).Select(_ => TrustedDeviceTokenHelper.GenerateToken()).ToArray();
+        foreach (var token in foreign)
+            cache.Set(Entry(token, Guid.NewGuid(), now.AddDays(20)));
+
+        // The tenth token is this user's dead token, or one more foreign token for crossUser
+        var tenth = TrustedDeviceTokenHelper.GenerateToken();
+        switch (scenario)
+        {
+            case "revoked":
+                cache.MarkRevoked(tenth.Selector, user.Id, now.AddDays(10));
+                break;
+            case "expired":
+                cache.Set(Entry(tenth, user.Id, now.AddHours(1)));
+                now = now.AddHours(2);
+                break;
+            default:
+                cache.Set(Entry(tenth, Guid.NewGuid(), now.AddDays(10)));
+                break;
+        }
+
+        var cookie = string.Join(TrustedDeviceTokenHelper.JarSeparator, foreign.Select(t => t.CookieValue).Append(tenth.CookieValue));
+        var foreignJar = string.Join(TrustedDeviceTokenHelper.JarSeparator, foreign.Select(t => t.CookieValue));
+
+        // The context is disposed: any PostgreSQL/EF access while evaluating the jar would throw
+        var auth = CreateAuthService(DisposedDb(), cache);
+
+        for (var i = 0; i < 100; i++)
+            await EvaluateJarAsync(auth, user, cookie, now); // JIT warm-up
+
+        var samples = new double[Iterations];
+        for (var i = 0; i < Iterations; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            var (device, clear, updated) = await EvaluateJarAsync(auth, user, cookie, now);
+            samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+
+            Assert.Null(device);
+            Assert.False(clear); // EC-MA06: the other accounts' tokens keep the cookie alive
+            if (scenario == "crossUser")
+                Assert.Null(updated); // only other users' live tokens: the jar is left untouched
+            else
+                Assert.Equal(foreignJar, updated); // only this user's dead selector is pruned
+        }
+
+        Array.Sort(samples);
+        var p50 = samples[Iterations / 2];
+        var p99 = samples[(int)(Iterations * 0.99)];
+        _output.WriteLine($"Multi-account cache-first rejection ({scenario}, 10-token jar): p50 {p50 * 1000:F1} us, p99 {p99 * 1000:F1} us over {Iterations} runs, 0 database queries");
+        Assert.True(p50 < BudgetMs, $"p50 was {p50:F4} ms, expected < {BudgetMs} ms");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -253,12 +360,23 @@ public class TrustedDevicePerformanceTests
     private static async Task<(TrustedDevice? Device, bool ClearCookie)> EvaluateAsync(
         AuthService auth, User user, string? cookie, DateTime now)
     {
+        var (device, clear, _) = await EvaluateJarAsync(auth, user, cookie, now);
+        return (device, clear);
+    }
+
+    /// <summary>Same as <see cref="EvaluateAsync"/>, plus the pruned jar the controller would write back.</summary>
+    private static async Task<(TrustedDevice? Device, bool ClearCookie, string? UpdatedCookieValue)> EvaluateJarAsync(
+        AuthService auth, User user, string? cookie, DateTime now)
+    {
         var info = DeviceInfoParser.Parse(WindowsChrome);
         var task = (Task)EvaluateMethod.Invoke(auth, new object?[] { user, cookie, info, "203.0.113.5", now })!;
         await task.ConfigureAwait(false);
 
         var result = task.GetType().GetProperty("Result")!.GetValue(task)!;
         var type = result.GetType();
-        return ((TrustedDevice?)type.GetProperty("Device")!.GetValue(result), (bool)type.GetProperty("ClearCookie")!.GetValue(result)!);
+        return (
+            (TrustedDevice?)type.GetProperty("Device")!.GetValue(result),
+            (bool)type.GetProperty("ClearCookie")!.GetValue(result)!,
+            (string?)type.GetProperty("UpdatedCookieValue")!.GetValue(result));
     }
 }

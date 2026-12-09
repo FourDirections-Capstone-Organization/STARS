@@ -95,10 +95,12 @@ public static class TrustedDeviceTokenHelper
             var separatorIndex = remaining.IndexOf(JarSeparator);
             var segment = separatorIndex < 0 ? remaining : remaining[..separatorIndex];
 
-            // The length check needs no allocation, so oversized junk costs nothing
+            // The length check needs no allocation, so oversized junk costs nothing; a valid segment's own
+            // string is reused as its raw token instead of being rebuilt
+            string raw;
             if (segment.Length == CookieValueLength
-                && TryParseCookieValue(segment.ToString(), out var selector, out var validator))
-                segments.Add(new ParsedTrustedDeviceToken(selector, validator, $"{selector}{Separator}{validator}"));
+                && TryParseCookieValue(raw = segment.ToString(), out var selector, out var validator))
+                segments.Add(new ParsedTrustedDeviceToken(selector, validator, raw));
             else
                 hasMalformed = true;
 
