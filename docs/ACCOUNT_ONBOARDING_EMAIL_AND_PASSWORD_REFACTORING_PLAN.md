@@ -201,7 +201,7 @@ sequenceDiagram
 ---
 
 ### Phase 2: Frontend Verify-First Onboarding Alignment
-- [ ] **Step 2: Align `SystemAdmin_Dashboard.tsx`, `EmployeeDetailPanel.tsx`, and `email_verification_page.tsx`**
+- [x] **Step 2: Align `SystemAdmin_Dashboard.tsx`, `EmployeeDetailPanel.tsx`, and `email_verification_page.tsx`**
   - **Branch:** `step-2-frontend-verify-first-onboarding-ui`
   - **Target Files:**
     - `frontend/src/Pages/SystemAdmin_Dashboard/SystemAdmin_Dashboard.tsx`
@@ -219,6 +219,10 @@ sequenceDiagram
        - Update **Resend Credentials** confirmation modal copy to note the **24-hour** temporary password expiration and active session revocation.
     4. **Frontend Tests (`EmployeeEmailAndCredentials.test.tsx`):**
        - Verify **Send Verification** is shown for unverified accounts (and **Resend Credentials** is hidden until verified), and **Resend Credentials** works cleanly for verified accounts with updated modal copy.
+  - **Result (2026-12-10):** `EmployeeEmailAndCredentials.test.tsx` **9/9** passed (3 new tests, 1 extended). Full frontend suite **927/928**; production build 0 errors. The 1 failure is pre-existing and unrelated (it fails the same way with these changes stashed): `AnnouncementExpiryAndArchive.test.tsx` › *"validates that Expiry Date must not precede the Effective Date"* hardcodes `2026-12-10T10:00` as a future effective date, which went into the past on 2026-12-10, so a different validation message fires first. Notes from implementing:
+    - The verification page tells the two backend outcomes apart by the success message (`"...login credentials have been sent..."` vs `"...You may now log in."`), since both return `data: true`. Credentials copy also states the 24-hour expiry.
+    - `handleResendCredentials` also returns early for unverified profiles, so the guard does not depend on the button being hidden.
+    - Verification-page tests live in `EmployeeEmailAndCredentials.test.tsx` (new `describe` block) rather than a new file.
 
 ---
 
