@@ -66,4 +66,4 @@ The one frontend failure is pre-existing and unrelated: `AnnouncementExpiryAndAr
 
 ## PR
 
-Listed below once opened.
+[STARS PR #119](https://github.com/FourDirections-Capstone-Organization/STARS/pull/119) into `main`.
