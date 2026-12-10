@@ -150,7 +150,7 @@ sequenceDiagram
 ### Phase 2: Regression, Edge-Case & Performance Verification
 **Step Branch:** `step-2-dept-reactivation-regression-edge-and-perf-tests` (branched from `fix/dept-reactivation-persistence-and-seeding-perf`)
 
-- [ ] **2.1 Backend Unit, Restart-Persistence, Edge-Case & Performance Tests (`backend/Tests/OrganizationalStructure/DepartmentAndJobPositionServiceTests.cs`)**
+- [x] **2.1 Backend Unit, Restart-Persistence, Edge-Case & Performance Tests (`backend/Tests/OrganizationalStructure/DepartmentAndJobPositionServiceTests.cs`)**
   - Add tests covering:
     - **Restart persistence after reactivation (core bug):** Reactivate a deactivated legacy department (e.g., `"Accounting Team"` / `"Forwarding and Delivery Team"`) and a deactivated custom department, then invoke `SeedDefaultDepartmentsAsync()` and `SeedDefaultPositionsAsync()` (simulating server restart / Azure App Service recycle) — assert both departments **remain `IsActive = true`** and retain their assigned `Users` and `JobPositions`.
     - **Restart persistence for newly created custom department:** Create a custom department, assign users and positions, run `SeedDefaultDepartmentsAsync()` — assert it remains active and keeps its users and positions.
@@ -159,9 +159,9 @@ sequenceDiagram
     - **Orphaned active user assignment preserved:** An active user with `DepartmentId == null` or pointing to an inactive department is still assigned to an active canonical department by role on startup, while an active user in an active custom/reactivated department is **not** moved.
     - **Idempotency of `SeedDefaultPositionsAsync()`:** Running `SeedDefaultPositionsAsync()` twice inserts the 9 default positions once and creates zero duplicates on subsequent runs.
     - **Startup Seeding Performance Benchmark (`OrgStructureQueryBenchmarkTests`):** Seed 200 custom/inactive departments + 500 positions + 1,000 users and assert `SeedDefaultDepartmentsAsync()` + `SeedDefaultPositionsAsync()` complete cleanly under `< 100 ms` (verifying elimination of the N+1 startup loop).
-- [ ] **2.2 Frontend Component & Edge-Case Tests (`frontend/src/test/OrgStructureDeactivatedFilter.test.tsx`)**
+- [x] **2.2 Frontend Component & Edge-Case Tests (`frontend/src/test/OrgStructureDeactivatedFilter.test.tsx`)**
   - Add test verifying that while `PATCH /api/Department/{id}/activate` is in flight, the confirmation button is disabled/loading (`confirmLoading`) and repeated clicks do **not** fire duplicate `PATCH` requests.
-- [ ] **2.3 Full Regression Suite**
+- [x] **2.3 Full Regression Suite**
   - Run full backend test suite (`dotnet test backend/Tests/Backend.Tests.csproj`) — verify 0 regressions.
   - Run full frontend test suite (`npm test`), TypeScript typecheck (`npx tsc --noEmit`), and production build (`npm run build`).
   - Commit and merge `step-2-dept-reactivation-regression-edge-and-perf-tests` into `fix/dept-reactivation-persistence-and-seeding-perf`.
