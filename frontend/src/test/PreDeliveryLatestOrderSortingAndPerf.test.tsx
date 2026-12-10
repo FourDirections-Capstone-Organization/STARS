@@ -1,8 +1,8 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import PreDeliveryTab, { DmsPendingOrder } from '../components/PreDeliveryTab/PreDeliveryTab';
-import { syncDmsTaskCompleted } from '../utils/dmsSyncUtils';
+import { syncDmsTaskCompleted, recordCreatedDmsOrder, getCreatedDmsOrderKeys } from '../utils/dmsSyncUtils';
 import api from '../api';
 
 vi.mock('../api', () => ({
@@ -162,5 +162,106 @@ describe('Phase 4: PreDeliveryTab Latest-Order Sorting & Call Optimizations', ()
             (c: any[]) => c[0] === '/api/dms-integration/pending-orders'
         );
         expect(pendingCalls).toHaveLength(0);
+    });
+});
+
+// DMS reuses auto-increment order IDs after a reseed: the waybill decides whether a pending order
+// is already a STARS task; orderId only counts when either side has no waybill (same rule as the backend).
+describe('DMS order ID collision: waybill-authoritative dedup', () => {
+    const newOrder = makeOrder({ orderId: 205, waybillNo: 'WB-2026-918672', recipientName: 'New Lazada Recipient' });
+
+    const pendingCount = () =>
+        screen.getByRole('button', { name: /Awaiting STARS Task/ }).querySelector('.pre-delivery-tab-count')?.textContent;
+
+    const mockApi = (pending: DmsPendingOrder[], deliveries: any[] = []) => {
+        (api.get as any).mockImplementation((url: string) => {
+            if (url === '/api/dms-integration/pending-orders') return Promise.resolve({ data: { data: pending } });
+            if (url === '/api/dms-integration/deliveries') return Promise.resolve({ data: { data: deliveries } });
+            return Promise.resolve({ data: { data: [] } });
+        });
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+    });
+
+    it('Edge 5: a known task with the same dmsOrderId but a different waybill does not hide the new order', async () => {
+        const sameWaybillOrder = makeOrder({ orderId: 150, waybillNo: 'WB-2026-000150', recipientName: 'Linked By Waybill' });
+        const legacyOrder = makeOrder({ orderId: 402, waybillNo: 'WB-2026-000402', recipientName: 'Linked Legacy Row' });
+        mockApi([newOrder, sameWaybillOrder, legacyOrder]);
+
+        const tasks = [
+            { id: 't-old-205', title: 'Delivery to Old Recipient', status: 'Completed', deliveryDetails: { dmsOrderId: 205, dmsWaybillNo: 'WB-2026-000205' } },
+            { id: 't-150', title: 'Delivery to Linked Recipient', status: 'In Progress', deliveryDetails: { dmsOrderId: 777, dmsWaybillNo: ' wb-2026-000150 ' } },
+            { id: 't-402', title: 'Delivery to Legacy Recipient', status: 'In Progress', deliveryDetails: { dmsOrderId: 402, dmsWaybillNo: null } },
+        ];
+
+        render(<PreDeliveryTab tasks={tasks} onCreateTaskForOrder={vi.fn()} />);
+
+        await waitFor(() => expect(screen.getByText('WB-2026-918672')).toBeInTheDocument());
+        expect(screen.queryByText('WB-2026-000150')).not.toBeInTheDocument();
+        expect(screen.queryByText('WB-2026-000402')).not.toBeInTheDocument();
+        expect(pendingCount()).toBe('1');
+    });
+
+    it('Edge 5: a live delivery with the same dmsOrderId but a different waybill does not hide the new order', async () => {
+        const sameWaybillOrder = makeOrder({ orderId: 301, waybillNo: 'WB-2026-000301', recipientName: 'Linked By Waybill' });
+        const legacyOrder = makeOrder({ orderId: 402, waybillNo: 'WB-2026-000402', recipientName: 'Linked Legacy Row' });
+        mockApi([newOrder, sameWaybillOrder, legacyOrder], [
+            { taskId: 'd-old-205', dmsOrderId: 205, dmsWaybillNo: 'WB-2026-000205' },
+            { taskId: 'd-301', dmsOrderId: 999, dmsWaybillNo: 'wb-2026-000301' },
+            { taskId: 'd-402', dmsOrderId: 402, dmsWaybillNo: null },
+        ]);
+
+        render(<PreDeliveryTab onCreateTaskForOrder={vi.fn()} />);
+        await waitFor(() => expect(screen.getByText('WB-2026-918672')).toBeInTheDocument());
+
+        // Live deliveries load when leaving the pending sub-tab
+        fireEvent.click(screen.getByRole('button', { name: /Active Validation Tasks/ }));
+        await waitFor(() =>
+            expect((api.get as any).mock.calls.some((c: any[]) => c[0] === '/api/dms-integration/deliveries')).toBe(true)
+        );
+        fireEvent.click(screen.getByRole('button', { name: /Awaiting STARS Task/ }));
+
+        await waitFor(() => expect(pendingCount()).toBe('1'));
+        expect(screen.getByText('WB-2026-918672')).toBeInTheDocument();
+        expect(screen.queryByText('WB-2026-000301')).not.toBeInTheDocument();
+        expect(screen.queryByText('WB-2026-000402')).not.toBeInTheDocument();
+    });
+
+    it('Edge 6: a legacy bare orderId in localStorage does not hide a new order that has a waybill', async () => {
+        const waybilllessOrder = makeOrder({ orderId: 206, waybillNo: '', recipientName: 'Waybillless Legacy Order' });
+        localStorage.setItem('stars_created_dms_orders', JSON.stringify(['205', '206']));
+        mockApi([newOrder, waybilllessOrder]);
+
+        render(<PreDeliveryTab onCreateTaskForOrder={vi.fn()} />);
+
+        await waitFor(() => expect(screen.getByText('WB-2026-918672')).toBeInTheDocument());
+        // Waybill-less orders still fall back to the bare orderId
+        expect(screen.queryByText('Waybillless Legacy Order')).not.toBeInTheDocument();
+        expect(pendingCount()).toBe('1');
+    });
+
+    it('Edge 6: recordCreatedDmsOrder stores only the normalized waybill, and that hides exactly that order', async () => {
+        recordCreatedDmsOrder(205, '  WB-2026-918672 ');
+        recordCreatedDmsOrder(206);
+        expect(JSON.parse(localStorage.getItem('stars_created_dms_orders') || '[]')).toEqual(['wb-2026-918672', '206']);
+
+        const otherOrder = makeOrder({ orderId: 205, waybillNo: 'WB-2026-000205', recipientName: 'Older Reused Id' });
+        mockApi([newOrder, otherOrder]);
+
+        render(<PreDeliveryTab onCreateTaskForOrder={vi.fn()} />);
+
+        await waitFor(() => expect(screen.getByText('WB-2026-000205')).toBeInTheDocument());
+        expect(screen.queryByText('WB-2026-918672')).not.toBeInTheDocument();
+        expect(pendingCount()).toBe('1');
+    });
+
+    it('Edge 6: keys stored with original waybill casing (AIAssignmentView) are normalized on read', () => {
+        localStorage.setItem('stars_created_dms_orders', JSON.stringify(['WB-2026-918672 ', 205]));
+        const keys = getCreatedDmsOrderKeys();
+        expect(keys.has('wb-2026-918672')).toBe(true);
+        expect(keys.has('205')).toBe(true);
     });
 });
