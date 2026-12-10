@@ -4,7 +4,7 @@
 **Plan:** `docs/archived_implementation_plans/STAKEHOLDER_UI_SECURITY_AND_ORG_CLEANUP_PLAN.md`
 **Source:** 8-page Stakeholder Issue Review PDF (Dec 10, 2026)
 **Branch:** `fix/stakeholder-ui-security-and-org-cleanup` (from `origin/main` at `0360ce7`). Backup: `backup/main-before-stakeholder-ui-security-and-org-cleanup`.
-**Pull request:** see the PR opened from `fix/stakeholder-ui-security-and-org-cleanup` into `main`.
+**Pull request:** https://github.com/FourDirections-Capstone-Organization/STARS/pull/128
 **Dependencies:** no new NuGet or npm packages.
 
 ## 1. Root causes resolved
