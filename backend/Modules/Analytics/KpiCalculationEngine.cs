@@ -1093,7 +1093,7 @@ public class KpiCalculationEngine : IKpiCalculationEngine
     /// <summary>
     /// Normalizes a reporting window to UTC, orders it, and treats a date-only end (00:00:00) as the whole
     /// calendar day (23:59:59.9999999) so same-day tasks and same-day KPI configurations are included.
-    /// Matches ReportService.GetKpiTrackingAsync. Idempotent.
+    /// Idempotent.
     /// </summary>
     public static (DateTime Start, DateTime End) NormalizeDateRange(DateTime startDate, DateTime endDate)
     {

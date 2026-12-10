@@ -6,12 +6,6 @@ namespace Backend.Modules.TaskManagement;
 
 public interface IReportService
 {
-    Task<ApiResponseDTO<KpiTrackingDTO>> GetKpiTrackingAsync(
-        Guid requestUserId,
-        UserRole requestUserRole,
-        Guid? requestUserDepartmentId,
-        KpiFilterDTO? filters = null);
-
     Task<ApiResponseDTO<PerformanceReportDTO>> GeneratePerformanceReportAsync(
         PerformanceReportFilterDTO filters,
         Guid requestUserId,
