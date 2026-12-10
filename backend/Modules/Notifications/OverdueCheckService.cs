@@ -52,7 +52,7 @@ public class OverdueCheckService : BackgroundService
         }
     }
 
-    private async Task CheckOverdueTasksAsync(CancellationToken stoppingToken)
+    public async Task CheckOverdueTasksAsync(CancellationToken stoppingToken)
     {
         using var scope = _serviceProvider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -109,9 +109,12 @@ public class OverdueCheckService : BackgroundService
                 $"Task '{taskTitle}' is overdue. Deadline was {deadlineStr}.",
                 task.Id);
 
-            // Send email escalation to each recipient (req 4)
+            // Send email escalation to each recipient (req 4): untracked scalar read, and only verified,
+            // active mailboxes (in-app notifications above still reach everyone)
             var recipients = await db.Users
-                .Where(u => recipientIds.Contains(u.Id))
+                .AsNoTracking()
+                .Where(u => recipientIds.Contains(u.Id) && u.IsEmailVerified && !u.IsDeactivated && !u.IsArchived)
+                .Select(u => new { u.Email, u.FirstName, u.LastName })
                 .ToListAsync(stoppingToken);
 
             foreach (var recipient in recipients)

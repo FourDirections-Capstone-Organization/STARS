@@ -235,6 +235,100 @@ public class EmailService : IEmailService
         await SendEmailAsync(toEmail, subject, body);
     }
 
+    public const string EmailChangeVerificationSubject = "Confirm Your New Email Address - STARS";
+
+    /// <summary>Confirmation link for a requested email change, sent only to the new address.</summary>
+    public (string Subject, string HtmlBody) BuildEmailChangeVerificationEmail(string toName, string verificationToken, string verificationUrl)
+    {
+        var verificationLink = $"{verificationUrl}?token={Uri.EscapeDataString(verificationToken ?? string.Empty)}";
+        var safeName = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(toName) ? "STARS User" : toName);
+        var safeLink = System.Net.WebUtility.HtmlEncode(verificationLink);
+        var body = $@"
+            <html>
+            <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
+                <div style='max-width: 600px; margin: 0 auto; padding: 20px;'>
+                    <h2 style='color: #1B254B;'>Confirm Your New Email Address</h2>
+                    <p>Dear {safeName},</p>
+                    <p>A request was made to change the email address on your STARS account to this address. Confirm it to finish the change.</p>
+                    <div style='text-align: center; margin: 30px 0;'>
+                        <a href='{safeLink}' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>Verify Email Change</a>
+                    </div>
+                    <p>Or copy and paste this link into your browser:</p>
+                    <p style='word-break: break-all; color: #00A99D;'>{safeLink}</p>
+                    <p>Until you confirm, sign-in and notifications stay on your current email address. Your password does not change.</p>
+                    <p><strong>Note:</strong> This link expires in 24 hours and works only once.</p>
+                    <p>If you did not request this change, ignore this email and your account will stay as it is.</p>
+                    <p>Best regards,<br/>STARS System Administrator</p>
+                    <hr style='border: none; border-top: 1px solid #eee; margin: 20px 0;'/>
+                    <p style='font-size: 12px; color: #999;'>This is an automated message. Please do not reply to this email.</p>
+                </div>
+            </body>
+            </html>
+        ";
+        return (EmailChangeVerificationSubject, body);
+    }
+
+    public async Task SendEmailChangeVerificationAsync(string toEmail, string toName, string verificationToken, string verificationUrl)
+    {
+        var (subject, body) = BuildEmailChangeVerificationEmail(toName, verificationToken, verificationUrl);
+        await SendEmailAsync(toEmail, subject, body);
+    }
+
+    public const string EmailChangeRequestedAlertSubject = "STARS Security Alert: Email Change Requested";
+    public const string EmailChangeCompletedAlertSubject = "STARS Security Alert: Your Email Address Was Changed";
+
+    /// <summary>
+    /// Out-of-band alert to the previously verified address (OWASP ASVS V2.2.3 / NIST SP 800-63B §6.1.2),
+    /// so the owner can spot a change they did not make. Holds no token or link (SEC-18).
+    /// </summary>
+    public (string Subject, string HtmlBody) BuildEmailChangeSecurityAlertEmail(
+        string toName, string pendingNewEmail, string initiatedBy, bool completed, DateTime occurredAtUtc)
+    {
+        var safeName = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(toName) ? "STARS User" : toName);
+        var safeNewEmail = System.Net.WebUtility.HtmlEncode(pendingNewEmail ?? string.Empty);
+        var safeInitiator = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(initiatedBy) ? "You" : initiatedBy);
+        var safeTime = System.Net.WebUtility.HtmlEncode(
+            DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc).ToString("MMMM d, yyyy 'at' HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture));
+        var subject = completed ? EmailChangeCompletedAlertSubject : EmailChangeRequestedAlertSubject;
+        var summary = completed
+            ? $"The email address on your STARS account was changed to <strong>{safeNewEmail}</strong>. Sign-in and notifications now use the new address."
+            : $"A request was made to change the email address on your STARS account to <strong>{safeNewEmail}</strong>. The change only takes effect once the new address is confirmed; until then, sign-in and notifications stay on this address.";
+        var body = $@"
+            <html>
+            <body style='margin: 0; padding: 0; background-color: #F8FAFC; font-family: Inter, Arial, sans-serif; line-height: 1.6; color: #0B1437;'>
+                <div style='max-width: 560px; margin: 0 auto; padding: 24px;'>
+                    <div style='background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 12px; overflow: hidden;'>
+                        <div style='background-color: #0B1437; padding: 18px 24px;'>
+                            <span style='font-family: Montserrat, Arial, sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF; letter-spacing: 0.5px;'>STARS</span>
+                            <span style='font-size: 12px; color: #F59E0B; margin-left: 8px; letter-spacing: 1px;'>SECURITY ALERT</span>
+                        </div>
+                        <div style='padding: 24px;'>
+                            <p style='margin-top: 0;'>Dear {safeName},</p>
+                            <p>{summary}</p>
+                            <div style='background-color: #F8FAFC; border: 1px solid #EEF2F6; border-radius: 8px; padding: 12px 16px; margin: 20px 0; font-size: 14px;'>
+                                <p style='margin: 0;'><strong>Time:</strong> {safeTime}</p>
+                                <p style='margin: 4px 0 0;'><strong>Requested by:</strong> {safeInitiator}</p>
+                            </div>
+                            <div style='background-color: #FFF7ED; border-left: 4px solid #F59E0B; border-radius: 6px; padding: 12px 16px; font-size: 14px;'>
+                                <strong>Did not request this?</strong> Contact your Manager right away so the change can be cancelled, and change your password.
+                            </div>
+                        </div>
+                    </div>
+                    <p style='font-size: 12px; color: #64748B; text-align: center; margin-top: 16px;'>This is an automated message. Please do not reply to this email.</p>
+                </div>
+            </body>
+            </html>
+        ";
+        return (subject, body);
+    }
+
+    public async Task SendEmailChangeSecurityAlertAsync(
+        string oldEmail, string toName, string pendingNewEmail, string initiatedBy, bool completed, DateTime occurredAtUtc)
+    {
+        var (subject, body) = BuildEmailChangeSecurityAlertEmail(toName, pendingNewEmail, initiatedBy, completed, occurredAtUtc);
+        await SendEmailAsync(oldEmail, subject, body);
+    }
+
     public async Task SendTaskNotificationEmailAsync(string toEmail, string toName, string title, string message)
     {
         var subject = $"STARS Notification: {title}";

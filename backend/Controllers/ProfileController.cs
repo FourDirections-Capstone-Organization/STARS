@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Backend.Models.DTOs;
 using Backend.Modules.UserAccountManagement;
+using Backend.Modules.Utilities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,10 +13,12 @@ namespace Backend.Controllers;
 public class ProfileController : ControllerBase
 {
     private readonly IUserService _userService;
+    private readonly bool _isDevelopment;
 
-    public ProfileController(IUserService userService)
+    public ProfileController(IUserService userService, IWebHostEnvironment? env = null)
     {
         _userService = userService;
+        _isDevelopment = env?.IsDevelopment() ?? false;
     }
 
     [HttpPut("update-profile")]
@@ -25,7 +28,16 @@ public class ProfileController : ControllerBase
         if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
             return Unauthorized();
 
-        var result = await _userService.UpdateAsync(userId, dto, userId);
+        // Same origin allow-list as UserController.Register, so the email change link points back to this frontend
+        string? frontendBaseUrl = null;
+        if (Request?.Headers.TryGetValue("Origin", out var origin) == true && !string.IsNullOrWhiteSpace(origin))
+        {
+            var originStr = origin.ToString().TrimEnd('/');
+            if (CorsPolicyHelper.IsOriginAllowed(originStr, _isDevelopment))
+                frontendBaseUrl = originStr;
+        }
+
+        var result = await _userService.UpdateAsync(userId, dto, userId, frontendBaseUrl);
         if (!result.IsSuccess)
         {
             if (result.Message.Contains("not found"))

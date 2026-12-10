@@ -19,6 +19,9 @@ public class AuthResponseDTO
     public UserRole Role { get; set; }
     public bool IsPasswordChanged { get; set; }
     public bool IsEmailVerified { get; set; }
+    /// <summary>New address awaiting verification; Email stays the active, verified address until then.</summary>
+    public string? PendingEmail { get; set; }
+    public DateTime? PendingEmailRequestedAt { get; set; }
     public bool HasAcceptedTerms { get; set; }
     public string? TermsVersionAccepted { get; set; }
     public DateTime ExpiresAt { get; set; }
