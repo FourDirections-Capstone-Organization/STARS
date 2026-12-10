@@ -126,7 +126,7 @@ export default function TrustedDevicesCard() {
                     </p>
                     {!devices.some((d) => d.isCurrentDevice) && (
                         <p className="td-muted" data-testid="trusted-devices-origin-note">
-                            Browsers trusted on the Speedex Portal (speedex-system.vercel.app) are listed and can be removed here. The &quot;This device&quot; label only appears on the site where you signed in.
+                            This browser is not currently in your trusted devices list.
                         </p>
                     )}
                     <ul className="td-list">
@@ -136,7 +136,7 @@ export default function TrustedDevicesCard() {
                                 <div className="td-info">
                                     <div className="td-name">
                                         <strong>{d.deviceName}</strong>
-                                        {d.isCurrentDevice && <span className="td-pill" data-testid="trusted-device-current">This device</span>}
+                                        {d.isCurrentDevice && <span className="td-pill" data-testid="trusted-device-current">Current Device</span>}
                                     </div>
                                     <span className="td-meta">{d.location}</span>
                                     <span className="td-meta">Last used {formatDate(d.lastUsedAt)} · Expires {formatDate(d.expiresAt)}</span>

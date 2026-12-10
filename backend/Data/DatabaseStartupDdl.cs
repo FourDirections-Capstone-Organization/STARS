@@ -549,6 +549,10 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorHash"" character varying(128) NULL;
         ALTER TABLE ""TrustedDevices"" ADD COLUMN IF NOT EXISTS ""PreviousValidatorExpiresAt"" timestamp with time zone NULL;
 
+        -- Session to trusted device link (AddUserSessionTrustedDeviceId): resolves ""Current Device"" on
+        -- origins that never receive the host-locked trust cookie (Speedex Portal SSO)
+        ALTER TABLE ""UserSessions"" ADD COLUMN IF NOT EXISTS ""TrustedDeviceId"" uuid NULL;
+
         -- Notification categories (20261208051149_AddNotificationCategoryIndexes). The category filter is
         -- type-based, so legacy rows must be retyped even if MigrateAsync fails: rework notices were stored as
         -- TaskUpdated (1) and announcements as TaskAssigned (0) with no task. Only legacy rows match, so after

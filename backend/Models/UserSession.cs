@@ -50,4 +50,10 @@ public class UserSession
 
     [MaxLength(60)]
     public string? RevokedReason { get; set; }
+
+    /// <summary>
+    /// The trusted device that signed this session in (trusted-device sign-in, or MFA with "Trust this device").
+    /// Identifies the current device on origins that do not receive the host-locked trust cookie.
+    /// </summary>
+    public Guid? TrustedDeviceId { get; set; }
 }

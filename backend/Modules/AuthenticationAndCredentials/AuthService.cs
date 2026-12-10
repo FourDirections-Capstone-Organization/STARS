@@ -1799,6 +1799,9 @@ public class AuthService : IAuthService
         var issuedDevice = _trustedDeviceSettings.Enabled && rememberDevice
             ? await AddTrustedDeviceAsync(user, challenge, ipAddress ?? challenge.IpAddress, now, existingTrustedDeviceToken)
             : null;
+        // Links the session to the device so "Current Device" resolves on origins without the trust cookie
+        if (issuedDevice is { } trusted)
+            session.TrustedDeviceId = trusted.Device.Id;
 
         try
         {
@@ -2906,6 +2909,7 @@ public class AuthService : IAuthService
         var (session, refreshToken) = AddUserSession(
             user, deviceInfo.DeviceName, deviceInfo.DeviceType, deviceInfo.Browser, deviceInfo.OperatingSystem,
             ipAddress, location, now);
+        session.TrustedDeviceId = device.Id;
 
         var accessToken = GenerateJwtToken(user, session.Id);
 
@@ -3126,7 +3130,8 @@ public class AuthService : IAuthService
             module);
     }
 
-    public async Task<ApiResponseDTO<TrustedDevicesListResponseDTO>> GetTrustedDevicesAsync(Guid userId, string? currentDeviceToken = null)
+    public async Task<ApiResponseDTO<TrustedDevicesListResponseDTO>> GetTrustedDevicesAsync(
+        Guid userId, string? currentDeviceToken = null, Guid? currentSessionId = null)
     {
         var now = DateTime.UtcNow;
         // EC-MA08: every account that trusts this browser sees "This device" on its own row
@@ -3154,6 +3159,35 @@ public class AuthService : IAuthService
                 IsCurrentDevice = currentSelectors.Contains(d.Selector)
             })
             .ToListAsync();
+
+        // The trust cookie is host-locked, so a browser that signed in through another origin (Speedex
+        // Portal SSO) never sends it here. The signed-in session then identifies the device instead.
+        if (currentSessionId.HasValue && devices.Count > 0 && !devices.Any(d => d.IsCurrentDevice))
+        {
+            var session = await _db.UserSessions
+                .AsNoTracking()
+                .Where(s => s.Id == currentSessionId.Value && s.UserId == userId && s.RevokedAt == null)
+                .Select(s => new { s.TrustedDeviceId, s.CreatedAt, s.Browser, s.OperatingSystem, s.DeviceType })
+                .FirstOrDefaultAsync();
+
+            var current = session is null
+                ? null
+                : session.TrustedDeviceId.HasValue
+                    ? devices.FirstOrDefault(d => d.Id == session.TrustedDeviceId.Value)
+                    // Sessions created before TrustedDeviceId existed: a trusted sign-in stamps the device's
+                    // LastUsedAt with the session's CreatedAt, so an untrusted session never matches
+                    : devices.FirstOrDefault(d =>
+                        d.LastUsedAt == session.CreatedAt
+                        && d.Browser == session.Browser
+                        && d.OperatingSystem == session.OperatingSystem
+                        && d.DeviceType == session.DeviceType);
+
+            if (current is not null)
+                current.IsCurrentDevice = true;
+        }
+
+        // Current device first; the rest keep the most-recently-used order (OrderBy is stable)
+        devices = devices.OrderByDescending(d => d.IsCurrentDevice).ToList();
 
         return ApiResponseDTO<TrustedDevicesListResponseDTO>.Success(new TrustedDevicesListResponseDTO
         {
