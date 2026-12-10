@@ -101,6 +101,9 @@ public class AppDbContext : DbContext
            entity.Property(e => e.FirstName).IsRequired().HasMaxLength(50);
            entity.Property(e => e.LastName).IsRequired().HasMaxLength(50);
            entity.Property(e => e.EmploymentStatus).HasMaxLength(50);
+           // Single-use verification links: two concurrent redemptions of one token cannot both save,
+           // so credentials are issued at most once per link
+           entity.Property(e => e.EmailVerificationToken).IsConcurrencyToken();
 
            // Unique Constraints
            entity.HasIndex(e => e.EmployeeNumber).IsUnique();

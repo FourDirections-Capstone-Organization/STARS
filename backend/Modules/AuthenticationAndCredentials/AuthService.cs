@@ -190,6 +190,10 @@ public class AuthService : IAuthService
             return await RegisterFailedLoginAsync(user, ipAddress, userAgent);
         }
 
+        // Checked only after the password matched, so a wrong guess still gets the generic answer (SEC-09)
+        if (IsTemporaryPasswordExpired(user, DateTime.UtcNow))
+            return ApiResponseDTO<AuthResponseDTO>.Failure(TemporaryPasswordExpiredMessage);
+
         var now = DateTime.UtcNow;
         // Client Hints first: Edge's reduced or site-compat User-Agent can omit "Edg/" (EC-E06)
         var deviceInfo = DeviceInfoParser.Parse(userAgent, secChUa, secChUaPlatform);
@@ -266,6 +270,18 @@ public class AuthService : IAuthService
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Login successful");
     }
+
+    public const string TemporaryPasswordExpiredMessage =
+        "Your temporary password has expired. Please contact your manager to resend your login credentials.";
+
+    /// <summary>
+    /// A temporary password (IsPasswordChanged == false) past TempPasswordExpiresAtUtc no longer works
+    /// (NIST SP 800-63B-4 / OWASP ASVS 2.3). Accounts without an expiry, e.g. seeded ones, are unaffected.
+    /// </summary>
+    public static bool IsTemporaryPasswordExpired(User user, DateTime nowUtc) =>
+        !user.IsPasswordChanged
+        && user.TempPasswordExpiresAtUtc.HasValue
+        && user.TempPasswordExpiresAtUtc.Value <= nowUtc;
 
     // ---- Progressive login lockout (LockoutSettings: 5 attempts per tier, 15 / 30 / 60 minute cap) ----
 
@@ -521,6 +537,7 @@ public class AuthService : IAuthService
         user.PasswordResetToken = null;
         user.PasswordResetTokenExpiry = null;
         user.IsPasswordChanged = true;
+        user.TempPasswordExpiresAtUtc = null;
         // Invalidate all active sessions upon password reset (SEC-17)
         var now = DateTime.UtcNow;
         user.RefreshToken = null;
@@ -623,6 +640,7 @@ public class AuthService : IAuthService
         // Hash new password
         user.PasswordHash = _passwordHasher.HashPassword(user, dto.NewPassword);
         user.IsPasswordChanged = true;
+        user.TempPasswordExpiresAtUtc = null;
         // Invalidate all active sessions upon password change (SEC-17)
         var now = DateTime.UtcNow;
         user.RefreshToken = null;
@@ -1065,28 +1083,6 @@ public class AuthService : IAuthService
         return GenerateSecureToken();
     }
 
-    private string GenerateTempPassword()
-    {
-        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-        const string lower = "abcdefghjkmnpqrstuvwxyz";
-        const string digits = "23456789";
-        const string special = "!@#$%^&*";
-
-        var random = new Random();
-        var password = new char[16];
-
-        password[0] = upper[random.Next(upper.Length)];
-        password[1] = lower[random.Next(lower.Length)];
-        password[2] = digits[random.Next(digits.Length)];
-        password[3] = special[random.Next(special.Length)];
-
-        const string allChars = upper + lower + digits + special;
-        for (int i = 4; i < 16; i++)
-            password[i] = allChars[random.Next(allChars.Length)];
-
-        return new string(password.OrderBy(_ => random.Next()).ToArray());
-    }
-
     private string GenerateSecureToken()
     {
         var tokenBytes = new byte[32];
@@ -1144,6 +1140,10 @@ public class AuthService : IAuthService
         if (!await VerifyPasswordAndRehashIfNeeded(user, dto.CurrentPassword))
             return ApiResponseDTO<AuthResponseDTO>.Failure("Current temporary password is incorrect");
 
+        // An expired temporary password cannot be traded for a permanent one either
+        if (IsTemporaryPasswordExpired(user, DateTime.UtcNow))
+            return ApiResponseDTO<AuthResponseDTO>.Failure(TemporaryPasswordExpiredMessage);
+
         // Validate new password meets OWASP requirements
         var (isValid, errors) = PasswordValidator.Validate(dto.NewPassword);
         if (!isValid)
@@ -1162,6 +1162,7 @@ public class AuthService : IAuthService
         // Update password and onboarding flag
         user.PasswordHash = _passwordHasher.HashPassword(user, dto.NewPassword);
         user.IsPasswordChanged = true;
+        user.TempPasswordExpiresAtUtc = null;
         // Invalidate active sessions upon forced password change (SEC-17 / CWE-613)
         var now = DateTime.UtcNow;
         user.RefreshToken = null;

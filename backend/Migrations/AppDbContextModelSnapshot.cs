@@ -2257,6 +2257,7 @@ namespace Backend.Migrations
                         .HasColumnType("character varying(100)");
 
                     b.Property<string>("EmailVerificationToken")
+                        .IsConcurrencyToken()
                         .HasColumnType("text");
 
                     b.Property<DateTime?>("EmailVerificationTokenExpiry")
@@ -2365,6 +2366,9 @@ namespace Backend.Migrations
                     b.Property<string>("Suffix")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("TempPasswordExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime?>("TermsAcceptedAt")
                         .HasColumnType("timestamp with time zone");
