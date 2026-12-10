@@ -38,6 +38,10 @@ public class DepartmentService : IDepartmentService
         _auditLogService = auditLogService;
     }
 
+    // SQL EXISTS role check: no User row is materialized or tracked.
+    private Task<bool> IsManagerAsync(Guid userId, CancellationToken cancellationToken) =>
+        _db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.Role == UserRole.Manager, cancellationToken);
+
     public async Task<ApiResponseDTO<PaginatedResponseDTO<DepartmentResponseDTO>>> GetAllAsync(
         int pageNumber = 1,
         int pageSize = 10,
@@ -188,8 +192,7 @@ public class DepartmentService : IDepartmentService
 
     public async Task<ApiResponseDTO<bool>> DeleteAsync(Guid id, Guid managerUserId, CancellationToken cancellationToken = default)
     {
-        var manager = await _db.Users.FindAsync(new object[] { managerUserId }, cancellationToken);
-        if (manager is null || manager.Role != UserRole.Manager)
+        if (!await IsManagerAsync(managerUserId, cancellationToken))
             return ApiResponseDTO<bool>.Failure("Only Managers are allowed to modify department groupings");
 
         var department = await _db.Departments
@@ -226,8 +229,7 @@ public class DepartmentService : IDepartmentService
 
     public async Task<ApiResponseDTO<DepartmentResponseDTO>> ActivateAsync(Guid id, Guid managerUserId, CancellationToken cancellationToken = default)
     {
-        var manager = await _db.Users.FindAsync(new object[] { managerUserId }, cancellationToken);
-        if (manager is null || manager.Role != UserRole.Manager)
+        if (!await IsManagerAsync(managerUserId, cancellationToken))
             return ApiResponseDTO<DepartmentResponseDTO>.Failure("Only Managers are allowed to modify department groupings");
 
         var department = await _db.Departments
@@ -411,146 +413,158 @@ public class DepartmentService : IDepartmentService
         return ApiResponseDTO<List<DepartmentRosterDTO>>.Success(list);
     }
 
+    private const string CoordinatorDepartmentName = "Coordinator & Customer Service Team";
+    private const string DispatchDepartmentName = "Dispatch Team";
+    private const string ForwardingDepartmentName = "Forwarding Team";
+
+    private static readonly (string Name, string Description)[] DefaultDepartments =
+    {
+        (CoordinatorDepartmentName, "Handles customer coordination, operations scheduling, and client service operations"),
+        (DispatchDepartmentName, "Manages task dispatching, logistics execution, and fleet tracking"),
+        (ForwardingDepartmentName, "Handles forwarding, cargo transit, deliveries, and data encoding")
+    };
+
+    private static readonly (string Name, string DepartmentName)[] DefaultPositions =
+    {
+        ("Operational Manager", CoordinatorDepartmentName),
+        ("Customer Service Lead", CoordinatorDepartmentName),
+
+        ("Operational Admin", DispatchDepartmentName),
+        ("Dispatcher Specialist", DispatchDepartmentName),
+        ("Operational Team", DispatchDepartmentName),
+
+        ("Operational Admin", ForwardingDepartmentName),
+        ("Forwarding Specialist", ForwardingDepartmentName),
+        ("Courier / Driver", ForwardingDepartmentName),
+        ("Encoder", ForwardingDepartmentName)
+    };
+
+    /// <summary>
+    /// Picks the row for a default department name among rows that may differ in casing or
+    /// be duplicated: an active row first, then the one spelled exactly like the default.
+    /// </summary>
+    private static T? PickByName<T>(IEnumerable<T> rows, string name, Func<T, string> nameOf, Func<T, bool> isActive) =>
+        rows.Where(r => string.Equals(nameOf(r), name, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(isActive)
+            .ThenByDescending(r => nameOf(r) == name)
+            .FirstOrDefault();
+
+    /// <summary>
+    /// Runs on every startup. Idempotent and non-destructive: it only inserts default departments
+    /// that do not exist yet and gives unassigned active employees a department. It never changes
+    /// the IsActive state of an existing department and never moves employees or positions out of
+    /// an active department, so Manager activations, deactivations and custom departments survive
+    /// restarts. When everything is already seeded it reads twice and writes nothing.
+    /// </summary>
     public async System.Threading.Tasks.Task SeedDefaultDepartmentsAsync()
     {
-        // Define the EXACT 3 client departments
-        var canonicalDepts = new Dictionary<string, string>
-        {
-            ["Coordinator & Customer Service Team"] = "Handles customer coordination, operations scheduling, and client service operations",
-            ["Dispatch Team"] = "Manages task dispatching, logistics execution, and fleet tracking",
-            ["Forwarding Team"] = "Handles forwarding, cargo transit, deliveries, and data encoding"
-        };
+        var allDepts = await _db.Departments.ToListAsync();
+        var hasChanges = false;
 
-        // Old variants to canonical map
-        var migrationMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        foreach (var (name, description) in DefaultDepartments)
         {
-            ["Coordinator and Customer Service Team"] = "Coordinator & Customer Service Team",
-            ["Coordinator & Customer Service Team"] = "Coordinator & Customer Service Team",
-            ["Dispatch Team"] = "Dispatch Team",
-            ["Forwarding and Delivery Team"] = "Forwarding Team",
-            ["Forwarding Team (Vismin Airline Cargo Forwarders)"] = "Forwarding Team",
-            ["Forwarding Team"] = "Forwarding Team",
-            ["Accounting Team"] = "Coordinator & Customer Service Team" // Map any legacy accounting to Coordinator/CS
-        };
-
-        // Ensure canonical 3 exist
-        foreach (var kvp in canonicalDepts)
-        {
-            var existing = await _db.Departments.FirstOrDefaultAsync(d => d.Name.ToLower() == kvp.Key.ToLower());
+            var existing = PickByName(allDepts, name, d => d.Name, d => d.IsActive);
             if (existing is null)
             {
-                _db.Departments.Add(new Department
+                var created = new Department
                 {
-                    Name = kvp.Key,
-                    Description = kvp.Value,
+                    Name = name,
+                    Description = description,
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
-                });
-            }
-            else
-            {
-                existing.Name = kvp.Key; // exact casing
-                existing.IsActive = true;
-                if (string.IsNullOrEmpty(existing.Description))
-                    existing.Description = kvp.Value;
-            }
-        }
-        await _db.SaveChangesAsync();
-
-        // Migrate all legacy/other departments to the 3 client departments
-        var allDepts = await _db.Departments.ToListAsync();
-        var canonicalEntities = allDepts
-            .Where(d => canonicalDepts.ContainsKey(d.Name))
-            .ToDictionary(d => d.Name, d => d);
-
-        foreach (var dept in allDepts.Where(d => !canonicalDepts.ContainsKey(d.Name)).ToList())
-        {
-            var targetName = migrationMap.TryGetValue(dept.Name, out var mapped) ? mapped : "Coordinator & Customer Service Team";
-            if (canonicalEntities.TryGetValue(targetName, out var targetDept))
-            {
-                var usersToMove = await _db.Users.Where(u => u.DepartmentId == dept.Id).ToListAsync();
-                foreach (var u in usersToMove)
-                    u.DepartmentId = targetDept.Id;
-
-                var posToMove = await _db.JobPositions.Where(p => p.DepartmentId == dept.Id).ToListAsync();
-                foreach (var p in posToMove)
-                    p.DepartmentId = targetDept.Id;
-
-                dept.IsActive = false;
-            }
-        }
-        await _db.SaveChangesAsync();
-
-        // Ensure EVERY active employee belongs to exactly one of the three departments
-        var unassignedUsers = await _db.Users
-            .Where(u => u.IsActive && !u.IsDeactivated && (u.DepartmentId == null || !_db.Departments.Any(d => d.Id == u.DepartmentId && d.IsActive)))
-            .ToListAsync();
-
-        if (unassignedUsers.Count > 0)
-        {
-            var coordDept = canonicalEntities["Coordinator & Customer Service Team"];
-            var dispatchDept = canonicalEntities["Dispatch Team"];
-            var forwardingDept = canonicalEntities["Forwarding Team"];
-
-            foreach (var user in unassignedUsers)
-            {
-                user.DepartmentId = user.Role switch
-                {
-                    UserRole.Manager => coordDept.Id,
-                    UserRole.Coordinator => coordDept.Id,
-                    UserRole.Dispatcher => dispatchDept.Id,
-                    UserRole.Courier => forwardingDept.Id,
-                    UserRole.Encoder => forwardingDept.Id,
-                    _ => forwardingDept.Id
                 };
-                user.UpdatedAt = DateTime.UtcNow;
+                _db.Departments.Add(created);
+                allDepts.Add(created);
+                hasChanges = true;
             }
-            await _db.SaveChangesAsync();
+            else if (string.IsNullOrEmpty(existing.Description))
+            {
+                existing.Description = description;
+                hasChanges = true;
+            }
         }
+
+        // Unassigned active employees go to an active default department matching their role.
+        var activeDepts = allDepts.Where(d => d.IsActive).ToList();
+        var coordDept = PickByName(activeDepts, CoordinatorDepartmentName, d => d.Name, _ => true);
+        var dispatchDept = PickByName(activeDepts, DispatchDepartmentName, d => d.Name, _ => true);
+        var forwardingDept = PickByName(activeDepts, ForwardingDepartmentName, d => d.Name, _ => true);
+        var fallbackDept = coordDept ?? dispatchDept ?? forwardingDept;
+
+        if (fallbackDept is not null)
+        {
+            var activeDeptIds = activeDepts.Select(d => d.Id).ToList();
+            var orphanedUsers = await _db.Users
+                .Where(u => u.IsActive && !u.IsDeactivated
+                    && (u.DepartmentId == null || !activeDeptIds.Contains(u.DepartmentId.Value)))
+                .ToListAsync();
+
+            foreach (var user in orphanedUsers)
+            {
+                var target = user.Role switch
+                {
+                    UserRole.Manager or UserRole.Coordinator => coordDept,
+                    UserRole.Dispatcher => dispatchDept,
+                    _ => forwardingDept
+                } ?? fallbackDept;
+
+                user.DepartmentId = target.Id;
+                user.UpdatedAt = DateTime.UtcNow;
+                hasChanges = true;
+            }
+        }
+
+        if (hasChanges)
+            await _db.SaveChangesAsync();
     }
 
+    /// <summary>
+    /// Runs on every startup. Inserts the default job positions missing from the active default
+    /// departments in two reads and at most one write. A default position that exists in any
+    /// state (including one a Manager deactivated) is left alone.
+    /// </summary>
     public async System.Threading.Tasks.Task SeedDefaultPositionsAsync()
     {
-        var departments = await _db.Departments.Where(d => d.IsActive).ToListAsync();
+        var defaultNamesLower = DefaultDepartments.Select(d => d.Name.ToLower()).ToList();
+        var departments = await _db.Departments
+            .AsNoTracking()
+            .Where(d => d.IsActive && defaultNamesLower.Contains(d.Name.ToLower()))
+            .Select(d => new { d.Id, d.Name })
+            .ToListAsync();
 
-        var defaultPositions = new[]
+        if (departments.Count == 0)
+            return;
+
+        var departmentIds = departments.Select(d => d.Id).ToList();
+        var existingPairs = await _db.JobPositions
+            .AsNoTracking()
+            .Where(jp => departmentIds.Contains(jp.DepartmentId))
+            .Select(jp => new { jp.DepartmentId, jp.Name })
+            .ToListAsync();
+
+        var existing = new HashSet<(Guid DepartmentId, string Name)>(
+            existingPairs.Select(p => (p.DepartmentId, p.Name.ToLowerInvariant())));
+
+        var toAdd = new List<JobPosition>();
+        foreach (var (name, departmentName) in DefaultPositions)
         {
-            // Coordinator & Customer Service Team
-            new { Name = "Operational Manager", DeptName = "Coordinator & Customer Service Team" },
-            new { Name = "Customer Service Lead", DeptName = "Coordinator & Customer Service Team" },
+            var dept = PickByName(departments, departmentName, d => d.Name, _ => true);
+            if (dept is null || !existing.Add((dept.Id, name.ToLowerInvariant())))
+                continue;
 
-            // Dispatch Team
-            new { Name = "Operational Admin", DeptName = "Dispatch Team" },
-            new { Name = "Dispatcher Specialist", DeptName = "Dispatch Team" },
-            new { Name = "Operational Team", DeptName = "Dispatch Team" },
-
-            // Forwarding Team
-            new { Name = "Operational Admin", DeptName = "Forwarding Team" },
-            new { Name = "Forwarding Specialist", DeptName = "Forwarding Team" },
-            new { Name = "Courier / Driver", DeptName = "Forwarding Team" },
-            new { Name = "Encoder", DeptName = "Forwarding Team" }
-        };
-
-        foreach (var pos in defaultPositions)
-        {
-            var dept = departments.FirstOrDefault(d => d.Name == pos.DeptName);
-            if (dept is null) continue;
-
-            var exists = await _db.JobPositions
-                .AnyAsync(jp => jp.Name.ToLower() == pos.Name.ToLower() && jp.DepartmentId == dept.Id);
-
-            if (!exists)
+            toAdd.Add(new JobPosition
             {
-                _db.JobPositions.Add(new JobPosition
-                {
-                    Name = pos.Name,
-                    DepartmentId = dept.Id,
-                    IsActive = true,
-                    CreatedAt = DateTime.UtcNow
-                });
-            }
+                Name = name,
+                DepartmentId = dept.Id,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            });
         }
 
-        await _db.SaveChangesAsync();
+        if (toAdd.Count > 0)
+        {
+            _db.JobPositions.AddRange(toAdd);
+            await _db.SaveChangesAsync();
+        }
     }
 }
