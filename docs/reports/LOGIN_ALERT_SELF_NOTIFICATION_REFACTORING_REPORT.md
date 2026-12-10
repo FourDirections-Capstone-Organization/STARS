@@ -3,7 +3,7 @@
 **Date:** 2026-12-10
 **Plan:** `docs/archived_implementation_plans/LOGIN_ALERT_SELF_NOTIFICATION_REFACTORING_PLAN.md`
 **Branch:** `fix/login-alert-and-centralized-email-dispatch` (from `origin/main` at `ef8a719`; backup: `backup/main-before-login-alert-and-email-centralization`)
-**PR:** PR_LINK_PLACEHOLDER
+**PR:** https://github.com/FourDirections-Capstone-Organization/STARS/pull/124
 
 ## 1. Summary
 
