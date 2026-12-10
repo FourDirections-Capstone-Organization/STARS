@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, screen, fireEvent } from '@testing-library/react';
 import axios from 'axios';
-import { useSessionTimeout, LOGIN_ALERT_TOAST_DURATION, getLoginAlertSeenKey } from '../components/Auth/useSessionTimeout';
+import { useSessionTimeout, LOGIN_ALERT_TOAST_DURATION, getLoginAlertSeenKey, markLoginAlertSeen, isAuthTransitionRoute } from '../components/Auth/useSessionTimeout';
 import SessionTimeoutWatcher from '../components/Auth/SessionTimeoutWatcher';
 import { ToastProvider } from '../components/Toast/Toast';
 import { NOTIFY_UPDATED_EVENT } from '../components/NotificationsTab/notificationMapper';
@@ -319,6 +319,101 @@ describe('Multi-device login alert toast (useSessionTimeout)', () => {
 
         expect(livenessCalls(getSpy)).toHaveLength(0);
     });
+
+    // ── Same-browser self-login suppression and auth-route guard ─────────────
+
+    it('markLoginAlertSeen records the alert under the user key so sibling tabs do not toast it', async () => {
+        markLoginAlertSeen('own-alert', 'user-1');
+        expect(localStorage.getItem('stars_seen_login_alert_user-1')).toBe('own-alert');
+
+        alertResponse = () => ({ status: 200, data: { loginAlert: loginAlert('own-alert') } });
+        renderHarness();
+        await tick();
+
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        // The next poll reports it as the last seen alert
+        const [, config] = livenessCalls(getSpy)[0];
+        expect((config as any).headers['X-Last-Login-Alert-Id']).toBe('own-alert');
+    });
+
+    it('markLoginAlertSeen still notifies other tabs through the storage event without a toast', async () => {
+        const heard = vi.fn();
+        window.addEventListener(NOTIFY_UPDATED_EVENT, heard);
+        renderHarness();
+        await tick();
+
+        // The login tab writes the key; this tab receives the storage event
+        markLoginAlertSeen('own-alert');
+        act(() => {
+            window.dispatchEvent(new StorageEvent('storage', {
+                key: 'stars_seen_login_alert_user-1', newValue: 'own-alert', oldValue: null,
+            }));
+        });
+
+        expect(heard).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        window.removeEventListener(NOTIFY_UPDATED_EVENT, heard);
+    });
+
+    it('markLoginAlertSeen falls back to the current user, ignores empty ids and survives storage errors', () => {
+        markLoginAlertSeen('a-1');
+        expect(localStorage.getItem('stars_seen_login_alert_user-1')).toBe('a-1');
+
+        markLoginAlertSeen(null);
+        markLoginAlertSeen(undefined);
+        markLoginAlertSeen('');
+        expect(localStorage.getItem('stars_seen_login_alert_user-1')).toBe('a-1');
+
+        const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('QuotaExceededError');
+        });
+        expect(() => markLoginAlertSeen('a-2', 'user-1')).not.toThrow();
+        setItem.mockRestore();
+    });
+
+    it.each(['/', '/login', '/set-password', '/onboarding', '/terms-and-conditions', '/verify-email', '/reset-password', '/change-password', '/Onboarding/'])(
+        'isAuthTransitionRoute is true for %s',
+        (path) => {
+            expect(isAuthTransitionRoute(path)).toBe(true);
+        }
+    );
+
+    it.each(['/SystemAdmin_Dashboard', '/OpAdmin_Dashboard', '/OpEmployee_Dashboard', '/dashboard', '/tasks'])(
+        'isAuthTransitionRoute is false for %s',
+        (path) => {
+            expect(isAuthTransitionRoute(path)).toBe(false);
+        }
+    );
+
+    it.each(['/set-password', '/onboarding', '/terms-and-conditions'])(
+        'omits X-Check-Login-Alert on %s but keeps the passive liveness check',
+        async (path) => {
+            (window.location as any).pathname = path;
+            alertResponse = () => ({ status: 200, data: { loginAlert: loginAlert('alert-1') } });
+            renderHarness();
+            await tick();
+
+            const passive = getSpy.mock.calls.filter(([, config]) => (config as any)?.headers?.['X-Passive-Poll'] === 'true');
+            expect(passive.length).toBeGreaterThan(0);
+            for (const [url, config] of passive) {
+                expect(url).toBe('/api/Auth/ping');
+                expect((config as any).headers).not.toHaveProperty('X-Check-Login-Alert');
+                expect((config as any).headers).not.toHaveProperty('X-Last-Login-Alert-Id');
+            }
+            expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        }
+    );
+
+    it.each(['/SystemAdmin_Dashboard', '/OpAdmin_Dashboard', '/OpEmployee_Dashboard'])(
+        'sends X-Check-Login-Alert on the %s dashboard',
+        async (path) => {
+            (window.location as any).pathname = path;
+            renderHarness();
+            await tick();
+
+            expect(livenessCalls(getSpy).length).toBeGreaterThan(0);
+        }
+    );
 
     it('still shows the toast when localStorage is unavailable', async () => {
         alertResponse = () => ({ status: 200, data: { loginAlert: loginAlert('alert-1') } });
