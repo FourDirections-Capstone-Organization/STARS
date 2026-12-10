@@ -72,7 +72,7 @@ export interface BiomarkerViolation {
     department: string;
     departmentId: string;
     taskTitle: string;
-    taskReference: string;
+    referenceId: string;
     detectedAt: string;
     status: ViolationStatus;
     currentValue?: number;
@@ -80,9 +80,7 @@ export interface BiomarkerViolation {
 }
 
 export interface ScanMeta {
-    batchId: string;
     scannedAt: string;
-    duration: string;
     totalViolations: number;
 }
 

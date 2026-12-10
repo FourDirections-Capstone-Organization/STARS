@@ -47,6 +47,7 @@ const typeIcon = (t: ViolationType) => {
 
 const formatTime = (iso: string) => {
     const d = new Date(iso);
+    if (!iso || Number.isNaN(d.getTime())) return '—';
     return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
@@ -98,7 +99,7 @@ export default function BiomarkerDashboard() {
         scanning, analyticsStatus, lastRefresh, triggerScan,
         totalCount, totalPages, currentPage, setPage, summary,
     } = useBiomarker(filters);
-    const safeScanMeta = scanMeta ?? { batchId: 'N/A', scannedAt: '', duration: '—', totalViolations: 0 };
+    const safeScanMeta = scanMeta ?? { scannedAt: '', totalViolations: 0 };
 
     // ── Full employee/department/team lists (unfiltered, for dropdown options) ──
     const [employeeOptions, setEmployeeOptions] = useState<{ value: string; label: string }[]>([]);
@@ -315,9 +316,9 @@ export default function BiomarkerDashboard() {
             accessor: v => <span className="bd-desc-text">{v.description}</span>,
         },
         {
-            header: 'Task Ref',
-            accessor: v => <code className="bd-ref">{v.taskReference}</code>,
-            width: '70px',
+            header: 'Reference ID',
+            accessor: v => <code className="bd-ref">{v.referenceId}</code>,
+            width: '96px',
         },
         {
             header: 'Detected',
@@ -409,19 +410,11 @@ export default function BiomarkerDashboard() {
                             </span>
                             <span className="bd-scan-divider">|</span>
                             <span className="bd-scan-label">
-                                <Calendar size={12} /> {safeScanMeta.batchId}
+                                <Clock size={12} /> Recent Scan: {formatTime(safeScanMeta.scannedAt)}
                             </span>
                             <span className="bd-scan-divider">|</span>
                             <span className="bd-scan-label">
-                                <Clock size={12} /> Scanned: {formatTime(safeScanMeta.scannedAt)}
-                            </span>
-                            <span className="bd-scan-divider">|</span>
-                            <span className="bd-scan-label">
-                                <Clock size={12} /> Duration: {safeScanMeta.duration}
-                            </span>
-                            <span className="bd-scan-divider">|</span>
-                            <span className="bd-scan-label">
-                                Next: {formatTime(nextScan)}
+                                <Calendar size={12} /> Next Scan: {formatTime(nextScan)}
                             </span>
                         </div>
                     </div>
@@ -475,7 +468,7 @@ export default function BiomarkerDashboard() {
             {/* ── Biomarker Flags Summary ── */}
             <div className="bd-section">
                 <div className="bd-section-header">
-                    <h4>Biomarker Flag Summary — {safeScanMeta.batchId}</h4>
+                    <h4>Biomarker Flag Summary</h4>
                 </div>
                 <div className="bd-flags-summary">
                     <StatusCard
@@ -643,7 +636,7 @@ export default function BiomarkerDashboard() {
 
             {/* ── Violations DataTable ── */}
             <DataTable<BiomarkerViolation>
-                title={`Detected Violations (${safeScanMeta.batchId})`}
+                title="Detected Violations"
                 columns={columns}
                 data={filteredViolations}
                 tabs={tabs}
@@ -666,7 +659,7 @@ export default function BiomarkerDashboard() {
             <div className="bd-compliance-note">
                 <Shield size={14} />
                 <span>
-                    Automated scan runs daily at 12:00 AM. Dashboard reflects the latest completed scan ({safeScanMeta.batchId}).
+                    Automated scan runs daily at 12:00 AM UTC. Dashboard reflects the latest completed scan.
                     Viewing biomarker alerts does not modify any task or audit log records.
                     Dashboard refreshes automatically every 30 seconds.
                 </span>
