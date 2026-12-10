@@ -164,9 +164,8 @@ public class FomsIntegrationService : IFomsIntegrationService
                 .Select(t => t.Status)
                 .FirstOrDefaultAsync();
 
-            if (taskStatus == Models.Enums.TaskStatus.Completed
-                || invoiceDetail.FomsSyncStatus == "Synced"
-                || invoiceDetail.FomsSyncStatus == "CallbackSuccess")
+            // Defect 91: re-sync the endorsement only after Coordinator approval (task Completed).
+            if (taskStatus == Models.Enums.TaskStatus.Completed)
             {
                 try
                 {
@@ -469,6 +468,12 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         if (task == null)
             return ApiResponseDTO<bool>.Failure("Task not found");
+
+        // Defect 91: FOMS starts the 30-day payment clock on this callback, so it is only sent once the
+        // Coordinator has approved the task. The M2M dispatch trigger (no reviewer, explicit submission) is exempt.
+        var isM2MDispatch = reviewerId == null && explicitSubmission != null;
+        if (task.Status != Models.Enums.TaskStatus.Completed && !isM2MDispatch)
+            return ApiResponseDTO<bool>.Failure("Endorsement can only be forwarded to FOMS after the Coordinator approves the task.");
 
         if (explicitSubmission != null)
         {
@@ -1982,7 +1987,11 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (!string.IsNullOrWhiteSpace(dto.DeliveryRemarks))
             detail.DeliveryRemarks = dto.DeliveryRemarks.Trim();
 
-        detail.EndorsementStatus = "Endorsed";
+        // Defect 91: evidence is saved now; FOMS is only notified once the Coordinator approves (task Completed).
+        var isApproved = await _db.Tasks.AsNoTracking()
+            .AnyAsync(t => t.Id == taskId && t.Status == Models.Enums.TaskStatus.Completed);
+        if (!isApproved)
+            detail.EndorsementStatus = "PendingReview";
         detail.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
@@ -1996,7 +2005,11 @@ public class FomsIntegrationService : IFomsIntegrationService
             $"Submitted signed endorsement copy for invoice {detail.InvoiceNumber}",
             "FomsIntegration");
 
-        // Immediately send completion callback to FOMS so FOMS marks it endorsed and triggers the 30-day payment clock
+        if (!isApproved)
+            return ApiResponseDTO<TaskFomsInvoiceDetail>.Success(detail,
+                "Signed endorsement copy saved. Awaiting Coordinator approval before forwarding to FOMS.");
+
+        // Already-approved task (evidence update / resend): forward to FOMS immediately.
         try
         {
             await SendInvoiceEndorsementCompletionAsync(taskId, userId, dto);
@@ -2006,7 +2019,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             _logger.LogWarning(ex, "Failed to send endorsement completion callback to FOMS for task {TaskId}", taskId);
         }
 
-        return ApiResponseDTO<TaskFomsInvoiceDetail>.Success(detail, "Signed endorsement recorded successfully");
+        return ApiResponseDTO<TaskFomsInvoiceDetail>.Success(detail, "Signed endorsement recorded and forwarded to FOMS.");
     }
 
     public async Task<ApiResponseDTO<bool>> ProvisionUserAsync(
@@ -2561,13 +2574,20 @@ public class FomsIntegrationService : IFomsIntegrationService
                         var nowUtc = DateTime.UtcNow;
                         var hasChanges = false;
 
+                        // Defect 92: FOMS GET /api/integration/stars/clients returns FomsClientSyncDto rows (camelCase);
+                        // read values defensively so one malformed row cannot abort the whole pull.
+                        static string? Str(JsonElement e, string name) =>
+                            e.TryGetProperty(name, out var p) && p.ValueKind is JsonValueKind.String or JsonValueKind.Number
+                                ? (p.ValueKind == JsonValueKind.String ? p.GetString() : p.GetRawText())
+                                : null;
+
                         foreach (var el in arrayEl.EnumerateArray())
                         {
-                            var rawAccId = el.TryGetProperty("clientAccountId", out var pAcc) ? pAcc.GetString()
-                                : (el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString()
-                                : (el.TryGetProperty("id", out var pId) ? pId.ToString() : null));
-                            var rawName = el.TryGetProperty("clientName", out var pName) ? pName.GetString()
-                                : (el.TryGetProperty("name", out var pN) ? pN.GetString() : null);
+                            if (el.ValueKind != JsonValueKind.Object)
+                                continue;
+
+                            var rawAccId = Str(el, "clientAccountId") ?? Str(el, "clientCode") ?? Str(el, "id");
+                            var rawName = Str(el, "clientName") ?? Str(el, "name");
 
                             if (string.IsNullOrWhiteSpace(rawAccId) || string.IsNullOrWhiteSpace(rawName))
                                 continue;
@@ -3183,7 +3203,10 @@ public class FomsIntegrationService : IFomsIntegrationService
 
             if (res.IsSuccessStatusCode)
             {
-                detail.CorrectionStatus = "Corrected";
+                // Defect 93: FOMS acknowledged the correction, so close it out in STARS (drops off Active Tasks).
+                task.IsApproved = true;
+                detail.LiquidationStatus = "Completed";
+                detail.CorrectionStatus = "Completed";
                 detail.FomsSyncStatus = "CallbackSuccess";
                 detail.LastSyncedAt = DateTime.UtcNow;
                 detail.LastSyncError = null;

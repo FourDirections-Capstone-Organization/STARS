@@ -526,4 +526,35 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
             expect(screen.getByTestId('client-row-CLI-PAGE-10')).toBeInTheDocument();
         });
     });
+
+    describe('9. Sync Refresh Live Pull from FOMS (Defect 92 / STARS-004)', () => {
+        it('passes forceSync=true, renders the exact synced clients instead of fallback data, and reports the count', async () => {
+            const fallbackClients = [{ ...mockClients[0], clientAccountId: 'CLI-FALLBACK-99', clientName: 'Stale Fallback Client' }];
+            render(<ClientManagementView userRole="Manager" currentUserId="mgr-001" fallbackClients={fallbackClients} />);
+
+            await waitFor(() => expect(screen.getByText('Trans-Pacific Express Cargo')).toBeInTheDocument());
+            expect(api.get).not.toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({ forceSync: 'true' }));
+
+            fireEvent.click(screen.getByRole('button', { name: /sync refresh/i }));
+
+            await waitFor(() => {
+                expect(api.get).toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({ role: 'Manager', forceSync: 'true' }));
+            });
+            await waitFor(() => {
+                expect(mockToastSuccess).toHaveBeenCalledWith(expect.stringContaining('(3 synced)'));
+            });
+            expect(screen.queryByText('Stale Fallback Client')).not.toBeInTheDocument();
+        });
+
+        it('reports a failed Sync Refresh without discarding the clients already loaded', async () => {
+            render(<ClientManagementView userRole="Manager" currentUserId="mgr-001" />);
+            await waitFor(() => expect(screen.getByText('Horizon Retail Holdings Inc.')).toBeInTheDocument());
+
+            (api.get as any).mockRejectedValueOnce({ response: { data: { message: 'FOMS unreachable' } } });
+            fireEvent.click(screen.getByRole('button', { name: /sync refresh/i }));
+
+            await waitFor(() => expect(mockToastError).toHaveBeenCalledWith('FOMS unreachable'));
+            expect(screen.getByText('Horizon Retail Holdings Inc.')).toBeInTheDocument();
+        });
+    });
 });

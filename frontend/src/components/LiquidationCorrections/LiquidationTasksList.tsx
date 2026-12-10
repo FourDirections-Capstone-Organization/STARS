@@ -18,7 +18,7 @@ import {
     PlusCircle,
     Eye
 } from 'lucide-react';
-import { LiquidationTaskItem, LiquidationTasksListProps } from './types';
+import { LiquidationTaskItem, LiquidationTasksListProps, isLiquidationTaskCompleted } from './types';
 import SubmitCorrectionModal from './SubmitCorrectionModal';
 import { ActionsDropdown, DropdownAction } from '../ui/DataTable';
 import '../ui/DataTable.css';
@@ -71,19 +71,13 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
         }
     };
 
-    const isCompletedTask = (task: LiquidationTaskItem): boolean => {
-        const ts = (task.taskStatus || '').toLowerCase();
-        const cs = (task.correctionStatus || '').toLowerCase();
-        return ts === 'completed' || ts === 'done' || cs === 'completed';
-    };
-
     // Filtered tasks
     const filteredTasks = useMemo(() => {
         const query = searchQuery.trim().toLowerCase();
         return tasks.filter(task => {
             // Task completion status filter (in Active Tasks tab, separate Completed from Active)
             if (!isAwaitingTask && taskStatusFilter !== 'all') {
-                const completed = isCompletedTask(task);
+                const completed = isLiquidationTaskCompleted(task);
                 if (taskStatusFilter === 'active' && completed) return false;
                 if (taskStatusFilter === 'completed' && !completed) return false;
             }
@@ -342,9 +336,11 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                     ? 'Urgent'
                                     : (['High', 'Medium', 'Low'].includes(item.priorityLevel || '') ? item.priorityLevel! : 'High');
 
-                                const isCompleted = item.taskStatus === 'Completed' || item.correctionStatus === 'Completed';
-                                const isPendingReview = item.taskStatus === 'DonePendingReview' || item.taskStatus === 'PendingReview' || item.taskStatus === 'Done/Pending Review' || item.correctionStatus === 'Corrected';
-                                const isInProgress = !isCompleted && !isPendingReview;
+                                const isCompleted = isLiquidationTaskCompleted(item);
+                                // A Completed task whose callback failed stays visible (retry only), not re-authorizable.
+                                const isTaskClosed = isCompleted || item.taskStatus === 'Completed';
+                                const isPendingReview = !isTaskClosed && (item.taskStatus === 'DonePendingReview' || item.taskStatus === 'PendingReview' || item.taskStatus === 'Done/Pending Review' || item.correctionStatus === 'Corrected');
+                                const isInProgress = !isTaskClosed && !isPendingReview;
 
                                 const syncStatus = item.fomsSyncStatus || 'Pending';
                                 const isSyncFailed = syncStatus === 'Failed';
@@ -379,7 +375,12 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
 
                                         {/* Liquidation Status Badge */}
                                         <td>
-                                            {isItemRejected ? (
+                                            {isCompleted ? (
+                                                <span className="liq-badge liq-badge-completed" data-testid="liquidation-status-badge">
+                                                    <CheckCircle2 size={11} />
+                                                    <span>Completed</span>
+                                                </span>
+                                            ) : isItemRejected ? (
                                                 <span className="liq-badge liq-badge-rejected" data-testid="liquidation-status-badge">
                                                     <AlertOctagon size={11} />
                                                     <span>Rejected</span>

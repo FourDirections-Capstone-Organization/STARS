@@ -1630,6 +1630,11 @@ public class FomsIntegrationTests : IDisposable
         Assert.Equal(Models.Enums.TaskStatus.Completed, task.Status);
         Assert.NotNull(detail.LastSyncedAt);
 
+        // Defect 93: a FOMS-acknowledged correction is fully closed out in STARS
+        Assert.True(task.IsApproved);
+        Assert.Equal("Completed", detail.LiquidationStatus);
+        Assert.Equal("Completed", detail.CorrectionStatus);
+
         // Verify outbound HTTP request
         Assert.NotNull(capturedRequest);
         Assert.Equal(HttpMethod.Post, capturedRequest.Method);
@@ -1694,6 +1699,11 @@ public class FomsIntegrationTests : IDisposable
         Assert.False(result.IsSuccess);
         Assert.Equal("Failed", detail.FomsSyncStatus);
         Assert.NotNull(detail.LastSyncError);
+
+        // Defect 93: a failed callback stays retryable and is not closed out
+        Assert.Equal("For Correction", detail.LiquidationStatus);
+        Assert.NotEqual("Completed", detail.CorrectionStatus);
+        Assert.NotEqual(true, task.IsApproved);
 
         // Crucial FSM preservation: Task status remains Completed even though remote callback failed
         Assert.Equal(Models.Enums.TaskStatus.Completed, task.Status);
@@ -2985,5 +2995,189 @@ public class FomsIntegrationTests : IDisposable
         {
             if (File.Exists(tempFile)) File.Delete(tempFile);
         }
+    }
+
+    // ─── Dec 9 QA: Defect 91 / 92 / 93 ──────────────────────────────────────────
+
+    private static (HttpClient Client, List<HttpRequestMessage> Requests) CreateRecordingClient(HttpStatusCode status, string body)
+    {
+        var requests = new List<HttpRequestMessage>();
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>((req, _) => requests.Add(req))
+            .ReturnsAsync(() => new HttpResponseMessage(status) { Content = new StringContent(body) });
+        return (new HttpClient(handler.Object), requests);
+    }
+
+    private async Task<(Models.Task Task, TaskFomsInvoiceDetail Detail)> SeedEndorsementAsync(Models.Enums.TaskStatus status, string invoiceNumber)
+    {
+        var task = new Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = "TK-D91",
+            Title = $"[FOMS Endorsement] Invoice {invoiceNumber} - Client",
+            Status = status,
+            CreatedAt = DateTime.UtcNow
+        };
+        var detail = new TaskFomsInvoiceDetail
+        {
+            TaskId = task.Id,
+            InvoiceNumber = invoiceNumber,
+            ClientName = "Client",
+            EndorsementStatus = "PendingEndorsement",
+            FomsSyncStatus = "Pending",
+            CreatedAt = DateTime.UtcNow
+        };
+        _db.Tasks.Add(task);
+        _db.TaskFomsInvoiceDetails.Add(detail);
+        await _db.SaveChangesAsync();
+        return (task, detail);
+    }
+
+    [Theory]
+    [InlineData(Models.Enums.TaskStatus.InProgress)]
+    [InlineData(Models.Enums.TaskStatus.DonePendingReview)]
+    public async Task SubmitSignedEndorsementAsync_BeforeCoordinatorApproval_SavesEvidenceWithoutCallingFoms_Defect91(Models.Enums.TaskStatus status)
+    {
+        var (client, requests) = CreateRecordingClient(HttpStatusCode.OK, "{\"isSuccess\":true}");
+        var service = CreateService(client);
+        var (task, detail) = await SeedEndorsementAsync(status, "INV-D91-001");
+        var receivedAt = DateTime.UtcNow.AddHours(-1);
+
+        var result = await service.SubmitSignedEndorsementAsync(task.Id, new SubmitSignedEndorsementDTO
+        {
+            ActualReceivedDate = receivedAt,
+            SignedCopyUrl = "https://stars.test/signed-d91.pdf",
+            DeliveryRemarks = "Signed by client"
+        }, Guid.NewGuid());
+
+        Assert.True(result.IsSuccess);
+        Assert.Contains("Awaiting Coordinator approval", result.Message);
+        Assert.Equal("PendingReview", detail.EndorsementStatus);
+        Assert.Equal("Pending", detail.FomsSyncStatus);
+        Assert.Equal((DateTime?)receivedAt, detail.ActualReceivedDate);
+        Assert.Equal("https://stars.test/signed-d91.pdf", detail.SignedReceivingCopyUrl);
+        Assert.Empty(requests);
+    }
+
+    [Fact]
+    public async Task SubmitSignedEndorsementAsync_ReworkLoop_StillWaitsForApproval_ThenApprovedDispatchSyncs_Defect91()
+    {
+        var (client, requests) = CreateRecordingClient(HttpStatusCode.OK, "{\"isSuccess\":true}");
+        var service = CreateService(client);
+        var (task, detail) = await SeedEndorsementAsync(Models.Enums.TaskStatus.DonePendingReview, "INV-D91-002");
+        var dto = new SubmitSignedEndorsementDTO { ActualReceivedDate = DateTime.UtcNow, SignedCopyUrl = "https://stars.test/v1.pdf" };
+
+        await service.SubmitSignedEndorsementAsync(task.Id, dto, Guid.NewGuid());
+
+        // Coordinator rejects → task back to InProgress → employee re-uploads
+        task.Status = Models.Enums.TaskStatus.InProgress;
+        await _db.SaveChangesAsync();
+        dto.SignedCopyUrl = "https://stars.test/v2.pdf";
+        await service.SubmitSignedEndorsementAsync(task.Id, dto, Guid.NewGuid());
+        Assert.Empty(requests);
+
+        // Coordinator approves (ReviewTaskAsync sets Completed, then dispatches with the reviewer id)
+        task.Status = Models.Enums.TaskStatus.Completed;
+        await _db.SaveChangesAsync();
+        var result = await service.SendInvoiceEndorsementCompletionAsync(task.Id, Guid.NewGuid());
+
+        Assert.True(result.IsSuccess);
+        var request = Assert.Single(requests);
+        Assert.EndsWith("/api/integration/stars/invoice-endorsed", request.RequestUri!.AbsolutePath);
+        Assert.Equal("Completed", detail.EndorsementStatus);
+        Assert.Equal("Synced", detail.FomsSyncStatus);
+        Assert.Equal("https://stars.test/v2.pdf", detail.SignedReceivingCopyUrl);
+    }
+
+    [Fact]
+    public async Task SendInvoiceEndorsementCompletionAsync_TaskNotCompleted_RejectsWithoutCallingFoms_Defect91()
+    {
+        var (client, requests) = CreateRecordingClient(HttpStatusCode.OK, "{\"isSuccess\":true}");
+        var service = CreateService(client);
+        var (task, detail) = await SeedEndorsementAsync(Models.Enums.TaskStatus.DonePendingReview, "INV-D91-003");
+
+        var result = await service.SendInvoiceEndorsementCompletionAsync(task.Id, Guid.NewGuid());
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("after the Coordinator approves", result.Message);
+        Assert.Equal("Pending", detail.FomsSyncStatus);
+        Assert.Empty(requests);
+    }
+
+    [Fact]
+    public async Task SubmitSignedEndorsementAsync_OnApprovedTask_ForwardsToFoms_Defect91()
+    {
+        var (client, requests) = CreateRecordingClient(HttpStatusCode.OK, "{\"isSuccess\":true}");
+        var service = CreateService(client);
+        var (task, detail) = await SeedEndorsementAsync(Models.Enums.TaskStatus.Completed, "INV-D91-004");
+
+        var result = await service.SubmitSignedEndorsementAsync(task.Id, new SubmitSignedEndorsementDTO
+        {
+            ActualReceivedDate = DateTime.UtcNow,
+            SignedCopyUrl = "https://stars.test/updated.pdf"
+        }, Guid.NewGuid());
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(requests);
+        Assert.Equal("Completed", detail.EndorsementStatus);
+        Assert.Equal("Synced", detail.FomsSyncStatus);
+    }
+
+    [Fact]
+    public async Task GetClientAccountsAsync_ForceSync_PullsFomsClients_UpsertsAndPreservesCoordinator_Defect92()
+    {
+        const string fomsBody = "{\"isSuccess\":true,\"count\":3,\"data\":[" +
+            "{\"clientAccountId\":\"cl-1001\",\"clientName\":\"Existing Client Renamed\",\"contactPerson\":\"Ana\",\"status\":\"Active\",\"lastUpdatedTimestamp\":\"2026-12-09T08:00:00Z\"}," +
+            "{\"clientAccountId\":\"CL-2002\",\"clientName\":\"Brand New Client\",\"email\":\"ap@new.test\",\"status\":\"Active\"}," +
+            "{\"clientAccountId\":12345,\"clientName\":\"Numeric Id Client\"}," +
+            "{\"clientAccountId\":\"\",\"clientName\":\"Skipped\"}]}";
+        var (client, requests) = CreateRecordingClient(HttpStatusCode.OK, fomsBody);
+        var service = CreateService(client);
+
+        var coordinatorId = Guid.NewGuid();
+        _db.FomsClientAccounts.Add(new FomsClientAccount
+        {
+            ClientAccountId = "CL-1001",
+            ClientName = "Existing Client",
+            Status = "Active",
+            AssignedCoordinatorId = coordinatorId,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var first = await service.GetClientAccountsAsync(UserRole.Manager, null, forceSync: true);
+        var second = await service.GetClientAccountsAsync(UserRole.Manager, null, forceSync: true);
+
+        var request = requests[0];
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.EndsWith("/api/integration/stars/clients", request.RequestUri!.AbsolutePath);
+        Assert.Equal("test-outbound-foms-key", request.Headers.GetValues("X-Api-Key").Single());
+
+        Assert.True(first.IsSuccess);
+        Assert.Equal(3, first.Data!.Count);
+        Assert.Equal(3, second.Data!.Count); // idempotent: no duplicates on repeat sync
+        var existing = first.Data.Single(c => c.ClientAccountId == "CL-1001");
+        Assert.Equal("Existing Client Renamed", existing.ClientName);
+        Assert.Equal(coordinatorId, existing.AssignedCoordinatorId);
+        Assert.Contains(first.Data, c => c.ClientAccountId == "CL-2002" && c.Email == "ap@new.test");
+        Assert.Contains(first.Data, c => c.ClientAccountId == "12345");
+    }
+
+    [Fact]
+    public async Task GetClientAccountsAsync_ForceSync_FomsError_FallsBackToLocalClients_Defect92()
+    {
+        var (client, requests) = CreateRecordingClient(HttpStatusCode.NotFound, "Not Found");
+        var service = CreateService(client);
+        _db.FomsClientAccounts.Add(new FomsClientAccount { ClientAccountId = "CL-LOCAL", ClientName = "Local Client", Status = "Active" });
+        await _db.SaveChangesAsync();
+
+        var result = await service.GetClientAccountsAsync(UserRole.Manager, null, forceSync: true);
+
+        Assert.Single(requests);
+        Assert.True(result.IsSuccess);
+        Assert.Equal("CL-LOCAL", Assert.Single(result.Data!).ClientAccountId);
     }
 }
