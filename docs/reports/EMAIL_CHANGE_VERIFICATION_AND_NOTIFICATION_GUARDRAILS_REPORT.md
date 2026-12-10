@@ -3,7 +3,7 @@
 **Date:** 2026-12-10
 **Plan:** `docs/archived_implementation_plans/EMAIL_CHANGE_VERIFICATION_AND_NOTIFICATION_GUARDRAILS_PLAN.md`
 **Branch:** `feature/email-change-verification-guardrails` (from `origin/main` at `9770388`; backup: `backup/main-before-email-change-verification-guardrails`)
-**PR:** PR_URL_PLACEHOLDER
+**PR:** https://github.com/FourDirections-Capstone-Organization/STARS/pull/122
 
 ## 1. Summary
 
