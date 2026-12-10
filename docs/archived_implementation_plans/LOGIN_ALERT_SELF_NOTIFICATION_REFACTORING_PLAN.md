@@ -1,6 +1,6 @@
 # Implementation Plan: Login Alert Self-Notification Fix, New Sign-In Email Dispatch & Centralized Email Design
 
-> **Status:** PLANNED (Ready for Approval — Do Not Code Yet)  
+> **Status:** COMPLETED (all phases verified; see `docs/reports/LOGIN_ALERT_SELF_NOTIFICATION_REFACTORING_REPORT.md`)  
 > **Problem Statement:**  
 > 1. **Self-Login Toast Bug:** When logging in as the main account (or any account) in STARS, the user who is actually logging in can receive the warning toast *"New sign-in to your account: … If this wasn't you, review your active sessions."* for their **own** sign-in. A user must **never** see a "New sign-in" toast for their own login — they should **only** see it when they are **already logged in** and **someone else** (another session/device) signs into their account.  
 > 2. **Missing Out-of-Band Email on Concurrent / Other-Session Sign-In:** When someone else logs into an already-signed-in STARS account, the account owner currently receives only an in-app toast/notification and **no email alert**.  
@@ -225,7 +225,7 @@ sequenceDiagram
 ### Phase 3: Regression, Edge-Case & Performance Verification, Archival, Report & PR
 **Step Branch:** `step-3-verification-archive-report-and-pr` (branched from `fix/login-alert-and-centralized-email-dispatch`)
 
-- [ ] **3.1 Update & Expand Backend Tests (`backend/Tests/AuthenticationAndCredentials/MultiDeviceLoginAlertTests.cs` + Email Dispatch Tests)**
+- [x] **3.1 Update & Expand Backend Tests (`backend/Tests/AuthenticationAndCredentials/MultiDeviceLoginAlertTests.cs` + Email Dispatch Tests)**
   - Update the 4 solo-login persistence tests to verify that solo sign-in (0 other active sessions) persists the `SecurityAlert` DB row, returns `LoginAlertId == null`, does **NOT** publish to `ISessionStateCache`, and enqueues **0** `NewSignInSecurityAlert` emails.
   - Verify that signing in while another active session exists publishes `LoginAlertEvent` with `TargetSessionIds` containing the pre-existing session(s), sets `LoginAlertId`, delivers `200 { loginAlert }` to the pre-existing session, returns `204 No Content` to the newly signed-in session, and enqueues 1 `NewSignInSecurityAlert` email to the user's verified email.
   - Add edge-case tests covering:
@@ -235,21 +235,24 @@ sequenceDiagram
     - Unverified / deactivated / archived users do **not** receive `NewSignInSecurityAlert` emails (verified-only guardrail).
     - Centralized email template tests for `BuildEmailVerificationEmail`, `BuildNewSignInAlertEmail`, `BuildTaskNotificationEmail`, `BuildOverdueEscalationEmail`, and `EmailBackgroundWorker` batch `TaskNotification` / `NewSignInSecurityAlert` rendering (shared Verify-Email structure, `#1B254B` / `#00A99D` styling, HTML-encoding of `<script>` payloads, zero secret leakage).
   - Add/retain performance benchmark verifying `Ping` stays `< 1 ms` with 0 DB queries and solo logins perform 0 cache alert writes and 0 email enqueues.
-- [ ] **3.2 Expand Frontend Tests (`frontend/src/test/MultiDeviceLoginAlertToast.test.tsx`)**
+- [x] **3.2 Expand Frontend Tests (`frontend/src/test/MultiDeviceLoginAlertToast.test.tsx`)**
   - Add tests verifying:
     - `markLoginAlertSeen(alertId)` suppresses toast on same-browser tabs while preserving notification refresh.
     - `useSessionTimeout` omits `X-Check-Login-Alert` on auth-transition routes (`/`, `/set-password`, `/onboarding`, `/terms-and-conditions`) and sends it on dashboard routes (`/SystemAdmin_Dashboard`, `/OpAdmin_Dashboard`, `/OpEmployee_Dashboard`).
     - `bootstrapIncomingAuth()` extracts `userId` from JWT so `getLoginAlertSeenKey()` stays consistent before and after `/api/Auth/me`.
-- [ ] **3.3 Full Regression Suite & Production Build**
+- [x] **3.3 Full Regression Suite & Production Build**
   - Run full backend test suite: `dotnet test backend/Tests/Backend.Tests.csproj` — confirm 0 regressions.
   - Run full frontend test suite: `npx vitest run` — confirm 0 regressions.
   - Run frontend production build: `npm run build` — confirm clean build.
-- [ ] **3.4 Archive Plan, Write Comprehensive Report & Open PR**
+- [x] **3.4 Archive Plan, Write Comprehensive Report & Open PR**
   - Check off all completed items across Phases 0–3.
   - Move this plan to `docs/archived_implementation_plans/LOGIN_ALERT_SELF_NOTIFICATION_REFACTORING_PLAN.md`.
   - Write comprehensive report to `docs/reports/LOGIN_ALERT_SELF_NOTIFICATION_REFACTORING_REPORT.md` including all created/modified files, root causes resolved, regression/edge-case/performance results, and PR link.
   - Merge `step-3-verification-archive-report-and-pr` into `fix/login-alert-and-centralized-email-dispatch`, push backup branch (`backup/main-before-login-alert-and-email-centralization`) and feature branch (`fix/login-alert-and-centralized-email-dispatch`) to `origin`.
   - Open Pull Request into `origin/main` via `gh pr create` (clean engineering summary, **zero AI/Claude attribution**).
+
+> [!NOTE]
+> **Step 3 result:** Full backend suite 2,190 / 2,190 passing (34 new tests: `CentralizedEmailLayoutTests` plus the target-session, EC-1…EC-8 and performance cases in `MultiDeviceLoginAlertTests`). Full frontend suite 983 / 984; the one failure is the known `AnnouncementExpiryAndArchive` hardcoded-date test, unrelated to this work. `npm run build` is clean. Two deviations from the plan text: (1) the "unverified user" case is tested against `EnqueueNewSignInAlertEmailAsync` directly (a theory over unverified / deactivated / archived / blank email), because an account with an unverified email cannot sign in at all, so an end-to-end sign-in cannot reach that guardrail; (2) the batch-path template tests call the worker's private `BuildContent` through reflection rather than widening its visibility. The auth-route guard test uses `/set-password`, `/onboarding` and `/terms-and-conditions` (the routes that still poll); `/` and `/login` already stop polling through `PUBLIC_AUTH_ROUTES`.
 
 ---
 
