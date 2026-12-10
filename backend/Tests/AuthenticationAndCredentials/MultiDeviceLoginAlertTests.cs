@@ -176,6 +176,17 @@ public class MultiDeviceLoginAlertTests : IDisposable
     private static LoginAlertEvent MakeAlert(Guid sourceSessionId, DateTime? createdAtUtc = null, string title = "New sign-in to your account") =>
         new(Guid.NewGuid(), sourceSessionId, title, "message", "Windows PC", "Manila, PH", createdAtUtc ?? DateTime.UtcNow);
 
+    private int SignInAlertEmails => _queue.Items.Count(i => i.Kind == EmailJobKind.NewSignInSecurityAlert);
+
+    /// <summary>A solo sign-in keeps its audit row but warns nobody: no cached alert, no alert id, no email.</summary>
+    private void AssertSoloSignInPublishedNothing(AuthResponseDTO response, Guid userId)
+    {
+        Assert.Null(response.LoginAlertId);
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(userId, Guid.NewGuid(), null));
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(userId, response.SessionId!.Value, null));
+        Assert.Equal(0, SignInAlertEmails);
+    }
+
     // ── Persistence: every authorised sign-in route ──────────────────────────
 
     [Fact]
@@ -191,14 +202,8 @@ public class MultiDeviceLoginAlertTests : IDisposable
         var alert = Assert.Single(await AlertsOfAsync(user.Id));
         AssertSecurityAlert(alert, user.Id);
 
-        // The alert is recorded for the other sessions, sourced from the new session
-        var seenByOther = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
-        Assert.NotNull(seenByOther);
-        Assert.Equal(alert.Id, seenByOther!.NotificationId);
-        Assert.Equal(result.Data.SessionId, seenByOther.SourceSessionId);
-        Assert.Equal(AuthService.LoginAlertTitle, seenByOther.Title);
-        Assert.False(string.IsNullOrWhiteSpace(seenByOther.DeviceName));
-        Assert.False(string.IsNullOrWhiteSpace(seenByOther.Location));
+        // No other session was signed in, so nothing is published to the cache or sent by email
+        AssertSoloSignInPublishedNothing(result.Data, user.Id);
     }
 
     [Fact]
@@ -214,9 +219,7 @@ public class MultiDeviceLoginAlertTests : IDisposable
         AssertSecurityAlert(alert, user.Id);
         Assert.Contains("email", alert.Message, StringComparison.OrdinalIgnoreCase);
 
-        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
-        Assert.Equal(alert.Id, cached!.NotificationId);
-        Assert.Equal(result.Data!.SessionId, cached.SourceSessionId);
+        AssertSoloSignInPublishedNothing(result.Data!, user.Id);
     }
 
     [Fact]
@@ -234,9 +237,7 @@ public class MultiDeviceLoginAlertTests : IDisposable
         AssertSecurityAlert(alert, user.Id);
         Assert.Contains("authenticator", alert.Message, StringComparison.OrdinalIgnoreCase);
 
-        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
-        Assert.Equal(alert.Id, cached!.NotificationId);
-        Assert.Equal(result.Data!.SessionId, cached.SourceSessionId);
+        AssertSoloSignInPublishedNothing(result.Data!, user.Id);
     }
 
     [Fact]
@@ -257,9 +258,17 @@ public class MultiDeviceLoginAlertTests : IDisposable
         var latest = alerts[^1];
         AssertSecurityAlert(latest, user.Id);
 
-        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
+        // The first session is still signed in, so only it is told about the trusted-device sign-in
+        var firstSessionId = trust.Data.SessionId!.Value;
+        Assert.Equal(latest.Id, result.Data.LoginAlertId);
+        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, firstSessionId, null);
         Assert.Equal(latest.Id, cached!.NotificationId);
         Assert.Equal(result.Data.SessionId, cached.SourceSessionId);
+        Assert.Contains(firstSessionId, cached.TargetSessionIds!);
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(user.Id, result.Data.SessionId!.Value, null));
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null));
+        var email = Assert.Single(_queue.Items, i => i.Kind == EmailJobKind.NewSignInSecurityAlert);
+        Assert.Equal(user.Email, email.ToEmail);
     }
 
     [Fact]

@@ -189,43 +189,87 @@ public class EmailService : IEmailService
         await SendEmailAsync(toEmail, subject, body);
     }
 
-    public (string Subject, string HtmlBody) BuildEmailVerificationEmail(string toName, string verificationToken, string verificationUrl)
+    // ---- Centralized email layout (the Verify Email design) ----
+
+    public const string DefaultEmailFooterNote = "This is an automated message. Please do not reply to this email.";
+
+    /// <summary>
+    /// The shared STARS email shell: heading, greeting, body, optional centered CTA button, closing content,
+    /// sign-off and footer. <paramref name="recipientName"/>, <paramref name="heading"/> and the CTA values are
+    /// encoded here; <paramref name="bodyHtml"/> and <paramref name="closingHtml"/> must already be safe HTML.
+    /// </summary>
+    private static string BuildStandardEmailLayout(
+        string heading,
+        string recipientName,
+        string bodyHtml,
+        string? ctaText = null,
+        string? ctaUrl = null,
+        string? closingHtml = null,
+        string headingColor = "#1B254B",
+        string ctaColor = "#00A99D",
+        string signOff = "STARS System Administrator",
+        string footerNote = DefaultEmailFooterNote)
     {
-        var subject = "Verify Your Email - STARS";
-        var verificationLink = $"{verificationUrl}?token={Uri.EscapeDataString(verificationToken ?? string.Empty)}";
-        var safeName = System.Net.WebUtility.HtmlEncode(toName ?? string.Empty);
-        var safeLink = System.Net.WebUtility.HtmlEncode(verificationLink);
-        var body = $@"
+        var safeHeading = System.Net.WebUtility.HtmlEncode(heading ?? string.Empty);
+        var safeName = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(recipientName) ? "STARS User" : recipientName);
+        var cta = string.IsNullOrWhiteSpace(ctaText) || string.IsNullOrWhiteSpace(ctaUrl)
+            ? string.Empty
+            : $@"
+                    <div style='text-align: center; margin: 30px 0;'>
+                        <a href='{System.Net.WebUtility.HtmlEncode(ctaUrl)}' style='background-color: {ctaColor}; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>{System.Net.WebUtility.HtmlEncode(ctaText)}</a>
+                    </div>";
+
+        return $@"
             <html>
             <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
                 <div style='max-width: 600px; margin: 0 auto; padding: 20px;'>
-                    <h2 style='color: #1B254B;'>Verify Your Email Address</h2>
+                    <h2 style='color: {headingColor};'>{safeHeading}</h2>
                     <p>Dear {safeName},</p>
-                    <p>An account has been created for you in STARS. Please verify your email address to activate it.</p>
-
-                    <p>Click the button below to verify your email:</p>
-
-                    <div style='text-align: center; margin: 30px 0;'>
-                        <a href='{safeLink}' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>Verify Email</a>
-                    </div>
-
-                    <p>Or copy and paste this link into your browser:</p>
-                    <p style='word-break: break-all; color: #00A99D;'>{safeLink}</p>
-
-                    <p>Once you verify your email, your login credentials will be sent to this address automatically.</p>
-
-                    <p><strong>Note:</strong> This link will expire in 24 hours.</p>
-                    
-                    <p>If you did not create an account, please ignore this email.</p>
-                    
-                    <p>Best regards,<br/>STARS System Administrator</p>
-                    
+                    {bodyHtml}{cta}
+                    {closingHtml}
+                    <p>Best regards,<br/>{System.Net.WebUtility.HtmlEncode(signOff)}</p>
                     <hr style='border: none; border-top: 1px solid #eee; margin: 20px 0;'/>
-                    <p style='font-size: 12px; color: #999;'>This is an automated message. Please do not reply to this email.</p>
+                    <p style='font-size: 12px; color: #999;'>{System.Net.WebUtility.HtmlEncode(footerNote)}</p>
                 </div>
             </body>
             </html>
         ";
+    }
+
+    /// <summary>Light details/callout box of the shared layout. Labels and values are encoded here.</summary>
+    private static string BuildEmailDetailsBox(string accentColor, params (string Label, string Value)[] rows)
+    {
+        var lines = string.Join(string.Empty, rows.Select((row, i) =>
+            $"<p style='margin: {(i == 0 ? "0" : "4px 0 0")};'><strong>{System.Net.WebUtility.HtmlEncode(row.Label)}:</strong> {System.Net.WebUtility.HtmlEncode(row.Value ?? string.Empty)}</p>"));
+        return $"<div style='background-color: #F8FAFC; border-left: 4px solid {accentColor}; border-radius: 5px; padding: 12px 16px; margin: 20px 0;'>{lines}</div>";
+    }
+
+    private static string FormatEmailUtc(DateTime value) =>
+        DateTime.SpecifyKind(value, DateTimeKind.Utc).ToString("MMMM d, yyyy 'at' HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Encoded link the reader can copy when the button does not work.</summary>
+    private static string BuildCopyLinkHtml(string url)
+    {
+        var safeLink = System.Net.WebUtility.HtmlEncode(url);
+        return $@"<p>Or copy and paste this link into your browser:</p>
+                    <p style='word-break: break-all; color: #00A99D;'>{safeLink}</p>";
+    }
+
+    public (string Subject, string HtmlBody) BuildEmailVerificationEmail(string toName, string verificationToken, string verificationUrl)
+    {
+        var subject = "Verify Your Email - STARS";
+        var verificationLink = $"{verificationUrl}?token={Uri.EscapeDataString(verificationToken ?? string.Empty)}";
+        var body = BuildStandardEmailLayout(
+            "Verify Your Email Address",
+            toName ?? string.Empty,
+            @"<p>An account has been created for you in STARS. Please verify your email address to activate it.</p>
+                    <p>Click the button below to verify your email:</p>",
+            "Verify Email",
+            verificationLink,
+            BuildCopyLinkHtml(verificationLink) + @"
+                    <p>Once you verify your email, your login credentials will be sent to this address automatically.</p>
+                    <p><strong>Note:</strong> This link will expire in 24 hours.</p>
+                    <p>If you did not create an account, please ignore this email.</p>");
         return (subject, body);
     }
 
@@ -241,30 +285,16 @@ public class EmailService : IEmailService
     public (string Subject, string HtmlBody) BuildEmailChangeVerificationEmail(string toName, string verificationToken, string verificationUrl)
     {
         var verificationLink = $"{verificationUrl}?token={Uri.EscapeDataString(verificationToken ?? string.Empty)}";
-        var safeName = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(toName) ? "STARS User" : toName);
-        var safeLink = System.Net.WebUtility.HtmlEncode(verificationLink);
-        var body = $@"
-            <html>
-            <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
-                <div style='max-width: 600px; margin: 0 auto; padding: 20px;'>
-                    <h2 style='color: #1B254B;'>Confirm Your New Email Address</h2>
-                    <p>Dear {safeName},</p>
-                    <p>A request was made to change the email address on your STARS account to this address. Confirm it to finish the change.</p>
-                    <div style='text-align: center; margin: 30px 0;'>
-                        <a href='{safeLink}' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>Verify Email Change</a>
-                    </div>
-                    <p>Or copy and paste this link into your browser:</p>
-                    <p style='word-break: break-all; color: #00A99D;'>{safeLink}</p>
+        var body = BuildStandardEmailLayout(
+            "Confirm Your New Email Address",
+            toName,
+            "<p>A request was made to change the email address on your STARS account to this address. Confirm it to finish the change.</p>",
+            "Verify Email Change",
+            verificationLink,
+            BuildCopyLinkHtml(verificationLink) + @"
                     <p>Until you confirm, sign-in and notifications stay on your current email address. Your password does not change.</p>
                     <p><strong>Note:</strong> This link expires in 24 hours and works only once.</p>
-                    <p>If you did not request this change, ignore this email and your account will stay as it is.</p>
-                    <p>Best regards,<br/>STARS System Administrator</p>
-                    <hr style='border: none; border-top: 1px solid #eee; margin: 20px 0;'/>
-                    <p style='font-size: 12px; color: #999;'>This is an automated message. Please do not reply to this email.</p>
-                </div>
-            </body>
-            </html>
-        ";
+                    <p>If you did not request this change, ignore this email and your account will stay as it is.</p>");
         return (EmailChangeVerificationSubject, body);
     }
 
@@ -329,55 +359,108 @@ public class EmailService : IEmailService
         await SendEmailAsync(oldEmail, subject, body);
     }
 
-    public async Task SendTaskNotificationEmailAsync(string toEmail, string toName, string title, string message)
+    /// <summary>Task notification in the shared layout; title, name and message are HTML-encoded.</summary>
+    public (string Subject, string HtmlBody) BuildTaskNotificationEmail(string toName, string title, string message)
     {
         var subject = $"STARS Notification: {title}";
-        var body = $@"
-            <html>
-            <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
-                <div style='max-width: 600px; margin: 0 auto; padding: 20px;'>
-                    <h2 style='color: #1B254B;'>{title}</h2>
-                    <p>Dear {toName},</p>
-                    <p>{message}</p>
-                    <div style='text-align: center; margin: 30px 0;'>
-                        <a href='{_frontendUrl}' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>View in STARS</a>
-                    </div>
-                    <p>Best regards,<br/>STARS System</p>
-                    <hr style='border: none; border-top: 1px solid #eee; margin: 20px 0;'/>
-                    <p style='font-size: 12px; color: #999;'>This is an automated message. Please do not reply to this email.</p>
-                </div>
-            </body>
-            </html>
-        ";
+        var safeMessage = System.Net.WebUtility.HtmlEncode(message ?? string.Empty)
+            .Replace("\r\n", "\n").Replace("\n", "<br/>");
+        var body = BuildStandardEmailLayout(
+            string.IsNullOrWhiteSpace(title) ? "STARS Notification" : title,
+            toName,
+            $"<div style='background-color: #F8FAFC; border-left: 4px solid #00A99D; border-radius: 5px; padding: 12px 16px; margin: 20px 0;'><p style='margin: 0;'>{safeMessage}</p></div>",
+            "View in STARS",
+            _frontendUrl,
+            signOff: "STARS System");
+        return (subject, body);
+    }
 
+    public async Task SendTaskNotificationEmailAsync(string toEmail, string toName, string title, string message)
+    {
+        var (subject, body) = BuildTaskNotificationEmail(toName, title, message);
         await SendEmailAsync(toEmail, subject, body);
+    }
+
+    /// <summary>Overdue escalation in the shared layout with the urgent red accent; values are HTML-encoded.</summary>
+    public (string Subject, string HtmlBody) BuildOverdueEscalationEmail(string toName, string taskTitle, DateTime deadline)
+    {
+        const string alertColor = "#e74c3c";
+        var subject = $"STARS ALERT: Task Overdue - {taskTitle}";
+        var body = BuildStandardEmailLayout(
+            "Task Overdue Alert",
+            toName,
+            BuildEmailDetailsBox(alertColor,
+                ("Task", taskTitle ?? string.Empty),
+                ("Deadline was", deadline.ToString("MMM dd, yyyy h:mm tt", System.Globalization.CultureInfo.InvariantCulture)))
+            + "<p>This task has passed its deadline and requires immediate attention.</p>",
+            "View Task",
+            _frontendUrl,
+            headingColor: alertColor,
+            ctaColor: alertColor,
+            signOff: "STARS System",
+            footerNote: "This is an automated escalation alert.");
+        return (subject, body);
     }
 
     public async Task SendOverdueEscalationEmailAsync(string toEmail, string toName, string taskTitle, DateTime deadline)
     {
-        var subject = $"STARS ALERT: Task Overdue - {taskTitle}";
-        var body = $@"
-            <html>
-            <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
-                <div style='max-width: 600px; margin: 0 auto; padding: 20px;'>
-                    <h2 style='color: #e74c3c;'>Task Overdue Alert</h2>
-                    <p>Dear {toName},</p>
-                    <div style='background-color: #fde8e8; padding: 15px; border-radius: 5px; border-left: 4px solid #e74c3c; margin: 20px 0;'>
-                        <p style='margin: 0;'><strong>Task:</strong> {taskTitle}</p>
-                        <p style='margin: 5px 0 0;'><strong>Deadline was:</strong> {deadline:MMM dd, yyyy h:mm tt}</p>
-                    </div>
-                    <p>This task has passed its deadline and requires immediate attention.</p>
-                    <div style='text-align: center; margin: 30px 0;'>
-                        <a href='{_frontendUrl}' style='background-color: #e74c3c; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>View Task</a>
-                    </div>
-                    <p>Best regards,<br/>STARS System</p>
-                    <hr style='border: none; border-top: 1px solid #eee; margin: 20px 0;'/>
-                    <p style='font-size: 12px; color: #999;'>This is an automated escalation alert.</p>
-                </div>
-            </body>
-            </html>
-        ";
+        var (subject, body) = BuildOverdueEscalationEmail(toName, taskTitle, deadline);
+        await SendEmailAsync(toEmail, subject, body);
+    }
 
+    public const string NewSignInAlertEmailSubject = "STARS Security Alert: New Sign-In to Your Account";
+
+    /// <summary>
+    /// Out-of-band alert sent when another device signs in while the account is already signed in elsewhere
+    /// (NIST SP 800-63B, OWASP Authentication Cheat Sheet). Holds only sign-in context: never tokens or
+    /// passwords (SEC-18). Every value is HTML-encoded.
+    /// </summary>
+    public (string Subject, string HtmlBody) BuildNewSignInAlertEmail(
+        string toName,
+        string deviceName,
+        string browser,
+        string operatingSystem,
+        string location,
+        string ipAddress,
+        string signInMethod,
+        DateTime occurredAtUtc)
+    {
+        static string Or(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
+
+        var details = BuildEmailDetailsBox("#00A99D",
+            ("Device", Or(deviceName, "Unknown device")),
+            ("Browser / OS", $"{Or(browser, "Unknown browser")} on {Or(operatingSystem, "Unknown OS")}"),
+            ("Approximate location", Or(location, "Approximate location unavailable")),
+            ("IP address", Or(ipAddress, "Unavailable")),
+            ("Time", FormatEmailUtc(occurredAtUtc)),
+            ("Sign-in method", Or(signInMethod, "Password")));
+
+        var body = BuildStandardEmailLayout(
+            "New Sign-In to Your Account",
+            toName,
+            "<p>Your Speedex Task Allocation &amp; Review System (STARS) account was just signed in on another device while you were already signed in.</p>"
+            + details
+            + "<p>If this was you, no action is needed.</p>",
+            "Review Active Sessions",
+            _frontendUrl,
+            "<div style='background-color: #FFF7ED; border-left: 4px solid #F59E0B; border-radius: 5px; padding: 12px 16px; margin: 20px 0;'>"
+            + "<strong>Did not sign in?</strong> Review your active sessions, sign out any device you do not recognise, change your password and let your Manager know."
+            + "</div>");
+        return (NewSignInAlertEmailSubject, body);
+    }
+
+    public async Task SendNewSignInAlertEmailAsync(
+        string toEmail,
+        string toName,
+        string deviceName,
+        string browser,
+        string operatingSystem,
+        string location,
+        string ipAddress,
+        string signInMethod,
+        DateTime occurredAtUtc)
+    {
+        var (subject, body) = BuildNewSignInAlertEmail(toName, deviceName, browser, operatingSystem, location, ipAddress, signInMethod, occurredAtUtc);
         await SendEmailAsync(toEmail, subject, body);
     }
 

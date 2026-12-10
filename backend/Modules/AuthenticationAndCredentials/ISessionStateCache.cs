@@ -23,7 +23,8 @@ public sealed record SessionCacheEntry(
 /// <summary>
 /// A sign-in that other signed-in devices of the same account should be told about. NotificationId is
 /// the persisted SecurityAlert notification, so the client can de-duplicate and the Notifications tab
-/// shows the same record.
+/// shows the same record. TargetSessionIds are the sessions that were already signed in when it happened;
+/// only those are told. Null means any session other than the source (kept for older callers).
 /// </summary>
 public sealed record LoginAlertEvent(
     Guid NotificationId,
@@ -32,7 +33,8 @@ public sealed record LoginAlertEvent(
     string Message,
     string DeviceName,
     string Location,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    IReadOnlySet<Guid>? TargetSessionIds = null);
 
 public interface ISessionStateCache
 {
@@ -48,9 +50,10 @@ public interface ISessionStateCache
     void RecordLoginAlert(Guid userId, LoginAlertEvent alert);
 
     /// <summary>
-    /// Newest recent sign-in made by another session that the caller has not seen yet, or null. Alerts
-    /// older than the caller's own sign-in, or at/older than <paramref name="lastSeenNotificationId"/>,
-    /// are never returned. O(1): reads at most the bounded per-user list, no database access.
+    /// Newest recent sign-in made by another session that targets the caller and that the caller has not
+    /// seen yet, or null. The caller's own sign-in, alerts at/older than it or at/older than
+    /// <paramref name="lastSeenNotificationId"/>, and alerts for sessions that did not exist yet are never
+    /// returned. O(1): reads at most the bounded per-user list, no database access.
     /// </summary>
     LoginAlertEvent? GetLatestOtherSessionLoginAlert(Guid userId, Guid currentSessionId, Guid? lastSeenNotificationId);
 }
@@ -180,14 +183,19 @@ public sealed class MemorySessionStateCache : ISessionStateCache
         if (!_cache.TryGetValue(GetLoginAlertsKey(userId), out LoginAlertEvent[]? alerts) || alerts == null || alerts.Length == 0)
             return null;
 
-        // The list is newest first. If the newest sign-in is the caller's own or already seen, every older
-        // one is too, so only the head needs checking.
-        var newest = alerts[0];
-        if (newest.SourceSessionId == currentSessionId
-            || newest.NotificationId == lastSeenNotificationId
-            || newest.CreatedAtUtc < DateTime.UtcNow - LoginAlertTtl)
-            return null;
+        // Newest first (at most MaxLoginAlertsPerUser entries). Reaching the caller's own sign-in or the last
+        // alert it saw means every older one is already known, so the scan stops there.
+        var cutoff = DateTime.UtcNow - LoginAlertTtl;
+        foreach (var alert in alerts)
+        {
+            if (alert.CreatedAtUtc < cutoff)
+                return null;
+            if (alert.SourceSessionId == currentSessionId || alert.NotificationId == lastSeenNotificationId)
+                return null;
+            if (alert.TargetSessionIds == null || alert.TargetSessionIds.Contains(currentSessionId))
+                return alert;
+        }
 
-        return newest;
+        return null;
     }
 }
