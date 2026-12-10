@@ -108,11 +108,26 @@ interface ConfirmState {
 
 const CONFIRM_CLOSED: ConfirmState = { isOpen: false, variant: 'neutral', title: '', description: '', onConfirm: () => { } };
 
-const CLIENT_DEPARTMENTS = [
-    'Coordinator & Customer Service Team',
-    'Dispatch Team',
-    'Forwarding Team'
-];
+/**
+ * Runs a confirmation modal's async action at most once at a time. The ref blocks a second
+ * click that lands before React re-renders; the state drives the modal's isLoading.
+ */
+function useGuardedConfirm() {
+    const [confirmLoading, setConfirmLoading] = useState(false);
+    const inFlight = useRef(false);
+    const runGuarded = async (action: () => Promise<void>) => {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setConfirmLoading(true);
+        try {
+            await action();
+        } finally {
+            inFlight.current = false;
+            setConfirmLoading(false);
+        }
+    };
+    return { confirmLoading, runGuarded };
+}
 
 const ROLE_COLORS: Record<string, string> = {
     Manager: '#4318FF', Coordinator: '#00A99D', Dispatcher: '#FFB547',
@@ -1729,6 +1744,7 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
     const [submitting, setSubmitting] = useState(false);
     const [apiErr, setApiErr] = useState('');
     const [confirm, setConfirm] = useState<ConfirmState>(CONFIRM_CLOSED);
+    const { confirmLoading, runGuarded } = useGuardedConfirm();
     const [viewDept, setViewDept] = useState<DeptDTO | null>(null);
     const [showAssignModal, setShowAssignModal] = useState(false);
 
@@ -1791,7 +1807,7 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
             isOpen: true, variant: 'danger', title: 'Deactivate Department?',
             description: <>Are you sure you want to deactivate <strong>{d.name}</strong>?</>,
             confirmLabel: 'Deactivate',
-            onConfirm: async () => {
+            onConfirm: () => runGuarded(async () => {
                 try {
                     await api.delete(`/api/Department/${d.id}`);
                     success('Department deactivated.');
@@ -1801,7 +1817,7 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
                     error(err.response?.data?.message || err.response?.data?.Message || 'Failed.');
                     setConfirm(CONFIRM_CLOSED);
                 }
-            },
+            }),
         });
     };
 
@@ -1810,7 +1826,7 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
             isOpen: true, variant: 'success', title: 'Reactivate Department?',
             description: <>Reactivate <strong>{d.name}</strong>? It becomes available again for assignments and new job positions.</>,
             confirmLabel: 'Reactivate',
-            onConfirm: async () => {
+            onConfirm: () => runGuarded(async () => {
                 try {
                     await api.patch(`/api/Department/${d.id}/activate`);
                     success('Department reactivated.');
@@ -1820,7 +1836,7 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
                     error(err.response?.data?.message || err.response?.data?.Message || 'Failed to reactivate department.');
                     setConfirm(CONFIRM_CLOSED);
                 }
-            },
+            }),
         });
     };
 
@@ -2149,7 +2165,7 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
                 </FormModal>
             )}
 
-            <ConfirmationModal {...confirm} onCancel={() => setConfirm(CONFIRM_CLOSED)} />
+            <ConfirmationModal {...confirm} isLoading={confirmLoading} onCancel={() => { if (!confirmLoading) setConfirm(CONFIRM_CLOSED); }} />
         </div>
     );
 }
@@ -2173,6 +2189,7 @@ function PositionsView({ positions, departments, employees, onPositionsChanged }
     const [submitting, setSubmitting] = useState(false);
     const [apiErr, setApiErr] = useState('');
     const [confirm, setConfirm] = useState<ConfirmState>(CONFIRM_CLOSED);
+    const { confirmLoading, runGuarded } = useGuardedConfirm();
     const [viewPos, setViewPos] = useState<PosDTO | null>(null);
 
     const showingDeactivated = statusFilter === 'deactivated';
@@ -2224,7 +2241,7 @@ function PositionsView({ positions, departments, employees, onPositionsChanged }
             isOpen: true, variant: 'danger', title: 'Deactivate Position?',
             description: <>Are you sure you want to deactivate <strong>{p.name}</strong>?</>,
             confirmLabel: 'Deactivate',
-            onConfirm: async () => {
+            onConfirm: () => runGuarded(async () => {
                 try {
                     await api.delete(`/api/job-positions/${p.id}`);
                     success('Position deactivated.');
@@ -2234,7 +2251,7 @@ function PositionsView({ positions, departments, employees, onPositionsChanged }
                     error(err.response?.data?.message || err.response?.data?.Message || 'Failed.');
                     setConfirm(CONFIRM_CLOSED);
                 }
-            },
+            }),
         });
     };
 
@@ -2243,7 +2260,7 @@ function PositionsView({ positions, departments, employees, onPositionsChanged }
             isOpen: true, variant: 'success', title: 'Reactivate Position?',
             description: <>Reactivate <strong>{p.name}</strong>{p.departmentName ? <> in <strong>{p.departmentName}</strong></> : null}? It becomes available again for employee assignments.</>,
             confirmLabel: 'Reactivate',
-            onConfirm: async () => {
+            onConfirm: () => runGuarded(async () => {
                 try {
                     await api.patch(`/api/job-positions/${p.id}/activate`);
                     success('Position reactivated.');
@@ -2254,7 +2271,7 @@ function PositionsView({ positions, departments, employees, onPositionsChanged }
                     error(err.response?.data?.message || err.response?.data?.Message || 'Failed to reactivate position.');
                     setConfirm(CONFIRM_CLOSED);
                 }
-            },
+            }),
         });
     };
 
@@ -2367,7 +2384,7 @@ function PositionsView({ positions, departments, employees, onPositionsChanged }
                 </FormModal>
             )}
 
-            <ConfirmationModal {...confirm} onCancel={() => setConfirm(CONFIRM_CLOSED)} />
+            <ConfirmationModal {...confirm} isLoading={confirmLoading} onCancel={() => { if (!confirmLoading) setConfirm(CONFIRM_CLOSED); }} />
         </div>
     );
 }
