@@ -279,12 +279,12 @@ flowchart LR
 ### Phase 5: Organizational Structure — Full Employee Discovery, Context-Aware Assignment & Transfers Copy
 **Step Branch:** `step-5-org-structure-assignment-and-transfers-fix` (branched from `fix/stakeholder-ui-security-and-org-cleanup`)
 
-- [ ] **5.1 Fix Limited Employee List in `OrgStructureTab` (Fixes Missing Encoder `0028`)**
+- [x] **5.1 Fix Limited Employee List in `OrgStructureTab` (Fixes Missing Encoder `0028`)**
   - Edit `frontend/src/Pages/SystemAdmin_Dashboard/OrgStructureTab/OrgStructureTab.tsx` (`fetchAll`, ~L2798–2830):
     - Change `api.get<EmployeeDTO[]>('/api/user')` (`L2805`) to `/api/user?pageNumber=1&pageSize=100` (keeping lowercase `/api/user` for existing test mock compatibility).
     - Inspect pagination metadata (`totalPages` / `data.totalPages`) on the first response; if `totalPages > 1`, fetch pages `2..totalPages` in parallel via `Promise.all` and merge all items into `employees` (deduplicated by `id`).
     - Ensure `DepartmentAssignmentModal` and `TransfersTab` search across the complete active employee list (by `employeeNumber`, `firstName`, `lastName`, full name, and `email`).
-- [ ] **5.2 Make `Assign` Button Context-Aware & Clean Up `DepartmentAssignmentModal` Copy**
+- [x] **5.2 Make `Assign` Button Context-Aware & Clean Up `DepartmentAssignmentModal` Copy**
   - Edit `frontend/src/Pages/SystemAdmin_Dashboard/OrgStructureTab/OrgStructureTab.tsx`:
     - Pass `initialDepartment={selectedDept}` from `DepartmentsTab` (`L2090–2099`) into `<DepartmentAssignmentModal />`.
     - Inside `DepartmentAssignmentModal` (`L1419–1590`):
@@ -297,21 +297,30 @@ flowchart LR
       - Change placeholder `Select one of 3 client departments` (`L1571`) → `Select a department`.
       - Change modal subtitle (`L1506`) from `"Assign an employee account to exactly one of the three client departments."` → `"Assign an employee account to a department."`.
       - Change validation error (`L1467`) from `"Department is required. Select one of the three defined departments."` → `"Department is required. Select a department."`.
-- [ ] **5.3 Backend — Align `DepartmentService` Validation Copy with Dynamic Departments**
+- [x] **5.3 Backend — Align `DepartmentService` Validation Copy with Dynamic Departments**
   - Edit `backend/Modules/OrganizationalStructure/DepartmentService.cs` (`AssignEmployeeDepartmentAsync`, `L293`):
     - Update the inactive/missing department error message from `"Selected department not found or is inactive. Must select Coordinator & Customer Service Team, Dispatch Team, or Forwarding Team."` to `"Selected department not found or is inactive."` (matching the actual DB query that already supports all active custom departments).
-- [ ] **5.4 Rephrase `Transfers` Tab `Client Department Structure` Banner**
+- [x] **5.4 Rephrase `Transfers` Tab `Client Department Structure` Banner**
   - Edit `frontend/src/Pages/SystemAdmin_Dashboard/OrgStructureTab/OrgStructureTab.tsx` (`DefinedDepartmentsBanner`, `L187–239`):
     - Rephrase title to `Default Department Structure` (or `Default Client Departments`).
     - Rephrase subtitle from `"Every employee account belongs to exactly one of the three defined departments."` to `"These are the default system departments. Custom departments created in Organizational Structure are also supported for employee assignments and transfers."`
     - Keep the 3 default department pills clearly labeled as defaults.
-- [ ] **5.5 Phase 5 Tests & Merge**
+- [x] **5.5 Phase 5 Tests & Merge**
   - Add/update tests in `frontend/src/test/OrgStructure*.test.tsx` covering:
     - Multi-page `/api/user?pageNumber=1&pageSize=100` loading & finding employee `0028` beyond index 10.
     - Clicking `Assign` on a selected department pre-selects that department and preserves it when selecting an employee from another department.
     - Absence of `"Employee ID (Search Field - Must exist in database)"`, `"Required: 3 Client Departments"`, and `"Select one of 3 client departments"`.
     - Updated `Transfers` default department banner copy.
   - Merge `step-5-org-structure-assignment-and-transfers-fix` into `fix/stakeholder-ui-security-and-org-cleanup`.
+
+> [!NOTE]
+> **Phase 5 implementation notes (Dec 10, 2026):**
+> - **Full user load:** a new module-level `fetchAllUsers()` in `OrgStructureTab.tsx` requests `/api/user?pageNumber=1&pageSize=100` inside the existing `Promise.all`. Only when the response reports `totalPages > 1` does it fetch pages `2..N` in parallel and merge them, deduplicated by `id`. A failed extra page is skipped so the rest still loads. A plain array response (no paging metadata) counts as one page, so the existing test mocks still work. Search in `DepartmentAssignmentModal` and `TransfersTab` already matched ID, full name and email over the whole list; the 10-row fetch was the only cause of the missing `0028`.
+> - **Context-aware Assign:** `DepartmentsTab` passes `initialDepartment={selectedDept}`. The modal starts on that department (and re-binds if it changes), shows an `Assigning to: {name}` banner, badges rows already in it as `Already in {name}`, and shows `Current: {department}` under the selected employee. Picking an employee keeps the clicked department. Their current job position is kept only when they are already in that department; otherwise it is cleared, because the old position belongs to another department. Without `initialDepartment` the modal works as before.
+> - **Copy:** `Select Employee` label, `Assign an employee account to a department.` subtitle, `Select a department` placeholder, `Department is required. Select a department.` error. `Required: 3 Client Departments` is removed from the modal and from `TransfersTab`. The banner now reads `Default Department Structure` with the new subtitle, and still shows the 3 default pills.
+> - **Backend copy (beyond 5.3):** `TransferService.cs` had the same hardcoded `Must select Coordinator & Customer Service Team, Dispatch Team, or Forwarding Team.` suffix on its destination check, which already accepts any active department. It now reads `Target department not found or is inactive.`, matching the Transfers banner. No backend test asserted either message.
+> - **Tests:** new `frontend/src/test/OrgStructureAssignmentAndTransfers.test.tsx` (6 tests): EC-11 (120 users over 2 pages fetched in parallel, `0028` on page 2 found by search), a single `/api/user` request for 35 users, EC-12 (Dispatch stays selected for a Forwarding employee; POST sends `dept-dispatch`), EC-13 (custom `Team DMS` pre-selected and assigned), absence of the removed copy, and the new Transfers banner.
+> - **Results:** backend `dotnet test` 2,185/2,185 passed. Frontend `npx vitest run` 92 files / 1,008 tests passed. `npx tsc --noEmit` 222 errors, unchanged; the 10 in `OrgStructureTab.tsx` were there before this phase and only moved line numbers. `npm run build` succeeded.
 
 ---
 
