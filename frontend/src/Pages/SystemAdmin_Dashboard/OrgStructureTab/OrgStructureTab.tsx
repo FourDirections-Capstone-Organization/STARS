@@ -190,10 +190,10 @@ function DefinedDepartmentsBanner({ onAssignClick }: { onAssignClick?: () => voi
             <div>
                 <div className="dept-flow-title">
                     <Building2 size={18} />
-                    Client Department Structure
+                    Default Department Structure
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                    Every employee account belongs to exactly one of the three defined departments.
+                    These are the default system departments. Custom departments created in Organizational Structure are also supported for employee assignments and transfers.
                 </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -1417,7 +1417,7 @@ function HierarchyMappingView({
 // ─── Department Assignment Modal (Department Assignment Form) ──────────────────
 
 function DepartmentAssignmentModal({
-    isOpen, onClose, employees, departments, positions, onAssigned
+    isOpen, onClose, employees, departments, positions, onAssigned, initialDepartment = null
 }: {
     isOpen: boolean;
     onClose: () => void;
@@ -1425,11 +1425,12 @@ function DepartmentAssignmentModal({
     departments: DeptDTO[];
     positions: PosDTO[];
     onAssigned: () => void;
+    initialDepartment?: DeptDTO | null;
 }) {
     const { success, error } = useToast();
     const [search, setSearch] = useState('');
     const [selectedEmp, setSelectedEmp] = useState<EmployeeDTO | null>(null);
-    const [selectedDeptId, setSelectedDeptId] = useState('');
+    const [selectedDeptId, setSelectedDeptId] = useState(initialDepartment?.id ?? '');
     const [selectedPosId, setSelectedPosId] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [apiErr, setApiErr] = useState('');
@@ -1451,10 +1452,24 @@ function DepartmentAssignmentModal({
         ? positions.filter(p => p.departmentId === selectedDeptId && p.isActive)
         : [];
 
+    // Re-bind to the department the modal was opened from.
+    const initialDeptId = initialDepartment?.id ?? '';
+    useEffect(() => {
+        setSelectedDeptId(initialDeptId);
+        setSelectedPosId('');
+    }, [initialDeptId]);
+
     const handleSelect = (emp: EmployeeDTO) => {
         setSelectedEmp(emp);
-        setSelectedDeptId(emp.departmentId || '');
-        setSelectedPosId(emp.jobPositionId || '');
+        if (initialDeptId) {
+            // Keep the department the user clicked Assign on; only carry the
+            // position over when the employee is already in that department.
+            setSelectedDeptId(initialDeptId);
+            setSelectedPosId(emp.departmentId === initialDeptId ? (emp.jobPositionId || '') : '');
+        } else {
+            setSelectedDeptId(emp.departmentId || '');
+            setSelectedPosId(emp.jobPositionId || '');
+        }
         setApiErr('');
     };
 
@@ -1464,7 +1479,7 @@ function DepartmentAssignmentModal({
             return;
         }
         if (!selectedDeptId) {
-            setApiErr('Department is required. Select one of the three defined departments.');
+            setApiErr('Department is required. Select a department.');
             return;
         }
         setApiErr('');
@@ -1503,14 +1518,23 @@ function DepartmentAssignmentModal({
                 isOpen={isOpen && !successModal}
                 onClose={onClose}
                 title="Department Assignment Form"
-                subtitle="Assign an employee account to exactly one of the three client departments."
+                subtitle="Assign an employee account to a department."
                 size="lg"
             >
+                {initialDepartment && (
+                    <div
+                        data-testid="assign-context-banner"
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(0, 169, 157, 0.08)', border: '1px solid rgba(0, 169, 157, 0.25)', borderRadius: 8, padding: '8px 12px', marginBottom: 14, fontSize: 13 }}
+                    >
+                        <Building2 size={15} color="#00A99D" />
+                        <span>Assigning to: <strong>{initialDepartment.name}</strong></span>
+                    </div>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.1fr', gap: 20 }}>
                     {/* Employee Search / Select Field */}
                     <div>
                         <label className="h-label" style={{ marginBottom: 6 }}>
-                            <span>Employee ID (Search Field - Must exist in database)</span>
+                            <span>Select Employee</span>
                         </label>
                         <div className="table-card-search-input-wrap" style={{ marginBottom: 10, width: '100%' }}>
                             <Search size={14} className="table-card-search-icon" />
@@ -1538,7 +1562,13 @@ function DepartmentAssignmentModal({
                                             <div className="esi-name">{buildName(e)}</div>
                                             <div className="esi-detail">ID: #{e.employeeNumber} • {toDisplayRole(e.role)}</div>
                                         </div>
-                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{e.departmentName || 'Unassigned'}</span>
+                                        {initialDeptId && e.departmentId === initialDeptId ? (
+                                            <span style={{ fontSize: 11, fontWeight: 600, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 999, padding: '2px 8px', whiteSpace: 'nowrap' }}>
+                                                Already in {initialDepartment?.name}
+                                            </span>
+                                        ) : (
+                                            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{e.departmentName || 'Unassigned'}</span>
+                                        )}
                                     </div>
                                 ))
                             )}
@@ -1555,12 +1585,14 @@ function DepartmentAssignmentModal({
                                         <span><strong>#{selectedEmp.employeeNumber}</strong> — {buildName(selectedEmp)}</span>
                                         <StatusBadge status={toDisplayRole(selectedEmp.role)} size="sm" />
                                     </div>
+                                    <div data-testid="assign-current-dept" style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
+                                        Current: {selectedEmp.departmentName || 'Unassigned'}
+                                    </div>
                                 </div>
 
                                 <div className="h-field">
                                     <label className="h-label">
                                         <span>Department <span style={{ color: 'var(--status-failed)' }}>*</span></span>
-                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Required: 3 Client Departments</span>
                                     </label>
                                     <SearchableSelect
                                         value={selectedDeptId}
@@ -1568,7 +1600,7 @@ function DepartmentAssignmentModal({
                                             setSelectedDeptId(val);
                                             setSelectedPosId('');
                                         }}
-                                        placeholder="Select one of 3 client departments"
+                                        placeholder="Select a department"
                                         searchPlaceholder="Search departments..."
                                         options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
                                         width="100%"
@@ -2095,6 +2127,7 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
                     departments={departments}
                     positions={positions}
                     onAssigned={onRefresh}
+                    initialDepartment={selectedDept}
                 />
             )}
 
@@ -2536,11 +2569,10 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
                                 </div>
                             </div>
 
-                            {/* New Department/Team (Dropdown Input, Required: 3 Defined Departments) */}
+                            {/* New Department/Team (Dropdown Input, Required) */}
                             <div className="tf-field">
                                 <label className="tf-label">
                                     <span>New Department / Team <span style={{ color: 'var(--status-failed)' }}>*</span></span>
-                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Required: 3 Client Departments</span>
                                 </label>
                                 <SearchableSelect
                                     value={targetDeptId}
@@ -2722,6 +2754,32 @@ const unwrapList = (res: { data: any }) => {
     return d?.items ?? d ?? null;
 };
 
+// GET /api/user defaults to 10 rows per page and caps pageSize at 100.
+const USER_PAGE_SIZE = 100;
+const userPageUrl = (page: number) => `/api/user?pageNumber=${page}&pageSize=${USER_PAGE_SIZE}`;
+
+/**
+ * Loads every user: one request when all users fit on page 1, otherwise
+ * pages 2..N in parallel. A failed extra page is skipped so the rest still loads.
+ */
+const fetchAllUsers = async (): Promise<EmployeeDTO[] | null> => {
+    const first = await api.get(userPageUrl(1));
+    const firstItems = unwrapList(first) as EmployeeDTO[] | null;
+    const totalPages = Number((first.data?.data ?? first.data)?.totalPages) || 1;
+    if (!Array.isArray(firstItems) || totalPages <= 1) return firstItems;
+
+    const rest = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, i) =>
+            api.get(userPageUrl(i + 2)).then(r => unwrapList(r) as EmployeeDTO[] | null).catch(() => null)
+        )
+    );
+    const byId = new Map<string, EmployeeDTO>();
+    [firstItems, ...rest].forEach(page => {
+        if (Array.isArray(page)) page.forEach(e => byId.set(e.id, e));
+    });
+    return Array.from(byId.values());
+};
+
 const getLocalMockOrgData = () => {
     if (!isLocalMockOrgEnabled()) return null;
     const mods = (import.meta as any).glob('./orgStructureLocalMockData.ts', { eager: true }) as Record<string, any>;
@@ -2799,16 +2857,15 @@ export default function OrgStructureTab({
         setLoading(true);
         const mock = getLocalMockOrgData();
         try {
-            const [deptRes, posRes, empRes, teamRes] = await Promise.all([
+            const [deptRes, posRes, emps, teamRes] = await Promise.all([
                 api.get<DeptDTO[]>(departmentsUrl),
                 api.get<PosDTO[]>(positionsUrl),
-                api.get<EmployeeDTO[]>('/api/user'),
+                fetchAllUsers(),
                 api.get('/api/Team?pageNumber=1&pageSize=200').catch(() => ({ data: null })),
             ]);
             const fromResponse = unwrapList;
             const depts = fromResponse(deptRes) as DeptDTO[] | null;
             const pos = fromResponse(posRes) as PosDTO[] | null;
-            const emps = fromResponse(empRes) as EmployeeDTO[] | null;
             const tms = fromResponse(teamRes) as TeamDTO[] | null;
             let nextDepts = Array.isArray(depts) && depts.length > 0 ? depts : (mock?.MOCK_ORG_DEPARTMENTS ?? depts ?? []);
             let nextPos = Array.isArray(pos) ? pos : (mock?.MOCK_ORG_POSITIONS ?? []);
