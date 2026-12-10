@@ -117,6 +117,15 @@ public class User
     public string? EmailVerificationToken { get; set; }
     public DateTime? EmailVerificationTokenExpiry { get; set; }
 
+    /// <summary>
+    /// Requested new address for a verified account (OWASP ASVS V2.2 verify-before-switch). Email stays the
+    /// active, verified address until EmailVerificationToken proves ownership of this one.
+    /// </summary>
+    [MaxLength(100)]
+    [EmailAddress]
+    public string? PendingEmail { get; set; }
+    public DateTime? PendingEmailRequestedAt { get; set; }
+
     // Password Reset
     public string? PasswordResetToken { get; set; }
     public DateTime? PasswordResetTokenExpiry { get; set; }

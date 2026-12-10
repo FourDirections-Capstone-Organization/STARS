@@ -104,6 +104,9 @@ public class AppDbContext : DbContext
            // Single-use verification links: two concurrent redemptions of one token cannot both save,
            // so credentials are issued at most once per link
            entity.Property(e => e.EmailVerificationToken).IsConcurrencyToken();
+           // Its partial LOWER() index (IX_Users_PendingEmail) is an expression index, so it is created by
+           // migration SQL and DatabaseStartupDdl, like IX_Users_Lower_Email
+           entity.Property(e => e.PendingEmail).HasMaxLength(100);
 
            // Unique Constraints
            entity.HasIndex(e => e.EmployeeNumber).IsUnique();

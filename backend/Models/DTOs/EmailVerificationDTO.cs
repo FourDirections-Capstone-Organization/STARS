@@ -25,6 +25,8 @@ public class EmailVerificationStatusDTO
     public string EmployeeName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public bool IsEmailVerified { get; set; }
+    public string? PendingEmail { get; set; }
+    public DateTime? PendingEmailRequestedAt { get; set; }
     public DateTime? TokenExpiry { get; set; }
     public bool IsTokenExpired { get; set; }
     public string Status { get; set; } = string.Empty;

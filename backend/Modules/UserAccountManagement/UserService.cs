@@ -409,7 +409,7 @@ public class UserService : IUserService
         return ApiResponseDTO<UserResponseDTO>.Success(MapProjectionToResponseDTO(projected));
     }
 
-    public async Task<ApiResponseDTO<UserResponseDTO>> UpdateAsync(Guid id, UpdateUserDTO dto, Guid? requestUserId = null)
+    public async Task<ApiResponseDTO<UserResponseDTO>> UpdateAsync(Guid id, UpdateUserDTO dto, Guid? requestUserId = null, string? frontendBaseUrl = null)
     {
         var user = await _db.Users
             .Include(u => u.Department)
@@ -488,16 +488,44 @@ public class UserService : IUserService
             dto.Email = EmailHelper.AutoCorrectEmail(dto.Email);
         }
 
-        if (!string.IsNullOrWhiteSpace(dto.Email) && dto.Email.ToLower() != user.Email.ToLower())
+        // Verify-before-switch (OWASP ASVS V2.2 / NIST SP 800-63B §6.1.2): a verified Email is never overwritten
+        // here. The new address waits in PendingEmail until its single-use token is redeemed, so the user is not
+        // locked out and a typo cannot destroy the verified address. Re-submitting the current or the already
+        // pending address changes nothing (Resend covers that, under its cooldown).
+        var oldPendingEmail = user.PendingEmail ?? string.Empty;
+        string? emailChangeToken = null;
+        var emailChangePending = false;
+        var now = DateTime.UtcNow;
+        if (!string.IsNullOrWhiteSpace(dto.Email)
+            && !dto.Email.Equals(user.Email, StringComparison.OrdinalIgnoreCase)
+            && !dto.Email.Equals(user.PendingEmail, StringComparison.OrdinalIgnoreCase))
         {
-            var emailExists = await _db.Users
-                .AnyAsync(u => u.Id != id && u.Email.ToLower() == dto.Email.ToLower());
+            var newEmailLower = dto.Email.ToLower();
+            var emailExists = await _db.Users.AnyAsync(u => u.Id != id
+                && (u.Email.ToLower() == newEmailLower
+                    || (u.PendingEmail != null && u.PendingEmail.ToLower() == newEmailLower)));
 
             if (emailExists)
                 return ApiResponseDTO<UserResponseDTO>.Failure("Email already exists");
 
-            user.Email = dto.Email;
-            user.IsEmailVerified = false; // Reset verification if email changed
+            // A fresh token replaces any earlier one, so only the latest request's link works
+            emailChangeToken = GenerateVerificationToken();
+            user.EmailVerificationToken = TokenHasher.HashToken(emailChangeToken);
+            user.EmailVerificationTokenExpiry = now.AddHours(24);
+
+            if (user.IsEmailVerified)
+            {
+                emailChangePending = true;
+                user.PendingEmail = dto.Email;
+                user.PendingEmailRequestedAt = now;
+            }
+            else
+            {
+                // Not verified yet (onboarding typo fix): nothing verified to protect, so correct Email directly
+                user.Email = dto.Email;
+                user.PendingEmail = null;
+                user.PendingEmailRequestedAt = null;
+            }
         }
 
         // Update profile fields
@@ -559,11 +587,28 @@ public class UserService : IUserService
         if (dto.FomsRole != null)
             user.FomsRole = dto.FomsRole;
 
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
 
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // EmailVerificationToken is a concurrency token: a link was redeemed while this update ran
+            return ApiResponseDTO<UserResponseDTO>.Failure("This account was changed by another request. Reload and try again.");
+        }
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
+
+        if (emailChangeToken is not null)
+        {
+            var initiatedBy = requestUserId == id || requestUser is null
+                ? "You (profile update)"
+                : $"Your Manager ({$"{requestUser.FirstName} {requestUser.LastName}".Trim()})";
+            await DispatchEmailChangeEmailsAsync(
+                user, fullName, oldEmail, emailChangePending, emailChangeToken, frontendBaseUrl, initiatedBy, now);
+        }
 
         // Multi-System Safe Cross-System Dispatch (Floating record / audit trail preservation)
         if (_dmsService != null && _dmsService.IsConfigured)
@@ -661,6 +706,7 @@ public class UserService : IUserService
         Track("Suffix", oldSuffix, user.Suffix ?? string.Empty);
         Track("ContactNumber", oldContact, user.ContactNumber ?? string.Empty);
         Track("Email", oldEmail, user.Email);
+        Track("PendingEmail", oldPendingEmail, user.PendingEmail ?? string.Empty);
         Track("AllowedSystems", oldAllowedSystems, user.AllowedSystems ?? "STARS");
         Track("Role", oldRole.ToString(), user.Role.ToString());
         Track("DmsRole", oldDmsRole, user.DmsRole ?? string.Empty);
@@ -673,13 +719,110 @@ public class UserService : IUserService
             "User",
             user.Id,
             null,
-            $"User {fullName} ({user.EmployeeNumber}) profile and system access updated",
+            emailChangePending
+                ? $"User {fullName} ({user.EmployeeNumber}) profile updated; email change {oldEmail} -> {user.PendingEmail} pending verification"
+                : $"User {fullName} ({user.EmployeeNumber}) profile and system access updated",
             "UserManagement",
             oldValue: oldParts.Count > 0 ? "{" + string.Join(",", oldParts) + "}" : null,
             newValue: newParts.Count > 0 ? "{" + string.Join(",", newParts) + "}" : null);
 
         var response = MapToResponseDTO(user);
-        return ApiResponseDTO<UserResponseDTO>.Success(response, "User updated successfully");
+        var message = emailChangeToken is null
+            ? "User updated successfully"
+            : emailChangePending
+                ? $"User updated successfully. A verification link was sent to {user.PendingEmail}. Notifications stay on {user.Email} until the new address is verified."
+                : $"User updated successfully. A verification link was sent to {user.Email}.";
+        return ApiResponseDTO<UserResponseDTO>.Success(response, message);
+    }
+
+    public async Task<ApiResponseDTO<bool>> CancelPendingEmailAsync(Guid id, Guid? requestUserId)
+    {
+        if (!requestUserId.HasValue)
+            return ApiResponseDTO<bool>.Failure("Authentication required");
+
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id);
+        if (user is null)
+            return ApiResponseDTO<bool>.Failure("User not found");
+
+        if (requestUserId.Value != id
+            && !await _db.Users.AnyAsync(u => u.Id == requestUserId.Value && u.Role == UserRole.Manager))
+            return ApiResponseDTO<bool>.Failure("You don't have permission to cancel this email change");
+
+        if (string.IsNullOrWhiteSpace(user.PendingEmail))
+            return ApiResponseDTO<bool>.Failure("There is no pending email change to cancel");
+
+        var cancelledEmail = user.PendingEmail;
+        user.PendingEmail = null;
+        user.PendingEmailRequestedAt = null;
+        user.EmailVerificationToken = null; // the emailed link stops working
+        user.EmailVerificationTokenExpiry = null;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return ApiResponseDTO<bool>.Failure("The email change was already completed or cancelled. Reload and try again.");
+        }
+
+        await _auditLogService.LogAsync(
+            requestUserId, AuditActionType.Update, "User", user.Id, null,
+            $"Pending email change to {cancelledEmail} CANCELLED for {user.FirstName} {user.LastName} ({user.EmployeeNumber}); {user.Email} remains active",
+            "UserManagement",
+            oldValue: $"{{\"PendingEmail\":\"{cancelledEmail}\"}}",
+            newValue: "{\"PendingEmail\":\"\"}");
+
+        return ApiResponseDTO<bool>.Success(true, $"Email change cancelled. {user.Email} remains the active email address.");
+    }
+
+    private static string GenerateVerificationToken() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace("+", "-").Replace("/", "_").TrimEnd('=');
+
+    /// <summary>
+    /// Queues the email change messages without blocking the request on SMTP: the confirmation link goes only
+    /// to the address being proven and, for a verified account, a security alert goes to the current address.
+    /// </summary>
+    private async System.Threading.Tasks.Task DispatchEmailChangeEmailsAsync(
+        User user, string fullName, string oldEmail, bool pending, string token, string? frontendBaseUrl, string initiatedBy, DateTime now)
+    {
+        var baseUrl = !string.IsNullOrWhiteSpace(frontendBaseUrl) ? frontendBaseUrl.TrimEnd('/') : _frontendUrl;
+        var verificationUrl = $"{baseUrl}/verify-email";
+        var targetEmail = pending ? user.PendingEmail! : user.Email;
+
+        try
+        {
+            if (_emailBackgroundQueue is not null)
+            {
+                await _emailBackgroundQueue.EnqueueAsync(pending
+                    ? EmailQueueItem.CreateEmailChangeVerification(targetEmail, fullName, token, verificationUrl)
+                    : EmailQueueItem.CreateVerification(targetEmail, fullName, token, verificationUrl));
+                if (pending)
+                    await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateEmailChangeSecurityAlert(
+                        oldEmail, fullName, targetEmail, initiatedBy, completed: false, now));
+            }
+            else
+            {
+                if (pending)
+                {
+                    await _emailService.SendEmailChangeVerificationAsync(targetEmail, fullName, token, verificationUrl);
+                    await _emailService.SendEmailChangeSecurityAlertAsync(oldEmail, fullName, targetEmail, initiatedBy, false, now);
+                }
+                else
+                {
+                    await _emailService.SendEmailVerificationAsync(targetEmail, fullName, token, verificationUrl);
+                }
+            }
+
+            if (_emailService.IsConfigured)
+                EmailVerificationService.RecordCooldownForUser(user.Id, targetEmail, now);
+        }
+        catch (Exception ex)
+        {
+            // The change is saved; the user or a Manager can resend the link
+            _logger.LogWarning(ex, "Failed to dispatch email change messages for user {UserId}", user.Id);
+        }
     }
 
     public async Task<ApiResponseDTO<bool>> DeactivateAsync(Guid id, Guid? requestUserId = null)
@@ -1130,6 +1273,8 @@ public class UserService : IUserService
         public bool IsArchived { get; init; }
         public DateTime? ArchivedAt { get; init; }
         public bool IsEmailVerified { get; init; }
+        public string? PendingEmail { get; init; }
+        public DateTime? PendingEmailRequestedAt { get; init; }
         public bool IsPasswordChanged { get; init; }
         public DateTime? HireDate { get; init; }
         public string? EmploymentStatus { get; init; }
@@ -1169,6 +1314,8 @@ public class UserService : IUserService
             IsArchived = u.IsArchived,
             ArchivedAt = u.ArchivedAt,
             IsEmailVerified = u.IsEmailVerified,
+            PendingEmail = u.PendingEmail,
+            PendingEmailRequestedAt = u.PendingEmailRequestedAt,
             IsPasswordChanged = u.IsPasswordChanged,
             HireDate = u.HireDate,
             EmploymentStatus = u.EmploymentStatus,
@@ -1212,6 +1359,8 @@ public class UserService : IUserService
                 ? "Archived"
                 : (u.IsDeactivated ? "Deactivated" : (u.IsActive ? "Active" : "Inactive")),
             IsEmailVerified = u.IsEmailVerified,
+            PendingEmail = u.PendingEmail,
+            PendingEmailRequestedAt = u.PendingEmailRequestedAt,
             IsPasswordChanged = u.IsPasswordChanged,
             HireDate = u.HireDate,
             EmploymentStatus = u.EmploymentStatus,
@@ -1262,6 +1411,8 @@ public class UserService : IUserService
                 ? "Archived"
                 : (user.IsDeactivated ? "Deactivated" : (user.IsActive ? "Active" : "Inactive")),
             IsEmailVerified = user.IsEmailVerified,
+            PendingEmail = user.PendingEmail,
+            PendingEmailRequestedAt = user.PendingEmailRequestedAt,
             IsPasswordChanged = user.IsPasswordChanged,
             HireDate = user.HireDate,
             EmploymentStatus = user.EmploymentStatus,

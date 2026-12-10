@@ -33,17 +33,7 @@ public class UserController : ControllerBase
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
     public async Task<IActionResult> Register(RegisterUserDTO dto)
     {
-        string? frontendBaseUrl = null;
-        if (Request?.Headers.TryGetValue("Origin", out var origin) == true && !string.IsNullOrWhiteSpace(origin))
-        {
-            var originStr = origin.ToString().TrimEnd('/');
-            if (CorsPolicyHelper.IsOriginAllowed(originStr, _isDevelopment))
-            {
-                frontendBaseUrl = originStr;
-            }
-        }
-
-        var result = await _userService.RegisterAsync(dto, frontendBaseUrl);
+        var result = await _userService.RegisterAsync(dto, GetAllowedFrontendOrigin());
         if (!result.IsSuccess)
             return BadRequest(result);
 
@@ -122,7 +112,7 @@ public class UserController : ControllerBase
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         Guid? requestUserId = Guid.TryParse(userId, out var guid) ? guid : null;
 
-        var result = await _userService.UpdateAsync(id, dto, requestUserId);
+        var result = await _userService.UpdateAsync(id, dto, requestUserId, GetAllowedFrontendOrigin());
         if (!result.IsSuccess)
         {
             if (result.Message.Contains("not found"))
@@ -135,6 +125,37 @@ public class UserController : ControllerBase
         }
 
         return Ok(result);
+    }
+
+    /// <summary>Cancels a pending email change (Manager, or the account owner) and invalidates its link.</summary>
+    [HttpDelete("{id:guid}/pending-email")]
+    public async Task<IActionResult> CancelPendingEmail(Guid id)
+    {
+        Guid? requestUserId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedId)
+            ? parsedId
+            : null;
+
+        var result = await _userService.CancelPendingEmailAsync(id, requestUserId);
+        if (result.IsSuccess)
+            return Ok(result);
+
+        if (result.Message.Contains("not found"))
+            return NotFound(result);
+
+        if (result.Message.Contains("permission"))
+            return StatusCode(403, ApiResponseDTO<object>.Failure("You don't have permission to perform this action"));
+
+        return BadRequest(result);
+    }
+
+    /// <summary>The request's Origin when it is an allowed frontend, so emailed links point back to it.</summary>
+    private string? GetAllowedFrontendOrigin()
+    {
+        if (Request?.Headers.TryGetValue("Origin", out var origin) != true || string.IsNullOrWhiteSpace(origin))
+            return null;
+
+        var originStr = origin.ToString().TrimEnd('/');
+        return CorsPolicyHelper.IsOriginAllowed(originStr, _isDevelopment) ? originStr : null;
     }
 
     [HttpPatch("{id:guid}/deactivate")]
