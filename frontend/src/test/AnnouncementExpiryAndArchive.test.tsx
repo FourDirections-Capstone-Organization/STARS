@@ -233,8 +233,14 @@ describe('Announcement Expiration & Archiving / Deletion (Frontend-Only Fix)', (
             const expiryInput = dateInputs[1];
 
             // Set effective date in future and expiry date before effective date
-            fireEvent.change(effectiveInput, { target: { value: '2026-12-10T10:00' } });
-            fireEvent.change(expiryInput, { target: { value: '2026-12-05T10:00' } });
+            // Relative to now so the "future" effective date never goes stale
+            const toLocalInput = (daysFromNow: number) => {
+                const d = new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000);
+                const pad = (n: number) => String(n).padStart(2, '0');
+                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            };
+            fireEvent.change(effectiveInput, { target: { value: toLocalInput(10) } });
+            fireEvent.change(expiryInput, { target: { value: toLocalInput(5) } });
 
             const publishBtn = screen.getByRole('button', { name: /publish announcement/i });
             fireEvent.click(publishBtn);
