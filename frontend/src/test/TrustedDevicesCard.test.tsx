@@ -29,7 +29,7 @@ describe('TrustedDevicesCard', () => {
     beforeEach(() => { vi.restoreAllMocks(); });
     afterEach(() => { vi.restoreAllMocks(); });
 
-    it('lists devices with the count badge and "This device" pill, sending cookies', async () => {
+    it('lists devices with the count badge and "Current Device" pill, sending cookies', async () => {
         const getSpy = vi.spyOn(api, 'get').mockResolvedValue(listRes([
             device({ id: 'a', deviceName: 'Chrome on Windows', isCurrentDevice: true }),
             device({ id: 'b', deviceName: 'Safari on iPhone', deviceType: 'Mobile' }),
@@ -41,15 +41,17 @@ describe('TrustedDevicesCard', () => {
         expect(getSpy).toHaveBeenCalledWith('/api/Auth/trusted-devices', undefined, cookieConfig);
         const items = screen.getAllByTestId('trusted-device-item');
         expect(items).toHaveLength(2);
-        expect(within(items[0]).getByTestId('trusted-device-current')).toHaveTextContent('This device');
+        expect(within(items[0]).getByTestId('trusted-device-current')).toHaveTextContent('Current Device');
         expect(within(items[1]).queryByTestId('trusted-device-current')).not.toBeInTheDocument();
         expect(screen.getByText('Safari on iPhone')).toBeInTheDocument();
     });
 
-    it('shows the origin-scope note only when no listed device is the current one', async () => {
+    it('shows the untrusted-browser note only when no listed device is the current one', async () => {
         vi.spyOn(api, 'get').mockResolvedValueOnce(listRes([device({ id: 'a' })]) as any);
         const first = render(<TrustedDevicesCard />);
-        expect(await screen.findByTestId('trusted-devices-origin-note')).toHaveTextContent('speedex-system.vercel.app');
+        const note = await screen.findByTestId('trusted-devices-origin-note');
+        expect(note).toHaveTextContent('This browser is not currently in your trusted devices list.');
+        expect(note).not.toHaveTextContent('speedex-system.vercel.app');
         first.unmount();
 
         vi.spyOn(api, 'get').mockResolvedValueOnce(listRes([device({ id: 'a', isCurrentDevice: true })]) as any);
@@ -160,7 +162,7 @@ describe('TrustedDevicesCard', () => {
             for (const call of getSpy.mock.calls) expect(call[2]).toBe(authCookieConfig);
         });
 
-        it('shows "This device" for each signed-in account whose token is in the shared jar', async () => {
+        it('shows "Current Device" for each signed-in account whose token is in the shared jar', async () => {
             // Account A and Account B both trust this browser; each sees the pill on its own row only
             const accountA = [device({ id: 'a-here', isCurrentDevice: true }), device({ id: 'a-laptop', deviceName: 'Edge on Windows' })];
             const accountB = [device({ id: 'b-phone', deviceName: 'Safari on iPhone' }), device({ id: 'b-here', deviceName: 'Edge on Windows', isCurrentDevice: true })];
@@ -172,7 +174,7 @@ describe('TrustedDevicesCard', () => {
                 expect(pills).toHaveLength(1);
                 const items = screen.getAllByTestId('trusted-device-item');
                 const currentIndex = devices.findIndex((d) => d.isCurrentDevice);
-                expect(within(items[currentIndex]).getByTestId('trusted-device-current')).toHaveTextContent('This device');
+                expect(within(items[currentIndex]).getByTestId('trusted-device-current')).toHaveTextContent('Current Device');
                 expect(screen.queryByTestId('trusted-devices-origin-note')).not.toBeInTheDocument();
                 view.unmount();
             }

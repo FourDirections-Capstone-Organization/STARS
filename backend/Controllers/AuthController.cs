@@ -456,7 +456,7 @@ public class AuthController : ControllerBase
         if (!userId.HasValue)
             return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user"));
 
-        var result = await _authService.GetTrustedDevicesAsync(userId.Value, ReadTrustedDeviceCookie());
+        var result = await _authService.GetTrustedDevicesAsync(userId.Value, ReadTrustedDeviceCookie(), GetSessionIdFromClaims());
         return Ok(result);
     }
 
