@@ -77,4 +77,4 @@ Diff vs `origin/main` for source and tests: 14 files, +207 / -447 (net -240 line
 
 ## 5. Pull request
 
-PR URL: see the PR opened against `origin/main` from `fix/remove-temp-email-and-unified-login-redirect`.
+PR URL: https://github.com/FourDirections-Capstone-Organization/STARS/pull/121 (`fix/remove-temp-email-and-unified-login-redirect` into `origin/main`)
