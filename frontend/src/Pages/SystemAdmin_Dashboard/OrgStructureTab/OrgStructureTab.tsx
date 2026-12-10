@@ -1570,7 +1570,7 @@ function DepartmentAssignmentModal({
                                                 Already in {initialDepartment?.name}
                                             </span>
                                         ) : (
-                                            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{e.departmentName || 'Unassigned'}</span>
+                                            <span style={{ fontSize: 11, color: 'var(--text-secondary)', maxWidth: '50%', textAlign: 'right', marginLeft: 8 }}>{e.departmentName || 'Unassigned'}</span>
                                         )}
                                     </div>
                                 ))
