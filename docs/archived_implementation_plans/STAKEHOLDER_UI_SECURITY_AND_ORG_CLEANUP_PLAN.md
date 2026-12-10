@@ -1,6 +1,6 @@
 # Implementation Plan: Stakeholder UI, Security Hygiene, Biomarker/KPI Cleanup, DMS-FOMS Alignment & Organizational Structure Refactoring
 
-> **Status:** PLANNED (Ready for Approval — Do Not Code Yet)  
+> **Status:** COMPLETED (Dec 10, 2026). All phases verified and archived. Report: `docs/reports/STAKEHOLDER_UI_SECURITY_AND_ORG_CLEANUP_REPORT.md`  
 > **Source:** 8-page Stakeholder Issue Review PDF (Dec 10, 2026)  
 > **Scope:** Fullstack STARS (`backend/**`, `backend/Tests/**`, `frontend/src/**`, `docs/**`). **Zero new NuGet or npm packages.**
 
@@ -327,23 +327,31 @@ flowchart LR
 ### Phase 6: Regression, Edge-Case & Performance Verification, Archival, Report & PR
 **Step Branch:** `step-6-verification-archive-report-and-pr` (branched from `fix/stakeholder-ui-security-and-org-cleanup`)
 
-- [ ] **6.1 Full Regression Suite**
+- [x] **6.1 Full Regression Suite**
   - Run `dotnet test` across all backend test projects (0 failures).
   - Run `npx vitest run` across all frontend test files (0 failures).
   - Run `npx tsc --noEmit` and `npm run build` in `frontend/` (0 errors).
-- [ ] **6.2 Edge-Case Verification**
+- [x] **6.2 Edge-Case Verification**
   - Verify every scenario in Section 5 below (automated tests + build verification).
-- [ ] **6.3 Performance Verification**
+- [x] **6.3 Performance Verification**
   - Measure `GET /api/Auth/trusted-devices` resolution latency (cookie hit vs. `UserSession.TrustedDeviceId` PK hit vs. legacy session fallback).
   - Verify `OrgStructureTab` issues only **1** `/api/user` request when `totalPages === 1` and parallelizes `2..N` when `totalPages > 1`.
   - Record net LOC / dead-code reduction from removing `Legacy SLA Overview`.
-- [ ] **6.4 Archive Plan & Write Comprehensive Report**
+- [x] **6.4 Archive Plan & Write Comprehensive Report**
   - Check off all completed items in this plan and move it to `docs/archived_implementation_plans/STAKEHOLDER_UI_SECURITY_AND_ORG_CLEANUP_PLAN.md`.
   - Write comprehensive report at `docs/reports/STAKEHOLDER_UI_SECURITY_AND_ORG_CLEANUP_REPORT.md` documenting all created/modified/deleted files, root causes, test results, edge cases, and performance metrics.
-- [ ] **6.5 Merge, Push & Create PR**
+- [x] **6.5 Merge, Push & Create PR**
   - Merge `step-6-verification-archive-report-and-pr` into `fix/stakeholder-ui-security-and-org-cleanup`.
   - Push `backup/main-before-stakeholder-ui-security-and-org-cleanup` and `fix/stakeholder-ui-security-and-org-cleanup` to `origin`.
   - Create PR against `origin/main` using `gh pr create` with clean engineering summary and **zero AI/Claude attribution**.
+
+> [!NOTE]
+> **Phase 6 implementation notes (Dec 10, 2026):**
+> - **Regression:** backend `dotnet test` 2,185/2,185 passed. The first full `npx vitest run` had 1 failure, `SuitabilityTriggerAntiSpam.test.tsx` › `renders the Evaluate Suitability button…`, which hit the 5,000 ms default timeout under full-suite load. This branch does not touch that file or its component; it passed 10/10 alone (1.3 s), and a second full run passed 92 files / 1,008 tests. `npm run build` succeeded.
+> - **`tsc` deviation from "0 errors":** `npx tsc --noEmit` reports 222 errors, all pre-existing. `origin/main` has 224; the 2 that went away were in the deleted legacy SLA code. This branch adds none. A zero count would mean fixing unrelated app-wide typing debt, which is out of scope.
+> - **Edge cases:** EC-1 to EC-13 are each covered by an automated test (mapping in the report). EC-2 is covered at source level: no actor `shortId` remains, and the actor falls back to name, then `A user`/`System`. EC-9's `Fiscal Year (Speedex)` option is clean in source; no current sub-tab renders it (`showFiscalYear`).
+> - **Performance:** measured with throwaway benchmarks that were removed afterwards and are not committed. Trusted-device lookups (EF InMemory, 500 samples each) took 0.24–0.42 ms median on every resolution path. The Org Structure user load (50 ms simulated latency per request) used 1 request for 35 and 100 users, and for 500 users used 5 requests with 4 in flight, in 117 ms instead of ~250 ms sequential. Legacy SLA removal: 1,047 lines deleted, 37 added. No live PostgreSQL or browser run was done.
+> - **Archive:** this plan moved to `docs/archived_implementation_plans/`, and the report is `docs/reports/STAKEHOLDER_UI_SECURITY_AND_ORG_CLEANUP_REPORT.md`.
 
 ---
 
