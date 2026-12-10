@@ -512,6 +512,10 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LockoutTier"" integer NOT NULL DEFAULT 0;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LastFailedLoginAt"" timestamp with time zone NULL;
 
+        -- Temporary password expiry (20261210014854_AddTempPasswordExpiresAtUtc). Every User query selects this
+        -- column, so if MigrateAsync fails and it is missing, every login returns HTTP 500.
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TempPasswordExpiresAtUtc"" timestamp with time zone NULL;
+
         -- MFA trusted devices (20261207120000_AddTrustedDevices): split-token ""Remember this device""
         CREATE TABLE IF NOT EXISTS ""TrustedDevices"" (
             ""Id"" uuid NOT NULL CONSTRAINT ""PK_TrustedDevices"" PRIMARY KEY,
