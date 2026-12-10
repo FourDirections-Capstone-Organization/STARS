@@ -161,7 +161,7 @@ flowchart LR
 ### Phase 2: Biomarker Scan Cleanup — Replace `Task Ref` UUID Keys & Simplify Scan Engine Card
 **Step Branch:** `step-2-biomarker-scan-ref-and-card-cleanup` (branched from `fix/stakeholder-ui-security-and-org-cleanup`)
 
-- [ ] **2.1 Replace Synthetic UUID-Suffixed `Task Ref` Column with Represented Biomarker ID / Reference**
+- [x] **2.1 Replace Synthetic UUID-Suffixed `Task Ref` Column with Represented Biomarker ID / Reference**
   - Edit `frontend/src/components/Analytics/useBiomarker.ts`:
     - Remove `${a.metricName}-${a.departmentId?.slice(0, 8) || ''}` (`L112–114`).
     - Compute a clean, human-readable `referenceId` (stored on `taskReference` for interface compatibility or renamed cleanly) based on what the Biomarker alert actually represents:
@@ -171,7 +171,7 @@ flowchart LR
     - Align `nextScan` calculation (`L174–177`) with the backend's actual UTC midnight schedule (`Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)`).
   - Edit `frontend/src/Pages/EmergingTechAI/BiomarkerDashboard.tsx`:
     - Rename column header `Task Ref` (`L318`) to `Reference ID` (or `Subject Ref`) and render the clean human-readable identifier (zero raw UUID prefixes).
-- [ ] **2.2 Simplify `Biomarker Scan Engine` Card & Remove Fake `SCAN-YYYYMMDD-001`**
+- [x] **2.2 Simplify `Biomarker Scan Engine` Card & Remove Fake `SCAN-YYYYMMDD-001`**
   - Edit `frontend/src/Pages/EmergingTechAI/BiomarkerDashboard.tsx`:
     - In `bd-scan-meta` (`L405–426`):
       - Remove the `safeScanMeta.batchId` (`SCAN-20261210-001`) span and its divider (`L410–413`).
@@ -183,9 +183,17 @@ flowchart LR
       - `Detected Violations` DataTable title (`L646` → `title="Detected Violations"`).
       - Compliance note (`L669` → `"Dashboard reflects the latest completed scan."`).
   - Clean unused `batchId` / `duration` fields (and unused `Calendar` import if no longer referenced) in `BiomarkerDashboard.tsx` and `useBiomarker.ts`.
-- [ ] **2.3 Phase 2 Tests & Merge**
+- [x] **2.3 Phase 2 Tests & Merge**
   - Verify/update Biomarker frontend tests to assert no UUID suffixes in the reference column, no `SCAN-` batch ID, no `Duration`, and presence of `Recent Scan:` and `Next Scan:`.
   - Merge `step-2-biomarker-scan-ref-and-card-cleanup` into `fix/stakeholder-ui-security-and-org-cleanup`.
+
+> [!NOTE]
+> **Phase 2 implementation notes (Dec 10, 2026):**
+> - **Field renamed, not reused:** `BiomarkerViolation.taskReference` became `referenceId` (only `useBiomarker.ts`, `BiomarkerDashboard.tsx` and the 2 Biomarker tests used it). `ScanMeta` lost `batchId` and `duration`.
+> - **Reference rule:** any alert carrying an employee number (including `HighWorkload`, which previously showed `—`) shows `#<EmployeeNumber>`. Other alerts show a readable label for the built-in metrics (`On-Time Rate`, `Overdue Backlog`, `Stuck Tasks`, `Dept KPI Score`, `Employee KPI Score`, `Overall SLA`) and the KPI metric code as-is otherwise (e.g. `OTIF`). Empty metric names fall back to `—`. The column width went from 70px to 96px to fit the labels.
+> - **EC-7:** with zero violations `scanMeta` stays `null`; `formatTime` now returns `—` for an empty or invalid timestamp instead of rendering `Invalid Date` next to `Recent Scan:`.
+> - **Schedule copy:** the compliance note now reads `Automated scan runs daily at 12:00 AM UTC.`, matching `BiomarkerScanService` and the UTC-midnight `Next Scan:` value. The `Calendar` icon is kept on `Next Scan:`.
+> - **Results:** frontend `npx vitest run` 90 files / 997 tests passed (4 new); `npx tsc --noEmit` 224 errors, unchanged from Phase 1, none in touched files; `npm run build` succeeded. No backend files changed.
 
 ---
 
