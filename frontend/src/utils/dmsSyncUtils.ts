@@ -5,20 +5,23 @@ const STORAGE_KEY = 'stars_created_dms_orders';
 export const getCreatedDmsOrderKeys = (): Set<string> => {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        return new Set(raw ? JSON.parse(raw) : []);
+        const arr = raw ? JSON.parse(raw) : [];
+        // Normalize so keys written elsewhere with original casing still match lowercase waybill lookups
+        return new Set(Array.isArray(arr) ? arr.map((k: unknown) => String(k).trim().toLowerCase()) : []);
     } catch {
         return new Set();
     }
 };
 
+// Waybill is authoritative: DMS order IDs are reused after a reseed, so the bare orderId
+// is only stored when the order has no waybill.
 export const recordCreatedDmsOrder = (orderId?: number | string, waybillNo?: string): void => {
     try {
         const set = getCreatedDmsOrderKeys();
-        if (orderId && String(orderId) !== '0') {
-            set.add(String(orderId));
-        }
         if (waybillNo && waybillNo.trim()) {
             set.add(waybillNo.trim().toLowerCase());
+        } else if (orderId && String(orderId) !== '0') {
+            set.add(String(orderId));
         }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)));
     } catch {
