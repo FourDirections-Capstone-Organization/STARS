@@ -169,10 +169,10 @@ sequenceDiagram
 ---
 
 ### Phase 3: Archival, Comprehensive Report & Production PR
-- [ ] **3.1** Verify all Phases 0–2 checklist items are complete and checked off.
-- [ ] **3.2** Archive this completed plan from `docs/DEPARTMENT_REACTIVATION_PERSISTENCE_AND_SEEDING_PERF_PLAN.md` to `docs/archived_implementation_plans/DEPARTMENT_REACTIVATION_PERSISTENCE_AND_SEEDING_PERF_PLAN.md`.
-- [ ] **3.3** Write a comprehensive implementation & verification report to `docs/reports/DEPARTMENT_REACTIVATION_PERSISTENCE_AND_SEEDING_PERF_REPORT.md` documenting all created/modified files, root causes resolved, regression/edge-case test results, and startup seeding performance benchmarks.
-- [ ] **3.4** Push `fix/dept-reactivation-persistence-and-seeding-perf` and open a Pull Request into `origin/main` via `gh pr create` (clean engineering language, **zero** AI/Claude references).
+- [x] **3.1** Verify all Phases 0–2 checklist items are complete and checked off.
+- [x] **3.2** Archive this completed plan from `docs/DEPARTMENT_REACTIVATION_PERSISTENCE_AND_SEEDING_PERF_PLAN.md` to `docs/archived_implementation_plans/DEPARTMENT_REACTIVATION_PERSISTENCE_AND_SEEDING_PERF_PLAN.md`.
+- [x] **3.3** Write a comprehensive implementation & verification report to `docs/reports/DEPARTMENT_REACTIVATION_PERSISTENCE_AND_SEEDING_PERF_REPORT.md` documenting all created/modified files, root causes resolved, regression/edge-case test results, and startup seeding performance benchmarks.
+- [x] **3.4** Push `fix/dept-reactivation-persistence-and-seeding-perf` and open a Pull Request into `origin/main` via `gh pr create` (clean engineering language, **zero** AI/Claude references).
 
 ---
 
