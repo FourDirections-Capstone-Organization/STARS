@@ -40,4 +40,4 @@ No application logic changed, and no data is modified.
 | Guard test without the DDL fix | Fails: `Users columns without an idempotent startup DDL line: TempPasswordExpiresAtUtc` |
 | Guard test with the fix | Passes |
 | `dotnet test backend/Tests/Backend.Tests.csproj -c Release` | 2131 / 2131 passed (one timing benchmark failed once under CPU contention and passed when run alone and on the full rerun) |
-| Production probe after deploy | See below |
+| Production probe after deploy (PR #120, deployed 02:52 UTC) | `POST /api/Auth/login` with an unknown ID → HTTP 200 `{"isSuccess":false,"message":"Invalid credentials"}` (was HTTP 500). Login works again. |

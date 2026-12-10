@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import api from "../../api";
+import { isolateTabFromSharedSession } from "../../components/Auth/authRedirect";
 import { autoCorrectEmail, cleanEmail } from "../../utils/emailHelper";
 import "./email_verification_page.css";
 
@@ -31,7 +32,10 @@ function VerifyEmail() {
 
     useEffect(() => {
         if (hasVerified.current) return; 
-        hasVerified.current = true;    
+        hasVerified.current = true;
+        // This page acts for the employee being verified: never carry over (or send) the session of
+        // another account signed in on another tab, and make "Continue to Login" open the login form.
+        isolateTabFromSharedSession();
 
         const verifyEmail = async () => {
             const rawToken = searchParams.get("token");

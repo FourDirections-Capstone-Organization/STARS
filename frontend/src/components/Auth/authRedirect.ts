@@ -18,6 +18,8 @@ export function getTabAuthItem(key: string): string | null {
     try {
         const own = sessionStorage.getItem(key);
         if (own !== null) return own;
+        // An isolated tab never adopts another tab's session (see isolateTabFromSharedSession)
+        if (sessionStorage.getItem(TAB_ISOLATED_KEY) === '1') return null;
     } catch {
         // sessionStorage unavailable – fall through to localStorage
     }
@@ -37,10 +39,31 @@ export function setTabAuthItem(key: string, value: string): void {
     if (typeof window === 'undefined') return;
     try {
         sessionStorage.setItem(key, value);
+        // Signing in gives the tab its own session, so it no longer needs isolating
+        if (key === 'authToken') sessionStorage.removeItem(TAB_ISOLATED_KEY);
     } catch {
         // ignore
     }
     localStorage.setItem(key, value);
+}
+
+const TAB_ISOLATED_KEY = 'stars_tab_isolated';
+
+/**
+ * Detaches this tab from the session shared through `localStorage`. Used by public pages that act for
+ * someone other than the signed-in user: an email verification link opened in a new tab must lead to the
+ * login form for the verified employee, not into the account signed in on another tab (e.g. the Manager
+ * who created the account). Only this tab's `sessionStorage` is touched, so other tabs stay signed in.
+ * The isolation ends when this tab signs in.
+ */
+export function isolateTabFromSharedSession(): void {
+    if (typeof window === 'undefined') return;
+    try {
+        AUTH_STORAGE_KEYS.forEach(k => sessionStorage.removeItem(k));
+        sessionStorage.setItem(TAB_ISOLATED_KEY, '1');
+    } catch {
+        // sessionStorage unavailable: nothing to isolate
+    }
 }
 
 /** Removes a key from this tab's sessionStorage only. */

@@ -156,7 +156,14 @@ import { isDeviceLoggedIn, notifySessionSuperseded } from './components/Auth/ses
 import { appNavigate } from './components/Auth/useAppNavigate'
 import OnboardingPage from './Pages/onboarding_page/onboarding_page'
 import TermsAndConditions, { CURRENT_TERMS_VERSION } from './Pages/terms_and_conditions/TermsAndConditions'
-import { bootstrapIncomingAuth, captureRedirectUriFromQuery, clearAuthStorage, getCentralLoginUrl, getDashboardRoute, getTabAuthItem, setTabAuthItem } from './components/Auth/authRedirect'
+import { bootstrapIncomingAuth, captureRedirectUriFromQuery, clearAuthStorage, getCentralLoginUrl, getDashboardRoute, getTabAuthItem, isolateTabFromSharedSession, setTabAuthItem } from './components/Auth/authRedirect'
+
+// An email verification link is opened for the employee being verified, not for whoever is signed in on
+// another tab: detach this tab before anything reads the shared session, so "Continue to Login" shows the
+// login form instead of the other account's dashboard.
+if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/verify-email')) {
+    isolateTabFromSharedSession();
+}
 
 // Bootstrap any SSO auth params returned when entering STARS from Speedex Central Portal
 const bootstrappedAuth = bootstrapIncomingAuth();
