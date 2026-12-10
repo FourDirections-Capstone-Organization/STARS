@@ -171,9 +171,6 @@ describe('Defect Fix Verification: Completed Tab Status & Delivery Analytics Fal
                 if (url.includes('/api/dms-integration/pending-orders')) {
                     return Promise.resolve({ data: { isSuccess: true, data: [] } });
                 }
-                if (url.includes('/api/reports/kpi')) {
-                    return Promise.resolve({ data: { isSuccess: true, data: { cards: [] } } });
-                }
                 return Promise.resolve({ data: { isSuccess: true, data: [] } });
             });
 

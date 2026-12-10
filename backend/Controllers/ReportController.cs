@@ -25,48 +25,6 @@ public class ReportController : ControllerBase
         _db = db;
     }
 
-    [HttpGet("kpi")]
-    [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
-    public async Task<IActionResult> GetKpiTracking(
-        [FromQuery] Guid? employeeId = null,
-        [FromQuery] DateTime? dateRangeStart = null,
-        [FromQuery] DateTime? dateRangeEnd = null)
-    {
-        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        var userRoleStr = User.FindFirst(ClaimTypes.Role)?.Value;
-
-        if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var requestUserId))
-            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
-
-        if (!Enum.TryParse<UserRole>(userRoleStr, true, out var requestUserRole))
-            return Unauthorized(ApiResponseDTO<object>.Failure("Invalid role"));
-
-        Guid? requestUserDepartmentId = null;
-        if (requestUserRole == UserRole.Coordinator)
-        {
-            requestUserDepartmentId = await _db.Users
-                .AsNoTracking()
-                .Where(u => u.Id == requestUserId)
-                .Select(u => u.DepartmentId)
-                .FirstOrDefaultAsync();
-        }
-
-        var filters = new KpiFilterDTO
-        {
-            EmployeeId = employeeId,
-            DateRangeStart = dateRangeStart,
-            DateRangeEnd = dateRangeEnd
-        };
-
-        var result = await _reportService.GetKpiTrackingAsync(
-            requestUserId, requestUserRole, requestUserDepartmentId, filters);
-
-        if (!result.IsSuccess)
-            return NotFound(result);
-
-        return Ok(result);
-    }
-
     [HttpGet("performance")]
     [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> GetPerformanceReport(

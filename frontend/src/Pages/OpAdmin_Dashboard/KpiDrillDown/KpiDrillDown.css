@@ -89,42 +89,6 @@
     transform: translateY(-1px);
 }
 
-/* ─── Mode Toggle Bar ─── */
-.kpi-mode-toggle-bar {
-    display: inline-flex;
-    align-items: center;
-    background: var(--bg-main, #f8fafc);
-    border: 1px solid var(--border, #e2e8f0);
-    border-radius: 9px;
-    padding: 3px;
-    gap: 3px;
-}
-
-.kpi-mode-toggle-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--text-secondary, #64748b);
-    background: transparent;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.kpi-mode-toggle-btn:hover {
-    color: var(--text-primary, #0f172a);
-}
-
-.kpi-mode-toggle-btn.active {
-    color: var(--teal, #00A99D);
-    background: var(--bg-card, #ffffff);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
 /* ─── Breadcrumbs ─── */
 .kpi-breadcrumbs-container {
     display: flex;
