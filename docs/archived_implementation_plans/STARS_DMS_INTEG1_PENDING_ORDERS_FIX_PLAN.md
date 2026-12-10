@@ -1,6 +1,6 @@
 # Implementation Plan: Fix STARS–DMS Integration 1 Order Exclusion on `DmsOrderId` Collision
 
-**Status:** IN PROGRESS — Phases 0–1 complete; Phase 2 pending  
+**Status:** COMPLETE — Phases 0–2 done. Report: `docs/reports/STARS_DMS_INTEG1_PENDING_ORDERS_FIX_REPORT.md`  
 **Problem Statement:**  
 Newly created DMS orders (verified live with `WB-2026-918672`, DMS `id: 205`, status `Pending`, created `2026-12-10T12:40:31Z`) do not appear in STARS **Pre-Delivery Validation** (`PreDeliveryTab`) even after clicking **Refresh Orders**, and the pending count stays stuck at 71.
 
@@ -113,20 +113,26 @@ This preserves `O(1)` hash-set lookup performance (`HashSet<string>` for waybill
 **Step Branch:** `step-2-verification-archive-report-and-pr` (from `fix/stars-dms-integ1-orderid-collision`)
 
 #### 2.1 Targeted Unit & Regression Tests
-- [ ] **STARS Backend (`backend/Tests/DmsIntegration/DmsIntegrationTests.cs`):**
+- [x] **STARS Backend (`backend/Tests/DmsIntegration/DmsIntegrationTests.cs`):**
   - Edge case 1: Existing `TaskDeliveryDetail` with `DmsOrderId = 205, DmsWaybillNo = "WB-2026-000205"` does **not** hide incoming DMS order `OrderId = 205, WaybillNo = "WB-2026-918672"` in `GetPendingOrdersAsync` or `GetAllDeliveriesAsync`.
   - Edge case 2: Existing `TaskDeliveryDetail` with matching `DmsWaybillNo = "WB-2026-918672"` (even with a different `DmsOrderId`) **does** hide it.
   - Edge case 3: Legacy `TaskDeliveryDetail` with `DmsOrderId = 205, DmsWaybillNo = null` **still** hides incoming `OrderId = 205`.
   - Edge case 4: Incoming DMS order with empty `WaybillNo` and `OrderId = 205` still matches existing `DmsOrderId = 205`.
-- [ ] **STARS Frontend (`frontend/src/test/PreDeliveryLatestOrderSortingAndPerf.test.tsx` / `PreDeliveryTab.test.tsx`):**
+- [x] **STARS Frontend (`frontend/src/test/PreDeliveryLatestOrderSortingAndPerf.test.tsx` / `PreDeliveryTab.test.tsx`):**
   - Edge case 5: `liveDeliveries` / `allKnownTasks` row with `dmsOrderId: 205, dmsWaybillNo: "WB-2026-000205"` does **not** hide incoming `orderId: 205, waybillNo: "WB-2026-918672"`.
   - Edge case 6: Legacy `localStorage` entry `["205"]` does **not** hide incoming `orderId: 205, waybillNo: "WB-2026-918672"`, while `recordCreatedDmsOrder(205, "WB-2026-918672")` stores only `"wb-2026-918672"` and hides that exact waybill.
-- [ ] **Full Regression Runs:**
+- [x] **Full Regression Runs:**
   - `dotnet test backend/Tests/Backend.Tests.csproj --configuration Release`
   - `npm --prefix frontend test`
   - `npm --prefix frontend run build`
 
 #### 2.2 Archive, Final Report & PR
-- [ ] Tick all completed checkboxes in this plan and archive it to `docs/archived_implementation_plans/STARS_DMS_INTEG1_PENDING_ORDERS_FIX_PLAN.md`.
-- [ ] Write comprehensive final report to `docs/reports/STARS_DMS_INTEG1_PENDING_ORDERS_FIX_REPORT.md` (files modified, verified root cause, regression & edge-case test results).
-- [ ] Merge `step-2-verification-archive-report-and-pr` into `fix/stars-dms-integ1-orderid-collision`, push backup & feature branches, and open PR to `origin/main` via `gh pr create` with zero AI attribution.
+- [x] Tick all completed checkboxes in this plan and archive it to `docs/archived_implementation_plans/STARS_DMS_INTEG1_PENDING_ORDERS_FIX_PLAN.md`.
+- [x] Write comprehensive final report to `docs/reports/STARS_DMS_INTEG1_PENDING_ORDERS_FIX_REPORT.md` (files modified, verified root cause, regression & edge-case test results).
+- [x] Merge `step-2-verification-archive-report-and-pr` into `fix/stars-dms-integ1-orderid-collision`, push backup & feature branches, and open PR to `origin/main` via `gh pr create` with zero AI attribution.
+
+> **Phase 2 notes:**
+> - Backend: one `[Theory]`, `PendingOrders_WaybillIsAuthoritative_WhenDmsOrderIdIsReused`, with 5 cases (edge cases 1–3, plus edge case 4 against an existing row with a waybill and one without). Each case checks `GetPendingOrdersAsync`, `GetAllDeliveriesAsync` through `GetPendingOrdersAsync`, and `GetAllDeliveriesAsync`'s own dedup. That last check seeds the unfiltered DMS list into the pending-orders cache, because `GetPendingOrdersAsync` would otherwise filter first.
+> - Frontend: 5 tests in a new `describe` block in `PreDeliveryLatestOrderSortingAndPerf.test.tsx`. They cover edge case 5 through both `tasks` (`allKnownTasks`) and `/api/dms-integration/deliveries` (`liveDeliveries`, which loads only after leaving the Pending sub-tab), and edge case 6. They also check that the Phase 1 lowercase-on-read note works for keys stored in original casing (`AIAssignmentView`), and that the "Awaiting STARS Task" count matches the visible rows.
+> - Run against the pre-fix code (`41a7d91`), 2 of 5 backend cases fail: edge case 1, and edge case 2 because the old `GetAllDeliveriesAsync` did not trim stored waybills. All 5 new frontend tests fail there too. With the fix, all pass.
+> - Full runs: backend **2,190/2,190**; frontend vitest **92 files / 1,013 tests**; `npm run build` succeeded; `tsc --noEmit` 222 errors, all pre-existing, none in touched files. No production code changed in Phase 2.
