@@ -1398,35 +1398,6 @@
     box-shadow: 0 2px 8px -1px var(--teal-ring, rgba(0, 169, 157, 0.25));
 }
 
-.foms-tab-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 18px;
-    padding: 0 6px;
-    font-size: 0.58rem;
-    font-weight: 700;
-    line-height: 1;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    white-space: nowrap;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    background: rgba(0, 169, 157, 0.12);
-    color: var(--teal, #00A99D);
-    transition: all 0.2s ease;
-}
-
-.foms-hub-tab.active .foms-tab-badge {
-    background: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-}
-
-.foms-hub-tab.active .foms-tab-badge.badge-endorsement {
-    background: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-}
-
 .foms-hub-more-wrap {
     position: relative;
     flex-shrink: 0;
@@ -1474,11 +1445,6 @@
 
 .foms-hub-more-item.active {
     background: var(--teal, #00A99D);
-    color: #ffffff;
-}
-
-.foms-hub-more-item.active .foms-tab-badge {
-    background: rgba(255, 255, 255, 0.2);
     color: #ffffff;
 }
 
@@ -2256,11 +2222,6 @@
 /* ================================================================
    FOMS Physical Endorsement Specific Styles
    ================================================================ */
-.foms-tab-badge.badge-endorsement {
-    background: rgba(99, 102, 241, 0.12);
-    color: #4F46E5;
-}
-
 .foms-invoice-badge {
     display: inline-flex;
     align-items: center;
