@@ -94,6 +94,8 @@ import TaskManager, { TMTask } from '../../components/TaskManager/TaskManager';
 import TaskSummaryTab from '../SystemAdmin_Dashboard/TaskSummaryTab';
 import api from '../../api';
 import { performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
+import { emailChangeNotice, storeEmailState } from '../../utils/pendingEmail';
+import PendingEmailNotice from '../../components/PendingEmailNotice/PendingEmailNotice';
 import axios from 'axios';
 import AIAssignmentView from '../EmergingTechAI/AIAssignmentView';
 import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab';
@@ -9403,6 +9405,9 @@ function ProfileTab() {
     });
     const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
     const [profileSaving, setProfileSaving] = useState(false);
+    // Requested email awaiting verification; the verified email stays active until then
+    const [pendingEmail, setPendingEmail] = useState(getTabAuthItem('pendingEmail') ?? '');
+    const [accountUserId, setAccountUserId] = useState(getTabAuthItem('userId') ?? '');
 
     // -- Password Gate state --------------------------------------------------
     const [passwordGate, setPasswordGate] = useState(false);
@@ -9423,10 +9428,12 @@ function ProfileTab() {
     useEffect(() => {
         const t = getTabAuthItem('authToken');
         if (!t) return;
+        // A cached pending email change may have been verified or cancelled elsewhere since, so it is re-read
         const hasCachedProfile = Boolean(
             getTabAuthItem('firstName') &&
             getTabAuthItem('lastName') &&
-            getTabAuthItem('email')
+            getTabAuthItem('email') &&
+            !getTabAuthItem('pendingEmail')
         );
         if (hasCachedProfile) return;
         api.get('/api/Auth/me')
@@ -9447,7 +9454,9 @@ function ProfileTab() {
                 if (lastNameVal) setTabAuthItem('lastName', lastNameVal);
                 if (suffixVal) setTabAuthItem('suffix', suffixVal);
                 if (contact) setTabAuthItem('contactNumber', contact);
-                if (email) setTabAuthItem('email', email);
+                storeEmailState({ email, pendingEmail: data.pendingEmail });
+                setPendingEmail(data.pendingEmail ?? '');
+                if (data.id) setAccountUserId(String(data.id));
 
                 setProfileForm(prev => ({
                     ...prev,
@@ -9522,16 +9531,23 @@ function ProfileTab() {
             fd.append('lastName', profileForm.lastName.trim());
             fd.append('contactNumber', profileForm.contactNumber.trim());
             fd.append('email', profileForm.email.trim());
-            await api.uploadPut('/api/Profile/update-profile', fd);
+            const saveRes = await api.uploadPut('/api/Profile/update-profile', fd);
+            // Server is the source of truth: email stays on the verified address while a change is pending
+            const saved = saveRes?.data?.data;
+            const savedEmail = saved?.email ?? profileForm.email.trim();
+            const emailNotice = emailChangeNotice(saved, { email: storedEmail, pendingEmail });
             setTabAuthItem('firstName', profileForm.firstName.trim());
             setTabAuthItem('middleName', profileForm.middleName.trim());
             setTabAuthItem('lastName', profileForm.lastName.trim());
             setTabAuthItem('contactNumber', profileForm.contactNumber.trim());
-            setTabAuthItem('email', profileForm.email.trim());
+            storeEmailState({ email: savedEmail, pendingEmail: saved ? saved.pendingEmail : pendingEmail });
+            if (saved) setPendingEmail(saved.pendingEmail ?? '');
+            if (saved?.id) setAccountUserId(String(saved.id));
+            setProfileForm(prev => ({ ...prev, email: savedEmail }));
             setEditingProfile(false);
-            success('Profile updated successfully.');
+            success(emailNotice ?? 'Profile updated successfully.');
         } catch (err: any) {
-            error(err.message ?? 'Something went wrong.');
+            error(err?.response?.data?.message ?? err.message ?? 'Something went wrong.');
         } finally {
             setProfileSaving(false);
         }
@@ -9825,6 +9841,17 @@ function ProfileTab() {
                                 <span className="detail-value">{displayContact || '—'}</span>
                             </div>
                         </div>
+                    )}
+                    {pendingEmail && (
+                        <PendingEmailNotice
+                            userId={accountUserId}
+                            pendingEmail={pendingEmail}
+                            currentEmail={storedEmail}
+                            onCancelled={() => {
+                                setPendingEmail('');
+                                storeEmailState({ pendingEmail: null });
+                            }}
+                        />
                     )}
                 </div>
 
@@ -11397,9 +11424,9 @@ export default function OpsAdminDashboard() {
                 if (lastNameVal) setTabAuthItem('lastName', lastNameVal);
                 if (suffixVal) setTabAuthItem('suffix', suffixVal);
                 if (contact) setTabAuthItem('contactNumber', contact);
-                if (email) setTabAuthItem('email', email);
+                storeEmailState({ email, pendingEmail: data.pendingEmail });
 
-                const fullName = [firstNameVal, middleNameVal, lastNameVal, suffixVal].map(s => (s ?? '').trim()).filter(Boolean).join(' ');
+                const fullName =[firstNameVal, middleNameVal, lastNameVal, suffixVal].map(s => (s ?? '').trim()).filter(Boolean).join(' ');
                 if (fullName) setTabAuthItem('employeeName', fullName);
             })
             .catch(() => { });

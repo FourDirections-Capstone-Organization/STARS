@@ -78,6 +78,8 @@ import FormModal from '../../components/FormModal/FormModal';
 import EmployeeDetailPanel from './EmployeeDetailPanel/EmployeeDetailPanel';
 import TaskTemplatesTab from '../OpAdmin_Dashboard/TaskTemplates/TaskTemplatesTab';
 import { autoCorrectEmail, cleanEmail } from '../../utils/emailHelper';
+import { emailChangeNotice, storeEmailState } from '../../utils/pendingEmail';
+import PendingEmailNotice from '../../components/PendingEmailNotice/PendingEmailNotice';
 import { usePreventBackNav } from '../../components/Auth/usePreventBackNav';
 import ConfirmationModal from '../../components/ConfirmationModal/ConfirmationModal';
 import { SystemAccessConfigCard, DepartmentOption, JobPositionOption, getRolesForPosition, getFomsRoleForPosition, getDmsRoleForPosition } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
@@ -246,7 +248,10 @@ export interface RecentEmployee {
     role: string;
     accountStatus: string;
     presenceStatus?: string;
+    /** Verified address; a requested change waits in pendingEmail until its link is redeemed. */
     email?: string;
+    pendingEmail?: string | null;
+    pendingEmailRequestedAt?: string | null;
     departmentName?: string;
     departmentId?: string;
     jobPositionName?: string;
@@ -1841,7 +1846,16 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                 fomsRole: isFoms ? (form.fomsRole || 'Accountant') : undefined,
             };
 
-            await api.put(`/api/User/${userId}`, payload);
+            const updateRes = await api.put(`/api/User/${userId}`, payload);
+            // Server is the source of truth: email stays on the verified address while a change is pending
+            const saved = updateRes?.data?.data;
+            const savedEmail = saved ? {
+                email: saved.email ?? employee.email,
+                isEmailVerified: saved.isEmailVerified ?? employee.isEmailVerified,
+                pendingEmail: saved.pendingEmail ?? null,
+                pendingEmailRequestedAt: saved.pendingEmailRequestedAt ?? null,
+            } : { email: cleanMail };
+            const emailNotice = emailChangeNotice(saved, employee);
 
             if (statusChanged && form.accountStatus !== 'Active') {
                 await api.patch(`/api/User/${userId}/deactivate`);
@@ -1861,7 +1875,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                 contactNumber: form.contactNumber,
                 role: String(isStars ? toBackendRole(form.role) : employee.role),
                 accountStatus: form.accountStatus,
-                email: cleanMail,
+                ...savedEmail,
                 departmentName: deptObj?.name || employee.departmentName,
                 departmentId: form.departmentId,
                 jobPositionId: form.jobPositionId,
@@ -1875,7 +1889,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
 
             initialFormRef.current = null;
             setIsEditing(false);
-            success('Employee and system access updated successfully!');
+            success(emailNotice ?? 'Employee and system access updated successfully!');
             onClose();
         } catch (err: any) {
             const msg = err.response?.data?.message || err.response?.data?.Message || err.message || 'Something went wrong. Please try again.';
@@ -3563,6 +3577,9 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
     const { success } = useToast();
     const [profileError, setProfileError] = useState('');
     const [profileSaving, setProfileSaving] = useState(false);
+    // Requested email awaiting verification; the verified email above stays active until then
+    const [pendingEmail, setPendingEmail] = useState(getTabAuthItem('pendingEmail') ?? '');
+    const [accountUserId, setAccountUserId] = useState(getTabAuthItem('userId') ?? '');
 
     useEffect(() => {
         api.get('/api/Auth/me')
@@ -3572,6 +3589,9 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                 const p = result.data;
                 const contact = p.contactNumber ?? '';
                 const email = p.email ?? '';
+                if (p.id) setAccountUserId(String(p.id));
+                setPendingEmail(p.pendingEmail ?? '');
+                storeEmailState({ email, pendingEmail: p.pendingEmail });
                 const firstName = p.firstName ?? '';
                 const middleName = p.middleName ?? '';
                 const lastName = p.lastName ?? '';
@@ -3665,12 +3685,14 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                 setGateLoading(true);
                 setConfirmModal(prev => ({ ...prev, isLoading: true }));
                 setGateError('');
+                let passwordVerified = false;
                 try {
                     const res = await api.post('/api/Auth/verify-password', { employeeID: employeeId, password: pw });
                     const verifyData = res.data;
                     if (!verifyData.isSuccess) { throw new Error(verifyData.message || verifyData.Message || 'Incorrect password. Please try again.'); }
                     setConfirmModal(CONFIRM_CLOSED);
                     // Verified — now save
+                    passwordVerified = true;
                     setProfileSaving(true);
                     const fd = new FormData();
                     fd.append('firstName', profileForm.firstName.trim());
@@ -3679,22 +3701,31 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                     fd.append('suffix', profileForm.suffix.trim());
                     fd.append('contactNumber', profileForm.contactNumber.trim());
                     fd.append('email', profileForm.email.trim());
-                    await api.uploadPut('/api/Profile/update-profile', fd);
+                    const saveRes = await api.uploadPut('/api/Profile/update-profile', fd);
+                    // Server is the source of truth: email stays on the verified address while a change is pending
+                    const saved = saveRes?.data?.data;
+                    const savedEmail = saved?.email ?? profileForm.email.trim();
+                    const emailNotice = emailChangeNotice(saved, { email: storedEmail, pendingEmail });
                     setTabAuthItem('firstName', profileForm.firstName.trim());
                     setTabAuthItem('middleName', profileForm.middleName.trim());
                     setTabAuthItem('lastName', profileForm.lastName.trim());
                     setTabAuthItem('suffix', profileForm.suffix.trim());
                     setTabAuthItem('contactNumber', profileForm.contactNumber.trim());
-                    setTabAuthItem('email', profileForm.email.trim());
+                    storeEmailState({ email: savedEmail, pendingEmail: saved ? saved.pendingEmail : pendingEmail });
+                    if (saved) setPendingEmail(saved.pendingEmail ?? '');
+                    setProfileForm(prev => ({ ...prev, email: savedEmail }));
                     const newFullName = buildDisplayName(profileForm.firstName, profileForm.middleName, profileForm.lastName, profileForm.suffix);
                     setTabAuthItem('employeeName', newFullName);
                     if (onProfileUpdate) {
                         onProfileUpdate(newFullName);
                     }
-                    success('Profile updated successfully.');
+                    success(emailNotice ?? 'Profile updated successfully.');
                     setEditingProfile(false);
                 } catch (err: any) {
-                    setGateError(err.response?.data?.message || err.response?.data?.Message || err.message || 'Incorrect password. Please try again.');
+                    const msg = err.response?.data?.message || err.response?.data?.Message || err.message || 'Incorrect password. Please try again.';
+                    // The gate is closed once the password is verified, so a save error (e.g. email already in use) shows on the form
+                    if (passwordVerified) setProfileError(msg);
+                    else setGateError(msg);
                 } finally {
                     setGateLoading(false);
                     setProfileSaving(false);
@@ -3826,6 +3857,17 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                                     </div>
                                 ))}
                             </div>
+                        )}
+                        {pendingEmail && (
+                            <PendingEmailNotice
+                                userId={accountUserId}
+                                pendingEmail={pendingEmail}
+                                currentEmail={storedEmail}
+                                onCancelled={() => {
+                                    setPendingEmail('');
+                                    storeEmailState({ pendingEmail: null });
+                                }}
+                            />
                         )}
                     </div>
                 </div>
@@ -5516,6 +5558,8 @@ export default function Dashboard() {
                     accountStatus: e.accountStatus || (e.isDeactivated ? 'Archived' : (e.isActive ? 'Active' : 'Inactive')),
                     presenceStatus: e.presenceStatus ?? 'Offline',
                     email: e.email ?? '',
+                    pendingEmail: e.pendingEmail ?? null,
+                    pendingEmailRequestedAt: e.pendingEmailRequestedAt ?? null,
                     departmentName: e.departmentName ?? e.DepartmentName ?? '',
                     departmentId: e.departmentId ?? '',
                     jobPositionName: e.jobPositionName ?? '',
@@ -5584,7 +5628,7 @@ export default function Dashboard() {
                 setTabAuthItem('lastName', lastName);
                 setTabAuthItem('suffix', suffix);
                 setTabAuthItem('contactNumber', p.contactNumber ?? '');
-                setTabAuthItem('email', p.email ?? '');
+                storeEmailState({ email: p.email ?? '', pendingEmail: p.pendingEmail });
                 setTabAuthItem('employeeName', fullName);
 
                 setEmployeeName(fullName);

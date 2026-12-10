@@ -250,7 +250,7 @@ export function navigateToSystemPortal(): void {
 const AUTH_STORAGE_KEYS = [
     'authToken', 'refreshToken', 'userId', 'accountId', 'employeeId', 'employeeName',
     'firstName', 'middleName', 'lastName', 'suffix',
-    'contactNumber', 'email', 'role', 'userRole',
+    'contactNumber', 'email', 'pendingEmail', 'role', 'userRole',
     'isPasswordChanged', 'hasAcceptedTerms', 'termsVersionAccepted',
     'allowedSystems',
 ];

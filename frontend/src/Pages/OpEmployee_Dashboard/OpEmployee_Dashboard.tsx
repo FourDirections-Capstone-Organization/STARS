@@ -66,6 +66,8 @@ import TaskComments from '../../components/TaskComments/TaskComments';
 import TaskRecommendations from '../../components/TaskRecommendations/TaskRecommendations';
 import api from '../../api';
 import { performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
+import { emailChangeNotice, storeEmailState } from '../../utils/pendingEmail';
+import PendingEmailNotice from '../../components/PendingEmailNotice/PendingEmailNotice';
 import axios from 'axios';
 import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab';
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
@@ -2129,6 +2131,27 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
     });
     const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
     const [profileSaving, setProfileSaving] = useState(false);
+    // Requested email awaiting verification; the verified email stays active until then
+    const [pendingEmail, setPendingEmail] = useState(getTabAuthItem('pendingEmail') ?? '');
+    const [accountUserId, setAccountUserId] = useState(getTabAuthItem('userId') ?? '');
+
+    // A cached pending change may have been verified or cancelled elsewhere since, so it is re-read.
+    // With nothing pending no request is made.
+    useEffect(() => {
+        if (!getTabAuthItem('pendingEmail')) return;
+        let active = true;
+        api.get('/api/Auth/me')
+            .then((res: any) => {
+                const data = res.data?.isSuccess ? res.data.data : null;
+                if (!active || !data) return;
+                storeEmailState({ email: data.email, pendingEmail: data.pendingEmail });
+                setPendingEmail(data.pendingEmail ?? '');
+                if (data.id) setAccountUserId(String(data.id));
+                if (data.email) setForm(prev => ({ ...prev, email: data.email }));
+            })
+            .catch(() => { });
+        return () => { active = false; };
+    }, []);
 
     const [pwd, setPwd] = useState({ current: '', next: '', confirm: '' });
     const [showPwd, setShowPwd] = useState({ current: false, next: false, confirm: false });
@@ -2198,16 +2221,23 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
             formData.append('contactNumber', form.contactNumber.trim());
             formData.append('email', form.email.trim());
 
-            await api.uploadPut(`/api/Profile/update-profile?employeeNumber=${encodeURIComponent(employeeId)}`, formData);
+            const saveRes = await api.uploadPut(`/api/Profile/update-profile?employeeNumber=${encodeURIComponent(employeeId)}`, formData);
+            // Server is the source of truth: email stays on the verified address while a change is pending
+            const saved = saveRes?.data?.data;
+            const savedEmail = saved?.email ?? form.email.trim();
+            const emailNotice = emailChangeNotice(saved, { email: getTabAuthItem('email') ?? '', pendingEmail });
             const newFullName = [firstName, middleName, lastName].filter(Boolean).join(' ');
             setTabAuthItem('employeeName', newFullName);
             setTabAuthItem('firstName', firstName);
             setTabAuthItem('middleName', middleName);
             setTabAuthItem('lastName', lastName);
             setTabAuthItem('contactNumber', form.contactNumber.trim());
-            setTabAuthItem('email', form.email.trim());
-            onUpdateUser({ ...user, fullName: newFullName, phone: form.contactNumber.trim() });
-            success('Profile updated successfully.');
+            storeEmailState({ email: savedEmail, pendingEmail: saved ? saved.pendingEmail : pendingEmail });
+            if (saved) setPendingEmail(saved.pendingEmail ?? '');
+            if (saved?.id) setAccountUserId(String(saved.id));
+            setForm(prev => ({ ...prev, email: savedEmail }));
+            onUpdateUser({ ...user, fullName: newFullName, phone: form.contactNumber.trim(), email: savedEmail });
+            success(emailNotice ?? 'Profile updated successfully.');
             setEditMode(false);
         } catch (err: any) {
             error(err?.response?.data?.message ?? 'Something went wrong.');
@@ -2427,6 +2457,17 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                                     <span className="if-icon"><Mail size={15} /></span>
                                     <span>{form.email || '—'}</span>
                                 </div>
+                            )}
+                            {pendingEmail && (
+                                <PendingEmailNotice
+                                    userId={accountUserId}
+                                    pendingEmail={pendingEmail}
+                                    currentEmail={getTabAuthItem('email')}
+                                    onCancelled={() => {
+                                        setPendingEmail('');
+                                        storeEmailState({ pendingEmail: null });
+                                    }}
+                                />
                             )}
                         </div>
                         <div className="info-field">
@@ -3469,7 +3510,7 @@ export default function EmployeeDashboard() {
                     setUser(fetched);
                     setTabAuthItem('employeeName', fetched.fullName);
                     setTabAuthItem('contactNumber', fetched.phone);
-                    setTabAuthItem('email', fetched.email);
+                    storeEmailState({ email: fetched.email, pendingEmail: data.pendingEmail });
                     setTabAuthItem('role', fetched.role);
 
                     setTabAuthItem('firstName', data.firstName ?? '');

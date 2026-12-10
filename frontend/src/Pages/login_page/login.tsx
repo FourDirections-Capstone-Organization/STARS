@@ -243,6 +243,8 @@ export default function Login() {
         setTabAuthItem('hasAcceptedTerms', (d.hasAcceptedTerms ?? false).toString());
         setTabAuthItem('termsVersionAccepted', d.termsVersionAccepted ?? '');
         setTabAuthItem('email', d.email ?? '');
+        // A requested email change awaiting verification (the verified email above stays active)
+        setTabAuthItem('pendingEmail', d.pendingEmail ?? '');
         if (d.allowedSystems) {
             setTabAuthItem('allowedSystems', d.allowedSystems);
         }
