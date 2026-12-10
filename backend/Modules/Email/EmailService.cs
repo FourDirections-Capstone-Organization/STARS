@@ -102,23 +102,30 @@ public class EmailService : IEmailService
     public (string Subject, string HtmlBody) BuildWelcomeEmail(string toName, string employeeNumber, string tempPassword)
     {
         var subject = "Welcome to STARS | Your Login Credentials";
+        // Encoded so '&' (part of the temporary password alphabet) or markup in a name cannot break the HTML
+        var safeName = System.Net.WebUtility.HtmlEncode(toName ?? string.Empty);
+        var safeEmployeeNumber = System.Net.WebUtility.HtmlEncode(employeeNumber ?? string.Empty);
+        var safePassword = System.Net.WebUtility.HtmlEncode(tempPassword ?? string.Empty);
+        var safeFrontendUrl = System.Net.WebUtility.HtmlEncode(_frontendUrl);
         var body = $@"
             <html>
             <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
                 <div style='max-width: 600px; margin: 0 auto; padding: 20px;'>
                     <h2 style='color: #1B254B;'>Welcome to STARS!</h2>
-                    <p>Dear {toName},</p>
-                    <p>Your account has been created in the Speedex Task Allocation & Review System (STARS).</p>
-                    
+                    <p>Dear {safeName},</p>
+                    <p>Your email address has been verified and your account in the Speedex Task Allocation &amp; Review System (STARS) is now active.</p>
+
                     <div style='background-color: #f5f5f5; padding: 15px; border-radius: 5px; margin: 20px 0;'>
                         <h3 style='margin-top: 0; color: #1B254B;'>Your Login Credentials:</h3>
-                        <p><strong>Employee ID:</strong> {employeeNumber}</p>
-                        <p><strong>Temporary Password:</strong> {tempPassword}</p>
+                        <p><strong>Employee ID:</strong> {safeEmployeeNumber}</p>
+                        <p><strong>Temporary Password:</strong> <span style='font-family: Consolas, monospace;'>{safePassword}</span></p>
                     </div>
-                    
-                    <p><strong>Important:</strong> Please change your password after your first login for security purposes.</p>
-                    
-                    <p>You can login at: <a href='{_frontendUrl}' style='color: #00A99D;'>{_frontendUrl}</a></p>
+
+                    <p><strong>Important:</strong> This temporary password expires in 24 hours. You will be prompted to set a permanent password on your first login.</p>
+
+                    <p>If your temporary password expires before you sign in, please contact your manager to resend your login credentials.</p>
+
+                    <p>You can login at: <a href='{safeFrontendUrl}' style='color: #00A99D;'>{safeFrontendUrl}</a></p>
                     
                     <p>If you have any questions, please contact your manager or IT support.</p>
                     
@@ -179,24 +186,28 @@ public class EmailService : IEmailService
     public (string Subject, string HtmlBody) BuildEmailVerificationEmail(string toName, string verificationToken, string verificationUrl)
     {
         var subject = "Verify Your Email - STARS";
-        var verificationLink = $"{verificationUrl}?token={verificationToken}";
+        var verificationLink = $"{verificationUrl}?token={Uri.EscapeDataString(verificationToken ?? string.Empty)}";
+        var safeName = System.Net.WebUtility.HtmlEncode(toName ?? string.Empty);
+        var safeLink = System.Net.WebUtility.HtmlEncode(verificationLink);
         var body = $@"
             <html>
             <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
                 <div style='max-width: 600px; margin: 0 auto; padding: 20px;'>
                     <h2 style='color: #1B254B;'>Verify Your Email Address</h2>
-                    <p>Dear {toName},</p>
-                    <p>Thank you for registering with STARS. Please verify your email address to complete your account setup.</p>
-                    
+                    <p>Dear {safeName},</p>
+                    <p>An account has been created for you in STARS. Please verify your email address to activate it.</p>
+
                     <p>Click the button below to verify your email:</p>
-                    
+
                     <div style='text-align: center; margin: 30px 0;'>
-                        <a href='{verificationLink}' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>Verify Email</a>
+                        <a href='{safeLink}' style='background-color: #00A99D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;'>Verify Email</a>
                     </div>
-                    
+
                     <p>Or copy and paste this link into your browser:</p>
-                    <p style='word-break: break-all; color: #00A99D;'>{verificationLink}</p>
-                    
+                    <p style='word-break: break-all; color: #00A99D;'>{safeLink}</p>
+
+                    <p>Once you verify your email, your login credentials will be sent to this address automatically.</p>
+
                     <p><strong>Note:</strong> This link will expire in 24 hours.</p>
                     
                     <p>If you did not create an account, please ignore this email.</p>

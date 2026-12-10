@@ -10,6 +10,9 @@ function VerifyEmail() {
     const [searchParams] = useSearchParams();
     const [state, setState] = useState<VerifyState>("verifying");
     const [errorMessage, setErrorMessage] = useState<string>("");
+    // The backend issues temporary login credentials on first verification only;
+    // re-verifying a changed email of an onboarded user sends none.
+    const [credentialsSent, setCredentialsSent] = useState(false);
     const [resendEmail, setResendEmail] = useState("");
     const [resending, setResending] = useState(false);
     const [resendSuccess, setResendSuccess] = useState(false);
@@ -41,6 +44,7 @@ function VerifyEmail() {
             try {
                 const res = await api.post('/api/email-verification/verify', { token });
                 if (res.data?.isSuccess) {
+                    setCredentialsSent(/credentials/i.test(res.data?.message ?? ""));
                     setState("success");
                 } else {
                     setErrorMessage(res.data?.message || "Verification failed. The link may have expired or is invalid.");
@@ -168,7 +172,11 @@ function VerifyEmail() {
                                     </svg>
                                     <div>
                                         <p className="ev-alert-title">Verification Successful</p>
-                                        <p className="ev-alert-desc">Your email address has been confirmed.</p>
+                                        <p className="ev-alert-desc">
+                                            {credentialsSent
+                                                ? "Your email address has been confirmed and your temporary login credentials have been sent to your inbox. Sign in to set your permanent password and complete onboarding. The temporary password expires in 24 hours."
+                                                : "Your email address has been confirmed. You may now sign in."}
+                                        </p>
                                     </div>
                                 </div>
                                 <button className="ev-btn ev-btn--primary" onClick={() => navigate('/')}>

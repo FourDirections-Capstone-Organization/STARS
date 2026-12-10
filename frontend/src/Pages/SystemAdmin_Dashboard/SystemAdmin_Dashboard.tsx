@@ -1507,7 +1507,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
             {/* ── Success Screen ── */}
             <FormModal isOpen={!!successData} onClose={() => { setSuccessData(null); onClose(); }} size="md"
                 title="Employee Created Successfully"
-                subtitle="The new employee account has been created and verified in the system."
+                subtitle="The new employee account has been created and is pending email verification."
             >
                 {successData && (
                     <>
@@ -1516,7 +1516,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                             <div>
                                 <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: 13.5 }}>Account Creation Complete</div>
                                 <span style={{ color: 'var(--text-secondary)', fontSize: 12, lineHeight: 1.4 }}>
-                                    Login credentials and an activation link have been dispatched to <strong>{form.email.trim()}</strong>.
+                                    A verification link has been sent to <strong>{form.email.trim()}</strong>. Login credentials will be dispatched automatically once the employee verifies their email.
                                 </span>
                             </div>
                         </div>

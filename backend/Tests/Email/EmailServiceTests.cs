@@ -114,6 +114,39 @@ public class EmailServiceTests
     }
 
     [Fact]
+    public void BuildWelcomeEmail_HtmlEncodesPasswordAndName_AndStates24HourExpiry()
+    {
+        var service = CreateService(new SmtpSettings());
+
+        var (_, body) = service.BuildWelcomeEmail("<b>O'Neil & Co</b>", "EMP-<1>", "Ab3&Cd<e>f!gHjk9");
+
+        // EC-06: '&' from the temporary password alphabet and markup in names cannot corrupt the HTML
+        Assert.Contains("Ab3&amp;Cd&lt;e&gt;f!gHjk9", body);
+        Assert.DoesNotContain("Ab3&Cd<e>", body);
+        Assert.Contains("&lt;b&gt;O&#39;Neil &amp; Co&lt;/b&gt;", body);
+        Assert.DoesNotContain("<b>O'Neil", body);
+        Assert.Contains("EMP-&lt;1&gt;", body);
+        Assert.Contains("expires in 24 hours", body);
+        Assert.Contains("set a permanent password on your first login", body);
+    }
+
+    [Fact]
+    public void BuildEmailVerificationEmail_HtmlEncodesName_ContainsNoCredentials_AndExplainsStagedDelivery()
+    {
+        var service = CreateService(new SmtpSettings());
+
+        var (subject, body) = service.BuildEmailVerificationEmail(
+            "Ana <script>alert(1)</script> & Co", "abc123def", "https://stars.example.com/verify-email");
+
+        Assert.Contains("Verify Your Email", subject);
+        Assert.Contains("https://stars.example.com/verify-email?token=abc123def", body);
+        Assert.Contains("Ana &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co", body);
+        Assert.DoesNotContain("<script>", body);
+        Assert.Contains("your login credentials will be sent to this address automatically", body);
+        Assert.DoesNotContain("Temporary Password", body);
+    }
+
+    [Fact]
     public async Task SendRawEmailAsync_ReturnsFalse_WhenNotConfigured()
     {
         var service = CreateService(new SmtpSettings());

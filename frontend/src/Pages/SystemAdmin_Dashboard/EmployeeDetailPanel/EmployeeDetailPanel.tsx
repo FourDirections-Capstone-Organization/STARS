@@ -1025,12 +1025,14 @@ export default function EmployeeDetailPanel({
     };
 
     const handleResendCredentials = () => {
-        if (credCooldown > 0 || sendingCredentials) return;
+        // Verify-first: the backend refuses credentials for unverified accounts,
+        // which receive them automatically once they verify their email.
+        if (profile.isEmailVerified !== true || credCooldown > 0 || sendingCredentials) return;
         setConfirmModal({
             isOpen: true,
             variant: 'info',
             title: 'Resend Temporary Login Credentials',
-            description: `Generate a new temporary password and email it to ${profile.email || profile.employeeName}? Any active sessions for this user will be revoked.`,
+            description: `Generate a new temporary password and email it to ${profile.email || profile.employeeName}? The temporary password expires in 24 hours, and any active sessions for this user will be revoked.`,
             confirmLabel: 'Send Credentials',
             cancelLabel: 'Cancel',
             onConfirm: async () => {
@@ -1770,21 +1772,23 @@ export default function EmployeeDetailPanel({
                                         )}
                                     </button>
                                 )}
-                                <button
-                                    type="button"
-                                    className="ed-quick-action-btn"
-                                    onClick={handleResendCredentials}
-                                    disabled={credCooldown > 0 || sendingCredentials}
-                                    title={credCooldown > 0 ? `Please wait ${credCooldown}s before resending login credentials` : 'Regenerate and email temporary login credentials'}
-                                >
-                                    {sendingCredentials ? (
-                                        <><Loader2 size={14} className="spin" /> Sending...</>
-                                    ) : credCooldown > 0 ? (
-                                        <><Clock size={14} /> Credentials in {credCooldown}s</>
-                                    ) : (
-                                        <><KeyRound size={14} style={{ color: 'var(--teal-dark, #007A72)' }} /> Resend Credentials</>
-                                    )}
-                                </button>
+                                {profile.isEmailVerified === true && (
+                                    <button
+                                        type="button"
+                                        className="ed-quick-action-btn"
+                                        onClick={handleResendCredentials}
+                                        disabled={credCooldown > 0 || sendingCredentials}
+                                        title={credCooldown > 0 ? `Please wait ${credCooldown}s before resending login credentials` : 'Regenerate and email temporary login credentials (valid for 24 hours)'}
+                                    >
+                                        {sendingCredentials ? (
+                                            <><Loader2 size={14} className="spin" /> Sending...</>
+                                        ) : credCooldown > 0 ? (
+                                            <><Clock size={14} /> Credentials in {credCooldown}s</>
+                                        ) : (
+                                            <><KeyRound size={14} style={{ color: 'var(--teal-dark, #007A72)' }} /> Resend Credentials</>
+                                        )}
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     className="ed-quick-action-btn ed-quick-action-btn--warn"

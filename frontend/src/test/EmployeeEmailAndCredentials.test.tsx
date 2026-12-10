@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import EmployeeDetailPanel from '../Pages/SystemAdmin_Dashboard/EmployeeDetailPanel/EmployeeDetailPanel';
+import VerifyEmail from '../Pages/email_verification_page/email_verification_page';
 import api from '../api';
 import { ToastProvider } from '../components/Toast/Toast';
 
@@ -64,6 +66,8 @@ describe('EmployeeDetailPanel — Resend Credentials & Temporary Email Change', 
         fireEvent.click(resendBtn);
 
         expect(screen.getByText('Resend Temporary Login Credentials')).toBeInTheDocument();
+        expect(screen.getByText(/expires in 24 hours/i)).toBeInTheDocument();
+        expect(screen.getByText(/active sessions for this user will be revoked/i)).toBeInTheDocument();
         const confirmBtn = screen.getByRole('button', { name: 'Send Credentials' });
         fireEvent.click(confirmBtn);
 
@@ -76,6 +80,13 @@ describe('EmployeeDetailPanel — Resend Credentials & Temporary Email Change', 
         await waitFor(() => {
             expect(screen.getByText(/Credentials in \d+s/i)).toBeInTheDocument();
         });
+    });
+
+    it('hides Resend Credentials for unverified accounts (credentials are sent automatically on verification)', () => {
+        renderPanel({ isEmailVerified: false });
+        expect(screen.queryByRole('button', { name: /Resend Credentials/i })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Send Verification/i })).toBeInTheDocument();
+        expect(mockedApi.post).not.toHaveBeenCalled();
     });
 
     it('hides Change Email (Temp) for unverified accounts', () => {
@@ -154,5 +165,46 @@ describe('EmployeeDetailPanel — Resend Credentials & Temporary Email Change', 
             expect(screen.getByText(/SMTP is not configured/i)).toBeInTheDocument();
         });
         expect(screen.queryByText(/Resend in \d+s/i)).not.toBeInTheDocument();
+    });
+});
+
+describe('Email verification page — verify-first credential delivery copy', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    function renderVerifyPage() {
+        return render(
+            <MemoryRouter initialEntries={['/verify-email?token=abc123']}>
+                <VerifyEmail />
+            </MemoryRouter>
+        );
+    }
+
+    it('tells a newly verified employee that temporary login credentials were sent', async () => {
+        mockedApi.post.mockResolvedValueOnce({
+            data: { isSuccess: true, data: true, message: 'Account verified successfully. Your login credentials have been sent to your email.' },
+        });
+
+        renderVerifyPage();
+
+        await waitFor(() => {
+            expect(screen.getByText(/temporary login credentials have been sent to your inbox/i)).toBeInTheDocument();
+        });
+        expect(screen.getByText(/expires in 24 hours/i)).toBeInTheDocument();
+        expect(mockedApi.post).toHaveBeenCalledWith('/api/email-verification/verify', { token: 'abc123' });
+    });
+
+    it('shows the standard confirmation when re-verifying an onboarded user (no credentials sent)', async () => {
+        mockedApi.post.mockResolvedValueOnce({
+            data: { isSuccess: true, data: true, message: 'Account verified successfully. You may now log in.' },
+        });
+
+        renderVerifyPage();
+
+        await waitFor(() => {
+            expect(screen.getByText('Your email address has been confirmed. You may now sign in.')).toBeInTheDocument();
+        });
+        expect(screen.queryByText(/temporary login credentials/i)).not.toBeInTheDocument();
     });
 });

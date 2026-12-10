@@ -5,9 +5,12 @@ using Backend.Data;
 using Backend.Models;
 using Backend.Models.DTOs;
 using Backend.Models.Enums;
+using Backend.Modules.DmsIntegration;
 using Backend.Modules.Email;
+using Backend.Modules.FomsIntegration;
 using Backend.Modules.TaskManagement;
 using Backend.Modules.Utilities;
+using Microsoft.AspNetCore.Identity;
 
 namespace Backend.Modules.AuthenticationAndCredentials;
 
@@ -21,19 +24,25 @@ public class EmailVerificationService : IEmailVerificationService
     private readonly IAuditLogService _auditLogService;
     private readonly ILogger<EmailVerificationService> _logger;
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
+    private readonly IDmsIntegrationService? _dmsService;
+    private readonly IFomsIntegrationService? _fomsService;
 
     public EmailVerificationService(
         AppDbContext db,
         IEmailService emailService,
         IAuditLogService auditLogService,
         ILogger<EmailVerificationService> logger,
-        IEmailBackgroundQueue? emailBackgroundQueue = null)
+        IEmailBackgroundQueue? emailBackgroundQueue = null,
+        IDmsIntegrationService? dmsService = null,
+        IFomsIntegrationService? fomsService = null)
     {
         _db = db;
         _emailService = emailService;
         _auditLogService = auditLogService;
         _logger = logger;
         _emailBackgroundQueue = emailBackgroundQueue;
+        _dmsService = dmsService;
+        _fomsService = fomsService;
     }
 
     public async Task<ApiResponseDTO<bool>> VerifyEmailAsync(string token)
@@ -75,24 +84,68 @@ public class EmailVerificationService : IEmailVerificationService
             return ApiResponseDTO<bool>.Success(true, "Account is already verified. You may log in.");
         }
 
+        var now = DateTime.UtcNow;
         user.IsEmailVerified = true;
         user.EmailVerificationToken = null;
         user.EmailVerificationTokenExpiry = null;
         user.IsActive = true;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
 
-        await _db.SaveChangesAsync();
+        // Stage 2 of verify-first onboarding: an employee who has not set a permanent password yet gets
+        // their first login credentials now that the mailbox is proven. Someone re-verifying a changed
+        // email keeps their password and receives no credentials.
+        var issueCredentials = !user.IsPasswordChanged;
+        string? tempPassword = null;
+        if (issueCredentials)
+        {
+            tempPassword = TemporaryPasswordGenerator.Generate();
+            user.PasswordHash = new PasswordHasher<User>().HashPassword(user, tempPassword);
+            user.TempPasswordExpiresAtUtc = now.Add(TemporaryPasswordGenerator.Lifetime);
+        }
+
+        // Token cleared and credentials rotated in one save, so a replayed link finds nothing (single use).
+        // EmailVerificationToken is a concurrency token: a concurrent redemption of the same link loses here.
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _logger.LogInformation("Concurrent email verification for user {UserId} was already completed by another request", user.Id);
+            return ApiResponseDTO<bool>.Failure("Verification link has expired or is invalid.");
+        }
 
         var fullName = $"{user.FirstName} {user.LastName}".Trim();
+        if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
+
+        if (issueCredentials && tempPassword is not null)
+        {
+            var credentialName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
+            if (string.IsNullOrWhiteSpace(credentialName)) credentialName = user.EmployeeNumber;
+
+            await CompanionPasswordSync.SyncTemporaryPasswordAsync(user, credentialName, tempPassword, _dmsService, _fomsService, _logger);
+
+            if (!string.IsNullOrWhiteSpace(user.Email))
+            {
+                if (_emailBackgroundQueue is not null)
+                    await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateWelcome(user.Email, credentialName, user.EmployeeNumber, tempPassword));
+                else
+                    await _emailService.SendWelcomeEmailAsync(user.Email, credentialName, user.EmployeeNumber, tempPassword);
+            }
+        }
 
         await _auditLogService.LogAsync(
             user.Id, AuditActionType.Update, "User", user.Id, null,
-            $"Email verification COMPLETED for {fullName} ({user.Email}). Account activated.",
+            issueCredentials
+                ? $"Email verification COMPLETED for {fullName} ({user.Email}). Account activated and temporary login credentials issued."
+                : $"Email verification COMPLETED for {fullName} ({user.Email}). Account activated.",
             "Authentication");
 
-        _logger.LogInformation("Email verified for user {UserId} ({Email})", user.Id, user.Email);
+        _logger.LogInformation("Email verified for user {UserId} ({Email}); credentials issued: {CredentialsIssued}", user.Id, user.Email, issueCredentials);
 
-        return ApiResponseDTO<bool>.Success(true, "Account verified successfully. You may now log in.");
+        return ApiResponseDTO<bool>.Success(true, issueCredentials
+            ? "Account verified successfully. Your login credentials have been sent to your email."
+            : "Account verified successfully. You may now log in.");
     }
 
     public async Task<ApiResponseDTO<bool>> ResendVerificationAsync(

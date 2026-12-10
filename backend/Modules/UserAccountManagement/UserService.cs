@@ -191,8 +191,9 @@ public class UserService : IUserService
             CreatedAt = DateTime.UtcNow
         };
 
-        // Generate temporary password (OWASP compliant: 15+ chars, upper, lower, number, special)
-        var tempPassword = GenerateTempPassword();
+        // Internal CSPRNG bootstrap password: it is never emailed. The account stays locked until the
+        // employee verifies their mailbox, and only then are real login credentials issued (verify-first).
+        var tempPassword = TemporaryPasswordGenerator.Generate();
         var passwordHasher = new PasswordHasher<User>();
         user.PasswordHash = passwordHasher.HashPassword(user, tempPassword);
 
@@ -214,12 +215,13 @@ public class UserService : IUserService
         var verificationUrl = $"{baseUrl}/verify-email";
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
+        // Stage 1 of verify-first onboarding: only the verification link is sent. Login credentials are
+        // issued by EmailVerificationService.VerifyEmailAsync once mailbox ownership is proven.
         if (_emailBackgroundQueue is not null)
         {
             if (!string.IsNullOrWhiteSpace(user.Email))
             {
                 await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateVerification(user.Email, fullName, verificationToken, verificationUrl));
-                await _emailBackgroundQueue.EnqueueAsync(EmailQueueItem.CreateWelcome(user.Email, fullName, user.EmployeeNumber, tempPassword));
                 if (_emailService.IsConfigured)
                 {
                     EmailVerificationService.RecordCooldownForUser(user.Id, user.Email, DateTime.UtcNow);
@@ -229,7 +231,6 @@ public class UserService : IUserService
         else
         {
             await _emailVerificationService.SendVerificationEmailForUserAsync(user.Id, verificationUrl);
-            await _emailService.SendWelcomeEmailAsync(user.Email, fullName, user.EmployeeNumber, tempPassword);
         }
 
         _logger.LogInformation("New user registered: {EmployeeNumber} - {Email} (Systems: {AllowedSystems})", 
@@ -248,7 +249,7 @@ public class UserService : IUserService
         var notices = new List<string>();
         if (!_emailService.IsConfigured)
         {
-            notices.Add("SMTP is not configured; verification and welcome emails were not delivered.");
+            notices.Add("SMTP is not configured; verification email was not delivered.");
         }
 
         Task<ApiResponseDTO<bool>>? dmsProvisionTask = null;
@@ -935,6 +936,10 @@ public class UserService : IUserService
         if (string.IsNullOrWhiteSpace(user.Email))
             return ApiResponseDTO<bool>.Failure("User does not have an email address.");
 
+        // Verify-first: credentials are never sent to a mailbox whose ownership is unproven
+        if (!user.IsEmailVerified)
+            return ApiResponseDTO<bool>.Failure("Cannot send login credentials to an unverified account. Please send a verification email first — login credentials are sent automatically once verified.");
+
         var now = DateTime.UtcNow;
         if (_resendCredentialsCooldowns.TryGetValue(user.Id, out var lastSent))
         {
@@ -946,10 +951,11 @@ public class UserService : IUserService
             }
         }
 
-        var tempPassword = GenerateTempPassword();
+        var tempPassword = TemporaryPasswordGenerator.Generate();
         var passwordHasher = new PasswordHasher<User>();
         user.PasswordHash = passwordHasher.HashPassword(user, tempPassword);
         user.IsPasswordChanged = false;
+        user.TempPasswordExpiresAtUtc = now.Add(TemporaryPasswordGenerator.Lifetime);
         user.RefreshToken = null;
         user.RefreshTokenExpiry = null;
         ClearLoginLockoutState(user);
@@ -962,60 +968,7 @@ public class UserService : IUserService
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
         if (string.IsNullOrWhiteSpace(fullName)) fullName = user.EmployeeNumber;
 
-        var allowedSystems = (user.AllowedSystems ?? "STARS")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(s => s.ToUpperInvariant())
-            .ToList();
-
-        var syncTasks = new List<System.Threading.Tasks.Task>(2);
-        if (allowedSystems.Contains("DMS") && _dmsService != null && _dmsService.IsConfigured)
-        {
-            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
-            {
-                try
-                {
-                    await _dmsService.ProvisionEmployeeAsync(
-                        user.EmployeeNumber,
-                        fullName,
-                        user.DmsRole ?? "Encoder",
-                        null,
-                        tempPassword,
-                        null);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to sync resent temp password to DMS for {EmployeeNumber}", user.EmployeeNumber);
-                }
-            }));
-        }
-
-        if (allowedSystems.Contains("FOMS") && _fomsService != null && _fomsService.IsConfigured)
-        {
-            syncTasks.Add(System.Threading.Tasks.Task.Run(async () =>
-            {
-                try
-                {
-                    await _fomsService.SyncPasswordAsync(user.EmployeeNumber, tempPassword);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to sync resent temp password to FOMS for {EmployeeNumber}", user.EmployeeNumber);
-                }
-            }));
-        }
-
-        if (syncTasks.Count > 0)
-        {
-            try
-            {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                await System.Threading.Tasks.Task.WhenAny(System.Threading.Tasks.Task.WhenAll(syncTasks), System.Threading.Tasks.Task.Delay(Timeout.Infinite, cts.Token));
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Companion temp password sync timed out or failed for {EmployeeNumber}", user.EmployeeNumber);
-            }
-        }
+        await CompanionPasswordSync.SyncTemporaryPasswordAsync(user, fullName, tempPassword, _dmsService, _fomsService, _logger);
 
         if (_emailBackgroundQueue is not null)
         {
@@ -1128,36 +1081,6 @@ public class UserService : IUserService
         var formattedNumber = nextNumber.ToString("D4");
 
         return ApiResponseDTO<string>.Success(formattedNumber);
-    }
-
-    private string GenerateTempPassword()
-    {
-        // Generate OWASP-compliant temporary password (15+ chars, upper, lower, number, special)
-        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-        const string lower = "abcdefghjkmnpqrstuvwxyz";
-        const string digits = "23456789";
-        const string special = "!@#$%^&*";
-
-        var random = new Random();
-        var password = new char[16]; // 16 characters to exceed OWASP minimum of 15.
-
-        // Ensure that at least one of each required type (OWASP Compliance)
-        password[0] = upper[random.Next(upper.Length)];
-        password[1] = lower[random.Next(lower.Length)];
-        password[2] = digits[random.Next(digits.Length)];
-        password[3] = special[random.Next(special.Length)];
-
-        // Fill the rest randomly from all character types
-        const string allChars = upper + lower + digits + special;
-        for (int i = 4; i < 16; i++)
-        {
-            password[i] = allChars[random.Next(allChars.Length)];
-        }
-
-        // Shuffle the password to randomize positions
-        var shuffledPassword = password.OrderBy(_ => random.Next()).ToArray(); // Temporary
-        
-        return new string(shuffledPassword); 
     }
 
     private async System.Threading.Tasks.Task SyncCompanionSystemsStatusAsync(
