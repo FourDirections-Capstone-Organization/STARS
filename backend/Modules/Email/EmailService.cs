@@ -21,7 +21,10 @@ public class EmailService : IEmailService
     private readonly SmtpSettings _smtpSettings;
     private readonly ILogger<EmailService> _logger;
     private readonly string _frontendUrl;
+    private readonly string _centralLoginUrl;
     private readonly bool _isDevelopment;
+
+    public const string DefaultCentralLoginUrl = "https://speedex-system.vercel.app/login";
 
     public EmailService(
         IOptions<SmtpSettings> smtpSettings,
@@ -32,6 +35,9 @@ public class EmailService : IEmailService
         _smtpSettings = ResolveEffectiveSettings(smtpSettings.Value, configuration);
         _logger = logger;
         _frontendUrl = configuration["AppSettings:FrontendUrl"] ?? "https://stars-two-chi.vercel.app";
+        // Unified Login Portal; the env var AppSettings__CentralLoginUrl maps to this key
+        var centralLoginUrl = configuration["AppSettings:CentralLoginUrl"];
+        _centralLoginUrl = string.IsNullOrWhiteSpace(centralLoginUrl) ? DefaultCentralLoginUrl : centralLoginUrl.Trim();
         _isDevelopment = environment?.IsDevelopment() ?? false;
     }
 
@@ -106,7 +112,7 @@ public class EmailService : IEmailService
         var safeName = System.Net.WebUtility.HtmlEncode(toName ?? string.Empty);
         var safeEmployeeNumber = System.Net.WebUtility.HtmlEncode(employeeNumber ?? string.Empty);
         var safePassword = System.Net.WebUtility.HtmlEncode(tempPassword ?? string.Empty);
-        var safeFrontendUrl = System.Net.WebUtility.HtmlEncode(_frontendUrl);
+        var safeLoginUrl = System.Net.WebUtility.HtmlEncode(_centralLoginUrl);
         var body = $@"
             <html>
             <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
@@ -125,7 +131,7 @@ public class EmailService : IEmailService
 
                     <p>If your temporary password expires before you sign in, please contact your manager to resend your login credentials.</p>
 
-                    <p>You can login at: <a href='{safeFrontendUrl}' style='color: #00A99D;'>{safeFrontendUrl}</a></p>
+                    <p>You can login at: <a href='{safeLoginUrl}' style='color: #00A99D;'>{safeLoginUrl}</a></p>
                     
                     <p>If you have any questions, please contact your manager or IT support.</p>
                     

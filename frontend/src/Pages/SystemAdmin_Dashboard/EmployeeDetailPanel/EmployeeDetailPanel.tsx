@@ -922,13 +922,6 @@ export default function EmployeeDetailPanel({
     const [sendingCredentials, setSendingCredentials] = useState(false);
     const credCooldownKey = `stars_credentials_cooldown_${profile.employeeNumber}`;
 
-    // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
-    const [showTempEmailModal, setShowTempEmailModal] = useState(false);
-    const [tempNewEmail, setTempNewEmail] = useState('');
-    const [tempEmailError, setTempEmailError] = useState('');
-    const [savingTempEmail, setSavingTempEmail] = useState(false);
-    // [/TEMPORARY]
-
     useEffect(() => {
         const savedUntil = Number(sessionStorage.getItem(cooldownKey) || 0);
         const remaining = Math.max(0, Math.ceil((savedUntil - Date.now()) / 1000));
@@ -1065,42 +1058,6 @@ export default function EmployeeDetailPanel({
             },
         });
     };
-
-    // [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION]
-    const handleOpenTempEmailModal = () => {
-        setTempNewEmail('');
-        setTempEmailError('');
-        setShowTempEmailModal(true);
-    };
-
-    const handleTempChangeEmail = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const trimmed = cleanEmail(tempNewEmail);
-        if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-            setTempEmailError('Please enter a valid email address (e.g. test-001@example.com).');
-            return;
-        }
-        setSavingTempEmail(true);
-        setTempEmailError('');
-        try {
-            const userId = await resolveUserId();
-            const res = await api.patch(`/api/User/${userId}/temp-change-email`, { newEmail: trimmed });
-            const data = res.data;
-            if (!data.isSuccess) {
-                throw new Error(data.message || 'Failed to update email.');
-            }
-            const updated = { ...profile, email: trimmed };
-            setProfile(updated);
-            onEmployeeUpdated(updated);
-            setShowTempEmailModal(false);
-            success(data.message || `Email updated to ${trimmed} (verification preserved).`);
-        } catch (err: any) {
-            setTempEmailError(err?.response?.data?.message || err.message || 'Failed to update email.');
-        } finally {
-            setSavingTempEmail(false);
-        }
-    };
-    // [/TEMPORARY]
 
     // Sync active section if initialSection prop changes
     useEffect(() => {
@@ -1513,24 +1470,7 @@ export default function EmployeeDetailPanel({
                                 </div>
                                 <div className="ed-kv-grid">
                                     <div className="ed-kv-row"><span className="ed-kv-label">First Name</span><span className="ed-kv-val">{profile.firstName || '—'}</span></div>
-                                    <div className="ed-kv-row">
-                                        <span className="ed-kv-label">Email Address</span>
-                                        <span className="ed-kv-val" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                            <span>{profile.email || '—'}</span>
-                                            {/* [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION] */}
-                                            {profile.isEmailVerified === true && profile.accountStatus !== 'Archived' && (
-                                                <button
-                                                    type="button"
-                                                    className="ed-inline-edit-btn"
-                                                    style={{ color: '#B45309', borderColor: '#F59E0B', background: 'rgba(245, 158, 11, 0.1)' }}
-                                                    onClick={handleOpenTempEmailModal}
-                                                >
-                                                    Change Email (Temp)
-                                                </button>
-                                            )}
-                                            {/* [/TEMPORARY] */}
-                                        </span>
-                                    </div>
+                                    <div className="ed-kv-row"><span className="ed-kv-label">Email Address</span><span className="ed-kv-val">{profile.email || '—'}</span></div>
                                     <div className="ed-kv-row"><span className="ed-kv-label">Last Name</span><span className="ed-kv-val">{profile.lastName || '—'}</span></div>
                                     <div className="ed-kv-row"><span className="ed-kv-label">Contact Number</span><span className="ed-kv-val">{profile.contactNumber || '—'}</span></div>
                                     <div className="ed-kv-row"><span className="ed-kv-label">Middle Name</span><span className="ed-kv-val">{profile.middleName || '—'}</span></div>
@@ -1949,41 +1889,6 @@ export default function EmployeeDetailPanel({
                 onConfirm={confirmModal.onConfirm}
                 onCancel={() => setConfirmModal(CONFIRM_CLOSED)}
             />
-
-            {/* [TEMPORARY - FOR TESTING ONLY - REMOVE BEFORE PRODUCTION] */}
-            {showTempEmailModal && (
-                <FormModal
-                    isOpen={showTempEmailModal}
-                    title="Change Email (Temporary Testing)"
-                    onClose={() => !savingTempEmail && setShowTempEmailModal(false)}
-                    onSubmit={handleTempChangeEmail}
-                    submitLabel={savingTempEmail ? 'Updating...' : 'Update Email'}
-                    isSubmitting={savingTempEmail}
-                >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <div style={{ padding: '8px 12px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: 8, fontSize: 12, color: '#92400E' }}>
-                            <strong>Temporary Testing Feature:</strong> Swaps this verified account&apos;s email (fake emails like <code>test-archived-001@example.com</code> are accepted) while keeping its status <strong>Verified</strong>.
-                        </div>
-                        <div className="ed-field">
-                            <label className="ed-label">Current Verified Email</label>
-                            <input className="ed-input" type="text" value={profile.email || ''} disabled />
-                        </div>
-                        <div className="ed-field">
-                            <label className="ed-label">New Email</label>
-                            <input
-                                className="ed-input"
-                                type="email"
-                                placeholder="e.g. test-archived-001@example.com"
-                                value={tempNewEmail}
-                                onChange={e => { setTempNewEmail(e.target.value); setTempEmailError(''); }}
-                                autoFocus
-                            />
-                            {tempEmailError && <span style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>{tempEmailError}</span>}
-                        </div>
-                    </div>
-                </FormModal>
-            )}
-            {/* [/TEMPORARY] */}
         </div>
     );
 }
