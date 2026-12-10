@@ -189,20 +189,59 @@ describe('BiomarkerDashboard Component Integration', () => {
         expect(screen.getByText('Carlos Rivera')).toBeInTheDocument();
         expect(screen.getByText('C-2001')).toBeInTheDocument();
         expect(screen.getAllByText('Delivery Fleet').length).toBeGreaterThanOrEqual(1);
-        expect(screen.getByText('OnTimeRate-dept-alp')).toBeInTheDocument();
+        expect(screen.getByText('#C-2001')).toBeInTheDocument();
         expect(screen.getByText('New')).toBeInTheDocument();
 
-        // Diana Prince row: Workload Overload, High severity (from Warning), Acknowledged status, reference '—'
+        // Diana Prince row: Workload Overload, High severity (from Warning), Acknowledged status
         expect(screen.getByText('Diana Prince')).toBeInTheDocument();
         expect(screen.getByText('C-2002')).toBeInTheDocument();
         expect(screen.getByText('High parcel backlog assigned to Diana Prince')).toBeInTheDocument();
-        expect(screen.getByText('—')).toBeInTheDocument();
+        expect(screen.getByText('#C-2002')).toBeInTheDocument();
         expect(screen.getByText('Acknowledged')).toBeInTheDocument();
 
         // Evan Wright row: Biomarker Flag, Resolved status (InactiveEmployee + acknowledged)
         expect(screen.getByText('Evan Wright')).toBeInTheDocument();
         expect(screen.getByText('C-2003')).toBeInTheDocument();
         expect(screen.getByText('Resolved')).toBeInTheDocument();
+
+        // Reference ID column: employee numbers, never metric names with UUID fragments
+        expect(screen.getByText('Reference ID')).toBeInTheDocument();
+        expect(screen.queryByText('Task Ref')).not.toBeInTheDocument();
+        expect(screen.getByText('#C-2003')).toBeInTheDocument();
+        expect(screen.queryByText(/OnTimeRate-|HighWorkload-|InactiveEmployee-/)).not.toBeInTheDocument();
+    });
+
+    it('shows Recent Scan and Next Scan without a synthetic batch ID or duration', async () => {
+        render(<BiomarkerDashboard />);
+
+        await waitFor(() => {
+            expect(screen.getByText(/Recent Scan:/)).toBeInTheDocument();
+        });
+
+        expect(screen.getByText(/Next Scan:/)).toBeInTheDocument();
+        expect(screen.queryByText(/SCAN-\d{8}/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Duration:/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/^Scanned:/)).not.toBeInTheDocument();
+        expect(screen.getByText('Biomarker Flag Summary')).toBeInTheDocument();
+        expect(screen.getByText('Detected Violations')).toBeInTheDocument();
+    });
+
+    it('renders the scan engine card cleanly when the latest scan has zero violations', async () => {
+        vi.mocked(analyticsService.fetchLatestAlertsPaged).mockResolvedValue({
+            ...mockResponse,
+            paged: { ...mockResponse.paged, items: [], totalCount: 0, totalPages: 0 },
+        });
+
+        render(<BiomarkerDashboard />);
+
+        await waitFor(() => {
+            expect(screen.getByText('Analytics Live')).toBeInTheDocument();
+        });
+
+        expect(screen.getByText(/Recent Scan:/)).toBeInTheDocument();
+        expect(screen.getByText(/Next Scan:/)).toBeInTheDocument();
+        expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/SCAN-|N\/A|Duration:/)).not.toBeInTheDocument();
     });
 
     it('filters data when switching violation type tabs', async () => {

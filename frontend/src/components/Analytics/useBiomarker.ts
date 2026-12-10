@@ -93,6 +93,28 @@ function extractEmployeeInfo(description: string, employeeName?: string, employe
     return { employeeName: '', employeeNumber: '' };
 }
 
+// ─── Reference ID ───────────────────────────────────────────────────
+
+const METRIC_LABELS: Record<string, string> = {
+    OnTimeRate: 'On-Time Rate',
+    OverdueBacklog: 'Overdue Backlog',
+    StuckTasks: 'Stuck Tasks',
+    DepartmentKpiOverallScore: 'Dept KPI Score',
+    EmployeeKpiOverallScore: 'Employee KPI Score',
+    OverallSlaCompliance: 'Overall SLA',
+};
+
+/**
+ * Identifies what an alert is about: the employee number for employee-level
+ * alerts, otherwise the readable metric (department and system-wide alerts).
+ */
+function buildReferenceId(metricName: string, employeeNumber: string): string {
+    const empNo = employeeNumber.trim();
+    if (empNo) return empNo.startsWith('#') ? empNo : `#${empNo}`;
+    const metric = (metricName || '').trim();
+    return METRIC_LABELS[metric] ?? (metric || '—');
+}
+
 // ─── Data Transformation ────────────────────────────────────────────
 
 function transformAlertsToViolations(alerts: BiomarkerAlertDTO[]): BiomarkerViolation[] {
@@ -109,9 +131,7 @@ function transformAlertsToViolations(alerts: BiomarkerAlertDTO[]): BiomarkerViol
             department: a.departmentName || '',
             departmentId: a.departmentId || '',
             taskTitle: a.metricName,
-            taskReference: a.metricName === 'HighWorkload'
-                ? '—'
-                : `${a.metricName}-${a.departmentId?.slice(0, 8) || ''}`,
+            referenceId: buildReferenceId(a.metricName, emp.employeeNumber),
             detectedAt: a.scanDateTime || a.createdAt,
             status: mapStatus(a),
             currentValue: a.currentValue,
@@ -165,16 +185,13 @@ export function useBiomarker(filters?: BiomarkerFilters): UseBiomarkerReturn {
                 });
                 if (transformed.length > 0) {
                     setScanMeta({
-                        batchId: `SCAN-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-001`,
                         scannedAt: paged.paged.items[0].scanDateTime || new Date().toISOString(),
-                        duration: '~1s',
                         totalViolations: paged.paged.totalCount,
                     });
                 }
-                const next = new Date();
-                next.setDate(next.getDate() + 1);
-                next.setHours(0, 0, 0, 0);
-                setNextScan(next.toISOString());
+                // The backend scan runs at UTC midnight (BiomarkerScanService).
+                const now = new Date();
+                setNextScan(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString());
             }
         } else {
             setAnalyticsStatus('offline');
