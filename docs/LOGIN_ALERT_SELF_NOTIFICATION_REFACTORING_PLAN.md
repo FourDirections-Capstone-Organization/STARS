@@ -203,19 +203,22 @@ sequenceDiagram
 ### Phase 2: Frontend — Consistent Dedup Key, Same-Browser Self-Login Suppression & Auth-Route Guard
 **Step Branch:** `step-2-frontend-self-login-alert-suppression` (branched from `fix/login-alert-and-centralized-email-dispatch`)
 
-- [ ] **2.1 Export `markLoginAlertSeen` & Add Auth-Transition Route Guard in `useSessionTimeout.ts`**
+- [x] **2.1 Export `markLoginAlertSeen` & Add Auth-Transition Route Guard in `useSessionTimeout.ts`**
   - Edit `frontend/src/components/Auth/useSessionTimeout.ts`:
     - Export `markLoginAlertSeen(alertId: string | null | undefined, userIdOverride?: string | null): void` to write `stars_seen_login_alert_{userId}` safely to `localStorage` (swallowing quota errors).
     - Add a lightweight helper `isAuthTransitionRoute(pathname: string): boolean` covering `/`, `/login`, `/set-password`, `/onboarding`, `/terms-and-conditions`, `/verify-email`, `/reset-password`, `/forgotpassword_page`, `/account_locked`, `/change-password`.
     - In `passivePollHeaders()` / `checkSessionLiveness()`: omit `X-Check-Login-Alert` when on an auth-transition route so passive liveness never triggers a login toast mid-login or during onboarding.
-- [ ] **2.2 Acknowledge Own Login Alert on Login Completion & Fix SSO `userId` Extraction**
+- [x] **2.2 Acknowledge Own Login Alert on Login Completion & Fix SSO `userId` Extraction**
   - Edit `frontend/src/Pages/login_page/login.tsx`:
     - In `completeAuthenticatedLogin`, if `d.loginAlertId` is present (after `userId`/`employeeId` is resolved), call `markLoginAlertSeen(d.loginAlertId, uId)` so sibling tabs in the **same browser** do not display a false-alarm *"New sign-in"* toast for the user's own login (they still refresh notifications via `storage` event).
   - Edit `frontend/src/components/Auth/authRedirect.ts`:
     - In `bootstrapIncomingAuth()`, decode `userId` from the incoming JWT payload (`http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier`, `nameid`, `sub`) when not already provided, and store it via `setTabAuthItem('userId', ...)` so `getLoginAlertSeenKey()` never drifts between `employeeId` and `userId` after `/api/Auth/me`.
-- [ ] **2.3 Typecheck, Build & Merge Step 2**
+- [x] **2.3 Typecheck, Build & Merge Step 2**
   - Run `npm run build` and targeted frontend tests (`MultiDeviceLoginAlertToast.test.tsx`, `ConcurrentSessionHandling.test.tsx`).
   - Commit and merge `step-2-frontend-self-login-alert-suppression` into `fix/login-alert-and-centralized-email-dispatch`.
+
+> [!NOTE]
+> **Step 2 result:** `npm run build` clean; targeted suites `MultiDeviceLoginAlertToast`, `ConcurrentSessionHandling`, `SsoRootRouteRedirect` and `IncrementalLoginLockout` pass (84 / 84) with no test changes. `npx tsc --noEmit` reports 223 errors, below the 236 pre-existing baseline; the only one in a touched file (`allowedSystems` missing from `IncomingAuthResult` in `authRedirect.ts`) was already there. Notes for Phase 3: the login handler is named `completeLogin` (not `completeAuthenticatedLogin`); it calls `markLoginAlertSeen` after the `/api/Auth/me` block, keyed by the resolved `userId` (falling back to `employeeId`). `/`, `/login`, `/verify-email`, `/reset-password`, `/forgotpassword_page` and `/account_locked` already stop polling through `PUBLIC_AUTH_ROUTES` in `sessionSuperseded.ts`. The new `isAuthTransitionRoute` guard therefore mainly affects `/set-password`, `/onboarding`, `/terms-and-conditions` and `/change-password`: the revocation check still runs there, but without `X-Check-Login-Alert`. `bootstrapIncomingAuth()` now decodes the JWT once for both the role (when not provided) and the `userId`, and stores the `userId` as both `userId` and `accountId`.
 
 ---
 

@@ -511,13 +511,19 @@ export function bootstrapIncomingAuth(): IncomingAuthResult {
     const rawAllowedSystems = getParam('allowedSystems', 'allowed_systems', 'systems', 'targetSystems');
     const allowedSystems = rawAllowedSystems ? rawAllowedSystems.trim() : '';
 
-    // If role wasn't explicitly provided, attempt decoding from JWT payload
-    if (!role && token.includes('.')) {
+    // Role (when not provided) and userId come from the JWT payload. Storing userId now keeps the
+    // per-user login-alert key stable instead of switching from employeeId once /api/Auth/me loads.
+    let userId = '';
+    if (token.includes('.')) {
         try {
             const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
             const padded = b64.padEnd(b64.length + (4 - (b64.length % 4)) % 4, '=');
             const payload = JSON.parse(atob(padded));
-            role = payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || payload.role || payload.roles || '';
+            if (!role) {
+                role = payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || payload.role || payload.roles || '';
+            }
+            const rawUserId = payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'] ?? payload.nameid ?? payload.sub;
+            if (typeof rawUserId === 'string' || typeof rawUserId === 'number') userId = String(rawUserId);
         } catch {
             // ignore decoding error
         }
@@ -545,6 +551,10 @@ export function bootstrapIncomingAuth(): IncomingAuthResult {
     }
     if (employeeId) {
         setTabAuthItem('employeeId', employeeId);
+    }
+    if (userId) {
+        setTabAuthItem('userId', userId);
+        setTabAuthItem('accountId', userId);
     }
     if (employeeName) {
         setTabAuthItem('employeeName', employeeName);

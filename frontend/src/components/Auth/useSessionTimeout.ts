@@ -29,6 +29,31 @@ export function getLoginAlertSeenKey(): string {
     return `${LOGIN_ALERT_SEEN_KEY_PREFIX}${userId}`;
 }
 
+/**
+ * Records a login alert as already seen by this browser. The login page calls it with the alert of its
+ * own sign-in, so other tabs of the same browser never toast the user's own login back at them.
+ */
+export function markLoginAlertSeen(alertId: string | null | undefined, userIdOverride?: string | null): void {
+    if (!alertId) return;
+    const key = userIdOverride ? `${LOGIN_ALERT_SEEN_KEY_PREFIX}${userIdOverride}` : getLoginAlertSeenKey();
+    try {
+        localStorage.setItem(key, String(alertId));
+    } catch {
+        // storage unavailable or full: the server still never alerts the signing-in session
+    }
+}
+
+/** Login, password setup, onboarding and terms pages: a sign-in is in progress, so no login alerts. */
+const AUTH_TRANSITION_ROUTES = new Set([
+    '/', '/login', '/set-password', '/onboarding', '/terms-and-conditions', '/verify-email',
+    '/reset-password', '/forgotpassword_page', '/account_locked', '/change-password',
+]);
+
+export function isAuthTransitionRoute(pathname: string): boolean {
+    const path = (pathname || '').toLowerCase();
+    return AUTH_TRANSITION_ROUTES.has(path.length > 1 ? path.replace(/\/+$/, '') : path);
+}
+
 function readLastSeenLoginAlertId(): string | null {
     try {
         return localStorage.getItem(getLoginAlertSeenKey());
@@ -41,8 +66,11 @@ function passivePollHeaders(): Record<string, string> {
     const headers: Record<string, string> = {
         'X-Heartbeat': 'true',
         'X-Passive-Poll': 'true',
-        'X-Check-Login-Alert': 'true',
     };
+    const pathname = typeof window !== 'undefined' ? window.location?.pathname ?? '' : '';
+    if (isAuthTransitionRoute(pathname)) return headers;
+
+    headers['X-Check-Login-Alert'] = 'true';
     const lastSeen = readLastSeenLoginAlertId();
     if (lastSeen) headers['X-Last-Login-Alert-Id'] = lastSeen;
     return headers;
@@ -189,7 +217,8 @@ export function useSessionTimeout() {
     // device. X-Passive-Poll makes the backend validate the session from cache
     // (0 DB queries) without refreshing LastActivityAt (SEC-08 stays accurate).
     // X-Check-Login-Alert asks the same request whether another session of this
-    // account has just signed in (also answered from cache).
+    // account has just signed in (also answered from cache); it is left off on
+    // auth-transition routes such as /set-password and /onboarding.
     const checkSessionLiveness = useCallback(async () => {
         if (!isDeviceLoggedIn() || isSessionSupersededActive()) return;
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
