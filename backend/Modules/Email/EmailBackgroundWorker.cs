@@ -193,6 +193,19 @@ public sealed class EmailBackgroundWorker : BackgroundService
                 item.DeviceName ?? string.Empty,
                 item.IpAddress ?? string.Empty,
                 item.OccurredAtUtc),
+            EmailJobKind.NewSignInSecurityAlert => emailService.BuildNewSignInAlertEmail(
+                item.ToName,
+                item.DeviceName ?? string.Empty,
+                item.Browser ?? string.Empty,
+                item.OperatingSystem ?? string.Empty,
+                item.Location ?? string.Empty,
+                item.IpAddress ?? string.Empty,
+                item.SignInMethod ?? string.Empty,
+                item.OccurredAtUtc),
+            EmailJobKind.TaskNotification => emailService.BuildTaskNotificationEmail(
+                item.ToName,
+                item.Title,
+                item.Message),
             _ => (item.Title, item.Message)
         };
 
@@ -252,6 +265,18 @@ public sealed class EmailBackgroundWorker : BackgroundService
                             item.LockoutDurationMinutes,
                             item.DeviceName ?? string.Empty,
                             item.IpAddress ?? string.Empty,
+                            item.OccurredAtUtc);
+                        break;
+                    case EmailJobKind.NewSignInSecurityAlert:
+                        await emailService.SendNewSignInAlertEmailAsync(
+                            item.ToEmail,
+                            item.ToName,
+                            item.DeviceName ?? string.Empty,
+                            item.Browser ?? string.Empty,
+                            item.OperatingSystem ?? string.Empty,
+                            item.Location ?? string.Empty,
+                            item.IpAddress ?? string.Empty,
+                            item.SignInMethod ?? string.Empty,
                             item.OccurredAtUtc);
                         break;
                     case EmailJobKind.RawHtml:

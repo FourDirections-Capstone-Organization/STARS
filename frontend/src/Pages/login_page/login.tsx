@@ -6,6 +6,7 @@ import api from '../../api';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl, getTabAuthItem, setTabAuthItem, removeTabAuthItem } from '../../components/Auth/authRedirect';
 import { clearVoluntaryLogout } from '../../components/Auth/sessionSuperseded';
+import { markLoginAlertSeen } from '../../components/Auth/useSessionTimeout';
 import { cleanEmail } from '../../utils/emailHelper';
 import { authCookieConfig } from '../../utils/authCookieConfig';
 import {
@@ -291,6 +292,11 @@ export default function Login() {
                 setTabAuthItem('accountId', String(fallbackId));
             }
             setTabAuthItem('employeeName', d.fullName || d.employeeName || '');
+        }
+
+        // Other tabs of this browser must not toast this sign-in back as a "New sign-in" alert
+        if (d.loginAlertId) {
+            markLoginAlertSeen(d.loginAlertId, getTabAuthItem('userId') || getTabAuthItem('employeeId'));
         }
 
         updateStatus('Login successful. Redirecting...', 'success');

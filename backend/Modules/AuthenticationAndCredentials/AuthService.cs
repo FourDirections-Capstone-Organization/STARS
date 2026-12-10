@@ -257,14 +257,17 @@ public class AuthService : IAuthService
             $"User {fullName} logged in from {deviceInfo.DeviceName}",
             "Authentication");
 
-        var loginAlert = StageLoginSecurityNotification(user, session, "a password", now);
+        const string signInMethod = "a password";
+        var loginAlert = StageLoginSecurityNotification(user, session, signInMethod, now);
 
         await _db.SaveChangesAsync();
 
+        // Resolved before the new session joins the cache, so only devices already signed in are told
+        var loginAlertId = await PublishLoginAlertAsync(user, session, loginAlert, fullName, signInMethod, now);
         WarmSessionCache(user, session.Id, now);
-        PublishLoginAlert(user.Id, loginAlert);
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
+        response.LoginAlertId = loginAlertId;
 
         _logger.LogInformation("User logged in: {EmployeeNumber} ({DeviceName})", user.EmployeeNumber, deviceInfo.DeviceName);
 
@@ -1788,7 +1791,8 @@ public class AuthService : IAuthService
             $"User {fullName} logged in from {challenge.DeviceName} ({factor} confirmed)",
             "Authentication");
 
-        var loginAlert = StageLoginSecurityNotification(user, session, $"a password and an {factor}", now);
+        var signInMethod = $"a password and an {factor}";
+        var loginAlert = StageLoginSecurityNotification(user, session, signInMethod, now);
 
         // Opt-in "Trust this device": recorded only now, after a verified second factor (NIST SP 800-63B-4),
         // and saved in the same SaveChanges as the session
@@ -1809,14 +1813,15 @@ public class AuthService : IAuthService
         }
 
         CacheChallenge(challenge, user);
+        var loginAlertId = await PublishLoginAlertAsync(user, session, loginAlert, fullName, signInMethod, now);
         WarmSessionCache(user, session.Id, now);
-        PublishLoginAlert(user.Id, loginAlert);
 
         _logger.LogInformation(
             "User logged in after MFA ({Method}): {EmployeeNumber} ({DeviceName})",
             normalizedMethod, user.EmployeeNumber, challenge.DeviceName);
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
+        response.LoginAlertId = loginAlertId;
 
         if (issuedDevice is { } issued)
         {
@@ -2438,8 +2443,11 @@ public class AuthService : IAuthService
 
     // ---- New sign-in security alert (NIST SP 800-63B, OWASP Authentication Cheat Sheet) ----
     // Every authorised sign-in stages a SecurityAlert notification in the same SaveChanges as the session
-    // (no extra round trip). After the save, RecordLoginAlert puts it in ISessionStateCache, where the other
-    // signed-in devices pick it up on their next GET /api/Auth/ping without touching the database.
+    // (no extra round trip), so the Security & Logins history stays complete. After the save, and only when
+    // other sessions were already signed in, RecordLoginAlert puts it in ISessionStateCache targeted at exactly
+    // those sessions (they pick it up on their next GET /api/Auth/ping without touching the database) and the
+    // owner gets an out-of-band email. A solo sign-in writes no alert and sends no email, so nobody is ever
+    // warned about their own sign-in.
 
     public const string LoginAlertTitle = "New sign-in to your account";
 
@@ -2473,8 +2481,97 @@ public class AuthService : IAuthService
             notification.Id, session.Id, notification.Title, notification.Message, deviceName, location, now);
     }
 
-    private void PublishLoginAlert(Guid userId, LoginAlertEvent alert) =>
-        _sessionStateCache?.RecordLoginAlert(userId, alert);
+    /// <summary>
+    /// Publishes the alert to the sessions that were signed in before <paramref name="session"/> and queues the
+    /// new sign-in email. Returns the alert id for the response, or null on a solo sign-in (nothing published).
+    /// </summary>
+    private async Task<Guid?> PublishLoginAlertAsync(
+        User user, UserSession session, LoginAlertEvent alert, string fullName, string signInMethod, DateTime now)
+    {
+        var otherSessionIds = await ResolveOtherActiveSessionIdsAsync(user.Id, session.Id, now);
+        if (otherSessionIds.Count == 0)
+            return null;
+
+        _sessionStateCache?.RecordLoginAlert(user.Id, alert with { TargetSessionIds = otherSessionIds });
+        await EnqueueNewSignInAlertEmailAsync(user, session, fullName, signInMethod, now);
+        return alert.NotificationId;
+    }
+
+    /// <summary>
+    /// Live sessions of the user other than <paramref name="excludeSessionId"/>. Reads the cached session map
+    /// (no database access); only when it is not cached runs one query on IX_UserSessions_UserId_RevokedAt.
+    /// </summary>
+    private async Task<HashSet<Guid>> ResolveOtherActiveSessionIdsAsync(Guid userId, Guid excludeSessionId, DateTime now)
+    {
+        var inactivityCutoff = now.AddMinutes(-InactivityTimeoutInMinutes);
+
+        var cachedSessions = _sessionStateCache?.Get(userId)?.ActiveSessions;
+        if (cachedSessions != null)
+        {
+            return cachedSessions
+                .Where(s => s.Key != excludeSessionId && s.Value >= inactivityCutoff)
+                .Select(s => s.Key)
+                .ToHashSet();
+        }
+
+        var ids = await _db.UserSessions
+            .AsNoTracking()
+            .Where(s => s.UserId == userId
+                        && s.Id != excludeSessionId
+                        && s.RevokedAt == null
+                        && s.RefreshTokenExpiry > now
+                        && s.LastActivityAt >= inactivityCutoff)
+            .Select(s => s.Id)
+            .ToListAsync();
+        return ids.ToHashSet();
+    }
+
+    /// <summary>
+    /// Queues the new sign-in email (never awaited on SMTP). Sent only to a verified address of an active,
+    /// non-archived account; a failure is logged and never fails the sign-in. Holds no token (SEC-18).
+    /// </summary>
+    private async System.Threading.Tasks.Task EnqueueNewSignInAlertEmailAsync(User user, UserSession session, string fullName, string signInMethod, DateTime now)
+    {
+        if (!user.IsEmailVerified || user.IsDeactivated || user.IsArchived || string.IsNullOrWhiteSpace(user.Email))
+            return;
+
+        var toEmail = user.Email;
+        var userId = user.Id;
+        var deviceName = Truncate(session.DeviceName, 100, "Unknown device");
+        var browser = Truncate(session.Browser, 60, "Unknown browser");
+        var operatingSystem = Truncate(session.OperatingSystem, 60, "Unknown OS");
+        var location = Truncate(session.Location, 160, "Approximate location unavailable");
+        var ipAddress = DisplayIp(session.IpAddress);
+        var method = string.IsNullOrEmpty(signInMethod) ? "Password" : char.ToUpperInvariant(signInMethod[0]) + signInMethod[1..];
+
+        if (_emailQueue != null)
+        {
+            try
+            {
+                await _emailQueue.EnqueueAsync(EmailQueueItem.CreateNewSignInAlert(
+                    toEmail, fullName, deviceName, browser, operatingSystem, location, ipAddress, method, now));
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to queue new sign-in alert for user {UserId}; sending directly", userId);
+            }
+        }
+
+        // No queue (legacy wiring): send in the background so the login response never waits on SMTP
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                await _emailService.SendNewSignInAlertEmailAsync(
+                    toEmail, fullName, deviceName, browser, operatingSystem, location, ipAddress, method, now);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send new sign-in alert for user {UserId}", userId);
+            }
+        });
+    }
 
     // ---- Trusted devices ("Remember this device", TrustedDeviceSettings) ----
     // Split-token cookie "{selector}.{validator}" (OWASP), SHA-256(validator) at rest compared in constant
@@ -2821,7 +2918,8 @@ public class AuthService : IAuthService
             $"User {fullName} logged in from {deviceInfo.DeviceName} (trusted device — MFA bypassed)",
             TrustedDeviceModule);
 
-        var loginAlert = StageLoginSecurityNotification(user, session, "a password on a trusted device", now);
+        const string signInMethod = "a password on a trusted device";
+        var loginAlert = StageLoginSecurityNotification(user, session, signInMethod, now);
 
         try
         {
@@ -2836,13 +2934,14 @@ public class AuthService : IAuthService
         }
 
         CacheTrustedDevice(device);
+        var loginAlertId = await PublishLoginAlertAsync(user, session, loginAlert, fullName, signInMethod, now);
         WarmSessionCache(user, session.Id, now);
-        PublishLoginAlert(user.Id, loginAlert);
 
         _logger.LogInformation(
             "User logged in with a trusted device: {EmployeeNumber} ({DeviceName})", user.EmployeeNumber, deviceInfo.DeviceName);
 
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
+        response.LoginAlertId = loginAlertId;
         response.TrustedDeviceUsed = true;
         response.TrustedDeviceExpiresAt = DateTime.SpecifyKind(device.ExpiresAt, DateTimeKind.Utc);
         response.IssuedTrustedDeviceCookieValue = rotatedCookieValue;

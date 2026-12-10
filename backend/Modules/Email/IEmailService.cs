@@ -13,4 +13,5 @@ public interface IEmailService
     Task SendEmailChangeVerificationAsync(string toEmail, string toName, string verificationToken, string verificationUrl);
     Task SendEmailChangeSecurityAlertAsync(string oldEmail, string toName, string pendingNewEmail, string initiatedBy, bool completed, DateTime occurredAtUtc);
     Task SendLoginLockoutAlertEmailAsync(string toEmail, string toName, int failedAttempts, int lockoutTier, int lockoutDurationMinutes, string deviceName, string ipAddress, DateTime occurredAtUtc);
+    Task SendNewSignInAlertEmailAsync(string toEmail, string toName, string deviceName, string browser, string operatingSystem, string location, string ipAddress, string signInMethod, DateTime occurredAtUtc);
 }

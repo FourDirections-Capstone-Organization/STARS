@@ -30,6 +30,13 @@ public class AuthResponseDTO
 
     public Guid? SessionId { get; set; }
 
+    /// <summary>
+    /// The "new sign-in" alert this login raised for the account's other signed-in sessions, so the signing-in
+    /// browser can mark it as seen and its own tabs do not warn about it. Omitted on a solo sign-in.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? LoginAlertId { get; set; }
+
     // Email OTP MFA challenge (set only when the password step succeeded and a code was sent;
     // AccessToken and RefreshToken are empty until POST /api/Auth/mfa/verify succeeds)
     public bool RequiresMfa { get; set; }

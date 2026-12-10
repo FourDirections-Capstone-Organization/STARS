@@ -176,6 +176,17 @@ public class MultiDeviceLoginAlertTests : IDisposable
     private static LoginAlertEvent MakeAlert(Guid sourceSessionId, DateTime? createdAtUtc = null, string title = "New sign-in to your account") =>
         new(Guid.NewGuid(), sourceSessionId, title, "message", "Windows PC", "Manila, PH", createdAtUtc ?? DateTime.UtcNow);
 
+    private int SignInAlertEmails => _queue.Items.Count(i => i.Kind == EmailJobKind.NewSignInSecurityAlert);
+
+    /// <summary>A solo sign-in keeps its audit row but warns nobody: no cached alert, no alert id, no email.</summary>
+    private void AssertSoloSignInPublishedNothing(AuthResponseDTO response, Guid userId)
+    {
+        Assert.Null(response.LoginAlertId);
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(userId, Guid.NewGuid(), null));
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(userId, response.SessionId!.Value, null));
+        Assert.Equal(0, SignInAlertEmails);
+    }
+
     // ── Persistence: every authorised sign-in route ──────────────────────────
 
     [Fact]
@@ -191,14 +202,8 @@ public class MultiDeviceLoginAlertTests : IDisposable
         var alert = Assert.Single(await AlertsOfAsync(user.Id));
         AssertSecurityAlert(alert, user.Id);
 
-        // The alert is recorded for the other sessions, sourced from the new session
-        var seenByOther = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
-        Assert.NotNull(seenByOther);
-        Assert.Equal(alert.Id, seenByOther!.NotificationId);
-        Assert.Equal(result.Data.SessionId, seenByOther.SourceSessionId);
-        Assert.Equal(AuthService.LoginAlertTitle, seenByOther.Title);
-        Assert.False(string.IsNullOrWhiteSpace(seenByOther.DeviceName));
-        Assert.False(string.IsNullOrWhiteSpace(seenByOther.Location));
+        // No other session was signed in, so nothing is published to the cache or sent by email
+        AssertSoloSignInPublishedNothing(result.Data, user.Id);
     }
 
     [Fact]
@@ -214,9 +219,7 @@ public class MultiDeviceLoginAlertTests : IDisposable
         AssertSecurityAlert(alert, user.Id);
         Assert.Contains("email", alert.Message, StringComparison.OrdinalIgnoreCase);
 
-        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
-        Assert.Equal(alert.Id, cached!.NotificationId);
-        Assert.Equal(result.Data!.SessionId, cached.SourceSessionId);
+        AssertSoloSignInPublishedNothing(result.Data!, user.Id);
     }
 
     [Fact]
@@ -234,9 +237,7 @@ public class MultiDeviceLoginAlertTests : IDisposable
         AssertSecurityAlert(alert, user.Id);
         Assert.Contains("authenticator", alert.Message, StringComparison.OrdinalIgnoreCase);
 
-        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
-        Assert.Equal(alert.Id, cached!.NotificationId);
-        Assert.Equal(result.Data!.SessionId, cached.SourceSessionId);
+        AssertSoloSignInPublishedNothing(result.Data!, user.Id);
     }
 
     [Fact]
@@ -257,9 +258,17 @@ public class MultiDeviceLoginAlertTests : IDisposable
         var latest = alerts[^1];
         AssertSecurityAlert(latest, user.Id);
 
-        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null);
+        // The first session is still signed in, so only it is told about the trusted-device sign-in
+        var firstSessionId = trust.Data.SessionId!.Value;
+        Assert.Equal(latest.Id, result.Data.LoginAlertId);
+        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, firstSessionId, null);
         Assert.Equal(latest.Id, cached!.NotificationId);
         Assert.Equal(result.Data.SessionId, cached.SourceSessionId);
+        Assert.Contains(firstSessionId, cached.TargetSessionIds!);
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(user.Id, result.Data.SessionId!.Value, null));
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(user.Id, Guid.NewGuid(), null));
+        var email = Assert.Single(_queue.Items, i => i.Kind == EmailJobKind.NewSignInSecurityAlert);
+        Assert.Equal(user.Email, email.ToEmail);
     }
 
     [Fact]
@@ -586,7 +595,323 @@ public class MultiDeviceLoginAlertTests : IDisposable
         Assert.NotEqual(deviceB.Data!.SessionId, deviceC.Data!.SessionId);
     }
 
+    // ── Target-session scoping (docs/LOGIN_ALERT_SELF_NOTIFICATION_REFACTORING_PLAN.md) ──
+
+    private static LoginAlertEvent MakeTargetedAlert(Guid sourceSessionId, params Guid[] targets) =>
+        MakeAlert(sourceSessionId) with { TargetSessionIds = targets.ToHashSet() };
+
+    [Fact]
+    public void Cache_TargetedAlert_IsOnlyReturnedToTheSessionsThatWereAlreadySignedIn()
+    {
+        var userId = Guid.NewGuid();
+        var sessionA = Guid.NewGuid();
+        var alert = MakeTargetedAlert(Guid.NewGuid(), sessionA);
+        _sessionCache.RecordLoginAlert(userId, alert);
+
+        Assert.Equal(alert, _sessionCache.GetLatestOtherSessionLoginAlert(userId, sessionA, null));
+        // A session created after the sign-in (e.g. after /set-password) is not a target
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(userId, Guid.NewGuid(), null));
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(userId, alert.SourceSessionId, null));
+    }
+
+    [Fact]
+    public void Cache_UntargetedAlert_StillReachesEverySessionExceptItsSource()
+    {
+        var userId = Guid.NewGuid();
+        var alert = MakeAlert(Guid.NewGuid());
+        _sessionCache.RecordLoginAlert(userId, alert);
+
+        Assert.Null(alert.TargetSessionIds);
+        Assert.Equal(alert, _sessionCache.GetLatestOtherSessionLoginAlert(userId, Guid.NewGuid(), null));
+    }
+
+    [Fact]
+    public void Cache_NewestAlertNotTargetingTheCaller_FallsThroughToAnOlderOneThatDoes()
+    {
+        var userId = Guid.NewGuid();
+        var sessionA = Guid.NewGuid();
+        var sessionB = Guid.NewGuid();
+        var forA = MakeTargetedAlert(sessionB, sessionA);
+        var forB = MakeTargetedAlert(Guid.NewGuid(), sessionB) with { CreatedAtUtc = DateTime.UtcNow.AddSeconds(1) };
+        _sessionCache.RecordLoginAlert(userId, forA);
+        _sessionCache.RecordLoginAlert(userId, forB);
+
+        Assert.Equal(forA, _sessionCache.GetLatestOtherSessionLoginAlert(userId, sessionA, null));
+        Assert.Equal(forB, _sessionCache.GetLatestOtherSessionLoginAlert(userId, sessionB, null));
+    }
+
+    // EC-1
+    [Fact]
+    public async Task SoloSignIn_AcrossEveryRoute_PersistsTheAuditRowButWarnsNobody()
+    {
+        var user = await SeedUserAsync("ALERT-MAIN-0000");
+        var auth = CreateAuthService();
+
+        var result = await auth.LoginAndVerifyTotpAsync(
+            MfaTestHelper.EnrollTotp(user, _protector), Credentials("ALERT-MAIN-0000"), Ip, WindowsChrome);
+        await _db.SaveChangesAsync();
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Single(await AlertsOfAsync(user.Id));
+        AssertSoloSignInPublishedNothing(result.Data!, user.Id);
+        var ping = CreatePingController(_sessionCache, user.Id, result.Data!.SessionId!.Value);
+        Assert.IsType<NoContentResult>(ping.Ping());
+    }
+
+    // EC-2
+    [Fact]
+    public async Task SignInWhileAnotherSessionIsActive_AlertsOnlyThatSession_AndEmailsTheOwnerOnce()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var deviceA = await SignInWithEmailCodeAsync(auth, WindowsChrome);
+        var sessionA = deviceA.Data!.SessionId!.Value;
+        Assert.Null(deviceA.Data.LoginAlertId);
+        Assert.Equal(0, SignInAlertEmails);
+
+        var deviceB = await SignInWithEmailCodeAsync(auth, IphoneSafari);
+        var sessionB = deviceB.Data!.SessionId!.Value;
+
+        var alertB = (await AlertsOfAsync(user.Id))[^1];
+        Assert.Equal(alertB.Id, deviceB.Data.LoginAlertId);
+        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, sessionA, null)!;
+        Assert.Equal(sessionB, cached.SourceSessionId);
+        Assert.Equal(new[] { sessionA }, cached.TargetSessionIds!);
+
+        Assert.Equal(alertB.Id, LoginAlertOf(CreatePingController(_sessionCache, user.Id, sessionA).Ping()).GetProperty("id").GetGuid());
+        Assert.IsType<NoContentResult>(CreatePingController(_sessionCache, user.Id, sessionB).Ping());
+
+        var email = Assert.Single(_queue.Items, i => i.Kind == EmailJobKind.NewSignInSecurityAlert);
+        Assert.Equal(user.Email, email.ToEmail);
+        Assert.Equal("Safari", email.Browser);
+        Assert.Equal(Ip, email.IpAddress);
+        Assert.DoesNotContain(Password, email.ToString());
+    }
+
+    // EC-3: the temporary-password sign-in and the session minted by onboarding
+    [Fact]
+    public async Task Onboarding_AfterATemporaryPasswordSignIn_NeverToastsTheNewSession()
+    {
+        var user = await SeedUserAsync("ALERT-TEMP-0001");
+        user.IsPasswordChanged = false;
+        user.HasAcceptedTerms = false;
+        await _db.SaveChangesAsync();
+        var auth = CreateAuthService();
+
+        var first = await auth.LoginAsync(Credentials("ALERT-TEMP-0001"), Ip, WindowsChrome);
+        Assert.True(first.IsSuccess, first.Message);
+        var firstSession = first.Data!.SessionId!;
+
+        var onboarded = await auth.CompleteOnboardingAsync(new CompleteOnboardingDTO
+        {
+            EmployeeNumber = "ALERT-TEMP-0001",
+            CurrentPassword = Password,
+            NewPassword = "Brand-New-Passw0rd!"
+        }, Ip, WindowsChrome);
+
+        Assert.True(onboarded.IsSuccess, onboarded.Message);
+        var newSession = onboarded.Data!.SessionId!.Value;
+        Assert.NotEqual(firstSession, newSession);
+        Assert.Null(onboarded.Data.LoginAlertId);
+        Assert.IsType<NoContentResult>(CreatePingController(_sessionCache, user.Id, newSession).Ping());
+        Assert.Equal(0, SignInAlertEmails);
+    }
+
+    [Fact]
+    public void Ping_SessionCreatedAfterTheAlert_IsNotToastedWithAnEarlierSignIn()
+    {
+        var userId = Guid.NewGuid();
+        var sessionA = Guid.NewGuid();
+        _sessionCache.RecordLoginAlert(userId, MakeTargetedAlert(Guid.NewGuid(), sessionA));
+
+        var minted = CreatePingController(_sessionCache, userId, Guid.NewGuid());
+
+        Assert.IsType<NoContentResult>(minted.Ping());
+        Assert.IsType<OkObjectResult>(CreatePingController(_sessionCache, userId, sessionA).Ping());
+    }
+
+    // EC-5
+    [Fact]
+    public async Task ColdSessionCache_StillFindsTheSignedInSessionInTheDatabase()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var deviceA = await SignInWithEmailCodeAsync(auth, WindowsChrome);
+        var sessionA = deviceA.Data!.SessionId!.Value;
+        _sessionCache.Invalidate(user.Id);
+
+        var deviceB = await SignInWithEmailCodeAsync(auth, IphoneSafari);
+
+        Assert.NotNull(deviceB.Data!.LoginAlertId);
+        var cached = _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, sessionA, null)!;
+        Assert.Equal(new[] { sessionA }, cached.TargetSessionIds!);
+        Assert.Null(_sessionCache.GetLatestOtherSessionLoginAlert(user.Id, deviceB.Data.SessionId!.Value, null));
+        Assert.Equal(1, SignInAlertEmails);
+    }
+
+    // EC-6
+    [Fact]
+    public async Task RevokedTimedOutAndExpiredSessions_AreNotTargetsAndNothingIsPublished()
+    {
+        var user = await SeedUserAsync();
+        var now = DateTime.UtcNow;
+        UserSession Row(Action<UserSession> tweak)
+        {
+            var s = new UserSession
+            {
+                Id = Guid.NewGuid(), UserId = user.Id, RefreshTokenHash = Guid.NewGuid().ToString("N"),
+                RefreshTokenExpiry = now.AddDays(7), CreatedAt = now.AddHours(-1), LastActivityAt = now.AddMinutes(-1)
+            };
+            tweak(s);
+            return s;
+        }
+        _db.UserSessions.AddRange(
+            Row(s => s.RevokedAt = now.AddMinutes(-2)),
+            Row(s => s.LastActivityAt = now.AddHours(-3)),
+            Row(s => s.RefreshTokenExpiry = now.AddMinutes(-5)));
+        await _db.SaveChangesAsync();
+        _sessionCache.Invalidate(user.Id);
+        var auth = CreateAuthService();
+
+        var result = await SignInWithEmailCodeAsync(auth);
+
+        Assert.True(result.IsSuccess, result.Message);
+        AssertSoloSignInPublishedNothing(result.Data!, user.Id);
+    }
+
+    [Fact]
+    public async Task LiveSession_NextToDeadOnes_IsTheOnlyTarget()
+    {
+        var user = await SeedUserAsync();
+        var now = DateTime.UtcNow;
+        var live = Guid.NewGuid();
+        _db.UserSessions.AddRange(
+            new UserSession { Id = live, UserId = user.Id, RefreshTokenHash = "live", RefreshTokenExpiry = now.AddDays(7), CreatedAt = now, LastActivityAt = now.AddMinutes(-1) },
+            new UserSession { Id = Guid.NewGuid(), UserId = user.Id, RefreshTokenHash = "dead", RefreshTokenExpiry = now.AddDays(7), CreatedAt = now, LastActivityAt = now, RevokedAt = now });
+        await _db.SaveChangesAsync();
+        _sessionCache.Invalidate(user.Id);
+
+        var result = await SignInWithEmailCodeAsync(CreateAuthService());
+
+        Assert.NotNull(result.Data!.LoginAlertId);
+        Assert.Equal(new[] { live }, _sessionCache.GetLatestOtherSessionLoginAlert(user.Id, live, null)!.TargetSessionIds!);
+    }
+
+    // EC-7
+    [Fact]
+    public async Task CascadeSignIns_AAndBHearAboutC_CHearsAboutNothing()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var a = (await SignInWithEmailCodeAsync(auth, WindowsChrome)).Data!.SessionId!.Value;
+        var b = (await SignInWithEmailCodeAsync(auth, IphoneSafari)).Data!.SessionId!.Value;
+        var seenByA = (await AlertsOfAsync(user.Id))[1].Id; // B's sign-in, already announced to A
+        var cResponse = await SignInWithEmailCodeAsync(auth, WindowsChrome);
+        var c = cResponse.Data!.SessionId!.Value;
+        var alertC = (await AlertsOfAsync(user.Id))[^1];
+
+        Assert.Equal(alertC.Id, LoginAlertOf(CreatePingController(_sessionCache, user.Id, a, lastSeen: seenByA).Ping()).GetProperty("id").GetGuid());
+        Assert.Equal(alertC.Id, LoginAlertOf(CreatePingController(_sessionCache, user.Id, b).Ping()).GetProperty("id").GetGuid());
+        Assert.IsType<NoContentResult>(CreatePingController(_sessionCache, user.Id, c).Ping());
+        Assert.Equal(2, SignInAlertEmails);
+    }
+
+    // EC-8: the verified-only guardrail
+    [Theory]
+    [InlineData(false, false, false, "x@speedex.test")]
+    [InlineData(true, true, false, "x@speedex.test")]
+    [InlineData(true, false, true, "x@speedex.test")]
+    [InlineData(true, false, false, "")]
+    [InlineData(true, false, false, "   ")]
+    public async Task SignInAlertEmail_IsNotQueuedForUnverifiedDeactivatedArchivedOrAddresslessAccounts(
+        bool verified, bool deactivated, bool archived, string email)
+    {
+        var user = new User
+        {
+            Id = Guid.NewGuid(), EmployeeNumber = "E-1", Email = email, IsEmailVerified = verified,
+            IsDeactivated = deactivated, IsArchived = archived
+        };
+        var session = new UserSession { Id = Guid.NewGuid(), UserId = user.Id, DeviceName = "Windows PC" };
+        var auth = CreateAuthService();
+
+        var enqueue = typeof(AuthService).GetMethod("EnqueueNewSignInAlertEmailAsync",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        await (System.Threading.Tasks.Task)enqueue.Invoke(auth, new object[] { user, session, "Alert Tester", "a password", DateTime.UtcNow })!;
+
+        Assert.Equal(0, SignInAlertEmails);
+    }
+
+    [Fact]
+    public async Task FailingEmailQueue_NeverFailsTheSignIn()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        await SignInWithEmailCodeAsync(auth, WindowsChrome);
+        var failing = new Mock<IEmailBackgroundQueue>();
+        failing.Setup(q => q.EnqueueAsync(It.IsAny<EmailQueueItem>(), It.IsAny<CancellationToken>()))
+            .Returns<EmailQueueItem, CancellationToken>((item, _) =>
+            {
+                if (item.Kind == EmailJobKind.NewSignInSecurityAlert) throw new InvalidOperationException("queue full");
+                _queue.Items.Add(item);
+                return ValueTask.CompletedTask;
+            });
+        var service = new AuthService(
+            _db,
+            Options.Create(new JwtSettings { SecretKey = JwtSecret, Issuer = "STARS", Audience = "STARS", ExpirationInMinutes = 60, RefreshTokenExpirationInDays = 7 }),
+            Mock.Of<IEmailService>(), new AuditLogService(_db, NullLogger<AuditLogService>.Instance), NullLogger<AuthService>.Instance,
+            sessionStateCache: _sessionCache, mfaChallengeCache: _mfaCache, emailQueue: failing.Object,
+            mfaSettings: Options.Create(new MfaSettings()), totpSecretProtector: _protector,
+            trustedDeviceSettings: Options.Create(new TrustedDeviceSettings()), trustedDeviceCache: _trustedCache);
+
+        var result = await SignInWithEmailCodeAsync(service, IphoneSafari);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.NotNull(result.Data!.LoginAlertId);
+        Assert.Equal(0, SignInAlertEmails);
+    }
+
     // ── Performance ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Ping_WithTargetedAlerts_IsServedFromMemoryUnderOneMillisecond()
+    {
+        var userId = Guid.NewGuid();
+        var sessionA = Guid.NewGuid();
+        var targets = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).Append(sessionA).ToArray();
+        for (var i = 0; i < 6; i++)
+            _sessionCache.RecordLoginAlert(userId, MakeTargetedAlert(Guid.NewGuid(), targets));
+        var miss = CreatePingController(_sessionCache, userId, Guid.NewGuid());
+        var hit = CreatePingController(_sessionCache, userId, sessionA);
+        miss.Ping();
+        hit.Ping();
+
+        const int iterations = 5000;
+        var sw = Stopwatch.StartNew();
+        for (var i = 0; i < iterations; i++)
+            Assert.IsType<NoContentResult>(miss.Ping());
+        var missMs = sw.Elapsed.TotalMilliseconds / iterations;
+        sw.Restart();
+        for (var i = 0; i < iterations; i++)
+            Assert.IsType<OkObjectResult>(hit.Ping());
+        var hitMs = sw.Elapsed.TotalMilliseconds / iterations;
+
+        Assert.True(missMs < 1.0, $"Non-target ping averaged {missMs:F4}ms");
+        Assert.True(hitMs < 1.0, $"Target ping averaged {hitMs:F4}ms");
+    }
+
+    [Fact]
+    public async Task SoloSignIns_WriteNothingToTheAlertCacheAndQueueNoEmail()
+    {
+        var auth = CreateAuthService();
+        for (var i = 0; i < 5; i++)
+        {
+            var user = await SeedUserAsync($"SOLO-{i:000}");
+            var result = await SignInWithEmailCodeAsync(auth, WindowsChrome, $"SOLO-{i:000}");
+            AssertSoloSignInPublishedNothing(result.Data!, user.Id);
+        }
+
+        Assert.Equal(0, SignInAlertEmails);
+    }
 
     [Fact]
     public void Ping_IsServedFromMemory_WellUnderOneMillisecondAndWithoutADatabase()
