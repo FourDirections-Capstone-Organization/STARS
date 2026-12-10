@@ -3,7 +3,7 @@
 **Date:** 2026-12-10
 **Plan:** `docs/archived_implementation_plans/STARS_DMS_INTEG1_PENDING_ORDERS_FIX_PLAN.md`
 **Branch:** `fix/stars-dms-integ1-orderid-collision` (from `origin/main` at `41a7d91`). Backup: `backup/main-before-stars-dms-integ1-orderid-collision-fix`.
-**Pull request:** _added after the PR is opened_
+**Pull request:** https://github.com/FourDirections-Capstone-Organization/STARS/pull/129
 **Scope:** STARS only. DMS needed no changes.
 **Dependencies:** no new NuGet or npm packages.
 
