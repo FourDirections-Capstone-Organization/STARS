@@ -141,7 +141,8 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
     const pageSize = 10;
     const [selectedDelivery, setSelectedDelivery] = useState<DmsDeliveryItem | null>(null);
     const [copiedWaybill, setCopiedWaybill] = useState<string | null>(null);
-    const [autoSync, setAutoSync] = useState(true);
+    const [lastSyncedTime, setLastSyncedTime] = useState<Date | null>(null);
+    const [, setSyncClockTick] = useState(0);
     const [syncingId, setSyncingId] = useState<string | null>(null);
     const [showExportMenu, setShowExportMenu] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
@@ -661,6 +662,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     return (b.dmsOrderId || 0) - (a.dmsOrderId || 0);
                 });
                 setDeliveries(sorted);
+                setLastSyncedTime(new Date());
                 return;
             }
 
@@ -727,6 +729,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                         );
                         return match ? { ...prev, ...match } : prev;
                     });
+                    setLastSyncedTime(new Date());
                     return;
                 }
             } catch {
@@ -889,6 +892,7 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             });
 
             setDeliveries(fetchedDeliveries);
+            setLastSyncedTime(new Date());
             setSelectedDelivery(prev => {
                 if (!prev) return null;
                 const match = fetchedDeliveries.find(d =>
@@ -922,15 +926,33 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         };
     }, [fetchDeliveries]);
 
-    // Live Auto-Refresh polling (runs silently every 8s if enabled to auto-reflect live status without full-page spinner)
+    // Live DMS feed: silent 8s polling while the list is open and the browser tab is visible
     useEffect(() => {
-        if (!autoSync || selectedDelivery) return;
+        if (selectedDelivery) return;
         const interval = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             fetchDeliveries(true);
         }, 8000);
         return () => clearInterval(interval);
-    }, [autoSync, selectedDelivery, fetchDeliveries]);
+    }, [selectedDelivery, fetchDeliveries]);
+
+    // Re-render every 15s while visible so the relative "Synced" text stays current
+    useEffect(() => {
+        if (!lastSyncedTime) return;
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            setSyncClockTick(t => t + 1);
+        }, 15000);
+        return () => clearInterval(interval);
+    }, [lastSyncedTime]);
+
+    const getRelativeSyncTime = () => {
+        if (!lastSyncedTime) return 'Just now';
+        const diffSec = Math.floor((Date.now() - lastSyncedTime.getTime()) / 1000);
+        if (diffSec < 5) return 'Just now';
+        if (diffSec < 60) return `${diffSec}s ago`;
+        return `${Math.floor(diffSec / 60)}m ago`;
+    };
 
     const handleCopy = (waybill: string) => {
         navigator.clipboard.writeText(waybill);
@@ -2289,19 +2311,21 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
         <div className="dms-tab-container">
             {/* ── Top Header ── */}
             <div className="dms-tab-header">
-                <div className="dms-tab-title-area">
-                    <div className="dms-tab-icon-box">
-                        <Truck size={22} className="dms-tab-main-icon" />
+                <div className="dms-tab-title-group">
+                    <div className="dms-tab-title-row">
+                        <h2 className="dms-tab-title">Delivery Management</h2>
+                        <div className="dms-live-beacon" data-testid="dms-live-beacon">
+                            <span className="dms-beacon-dot" />
+                            <span>Live DMS Feed</span>
+                        </div>
                     </div>
-                    <div>
-                        <h2 className="dms-tab-title">Delivery Management (DMS Integration)</h2>
-                        <p className="dms-tab-subtitle">
-                            Real-time parcel tracking, Waybill management, and driver telemetry linked with STARS tasks.
-                        </p>
-                    </div>
+                    <p className="dms-tab-subtitle">
+                        Real-time parcel tracking, Waybill management, and driver telemetry linked with STARS tasks.
+                    </p>
                 </div>
 
                 <div className="dms-tab-actions">
+                    <span className="dms-sync-time">Synced {getRelativeSyncTime()}</span>
                     {/* Download Report Button & Dropdown */}
                     <div className="dms-export-wrapper" ref={exportMenuRef}>
                         <button
@@ -2387,21 +2411,13 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
 
                     <button
                         type="button"
-                        className={`dms-action-btn ${autoSync ? 'active' : ''}`}
-                        onClick={() => setAutoSync(v => !v)}
-                        title={autoSync ? 'Live Auto-Sync Active (every 20s)' : 'Live Auto-Sync Paused'}
-                    >
-                        <Activity size={13} />
-                        <span>{autoSync ? 'Live Sync ON' : 'Live Sync OFF'}</span>
-                    </button>
-                    <button
-                        type="button"
-                        className="dms-action-btn dms-refresh-btn"
+                        className="dms-btn-sync"
                         onClick={handleRefreshAll}
                         disabled={loading}
+                        title="Manually query DMS for the latest delivery statuses"
                     >
                         <RefreshCw size={13} className={loading ? 'spin' : ''} />
-                        <span>Refresh</span>
+                        <span>{loading ? 'Syncing...' : 'Sync Now'}</span>
                     </button>
                 </div>
             </div>

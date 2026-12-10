@@ -247,10 +247,10 @@ flowchart LR
 ### Phase 4: DMS & FOMS Header Alignment & Pill Cleanup
 **Step Branch:** `step-4-dms-foms-header-alignment-and-pill-cleanup` (branched from `fix/stakeholder-ui-security-and-org-cleanup`)
 
-- [ ] **4.1 FOMS — Remove `AUTOMATED` Pill from `Collection Alerts`**
+- [x] **4.1 FOMS — Remove `AUTOMATED` Pill from `Collection Alerts`**
   - Edit `frontend/src/components/FomsFinancialMetrics/FomsFinancialMetricsView.tsx`:
     - Remove `badge: 'Automated'` from the `Collection Alerts` tab definition (`L864`) and clean up the badge rendering/CSS if no other FOMS sub-tab uses `.foms-tab-badge`.
-- [ ] **4.2 DMS — Redesign Header to Match FOMS Design (`Live DMS Feed`, No `(DMS Integration)`, No `Live Sync ON`)**
+- [x] **4.2 DMS — Redesign Header to Match FOMS Design (`Live DMS Feed`, No `(DMS Integration)`, No `Live Sync ON`)**
   - Edit `frontend/src/components/DmsDeliveryTab/DmsDeliveryTab.tsx`:
     - Remove `autoSync` / `setAutoSync` state (`L144`) and the `Live Sync ON / OFF` button (`L2388–2396`).
     - Keep the 8s silent background polling always active when `!selectedDelivery && !document.hidden` (`L926–933`), matching FOMS's always-on live feed model.
@@ -262,9 +262,17 @@ flowchart LR
       - Right action group: `Synced {getRelativeSyncTime()}`, `Download Report` dropdown, and solid teal `Sync Now` (`Syncing...` while refreshing) button wired to `handleRefreshAll`.
   - Edit `frontend/src/components/DmsDeliveryTab/DmsDeliveryTab.css`:
     - Update `.dms-tab-header` and add `.dms-live-beacon`, `.dms-beacon-dot`, `.dms-sync-time`, and `.dms-btn-sync` matching `.foms-header-bar` visual tokens (`linear-gradient(135deg, rgba(27, 37, 75, 0.03) 0%, rgba(0, 169, 157, 0.05) 100%), #ffffff`, `border: 1px solid rgba(0, 169, 157, 0.2)`, `border-radius: 14px`, `#ecfdf5`/`#065f46`/`#10b981` pulsing beacon, `#00A99D` primary sync button).
-- [ ] **4.3 Phase 4 Tests & Merge**
+- [x] **4.3 Phase 4 Tests & Merge**
   - Verify/update DMS and FOMS frontend tests (assert `Delivery Management` title without `(DMS Integration)`, `Live DMS Feed` beacon present, no `Live Sync ON` button, and no `AUTOMATED` pill on FOMS `Collection Alerts`).
   - Merge `step-4-dms-foms-header-alignment-and-pill-cleanup` into `fix/stakeholder-ui-security-and-org-cleanup`.
+
+> [!NOTE]
+> **Phase 4 implementation notes (Dec 10, 2026):**
+> - **FOMS badge plumbing removed:** `Collection Alerts` was the only hub tab with a badge, so the `badge`/`badgeClass` fields, both render sites (tab bar and `More` menu) and all `.foms-tab-badge` CSS rules (incl. `.badge-endorsement`) were deleted. The pulsing `Zap` icon on the tab stays.
+> - **DMS header:** `Delivery Management` + `Live DMS Feed` beacon (`data-testid="dms-live-beacon"`) on one row, subtitle below, then `Synced {relative time}`, `Download Report` and a teal `Sync Now` (`Syncing...` while `loading`) wired to the existing `handleRefreshAll`. The Truck icon box was dropped to match the FOMS layout. CSS copies the `.foms-header-bar` tokens under `dms-` names; the unused `.dms-action-btn.active` and `.dms-refresh-btn` rules were removed (`.dms-action-btn` is still used by `Sync with DMS` in the detail view).
+> - **Polling:** `autoSync` is gone; the 8s silent poll runs whenever the list view is open and `document.hidden` is false (unchanged otherwise). `lastSyncedTime` is set on each of the 3 successful `fetchDeliveries` paths (local mock, deliveries endpoint, per-task fallback). A 15s tick, skipped while hidden, keeps the relative text current. The stale `every 20s` tooltip went with the toggle.
+> - **Tests:** new `frontend/src/test/DmsFomsHeaderAlignment.test.tsx` (4 tests): DMS title/beacon/`Synced Just now`, no `Live Sync ON/OFF` or `Refresh`, EC-10 (no poll while hidden over 24s, one poll 8s after refocus, `Sync Now` refetches immediately), and FOMS `Collection Alerts` with no badge. No existing test referenced the removed controls.
+> - **Results:** frontend `npx vitest run` 91 files / 1,002 tests passed; `npx tsc --noEmit` 222 errors, unchanged from Phase 3 (the hits in `DmsDeliveryTab.tsx`/`FomsFinancialMetricsView.tsx` are pre-existing and not on edited lines); `npm run build` succeeded. No backend files changed.
 
 ---
 
