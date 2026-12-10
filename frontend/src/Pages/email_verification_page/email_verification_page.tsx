@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import api from "../../api";
-import { isolateTabFromSharedSession } from "../../components/Auth/authRedirect";
+import { getCentralLoginUrl, isolateTabFromSharedSession } from "../../components/Auth/authRedirect";
 import { autoCorrectEmail, cleanEmail } from "../../utils/emailHelper";
 import "./email_verification_page.css";
 
@@ -19,8 +19,21 @@ function VerifyEmail() {
     const [resendSuccess, setResendSuccess] = useState(false);
     const [resendError, setResendError] = useState("");
     const [resendCooldown, setResendCooldown] = useState(0);
-    const navigate = useNavigate();
+    // Both login CTAs leave STARS for the Unified Login Portal.
+    const [centralLoginUrl] = useState(getCentralLoginUrl);
     const hasVerified = useRef(false);
+
+    // Warm DNS/TCP/TLS to the portal while the user reads the result card.
+    useEffect(() => {
+        const origin = new URL(centralLoginUrl).origin;
+        if (origin === window.location.origin
+            || document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)) return;
+        const link = document.createElement("link");
+        link.rel = "preconnect";
+        link.href = origin;
+        document.head.appendChild(link);
+        return () => link.remove();
+    }, [centralLoginUrl]);
 
     useEffect(() => {
         if (resendCooldown <= 0) return;
@@ -34,7 +47,7 @@ function VerifyEmail() {
         if (hasVerified.current) return; 
         hasVerified.current = true;
         // This page acts for the employee being verified: never carry over (or send) the session of
-        // another account signed in on another tab, and make "Continue to Login" open the login form.
+        // another account signed in on another tab, nor disturb that tab's session.
         isolateTabFromSharedSession();
 
         const verifyEmail = async () => {
@@ -183,9 +196,9 @@ function VerifyEmail() {
                                         </p>
                                     </div>
                                 </div>
-                                <button className="ev-btn ev-btn--primary" onClick={() => navigate('/')}>
+                                <a href={centralLoginUrl} className="ev-btn ev-btn--primary">
                                     Continue to Login
-                                </button>
+                                </a>
                             </div>
                         )}
 
@@ -252,7 +265,7 @@ function VerifyEmail() {
                                 </form>
 
                                 <div className="ev-btn-group">
-                                    <a href="/" className="ev-btn ev-btn--outline">
+                                    <a href={centralLoginUrl} className="ev-btn ev-btn--outline">
                                         Back to Login
                                     </a>
                                 </div>

@@ -177,7 +177,8 @@ export function getPublicWebsiteUrl(): string {
 }
 
 /**
- * Resolves the Speedex Central Login URL from stored redirect_uri or default domain.
+ * Resolves the Speedex Central Login URL: stored redirect_uri origin, then a whitelisted
+ * VITE_CENTRAL_LOGIN_URL override, then the localhost / production default.
  */
 export function getCentralLoginUrl(): string {
     const stored = getStoredRedirectUri();
@@ -188,6 +189,11 @@ export function getCentralLoginUrl(): string {
         } catch {
             // fallback
         }
+    }
+    const rawConfigured = import.meta.env.VITE_CENTRAL_LOGIN_URL;
+    const configured = typeof rawConfigured === 'string' ? rawConfigured.trim() : '';
+    if (isValidRedirectUrl(configured)) {
+        return configured;
     }
     if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
         return 'http://localhost:5173/login';

@@ -48,7 +48,7 @@ function renderPanel(employeeOverrides: Partial<typeof baseEmployee> = {}, onEmp
     );
 }
 
-describe('EmployeeDetailPanel — Resend Credentials & Temporary Email Change', () => {
+describe('EmployeeDetailPanel — Resend Credentials & Send Verification', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         sessionStorage.clear();
@@ -89,40 +89,15 @@ describe('EmployeeDetailPanel — Resend Credentials & Temporary Email Change', 
         expect(mockedApi.post).not.toHaveBeenCalled();
     });
 
-    it('hides Change Email (Temp) for unverified accounts', () => {
-        renderPanel({ isEmailVerified: false });
-        expect(screen.queryByRole('button', { name: /Change Email \(Temp\)/i })).not.toBeInTheDocument();
-    });
-
-    it('shows Change Email (Temp) for verified accounts, submits PATCH /api/User/{id}/temp-change-email, and updates email', async () => {
-        const onUpdated = vi.fn();
-        mockedApi.patch.mockResolvedValueOnce({
-            data: { isSuccess: true, message: 'Email updated.' },
-        });
-
-        renderPanel({ isEmailVerified: true }, onUpdated);
-
-        const tempBtn = screen.getByRole('button', { name: /Change Email \(Temp\)/i });
-        fireEvent.click(tempBtn);
-
-        const input = screen.getByPlaceholderText('e.g. test-archived-001@example.com');
-        fireEvent.change(input, { target: { value: 'test-archived-001@example.com' } });
-
-        const submitBtn = screen.getByRole('button', { name: 'Update Email' });
-        fireEvent.click(submitBtn);
-
-        await waitFor(() => {
-            expect(mockedApi.patch).toHaveBeenCalledWith(
-                '/api/User/11111111-1111-1111-1111-111111111111/temp-change-email',
-                { newEmail: 'test-archived-001@example.com' }
-            );
-        });
-
-        await waitFor(() => {
-            expect(onUpdated).toHaveBeenCalledWith(
-                expect.objectContaining({ email: 'test-archived-001@example.com' })
-            );
-        });
+    it.each([
+        ['verified', { isEmailVerified: true }],
+        ['unverified', { isEmailVerified: false }],
+        ['archived', { isEmailVerified: true, accountStatus: 'Archived' }],
+    ])('never renders the removed temporary email-change control for %s accounts', (_label, overrides) => {
+        renderPanel(overrides);
+        expect(screen.queryByRole('button', { name: /Change Email/i })).not.toBeInTheDocument();
+        expect(screen.queryByText(/Temporary Testing/i)).not.toBeInTheDocument();
+        expect(screen.getAllByText('jane.doe@example.com').length).toBeGreaterThan(0);
     });
 
     it('hides Send Verification button for already-verified accounts', () => {
