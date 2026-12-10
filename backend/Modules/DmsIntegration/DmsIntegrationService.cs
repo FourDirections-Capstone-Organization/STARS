@@ -1851,10 +1851,14 @@ public class DmsIntegrationService : IDmsIntegrationService
             };
         }).ToList();
 
+        // Waybill is authoritative (DMS order IDs are reused after a reseed); OrderId only
+        // dedups when one side has no waybill. Same rule as GetPendingOrdersAsync.
         var existingWaybills = new HashSet<string>(
-            list.Where(x => !string.IsNullOrWhiteSpace(x.DmsWaybillNo)).Select(x => x.DmsWaybillNo!),
+            list.Where(x => !string.IsNullOrWhiteSpace(x.DmsWaybillNo)).Select(x => x.DmsWaybillNo!.Trim()),
             StringComparer.OrdinalIgnoreCase);
-        var existingDmsOrderIds = new HashSet<int>(
+        var existingWaybilllessOrderIds = new HashSet<int>(
+            list.Where(x => x.DmsOrderId.HasValue && string.IsNullOrWhiteSpace(x.DmsWaybillNo)).Select(x => x.DmsOrderId!.Value));
+        var existingAllOrderIds = new HashSet<int>(
             list.Where(x => x.DmsOrderId.HasValue).Select(x => x.DmsOrderId!.Value));
         var existingTaskIds = new HashSet<Guid>(
             list.Where(x => x.TaskId != Guid.Empty).Select(x => x.TaskId));
@@ -1939,8 +1943,10 @@ public class DmsIntegrationService : IDmsIntegrationService
 
                 foreach (var order in pendingOrders)
                 {
-                    if (existingDmsOrderIds.Contains(order.OrderId)) continue;
-                    if (!string.IsNullOrWhiteSpace(order.WaybillNo) && existingWaybills.Contains(order.WaybillNo)) continue;
+                    var orderHasWaybill = !string.IsNullOrWhiteSpace(order.WaybillNo);
+                    if (orderHasWaybill
+                        ? existingWaybills.Contains(order.WaybillNo!.Trim()) || existingWaybilllessOrderIds.Contains(order.OrderId)
+                        : existingAllOrderIds.Contains(order.OrderId)) continue;
 
                     var matchedTask = matchingTasks.FirstOrDefault(t =>
                         !string.IsNullOrWhiteSpace(order.WaybillNo) &&
@@ -1995,8 +2001,9 @@ public class DmsIntegrationService : IDmsIntegrationService
                     };
 
                     list.Add(item);
-                    if (!string.IsNullOrWhiteSpace(order.WaybillNo)) existingWaybills.Add(order.WaybillNo);
-                    existingDmsOrderIds.Add(order.OrderId);
+                    if (orderHasWaybill) existingWaybills.Add(order.WaybillNo!.Trim());
+                    else existingWaybilllessOrderIds.Add(order.OrderId);
+                    existingAllOrderIds.Add(order.OrderId);
                 }
             }
         }
@@ -2111,8 +2118,11 @@ public class DmsIntegrationService : IDmsIntegrationService
                 .Distinct()
                 .ToList();
 
-            var linkedDmsOrderIds = new HashSet<int>();
+            // Waybill is authoritative: DMS order IDs are reused after a reseed, so a matching
+            // OrderId only counts as "already linked" when one side has no waybill.
             var linkedWaybills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var linkedWaybilllessOrderIds = new HashSet<int>();
+            var linkedAllOrderIds = new HashSet<int>();
 
             if (incomingOrderIds.Count > 0 || incomingWaybillsLower.Count > 0)
             {
@@ -2126,16 +2136,22 @@ public class DmsIntegrationService : IDmsIntegrationService
 
                 foreach (var d in linkedDetails)
                 {
+                    var hasWaybill = !string.IsNullOrWhiteSpace(d.DmsWaybillNo);
+                    if (hasWaybill)
+                        linkedWaybills.Add(d.DmsWaybillNo!.Trim());
                     if (d.DmsOrderId.HasValue)
-                        linkedDmsOrderIds.Add(d.DmsOrderId.Value);
-                    if (!string.IsNullOrWhiteSpace(d.DmsWaybillNo))
-                        linkedWaybills.Add(d.DmsWaybillNo.Trim());
+                    {
+                        linkedAllOrderIds.Add(d.DmsOrderId.Value);
+                        if (!hasWaybill)
+                            linkedWaybilllessOrderIds.Add(d.DmsOrderId.Value);
+                    }
                 }
             }
 
             var pending = candidateOrders
-                .Where(o => !linkedDmsOrderIds.Contains(o.OrderId)
-                         && (string.IsNullOrWhiteSpace(o.WaybillNo) || !linkedWaybills.Contains(o.WaybillNo.Trim())))
+                .Where(o => string.IsNullOrWhiteSpace(o.WaybillNo)
+                    ? !linkedAllOrderIds.Contains(o.OrderId)
+                    : !linkedWaybills.Contains(o.WaybillNo.Trim()) && !linkedWaybilllessOrderIds.Contains(o.OrderId))
                 .ToList();
 
             var allHaveCreatedAt = pending.Count > 0 && pending.All(o => o.CreatedAt.HasValue && o.CreatedAt.Value != default);

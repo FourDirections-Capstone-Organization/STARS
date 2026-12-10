@@ -386,17 +386,27 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
     }, [tasks, liveOperationalTasks]);
 
     // Detect if a DMS pending order has already been created as a task in STARS
+    // Waybill is authoritative: DMS order IDs are reused after a reseed, so a matching orderId
+    // only counts when either side has no waybill (same rule as the backend).
     const isOrderCreatedAsTask = useCallback((o: DmsPendingOrder): boolean => {
         const orderIdStr = String(o.orderId || '');
         const wbLower = (o.waybillNo || '').toLowerCase().trim();
-        if (orderIdStr && orderIdStr !== '0' && createdOrderKeys.has(orderIdStr)) return true;
-        if (wbLower && createdOrderKeys.has(wbLower)) return true;
+        if (wbLower) {
+            if (createdOrderKeys.has(wbLower)) return true;
+        } else if (orderIdStr && orderIdStr !== '0' && createdOrderKeys.has(orderIdStr)) {
+            return true;
+        }
+
+        const matchesRecord = (dmsOrderId?: number | null, dmsWaybillNo?: string | null): boolean => {
+            const recWb = (dmsWaybillNo || '').toLowerCase().trim();
+            if (wbLower && recWb) return recWb === wbLower;
+            return !!o.orderId && dmsOrderId === o.orderId;
+        };
 
         if (liveDeliveries.some(d =>
             d.taskId &&
             d.taskId !== '00000000-0000-0000-0000-000000000000' &&
-            ((o.orderId && d.dmsOrderId === o.orderId) ||
-                (wbLower && (d.dmsWaybillNo || '').toLowerCase().trim() === wbLower))
+            matchesRecord(d.dmsOrderId, d.dmsWaybillNo)
         )) {
             return true;
         }
@@ -404,10 +414,7 @@ export const PreDeliveryTab: React.FC<PreDeliveryTabProps> = ({
         return allKnownTasks.some(t => {
             if (isMockTask(t) || t._status === 'Cancelled' || t.deleted || t.isDeleted) return false;
             const del = t.deliveryDetails;
-            if (del) {
-                if (o.orderId && del.dmsOrderId === o.orderId) return true;
-                if (wbLower && (del.dmsWaybillNo || '').toLowerCase().trim() === wbLower) return true;
-            }
+            if (del && matchesRecord(del.dmsOrderId, del.dmsWaybillNo)) return true;
             const title = (t._title || '').toLowerCase();
             const desc = (t._desc || '').toLowerCase();
             if (wbLower && (title.includes(wbLower) || desc.includes(wbLower))) return true;

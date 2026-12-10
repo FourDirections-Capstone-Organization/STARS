@@ -4189,4 +4189,93 @@ public class DmsIntegrationTests : IDisposable
         handler.Protected().Verify("SendAsync", Times.Exactly(2),
             ItExpr.Is<HttpRequestMessage>(r => r.RequestUri!.ToString().Contains("/redelivery-decision")), ItExpr.IsAny<CancellationToken>());
     }
+
+    // DMS reuses auto-increment order IDs after a reseed: the waybill decides whether an incoming
+    // pending order is already linked to a STARS delivery; OrderId only counts when one side has no waybill.
+    [Theory]
+    // 1. Same OrderId, different waybills -> ID collision, the new order stays visible.
+    [InlineData(205, "WB-2026-000205", "WB-2026-918672", true)]
+    // 2. Same waybill (different case/whitespace) with a different OrderId -> already linked.
+    [InlineData(150, " wb-2026-918672 ", "WB-2026-918672", false)]
+    // 3. Legacy waybill-less row with the same OrderId -> already linked.
+    [InlineData(205, null, "WB-2026-918672", false)]
+    // 4. Incoming order without a waybill falls back to OrderId, whatever the existing row holds.
+    [InlineData(205, "WB-2026-000205", null, false)]
+    [InlineData(205, null, "", false)]
+    public async Task PendingOrders_WaybillIsAuthoritative_WhenDmsOrderIdIsReused(
+        int existingOrderId, string? existingWaybill, string? incomingWaybill, bool expectVisible)
+    {
+        var existingTaskId = Guid.NewGuid();
+        _db.Tasks.Add(new Models.Task { Id = existingTaskId, Title = "Old DMS delivery", TaskNumber = "TSK-OLD-205" });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = existingTaskId,
+            RecipientName = "Old Recipient",
+            RecipientContact = "09170000205",
+            DeliveryAddress = "Pasig",
+            DmsOrderId = existingOrderId,
+            DmsWaybillNo = existingWaybill,
+            DmsStatus = "Delivered"
+        });
+        await _db.SaveChangesAsync();
+
+        var waybillJson = incomingWaybill == null ? "null" : $@"""{incomingWaybill}""";
+        var pendingJson = $@"[{{
+            ""orderId"": 205,
+            ""waybillNo"": {waybillJson},
+            ""clientName"": ""LAZADA PHILIPPINES"",
+            ""recipientName"": ""New Recipient"",
+            ""orderDate"": ""2026-12-10T12:40:31Z"",
+            ""status"": ""Pending""
+        }}]";
+        var incoming = new DmsPendingOrderDTO
+        {
+            OrderId = 205,
+            WaybillNo = incomingWaybill!,
+            ClientName = "LAZADA PHILIPPINES",
+            RecipientName = "New Recipient",
+            OrderDate = new DateTime(2026, 12, 10, 12, 40, 31, DateTimeKind.Utc),
+            Status = "Pending"
+        };
+
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r => r.RequestUri!.ToString().Contains("/api/integration/stars/pending-orders")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent(pendingJson, System.Text.Encoding.UTF8, "application/json")
+            });
+        var service = CreateService(new HttpClient(handler.Object));
+
+        // Pre-Delivery Validation list
+        var pending = await service.GetPendingOrdersAsync();
+        Assert.True(pending.IsSuccess);
+        Assert.Equal(expectVisible, pending.Data!.Any(o => o.OrderId == 205));
+
+        // Delivery Summary (filtered through GetPendingOrdersAsync)
+        var deliveries = await service.GetAllDeliveriesAsync();
+        Assert.True(deliveries.IsSuccess);
+        Assert.Single(deliveries.Data!, d => d.TaskId == existingTaskId);
+        Assert.Equal(expectVisible ? 2 : 1, deliveries.Data!.Count);
+
+        // Delivery Summary's own dedup, fed the unfiltered DMS list through the pending-orders cache
+        using var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        Microsoft.Extensions.Caching.Memory.CacheExtensions.Set(cache, "dms_pending_orders_cache",
+            ApiResponseDTO<List<DmsPendingOrderDTO>>.Success(new List<DmsPendingOrderDTO> { incoming }));
+        var cachedDeliveries = await CreateService(new HttpClient(handler.Object), cache).GetAllDeliveriesAsync();
+        Assert.True(cachedDeliveries.IsSuccess);
+        Assert.Single(cachedDeliveries.Data!, d => d.TaskId == existingTaskId);
+        Assert.Equal(expectVisible ? 2 : 1, cachedDeliveries.Data!.Count);
+        if (expectVisible)
+        {
+            var added = Assert.Single(cachedDeliveries.Data!, d => d.TaskId == Guid.Empty);
+            Assert.Equal(incomingWaybill, added.DmsWaybillNo);
+            Assert.Equal(205, added.DmsOrderId);
+        }
+    }
 }
