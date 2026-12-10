@@ -1300,31 +1300,26 @@ const TaskView: React.FC<TaskViewProps> = ({
                 invoiceAmount: endorsementDetail?.invoiceAmount,
             }).catch(() => { });
 
-            try {
-                const res = await api.put(`/api/foms-integration/tasks/${task.taskId}/sign-endorsement`, {
-                    actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                    signedCopyUrl: explicitSignedUrl,
-                    deliveryRemarks: signForm.deliveryRemarks.trim(),
-                });
-                const saved = res.data?.data ?? res.data;
-                setEndorsementDetail(saved);
-            } catch {
-                setEndorsementDetail({
-                    invoiceNumber: fomsEndorsement.invoiceNumber,
-                    endorsementStatus: 'Endorsed',
-                    fomsSyncStatus: 'Synced',
-                    actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                    calculatedPaymentDueDate: calculatedDueDate,
-                    signedReceivingCopyUrl: explicitSignedUrl || endorsementDetail?.signedReceivingCopyUrl || null,
-                    deliveryRemarks: signForm.deliveryRemarks.trim(),
-                });
-            }
+            // Defect 91: reflect the backend state; FOMS is only notified once the Coordinator approves the task.
+            const res = await api.put(`/api/foms-integration/tasks/${task.taskId}/sign-endorsement`, {
+                actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
+                signedCopyUrl: explicitSignedUrl,
+                deliveryRemarks: signForm.deliveryRemarks.trim(),
+            });
+            const saved = res.data?.data ?? res.data;
+            if (saved?.invoiceNumber) setEndorsementDetail(saved);
 
-            toastSuccess(`Signed receiving copy recorded! 30-day payment term activated in FOMS (Due: ${new Date(calculatedDueDate).toLocaleDateString()}).`);
+            if (saved?.fomsSyncStatus === 'Synced') {
+                toastSuccess(`Signed receiving copy recorded! 30-day payment term activated in FOMS (Due: ${new Date(calculatedDueDate).toLocaleDateString()}).`);
+            } else if (saved?.fomsSyncStatus === 'Failed') {
+                toastError(saved?.lastSyncError || 'Signed receiving copy saved, but forwarding to FOMS failed. Please retry the sync.');
+            } else {
+                toastSuccess('Signed receiving copy saved. Forwarded to FOMS once the Coordinator approves this task.');
+            }
             setShowSignModal(false);
             await fetchEndorsementDetail();
         } catch (err: any) {
-            toastError(err?.message || 'Failed to record signed endorsement.');
+            toastError(err?.response?.data?.message || err?.message || 'Failed to record signed endorsement.');
         } finally {
             setSubmittingSign(false);
         }
@@ -1347,12 +1342,17 @@ const TaskView: React.FC<TaskViewProps> = ({
             await fetchEndorsementDetail();
         } catch (err: any) {
             try {
-                await api.put(`/api/foms-integration/tasks/${task.taskId}/sign-endorsement`, {
+                const res = await api.put(`/api/foms-integration/tasks/${task.taskId}/sign-endorsement`, {
                     actualReceivedDate: endorsementDetail?.actualReceivedDate || new Date().toISOString(),
                     signedCopyUrl: endorsementDetail?.signedReceivingCopyUrl || undefined,
                     deliveryRemarks: endorsementDetail?.deliveryRemarks || 'Official invoice document received and endorsed with client wet signature.',
                 });
-                toastSuccess(`Endorsement completion transmitted to FOMS for invoice ${fomsEndorsement.invoiceNumber}.`);
+                const saved = res.data?.data ?? res.data;
+                if (saved?.fomsSyncStatus === 'Synced') {
+                    toastSuccess(`Endorsement completion transmitted to FOMS for invoice ${fomsEndorsement.invoiceNumber}.`);
+                } else {
+                    toastError(err?.response?.data?.message || 'Endorsement is forwarded to FOMS only after the Coordinator approves this task.');
+                }
                 await fetchEndorsementDetail();
             } catch (fallbackErr: any) {
                 toastError(err?.response?.data?.message || err?.message || 'Failed to transmit endorsement callback.');
@@ -2131,6 +2131,16 @@ const TaskView: React.FC<TaskViewProps> = ({
 
     const od = isEffectivelyOverdue({ ...task, taskStatus: localStatus });
     const effectiveStatus = od ? 'Overdue' : localStatus;
+
+    // Defect 91: the 30-day clock only starts once the Coordinator approves and STARS forwards the endorsement.
+    const isTaskApproved = localStatus === 'Completed' || task.taskStatus === 'Completed';
+    const endorsementForwarded = endorsementDetail?.endorsementStatus === 'Completed'
+        || endorsementDetail?.endorsementStatus === 'Endorsed'
+        || endorsementDetail?.fomsSyncStatus === 'Synced';
+    const endorsementClockActive = endorsementForwarded || isTaskApproved;
+    const endorsementAwaitingApproval = !endorsementClockActive
+        && (endorsementDetail?.endorsementStatus === 'PendingReview' || Boolean(endorsementDetail?.actualReceivedDate));
+    const canResendEndorsement = isTaskApproved && (isCoordOrManager || userRole === 'Admin');
 
     // What the chat-like panel should render (comments or recommendations).
     const rightPanelTab: 'comments' | 'recommendations' =
@@ -3275,9 +3285,13 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                 <span className="tv-foms-pill tv-foms-pill-failed" data-testid="foms-sync-failed-badge">
                                                     <AlertCircle size={11} /> Sync Failed
                                                 </span>
-                                            ) : (endorsementDetail?.endorsementStatus === 'Endorsed' || endorsementDetail?.endorsementStatus === 'Completed' || endorsementDetail?.fomsSyncStatus === 'Synced' || Boolean(endorsementDetail?.actualReceivedDate) || effectiveStatus === 'Completed' || task.taskStatus === 'Completed') ? (
+                                            ) : endorsementClockActive ? (
                                                 <span className="tv-foms-pill tv-foms-pill-endorsed">
                                                     <CheckCircle2 size={11} /> 30-Day Payment Clock Active
+                                                </span>
+                                            ) : endorsementAwaitingApproval ? (
+                                                <span className="tv-foms-pill tv-foms-pill-pending" data-testid="foms-endorsement-awaiting-approval">
+                                                    <Clock size={11} /> Signed Copy Saved / Awaiting Coordinator Approval
                                                 </span>
                                             ) : (
                                                 <span className="tv-foms-pill tv-foms-pill-pending">
@@ -3500,7 +3514,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         <span>{resendingEndorsement ? 'Retrying Sync...' : 'Retry Sync to FOMS'}</span>
                                                     </button>
                                                 )}
-                                                {!(endorsementDetail?.endorsementStatus === 'Endorsed' || endorsementDetail?.endorsementStatus === 'Completed' || endorsementDetail?.fomsSyncStatus === 'Synced' || Boolean(endorsementDetail?.actualReceivedDate) || effectiveStatus === 'Completed' || task.taskStatus === 'Completed') ? (
+                                                {!(endorsementClockActive || endorsementAwaitingApproval) ? (
                                                     <button
                                                         type="button"
                                                         className="tv-btn-primary-sm"
@@ -3517,7 +3531,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         >
                                                             <Pencil size={11} /> Update Signed Evidence
                                                         </button>
-                                                        {endorsementDetail?.fomsSyncStatus !== 'Failed' && (
+                                                        {endorsementDetail?.fomsSyncStatus !== 'Failed' && canResendEndorsement && (
                                                             <button
                                                                 type="button"
                                                                 className="tv-btn tv-btn-outline-sm"

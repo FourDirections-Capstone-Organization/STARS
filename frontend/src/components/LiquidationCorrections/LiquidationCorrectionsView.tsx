@@ -17,7 +17,7 @@ import {
     Users,
     Lightbulb,
 } from 'lucide-react';
-import { LiquidationTaskItem, LiquidationCorrectionsViewProps } from './types';
+import { LiquidationTaskItem, LiquidationCorrectionsViewProps, isLiquidationTaskCompleted } from './types';
 import LiquidationTasksList from './LiquidationTasksList';
 import SubmitCorrectionModal from './SubmitCorrectionModal';
 import TaskDetailModal from '../TaskDetailModal/TaskDetailModal';
@@ -211,6 +211,12 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     const activeLiquidations = useMemo(
         () => effectiveTasks.filter(item => isItemCreatedAsTask(item)),
         [effectiveTasks, isItemCreatedAsTask]
+    );
+
+    // Defect 93: the Active Tasks badge counts only open (non-completed) correction tasks.
+    const openLiquidationCount = useMemo(
+        () => activeLiquidations.filter(item => !isLiquidationTaskCompleted(item)).length,
+        [activeLiquidations]
     );
 
     useEffect(() => {
@@ -697,7 +703,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                 >
                     <CheckSquare size={16} />
                     Active Tasks
-                    <span className="pre-delivery-tab-count">{activeLiquidations.length}</span>
+                    <span className="pre-delivery-tab-count" data-testid="liquidation-active-tab-count">{openLiquidationCount}</span>
                 </button>
             </div>
 

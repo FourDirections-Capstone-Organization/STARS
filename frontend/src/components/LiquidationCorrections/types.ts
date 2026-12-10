@@ -1,6 +1,6 @@
 import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
 
-export type LiquidationStatus = 'For Correction' | 'Rejected';
+export type LiquidationStatus = 'For Correction' | 'Rejected' | 'Completed';
 export type FomsSyncStatus = 'Pending' | 'CallbackSuccess' | 'Failed';
 export type CorrectionProgressStatus = 'PendingCorrection' | 'InProgress' | 'Corrected' | 'Completed';
 
@@ -36,6 +36,20 @@ export interface LiquidationTaskItem {
     expenseSummary?: string | null;
     supportingNotes?: string | null;
 }
+
+/**
+ * Defect 93: a correction is done once FOMS acknowledged the callback (or the task/correction is closed).
+ * A failed callback stays active so the Coordinator can still see and retry it.
+ */
+export const isLiquidationTaskCompleted = (task: LiquidationTaskItem): boolean => {
+    const sync = (task.fomsSyncStatus || '').toLowerCase();
+    if (sync === 'failed') return false;
+    const ts = (task.taskStatus || '').toLowerCase();
+    return sync === 'callbacksuccess'
+        || (task.liquidationStatus || '').toLowerCase() === 'completed'
+        || (task.correctionStatus || '').toLowerCase() === 'completed'
+        || ts === 'completed' || ts === 'done';
+};
 
 export interface SubmitLiquidationCorrectionPayload {
     correctedReceiptsUrl: string;

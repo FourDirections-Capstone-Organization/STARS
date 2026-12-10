@@ -36,7 +36,7 @@ public class TaskFomsLiquidationDetail
 
     [Required]
     [MaxLength(50)]
-    public string LiquidationStatus { get; set; } = "For Correction"; // "For Correction" or "Rejected"
+    public string LiquidationStatus { get; set; } = "For Correction"; // "For Correction", "Rejected", or "Completed" (after FOMS callback)
 
     [Required]
     [MaxLength(1000)]

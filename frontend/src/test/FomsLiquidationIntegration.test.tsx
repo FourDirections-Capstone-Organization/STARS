@@ -58,8 +58,8 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
             correctionStatus: 'InProgress',
             correctedReceiptsUrl: 'https://speedex.blob.core.windows.net/receipts/LIQ-2026-LIVE-9921-receipt.pdf',
             resolutionRemarks: 'Obtained official duplicate BIR receipt from Shell station.',
-            fomsSyncStatus: 'CallbackSuccess',
-            lastSyncedAt: '2026-11-19T06:29:53Z',
+            fomsSyncStatus: 'Pending',
+            lastSyncedAt: null,
             lastSyncError: null,
             createdAt: '2026-11-19T06:29:50Z',
             updatedAt: '2026-11-19T06:29:53Z',
@@ -519,6 +519,67 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
 
             expect(screen.getByText(/TOTAL CORRECTIONS/i)).toBeInTheDocument();
             expect(screen.getByText('LIQ-2026-LIVE-9921')).toBeInTheDocument();
+        });
+    });
+
+    // ─────────────────────────────────────────────────────────────
+    // 8. Defect 93: Completed corrections leave the Active list
+    // ─────────────────────────────────────────────────────────────
+    describe('8. Completed Liquidation Corrections (Defect 93 / STARS-005)', () => {
+        const completedTask: LiquidationTaskItem = {
+            ...mockLiquidationTasks[2],
+            id: 'done-liq-001',
+            taskId: 'done-task-001',
+            requestId: 'LIQ-DONE-001',
+            taskStatus: 'Completed',
+            liquidationStatus: 'Completed',
+            correctionStatus: 'Completed',
+            fomsSyncStatus: 'CallbackSuccess',
+        };
+        const failedCallbackTask: LiquidationTaskItem = {
+            ...mockLiquidationTasks[2],
+            id: 'failed-liq-001',
+            taskId: 'failed-task-001',
+            requestId: 'LIQ-FAILCB-001',
+            taskStatus: 'Completed',
+            correctionStatus: 'Corrected',
+            fomsSyncStatus: 'Failed',
+        };
+
+        it('hides CallbackSuccess tasks under Active and shows them under Completed with a Completed badge', () => {
+            render(<LiquidationTasksList tasks={[mockLiquidationTasks[0], completedTask]} />);
+
+            expect(screen.getByText(mockLiquidationTasks[0].requestId)).toBeInTheDocument();
+            expect(screen.queryByText('LIQ-DONE-001')).not.toBeInTheDocument();
+
+            fireEvent.click(screen.getByTestId('task-status-completed-btn'));
+
+            expect(screen.getByText('LIQ-DONE-001')).toBeInTheDocument();
+            expect(screen.queryByText(mockLiquidationTasks[0].requestId)).not.toBeInTheDocument();
+            const badge = screen.getByTestId('liquidation-status-badge');
+            expect(badge).toHaveTextContent('Completed');
+            expect(badge).toHaveClass('liq-badge-completed');
+        });
+
+        it('keeps a Completed task whose FOMS callback failed under Active with Retry only', () => {
+            render(<LiquidationTasksList tasks={[failedCallbackTask]} />);
+
+            expect(screen.getByText('LIQ-FAILCB-001')).toBeInTheDocument();
+            fireEvent.click(screen.getByTitle('Actions'));
+            expect(screen.getByText(/Retry FOMS Sync/i)).toBeInTheDocument();
+            expect(screen.queryByText(/Authorize & Return to FOMS/i)).not.toBeInTheDocument();
+        });
+
+        it('excludes completed tasks from the Active Tasks tab count', async () => {
+            (api.get as any).mockImplementation((url: string) => Promise.resolve({
+                data: { isSuccess: true, data: url === '/api/foms-integration/liquidation-tasks' ? [...mockLiquidationTasks, completedTask] : [] },
+            }));
+
+            render(<LiquidationCorrectionsView />);
+
+            await waitFor(() => {
+                expect(screen.getByTestId('liquidation-active-tab-count')).toHaveTextContent(String(mockLiquidationTasks.length));
+            });
         });
     });
 });

@@ -90,6 +90,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                 setClients(deduped);
                 setHasFetched(true);
                 setError(null);
+                if (forceSync) toastSuccess(`Client accounts refreshed from FOMS (${deduped.length} synced).`);
 
                 // If initialClientAccountId was passed (e.g. from notification click), auto-select it
                 if (initialClientAccountId) {
@@ -101,6 +102,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
             }
         } catch (err: any) {
             console.warn('[FOMS] Failed to fetch client accounts:', err);
+            if (forceSync) toastError(err.response?.data?.message || 'Failed to refresh client accounts from FOMS.');
             if (fallbackClients.length === 0) {
                 setError(err.response?.data?.message || 'Failed to load client accounts from FOMS integration.');
             }

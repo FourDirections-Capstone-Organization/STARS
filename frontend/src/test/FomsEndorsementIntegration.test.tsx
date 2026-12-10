@@ -391,11 +391,31 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
             expect(screen.getByRole('button', { name: /record signed copy & trigger 30-day term/i })).toBeInTheDocument();
         });
 
-        it('opens modal from TaskView and records signed copy triggering 30-day payment term', async () => {
+        it('opens modal from TaskView and records signed copy, awaiting Coordinator approval before FOMS (Defect 91)', async () => {
+            const savedDetail = {
+                taskId: endorsementTask.taskId,
+                invoiceNumber: 'INV-2026-8810',
+                clientName: 'Horizon Retail Holdings Inc.',
+                actualReceivedDate: new Date().toISOString(),
+                endorsementStatus: 'PendingReview',
+                fomsSyncStatus: 'Pending',
+            };
+            let submitted = false;
+            (api.put as any).mockImplementation(() => {
+                submitted = true;
+                return Promise.resolve({
+                    data: { isSuccess: true, message: 'Signed endorsement copy saved. Awaiting Coordinator approval before forwarding to FOMS.', data: savedDetail },
+                });
+            });
+            (api.get as any).mockImplementation((url: string) =>
+                url.includes('/endorsement-details') && submitted
+                    ? Promise.resolve({ data: { isSuccess: true, data: savedDetail } })
+                    : Promise.resolve({ data: { isSuccess: true, data: [] } }));
+
             render(<TaskView task={endorsementTask} />);
 
             // Click button to open modal
-            const recordBtn = screen.getByRole('button', { name: /record signed copy & trigger 30-day term/i });
+            const recordBtn = await screen.findByRole('button', { name: /record signed copy & trigger 30-day term/i });
             fireEvent.click(recordBtn);
 
             // Modal elements
@@ -408,9 +428,56 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
 
             await waitFor(() => {
                 expect(mockToastSuccess).toHaveBeenCalledWith(
+                    'Signed receiving copy saved. Forwarded to FOMS once the Coordinator approves this task.'
+                );
+            });
+            expect(mockToastSuccess).not.toHaveBeenCalledWith(expect.stringContaining('30-day payment term activated'));
+            expect(await screen.findByTestId('foms-endorsement-awaiting-approval')).toBeInTheDocument();
+            expect(screen.queryByText('30-Day Payment Clock Active')).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /resend callback to foms/i })).not.toBeInTheDocument();
+        });
+
+        it('shows the 30-day activation toast only when the backend confirms FOMS sync on an approved task (Defect 91)', async () => {
+            (api.put as any).mockResolvedValue({
+                data: {
+                    isSuccess: true,
+                    data: { invoiceNumber: 'INV-2026-8810', endorsementStatus: 'Completed', fomsSyncStatus: 'Synced', actualReceivedDate: new Date().toISOString() },
+                },
+            });
+
+            render(<TaskView task={endorsementTask} />);
+            fireEvent.click(await screen.findByRole('button', { name: /record signed copy & trigger 30-day term/i }));
+            fireEvent.click(screen.getByRole('button', { name: /record & transmit to foms/i }));
+
+            await waitFor(() => {
+                expect(mockToastSuccess).toHaveBeenCalledWith(
                     expect.stringContaining('Signed receiving copy recorded! 30-day payment term activated in FOMS')
                 );
             });
+        });
+
+        it('offers Resend Callback to FOMS only to Coordinators/Managers on Completed tasks (Defect 91)', async () => {
+            const forwarded = { invoiceNumber: 'INV-2026-8810', endorsementStatus: 'Completed', fomsSyncStatus: 'Synced', actualReceivedDate: new Date().toISOString() };
+            (api.get as any).mockImplementation((url: string) =>
+                url.includes('/endorsement-details')
+                    ? Promise.resolve({ data: { isSuccess: true, data: forwarded } })
+                    : Promise.resolve({ data: { isSuccess: true, data: [] } }));
+
+            // getTabAuthItem reads the per-tab sessionStorage copy first
+            try {
+                sessionStorage.setItem('userRole', 'Courier');
+                const { unmount } = render(<TaskView task={{ ...endorsementTask, taskStatus: 'Completed' }} />);
+                expect(await screen.findByRole('button', { name: /update signed evidence/i })).toBeInTheDocument();
+                expect(screen.queryByRole('button', { name: /resend callback to foms/i })).not.toBeInTheDocument();
+                unmount();
+
+                sessionStorage.setItem('userRole', 'Coordinator');
+                render(<TaskView task={{ ...endorsementTask, taskStatus: 'Completed' }} />);
+                expect(await screen.findByRole('button', { name: /resend callback to foms/i })).toBeInTheDocument();
+            } finally {
+                sessionStorage.removeItem('userRole');
+                localStorage.removeItem('userRole');
+            }
         });
 
         it('displays sync failure banner, warning badge, and handles Retry Sync to FOMS when callback fails', async () => {
