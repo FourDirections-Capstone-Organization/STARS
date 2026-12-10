@@ -165,6 +165,16 @@ public sealed class EmailBackgroundWorker : BackgroundService
                 item.ToName,
                 item.TokenOrPassword ?? string.Empty,
                 item.UrlOrEmployeeNumber ?? string.Empty),
+            EmailJobKind.EmailChangeVerification => emailService.BuildEmailChangeVerificationEmail(
+                item.ToName,
+                item.TokenOrPassword ?? string.Empty,
+                item.UrlOrEmployeeNumber ?? string.Empty),
+            EmailJobKind.EmailChangeSecurityAlert => emailService.BuildEmailChangeSecurityAlertEmail(
+                item.ToName,
+                item.PendingNewEmail ?? string.Empty,
+                item.InitiatedBy ?? string.Empty,
+                item.Completed,
+                item.OccurredAtUtc),
             EmailJobKind.WelcomeCredentials => emailService.BuildWelcomeEmail(
                 item.ToName,
                 item.UrlOrEmployeeNumber ?? string.Empty,
@@ -200,6 +210,22 @@ public sealed class EmailBackgroundWorker : BackgroundService
                             item.ToName,
                             item.TokenOrPassword ?? string.Empty,
                             item.UrlOrEmployeeNumber ?? string.Empty);
+                        break;
+                    case EmailJobKind.EmailChangeVerification:
+                        await emailService.SendEmailChangeVerificationAsync(
+                            item.ToEmail,
+                            item.ToName,
+                            item.TokenOrPassword ?? string.Empty,
+                            item.UrlOrEmployeeNumber ?? string.Empty);
+                        break;
+                    case EmailJobKind.EmailChangeSecurityAlert:
+                        await emailService.SendEmailChangeSecurityAlertAsync(
+                            item.ToEmail,
+                            item.ToName,
+                            item.PendingNewEmail ?? string.Empty,
+                            item.InitiatedBy ?? string.Empty,
+                            item.Completed,
+                            item.OccurredAtUtc);
                         break;
                     case EmailJobKind.WelcomeCredentials:
                         await emailService.SendWelcomeEmailAsync(

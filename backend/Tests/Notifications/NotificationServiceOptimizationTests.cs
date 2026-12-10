@@ -34,7 +34,8 @@ public class NotificationServiceOptimizationTests
             FirstName = "Test",
             LastName = "User",
             PasswordHash = "hash",
-            Role = default
+            Role = default,
+            IsEmailVerified = true // notification email only goes to verified addresses
         };
         db.Users.Add(user);
         await db.SaveChangesAsync();
@@ -62,8 +63,8 @@ public class NotificationServiceOptimizationTests
     public async Task SendBulkNotificationAsync_DeduplicatesAndBatchesNotificationsAndAuditLogs()
     {
         await using var db = CreateInMemoryDb();
-        var u1 = new User { Id = Guid.NewGuid(), Email = "u1@example.com", FirstName = "One", LastName = "User", PasswordHash = "h", Role = default };
-        var u2 = new User { Id = Guid.NewGuid(), Email = "u2@example.com", FirstName = "Two", LastName = "User", PasswordHash = "h", Role = default };
+        var u1 = new User { Id = Guid.NewGuid(), Email = "u1@example.com", FirstName = "One", LastName = "User", PasswordHash = "h", Role = default, IsEmailVerified = true };
+        var u2 = new User { Id = Guid.NewGuid(), Email = "u2@example.com", FirstName = "Two", LastName = "User", PasswordHash = "h", Role = default, IsEmailVerified = true };
         db.Users.AddRange(u1, u2);
         await db.SaveChangesAsync();
 

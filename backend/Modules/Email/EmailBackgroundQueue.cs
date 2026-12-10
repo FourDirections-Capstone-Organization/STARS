@@ -9,7 +9,9 @@ public enum EmailJobKind
     WelcomeCredentials = 2,
     RawHtml = 3,
     MfaOtpCode = 4,
-    LoginLockoutSecurityAlert = 5
+    LoginLockoutSecurityAlert = 5,
+    EmailChangeVerification = 6,
+    EmailChangeSecurityAlert = 7
 }
 
 public sealed record EmailQueueItem
@@ -34,6 +36,11 @@ public sealed record EmailQueueItem
     public string? IpAddress { get; init; }
     public DateTime OccurredAtUtc { get; init; }
 
+    // Email change security alert context (EmailChangeSecurityAlert only; OccurredAtUtc is shared)
+    public string? PendingNewEmail { get; init; }
+    public string? InitiatedBy { get; init; }
+    public bool Completed { get; init; }
+
     // Preserved 4-arg constructor for existing TaskNotification callers & tests
     public EmailQueueItem(string toEmail, string toName, string title, string message)
     {
@@ -50,6 +57,25 @@ public sealed record EmailQueueItem
             Kind = EmailJobKind.EmailVerification,
             TokenOrPassword = verificationToken,
             UrlOrEmployeeNumber = verificationUrl
+        };
+
+    public static EmailQueueItem CreateEmailChangeVerification(string toEmail, string toName, string verificationToken, string verificationUrl) =>
+        new(toEmail, toName, EmailService.EmailChangeVerificationSubject, string.Empty)
+        {
+            Kind = EmailJobKind.EmailChangeVerification,
+            TokenOrPassword = verificationToken,
+            UrlOrEmployeeNumber = verificationUrl
+        };
+
+    public static EmailQueueItem CreateEmailChangeSecurityAlert(
+        string oldEmail, string toName, string pendingNewEmail, string initiatedBy, bool completed, DateTime occurredAtUtc) =>
+        new(oldEmail, toName, completed ? EmailService.EmailChangeCompletedAlertSubject : EmailService.EmailChangeRequestedAlertSubject, string.Empty)
+        {
+            Kind = EmailJobKind.EmailChangeSecurityAlert,
+            PendingNewEmail = pendingNewEmail,
+            InitiatedBy = initiatedBy,
+            Completed = completed,
+            OccurredAtUtc = occurredAtUtc
         };
 
     public static EmailQueueItem CreateWelcome(string toEmail, string toName, string employeeNumber, string tempPassword) =>

@@ -43,6 +43,8 @@ import DataTable from '../../../components/ui/DataTable';
 import Pagination from '../../../components/ui/Pagination';
 import api from '../../../api';
 import { autoCorrectEmail, cleanEmail } from '../../../utils/emailHelper';
+import { emailChangeNotice } from '../../../utils/pendingEmail';
+import PendingEmailNotice from '../../../components/PendingEmailNotice/PendingEmailNotice';
 import { getTabAuthItem } from '../../../components/Auth/authRedirect';
 
 interface ConfirmModalState {
@@ -81,7 +83,12 @@ interface RecentEmployee {
     lockoutReason?: string | null;
     failedLoginAttempts?: number;
     presenceStatus?: string;
+    id?: string;
+    /** Verified address; a requested change waits in pendingEmail until its link is redeemed. */
     email?: string;
+    isEmailVerified?: boolean;
+    pendingEmail?: string | null;
+    pendingEmailRequestedAt?: string | null;
     departmentName?: string;
     departmentId?: string;
     jobPositionName?: string;
@@ -478,7 +485,16 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                 fomsRole: isFoms ? (form.fomsRole || 'Accountant') : undefined,
             };
 
-            await api.put(`/api/User/${userId}`, payload);
+            const updateRes = await api.put(`/api/User/${userId}`, payload);
+            // Server is the source of truth: email stays on the verified address while a change is pending
+            const saved = updateRes?.data?.data;
+            const savedEmail = saved ? {
+                email: saved.email ?? profile.email,
+                isEmailVerified: saved.isEmailVerified ?? profile.isEmailVerified,
+                pendingEmail: saved.pendingEmail ?? null,
+                pendingEmailRequestedAt: saved.pendingEmailRequestedAt ?? null,
+            } : { email: cleanMail };
+            const emailNotice = emailChangeNotice(saved, profile);
 
             if (statusChanged && form.accountStatus !== 'Active') {
                 if (form.accountStatus === 'Archived') {
@@ -510,7 +526,7 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                 contactNumber: form.contactNumber,
                 role: String(isStars ? toBackendRole(form.role) : profile.role),
                 accountStatus: form.accountStatus,
-                email: cleanMail,
+                ...savedEmail,
                 departmentName: deptObj?.name || profile.departmentName,
                 departmentId: form.departmentId,
                 jobPositionId: form.jobPositionId,
@@ -521,7 +537,7 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                 dmsAreas: form.dmsAreas,
                 fomsRole: form.fomsRole,
             });
-            success('Employee and system access updated successfully!');
+            success(emailNotice ?? 'Employee and system access updated successfully!');
             onClose();
         } catch (err: any) {
             const msg = err?.response?.data?.message || err.message;
@@ -727,6 +743,13 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                                     }}
                                     className="fm-input"
                                 />
+                                {profile.isEmailVerified && (
+                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
+                                        {profile.pendingEmail
+                                            ? `Pending verification: ${profile.pendingEmail}. A different address replaces it.`
+                                            : 'A new address stays pending until verified from its inbox.'}
+                                    </span>
+                                )}
                             </div>
                             <div className="fm-field">
                                 <label className="fm-label">Contact Number <span style={{ color: 'var(--status-failed)' }}>*</span></label>
@@ -948,17 +971,18 @@ export default function EmployeeDetailPanel({
     }, [resendCooldown, cooldownKey]);
 
     const handleSendVerification = async () => {
-        if (profile.isEmailVerified || resendCooldown > 0 || sendingVerification) return;
+        // A pending email change on a verified account is resent to the pending address
+        if ((profile.isEmailVerified && !profile.pendingEmail) || resendCooldown > 0 || sendingVerification) return;
         setSendingVerification(true);
         try {
-            const emailToSend = cleanEmail(profile.email || '');
+            const emailToSend = cleanEmail(profile.pendingEmail || profile.email || '');
             const userId = await resolveUserId();
             const res = await api.post(`/api/email-verification/admin-resend/${userId}`);
             const data = res.data;
             if (!data.isSuccess) {
                 throw new Error(data.message || 'Failed to send verification email.');
             }
-            if (emailToSend && emailToSend !== profile.email) {
+            if (!profile.pendingEmail && emailToSend && emailToSend !== profile.email) {
                 const updated = { ...profile, email: emailToSend };
                 setProfile(updated);
                 onEmployeeUpdated(updated);
@@ -969,7 +993,7 @@ export default function EmployeeDetailPanel({
         } catch (err: any) {
             const msg = err?.response?.data?.message || err.message || 'Failed to send verification email.';
             if (/already verified/i.test(msg)) {
-                const updated = { ...profile, isEmailVerified: true };
+                const updated = { ...profile, isEmailVerified: true, pendingEmail: null, pendingEmailRequestedAt: null };
                 setProfile(updated);
                 onEmployeeUpdated(updated);
             }
@@ -1476,6 +1500,21 @@ export default function EmployeeDetailPanel({
                                     <div className="ed-kv-row"><span className="ed-kv-label">Middle Name</span><span className="ed-kv-val">{profile.middleName || '—'}</span></div>
                                     <div className="ed-kv-row"><span className="ed-kv-label">Suffix</span><span className="ed-kv-val">{profile.suffix || '—'}</span></div>
                                 </div>
+                                {profile.pendingEmail && (
+                                    <PendingEmailNotice
+                                        userId={profile.id}
+                                        pendingEmail={profile.pendingEmail}
+                                        currentEmail={profile.email}
+                                        resend={profile.accountStatus !== 'Archived'
+                                            ? { onResend: handleSendVerification, sending: sendingVerification, cooldown: resendCooldown }
+                                            : undefined}
+                                        onCancelled={() => {
+                                            const updated = { ...profile, pendingEmail: null, pendingEmailRequestedAt: null };
+                                            setProfile(updated);
+                                            onEmployeeUpdated(updated);
+                                        }}
+                                    />
+                                )}
                             </div>
 
                             {/* Employment Details */}

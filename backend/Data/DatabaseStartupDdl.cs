@@ -516,6 +516,12 @@ public static class DatabaseStartupDdl
         -- column, so if MigrateAsync fails and it is missing, every login returns HTTP 500.
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TempPasswordExpiresAtUtc"" timestamp with time zone NULL;
 
+        -- Verify-before-switch email change (AddPendingEmailChange): the verified Email stays active until
+        -- the PendingEmail address is proven. The partial index holds only rows with a change in flight.
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""PendingEmail"" character varying(100) NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""PendingEmailRequestedAt"" timestamp with time zone NULL;
+        CREATE INDEX IF NOT EXISTS ""IX_Users_PendingEmail"" ON ""Users"" (LOWER(""PendingEmail"")) WHERE ""PendingEmail"" IS NOT NULL;
+
         -- MFA trusted devices (20261207120000_AddTrustedDevices): split-token ""Remember this device""
         CREATE TABLE IF NOT EXISTS ""TrustedDevices"" (
             ""Id"" uuid NOT NULL CONSTRAINT ""PK_TrustedDevices"" PRIMARY KEY,
