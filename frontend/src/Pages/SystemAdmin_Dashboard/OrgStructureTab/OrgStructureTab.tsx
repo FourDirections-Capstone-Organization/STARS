@@ -1558,12 +1558,15 @@ function DepartmentAssignmentModal({
                                         className={`employee-select-item${selectedEmp?.id === e.id ? ' selected' : ''}`}
                                         onClick={() => handleSelect(e)}
                                     >
-                                        <div>
+                                        <div style={{ flex: 1, minWidth: 0 }}>
                                             <div className="esi-name">{buildName(e)}</div>
                                             <div className="esi-detail">ID: #{e.employeeNumber} • {toDisplayRole(e.role)}</div>
                                         </div>
                                         {initialDeptId && e.departmentId === initialDeptId ? (
-                                            <span style={{ fontSize: 11, fontWeight: 600, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 999, padding: '2px 8px', whiteSpace: 'nowrap' }}>
+                                            <span
+                                                title={`Already in ${initialDepartment?.name ?? ''}`}
+                                                style={{ fontSize: 11, fontWeight: 600, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 999, padding: '2px 8px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '50%', marginLeft: 8 }}
+                                            >
                                                 Already in {initialDepartment?.name}
                                             </span>
                                         ) : (
