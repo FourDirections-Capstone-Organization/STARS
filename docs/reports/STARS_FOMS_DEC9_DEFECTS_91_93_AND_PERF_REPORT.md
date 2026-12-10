@@ -8,7 +8,7 @@
 | STARS | `fix/stars-foms-dec9-defects-91-93-and-perf` | `main` | `backup/main-before-stars-foms-dec9-defects-fix` |
 | FOMS | `fix/foms-stars-dec9-defects-and-perf` | `develop` | `backup/develop-before-foms-stars-dec9-defects-fix` |
 
-PR links: see the "Pull Requests" section at the end.
+PR links: listed at the end.
 
 ## Root Causes Resolved
 
@@ -76,5 +76,5 @@ No new NuGet or npm packages. DMS tests were not run.
 
 ## Pull Requests
 
-- STARS → `main`: see below
-- FOMS → `develop`: see below
+- STARS → `main`: https://github.com/FourDirections-Capstone-Organization/STARS/pull/118
+- FOMS → `develop`: https://github.com/crystalyjoyce/FOMS-System-Repository/pull/36
