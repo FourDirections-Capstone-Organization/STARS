@@ -44,12 +44,12 @@ public class TransferService : ITransferService
         var oldDeptName = user.Department?.Name ?? "Unassigned";
         var oldPosName = user.JobPosition?.Name ?? "Unassigned";
 
-        // 4. Validate destination department (Must be one of the 3 client departments)
+        // 4. Validate destination department (any active department)
         var department = await _db.Departments
             .FirstOrDefaultAsync(d => d.Id == dto.NewDepartmentId && d.IsActive);
 
         if (department is null)
-            return ApiResponseDTO<bool>.Failure("Target department not found or is inactive. Must select Coordinator & Customer Service Team, Dispatch Team, or Forwarding Team.");
+            return ApiResponseDTO<bool>.Failure("Target department not found or is inactive.");
 
         if (user.DepartmentId == dto.NewDepartmentId)
             return ApiResponseDTO<bool>.Failure($"Employee is already assigned to {department.Name}");

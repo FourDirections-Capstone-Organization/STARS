@@ -290,7 +290,7 @@ public class DepartmentService : IDepartmentService
             .FirstOrDefaultAsync(d => d.Id == dto.DepartmentId && d.IsActive);
 
         if (department is null)
-            return ApiResponseDTO<DepartmentRosterDTO>.Failure("Selected department not found or is inactive. Must select Coordinator & Customer Service Team, Dispatch Team, or Forwarding Team.");
+            return ApiResponseDTO<DepartmentRosterDTO>.Failure("Selected department not found or is inactive.");
 
         var oldDeptName = employee.Department?.Name ?? "Unassigned";
 
