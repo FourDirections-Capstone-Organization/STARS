@@ -856,12 +856,10 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                     key: 'balances' | 'routing' | 'endorsement' | 'clients' | 'liquidation';
                     label: string;
                     icon: React.ReactNode;
-                    badge?: string;
-                    badgeClass?: string;
                     testId?: string;
                 }> = [
                         { key: 'balances', label: 'Client Financial Balances', icon: <Building size={13} /> },
-                        { key: 'routing', label: 'Collection Alerts', icon: <Zap size={13} className="foms-pulse-icon" />, badge: 'Automated' },
+                        { key: 'routing', label: 'Collection Alerts', icon: <Zap size={13} className="foms-pulse-icon" /> },
                         { key: 'endorsement', label: 'Invoice Endorsement', icon: <FileCheck size={13} /> },
                         ...(!isCoordinator ? [{ key: 'clients' as const, label: 'Client Accounts', icon: <Users size={13} />, testId: 'hub-tab-clients' }] : []),
                         { key: 'liquidation', label: 'Liquidation Corrections', icon: <Receipt size={13} />, testId: 'hub-tab-liquidation' },
@@ -882,9 +880,6 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                             >
                                 {tab.icon}
                                 <span>{tab.label}</span>
-                                {tab.badge && (
-                                    <span className={`foms-tab-badge ${tab.badgeClass || ''}`}>{tab.badge}</span>
-                                )}
                             </button>
                         ))}
 
@@ -915,9 +910,6 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                                     {tab.icon}
                                                     <span>{tab.label}</span>
                                                 </span>
-                                                {tab.badge && (
-                                                    <span className={`foms-tab-badge ${tab.badgeClass || ''}`}>{tab.badge}</span>
-                                                )}
                                             </button>
                                         ))}
                                     </div>

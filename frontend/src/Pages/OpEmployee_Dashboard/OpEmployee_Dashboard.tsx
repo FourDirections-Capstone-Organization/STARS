@@ -3890,9 +3890,7 @@ export default function EmployeeDashboard() {
                             {filteredActivityLogs.map((log: any) => {
                                 const badge = getAuditBadgeStyle(log.actionType ?? '');
                                 const displayName = log.actorName || [log.firstName, log.lastName].filter(Boolean).join(' ') || 'System';
-                                const shortId = log.userId ? `${String(log.userId).slice(0, 8)}…` : '—';
                                 const createdAt = log.timestamp || log.createdAt;
-                                const affectedId = log.targetEntityId ? `${String(log.targetEntityId).slice(0, 8)}…` : null;
 
                                 return (
                                     <tr key={log.id || log.activityLogId || `${createdAt}-${log.actionType}`}>
@@ -3904,9 +3902,6 @@ export default function EmployeeDashboard() {
                                                         · {log.actorRole}
                                                     </span>
                                                 )}
-                                            </div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                {shortId}
                                             </div>
                                         </td>
                                         <td>
@@ -3953,16 +3948,9 @@ export default function EmployeeDashboard() {
                                         </td>
                                         <td style={{ fontSize: 13 }}>
                                             {log.targetEntity ? (
-                                                <>
-                                                    <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                                                        {log.targetEntity}
-                                                    </div>
-                                                    {affectedId && (
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                            ID: {affectedId}
-                                                        </div>
-                                                    )}
-                                                </>
+                                                <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                                    {log.targetEntity}
+                                                </div>
                                             ) : (
                                                 <span style={{ color: 'var(--text-muted)' }}>—</span>
                                             )}

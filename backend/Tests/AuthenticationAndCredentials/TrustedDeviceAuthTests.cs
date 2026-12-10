@@ -679,6 +679,128 @@ public class TrustedDeviceAuthTests : IDisposable
         Assert.DoesNotContain((await ReloadDeviceAsync(chrome)).ValidatorHash, json);
     }
 
+    // ── Current Device without the host-locked cookie (Speedex Portal SSO) ───
+
+    [Fact]
+    public async Task CurrentDevice_MfaTrustedSession_ResolvesFromSessionWithoutCookie()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var chromeSignIn = await SignInWithMfaAsync(auth, rememberDevice: true);
+        var firefoxSignIn = await SignInWithMfaAsync(auth, rememberDevice: true, LinuxFirefox);
+        var chromeDevice = await ReloadDeviceAsync(chromeSignIn.Data!.IssuedTrustedDeviceCookieValue!);
+
+        await using (var fresh = NewDb())
+            Assert.Equal(chromeDevice.Id, (await fresh.UserSessions.SingleAsync(s => s.Id == chromeSignIn.Data.SessionId)).TrustedDeviceId);
+
+        var list = (await auth.GetTrustedDevicesAsync(user.Id, currentDeviceToken: null, chromeSignIn.Data.SessionId)).Data!.Devices;
+
+        Assert.Equal(2, list.Count);
+        var current = Assert.Single(list, d => d.IsCurrentDevice);
+        Assert.Equal(chromeDevice.Id, current.Id);
+        Assert.Same(current, list[0]); // listed first even though Firefox was used more recently
+        Assert.True(firefoxSignIn.IsSuccess, firefoxSignIn.Message);
+    }
+
+    [Fact]
+    public async Task CurrentDevice_TrustedDeviceBypassSession_ResolvesFromSessionWithoutCookie()
+    {
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var chrome = await TrustBrowserAsync(auth);
+        await TrustBrowserAsync(auth, LinuxFirefox);
+
+        var bypass = await LoginWithCookieAsync(auth, chrome);
+        AssertBypassed(bypass);
+
+        var list = (await auth.GetTrustedDevicesAsync(user.Id, currentDeviceToken: null, bypass.Data!.SessionId)).Data!.Devices;
+
+        var current = Assert.Single(list, d => d.IsCurrentDevice);
+        Assert.Equal((await ReloadDeviceAsync(chrome)).Id, current.Id);
+    }
+
+    [Fact]
+    public async Task CurrentDevice_UntrustedSessionOnSameBrowserType_MarksNoDevice()
+    {
+        // Another Chrome on Windows machine is trusted; this one signs in without "Trust this device"
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        await TrustBrowserAsync(auth);
+        var untrusted = await SignInWithMfaAsync(auth, rememberDevice: false);
+        Assert.True(untrusted.IsSuccess, untrusted.Message);
+
+        var list = (await auth.GetTrustedDevicesAsync(user.Id, currentDeviceToken: null, untrusted.Data!.SessionId)).Data!.Devices;
+
+        Assert.Single(list);
+        Assert.DoesNotContain(list, d => d.IsCurrentDevice);
+    }
+
+    [Fact]
+    public async Task CurrentDevice_LegacySessionWithoutLink_MarksAtMostTheDeviceItSignedInWith()
+    {
+        // Sessions created before TrustedDeviceId existed: three identical Chrome on Windows devices
+        var user = await SeedUserAsync();
+        var auth = CreateAuthService();
+        var now = DateTime.UtcNow;
+        var devices = Enumerable.Range(0, 3).Select(i => new TrustedDevice
+        {
+            UserId = user.Id,
+            Selector = $"legacy-selector-{i}",
+            ValidatorHash = $"legacy-hash-{i}",
+            DeviceName = "Chrome on Windows",
+            DeviceType = "Desktop",
+            Browser = "Chrome",
+            OperatingSystem = "Windows",
+            IpAddress = Ip,
+            Location = "Manila",
+            CreatedAt = now.AddDays(-5),
+            LastUsedAt = now.AddHours(-i - 1),
+            ExpiresAt = now.AddDays(20)
+        }).ToList();
+        var legacySession = new UserSession
+        {
+            UserId = user.Id,
+            RefreshTokenHash = "legacy-refresh-hash",
+            RefreshTokenExpiry = now.AddDays(7),
+            DeviceName = "Chrome on Windows",
+            DeviceType = "Desktop",
+            Browser = "Chrome",
+            OperatingSystem = "Windows",
+            IpAddress = Ip,
+            CreatedAt = devices[1].LastUsedAt, // the trusted sign-in stamped device 1
+            LastActivityAt = now
+        };
+        _db.TrustedDevices.AddRange(devices);
+        _db.UserSessions.Add(legacySession);
+        await _db.SaveChangesAsync();
+
+        var list = (await auth.GetTrustedDevicesAsync(user.Id, currentDeviceToken: null, legacySession.Id)).Data!.Devices;
+
+        Assert.Equal(3, list.Count);
+        Assert.Equal(devices[1].Id, Assert.Single(list, d => d.IsCurrentDevice).Id);
+    }
+
+    [Fact]
+    public async Task CurrentDevice_RevokedOrForeignSession_MarksNoDevice()
+    {
+        var user = await SeedUserAsync();
+        var other = await SeedUserAsync("TD-0002", "other.user@speedex.test");
+        var auth = CreateAuthService();
+        var signIn = await SignInWithMfaAsync(auth, rememberDevice: true);
+        var sessionId = signIn.Data!.SessionId;
+
+        // A session id of another account never marks this account's device
+        Assert.DoesNotContain((await auth.GetTrustedDevicesAsync(other.Id, null, sessionId)).Data!.Devices, d => d.IsCurrentDevice);
+
+        var session = await _db.UserSessions.SingleAsync(s => s.Id == sessionId);
+        session.RevokedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+
+        var list = (await auth.GetTrustedDevicesAsync(user.Id, null, sessionId)).Data!.Devices;
+        Assert.Single(list);
+        Assert.DoesNotContain(list, d => d.IsCurrentDevice);
+    }
+
     [Fact]
     public async Task EC15_RevokeOne_OnlyAffectsThatDevice_AndReportsCurrentDevice()
     {
@@ -1015,7 +1137,7 @@ public class TrustedDeviceAuthTests : IDisposable
         var incoming = TrustedDeviceTokenHelper.GenerateToken().CookieValue;
         var cookieHeader = $"{TrustedDeviceSettings.CookieName}={incoming}";
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.GetTrustedDevicesAsync(userId, incoming))
+        service.Setup(s => s.GetTrustedDevicesAsync(userId, incoming, It.IsAny<Guid?>()))
             .ReturnsAsync(ApiResponseDTO<TrustedDevicesListResponseDTO>.Success(new TrustedDevicesListResponseDTO()));
         service.Setup(s => s.RevokeTrustedDeviceAsync(userId, deviceId, It.IsAny<string?>(), incoming, It.IsAny<TrustedDeviceCookieMutation?>()))
             .Callback<Guid, Guid, string?, string?, TrustedDeviceCookieMutation?>((_, _, _, _, m) => m!.ClearCookie = true)
@@ -1383,7 +1505,7 @@ public class TrustedDeviceAuthTests : IDisposable
     {
         var userId = Guid.NewGuid();
         var service = new Mock<IAuthService>();
-        service.Setup(s => s.GetTrustedDevicesAsync(userId, It.IsAny<string?>()))
+        service.Setup(s => s.GetTrustedDevicesAsync(userId, It.IsAny<string?>(), It.IsAny<Guid?>()))
             .ReturnsAsync(ApiResponseDTO<TrustedDevicesListResponseDTO>.Success(new TrustedDevicesListResponseDTO()));
         service.Setup(s => s.RevokeTrustedDeviceAsync(userId, It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<TrustedDeviceCookieMutation?>()))
             .ReturnsAsync(ApiResponseDTO<bool>.Success(false));

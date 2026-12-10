@@ -48,7 +48,7 @@ public interface IAuthService
     Task<ApiResponseDTO<int>> RevokeOtherSessionsAsync(Guid userId, Guid? currentSessionId);
 
     // Trusted devices ("Remember this device"): self-service view and revocation
-    Task<ApiResponseDTO<TrustedDevicesListResponseDTO>> GetTrustedDevicesAsync(Guid userId, string? currentDeviceToken = null);
+    Task<ApiResponseDTO<TrustedDevicesListResponseDTO>> GetTrustedDevicesAsync(Guid userId, string? currentDeviceToken = null, Guid? currentSessionId = null);
 
     /// <summary>
     /// Revokes one of the user's trusted devices. On success, Data is true when it was the device that made the request;

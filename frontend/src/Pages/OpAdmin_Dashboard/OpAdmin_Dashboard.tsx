@@ -659,15 +659,14 @@ const getActivityDescription = (log: any, teamMembers?: TeamMember[]): string =>
     const actionKey = String(log.actionType || log.activityType || '');
     const action = formatActionType(actionKey);
     const entity = log.targetEntity || 'record';
-    const idSnippet = log.targetEntityId ? ` (#${String(log.targetEntityId).slice(0, 8)})` : '';
 
     switch (actionKey) {
         case 'Create':
-            return `${actor} created new ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} created new ${entity.toLowerCase()}`;
         case 'Update':
-            return `${actor} updated ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} updated ${entity.toLowerCase()}`;
         case 'Delete':
-            return `${actor} deleted ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} deleted ${entity.toLowerCase()}`;
         case 'StatusChange':
             return `${actor} changed ${entity.toLowerCase()} status${log.newValue ? ` to "${log.newValue}"` : ''}`;
         case 'Login':
@@ -675,7 +674,7 @@ const getActivityDescription = (log: any, teamMembers?: TeamMember[]): string =>
         case 'Logout':
             return `${actor} logged out`;
         case 'Upload':
-            return `${actor} uploaded attachment for ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} uploaded attachment for ${entity.toLowerCase()}`;
         case 'Export':
             return `${actor} exported ${entity.toLowerCase()} report data`;
         case 'AccessDenied':
@@ -685,7 +684,7 @@ const getActivityDescription = (log: any, teamMembers?: TeamMember[]): string =>
         case 'DuplicateOverride':
             return `${actor} confirmed duplicate task override`;
         default:
-            return `${actor} performed ${action} on ${entity}${idSnippet}`;
+            return `${actor} performed ${action} on ${entity}`;
     }
 };
 
@@ -5674,11 +5673,11 @@ const DateRangeEngineField: React.FC<{
                         value={currentPreset}
                         onChange={e => handlePresetChange(e.target.value)}
                     >
-                        <option value="Monthly">📅 Monthly</option>
-                        <option value="Quarterly">📊 Quarterly</option>
-                        <option value="Annual">🗓️ Annually (Calendar)</option>
+                        <option value="Monthly">Monthly</option>
+                        <option value="Quarterly">Quarterly</option>
+                        <option value="Annual">Annually (Calendar)</option>
                         {showFiscalYear && (
-                            <option value="FiscalAnnual">🏢 Fiscal Year (Speedex)</option>
+                            <option value="FiscalAnnual">Fiscal Year (Speedex)</option>
                         )}
                     </select>
                 </div>
@@ -5770,7 +5769,6 @@ export const ReportsTab: React.FC<{
     };
 
     // Pagination states (20 records per page)
-    const [kpiPage, setKpiPage] = useState(1);
     const [prEmpPage, setPrEmpPage] = useState(1);
     const [tcLogsPage, setTcLogsPage] = useState(1);
     const [tcEmpPage, setTcEmpPage] = useState(1);
@@ -5780,7 +5778,6 @@ export const ReportsTab: React.FC<{
     const [dmsPerfPage, setDmsPerfPage] = useState(1);
 
     useEffect(() => {
-        setKpiPage(1);
         setPrEmpPage(1);
         setTcLogsPage(1);
         setTcEmpPage(1);
@@ -6285,89 +6282,10 @@ export const ReportsTab: React.FC<{
         setTimeout(() => setDmsCopiedWb(null), 2000);
     };
 
-    // --- KPI Tracking State ---
-    const [kpiViewMode, setKpiViewMode] = useState<'drilldown' | 'legacy'>('drilldown');
-    const initialKpiDates = useMemo(() => computeDateRange('Monthly'), []);
-    const [kpiFilter, setKpiFilter] = useState<{ dateRangeStart: string; dateRangeEnd: string; employeeId: string }>({
-        dateRangeStart: initialKpiDates.start,
-        dateRangeEnd: initialKpiDates.end,
-        employeeId: '',
-    });
-    const [kpiData, setKpiData] = useState<any>(null);
-    const [kpiLoading, setKpiLoading] = useState(false);
-    const [kpiError, setKpiError] = useState('');
-    const [kpiNoRecords, setKpiNoRecords] = useState(false);
-
-    const handleKpiGenerate = async (customFilter?: { dateRangeStart: string; dateRangeEnd: string; employeeId?: string } | any) => {
-        const isFilterObj = customFilter && typeof customFilter === 'object' && typeof customFilter.dateRangeStart === 'string';
-        const filterToUse = isFilterObj ? customFilter : kpiFilter;
-        if (!filterToUse.dateRangeStart || !filterToUse.dateRangeEnd) {
-            setKpiError('Please select a date range first.');
-            return;
-        }
-        setKpiPage(1);
-        setKpiLoading(true);
-        setKpiError('');
-        setKpiNoRecords(false);
-        setKpiData(null);
-        try {
-            const params = new URLSearchParams();
-            params.set('dateRangeStart', filterToUse.dateRangeStart);
-            params.set('dateRangeEnd', filterToUse.dateRangeEnd);
-            if (filterToUse.employeeId) params.set('employeeId', filterToUse.employeeId);
-            const res = await api.get(`/api/reports/kpi?${params.toString()}`);
-            const json = res.data;
-            if (json?.isSuccess && json?.data) {
-                if (json.data.totalCompletedTasks === 0 && (!json.data.employeeKpis || json.data.employeeKpis.length === 0)) {
-                    setKpiNoRecords(true);
-                    setKpiData(null);
-                } else {
-                    setKpiData(json.data);
-                    setKpiNoRecords(false);
-                }
-            } else {
-                setKpiNoRecords(true);
-            }
-        } catch (err: any) {
-            if (err.response?.status === 404) {
-                setKpiNoRecords(true);
-                return;
-            }
-            setKpiError(err?.response?.data?.message || err.message || 'Failed to load KPI data.');
-        } finally {
-            setKpiLoading(false);
-        }
-    };
-
     // Export format states
-    const [kpiExportFormat, setKpiExportFormat] = useState<'Csv' | 'Excel'>('Csv');
     const [tcExportFormat, setTcExportFormat] = useState<'Excel' | 'Pdf' | 'Csv'>('Excel');
     const [prExportFormat, setPrExportFormat] = useState<'Excel' | 'Pdf' | 'Csv'>('Excel');
     const [fomsExportFormat, setFomsExportFormat] = useState<'Excel' | 'Pdf' | 'Csv' | 'TasksCsv'>('Excel');
-
-    const handleKpiExport = (fmt: 'Csv' | 'Excel' = kpiExportFormat) => {
-        if (!kpiData?.employeeKpis || kpiData.employeeKpis.length === 0) {
-            error('No KPI data to export. Generate a report first.');
-            return;
-        }
-        const headers = ['Employee Name', 'Department', 'Total Completed', 'On-Time Tasks', 'Late Tasks', 'On-Time Rate (%)', 'Late Rate (%)'];
-        const rows = kpiData.employeeKpis.map((e: any) => [
-            `"${e.employeeName || ''}"`,
-            `"${e.department || ''}"`,
-            e.totalCompleted ?? 0,
-            e.onTimeCount ?? 0,
-            e.lateCount ?? 0,
-            `${e.onTimeRate ?? 0}%`,
-            `${e.lateRate ?? 0}%`
-        ]);
-        const csvContent = [headers.join(','), ...rows.map((r: any) => r.join(','))].join('\n');
-        downloadBlob(
-            csvContent,
-            `KPI_Tracking_Report_${kpiFilter.dateRangeStart}_${kpiFilter.dateRangeEnd}.csv`,
-            'text/csv;charset=utf-8;'
-        );
-        success(`KPI Tracking ${fmt} exported successfully.`);
-    };
 
     // --- Performance Report State (Part 2: 5 KPIs) ---
     const initialPrDates = useMemo(() => computeDateRange('Monthly'), []);
@@ -6813,13 +6731,6 @@ export const ReportsTab: React.FC<{
     };
 
     // Pagination data slices (PAGE_SIZE = 20)
-    const pagedEmployeeKpis = useMemo(() => {
-        if (!kpiData?.employeeKpis) return [];
-        const start = (kpiPage - 1) * REPORT_PAGE_SIZE;
-        return kpiData.employeeKpis.slice(start, start + REPORT_PAGE_SIZE);
-    }, [kpiData?.employeeKpis, kpiPage]);
-    const totalKpiPages = Math.ceil((kpiData?.employeeKpis?.length || 0) / REPORT_PAGE_SIZE);
-
     const pagedTcTasks = useMemo(() => {
         if (!tcReport?.tasks) return [];
         const start = (tcLogsPage - 1) * REPORT_PAGE_SIZE;
@@ -6864,9 +6775,7 @@ export const ReportsTab: React.FC<{
 
     // Auto-load initial report data on mount or tab change
     useEffect(() => {
-        if (reportSubTab === 'kpi-tracking' && kpiViewMode === 'legacy' && !kpiData && !kpiLoading && !kpiError) {
-            handleKpiGenerate();
-        } else if (reportSubTab === 'task-completion' && !tcReport && !tcLoading && !tcError) {
+        if (reportSubTab === 'task-completion' && !tcReport && !tcLoading && !tcError) {
             handleTcGenerate();
         } else if (reportSubTab === 'operational-summary' && !opReport && !opLoading && !opError) {
             handleOpGenerate();
@@ -6966,403 +6875,11 @@ export const ReportsTab: React.FC<{
 
             {/* 1. KPI Tracking */}
             {reportSubTab === 'kpi-tracking' && (
-                <>
-                    {kpiViewMode === 'drilldown' ? (
-                        <KpiDrillDownView
-                            departments={departments.map(d => ({ id: d.id, name: d.name }))}
-                            onNavigateToConfig={canConfigureKpis ? handleConfigClick : undefined}
-                            viewModeControls={
-                                <div className="kpi-mode-toggle-bar" role="group" aria-label="KPI View Mode">
-                                    <button
-                                        type="button"
-                                        className={`kpi-mode-toggle-btn ${kpiViewMode === 'drilldown' ? 'active' : ''}`}
-                                        onClick={() => setKpiViewMode('drilldown')}
-                                        data-testid="kpi-view-mode-drilldown"
-                                    >
-                                        <BarChart3 size={14} />
-                                        <span>Hierarchical Drill-Down</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={`kpi-mode-toggle-btn ${kpiViewMode === 'legacy' ? 'active' : ''}`}
-                                        onClick={() => {
-                                            setKpiViewMode('legacy');
-                                            if (!kpiData && !kpiLoading && !kpiError) {
-                                                handleKpiGenerate();
-                                            }
-                                        }}
-                                        data-testid="kpi-view-mode-legacy"
-                                    >
-                                        <FileText size={14} />
-                                        <span>Legacy SLA Overview</span>
-                                    </button>
-                                </div>
-                            }
-                        />
-                    ) : (
-                        <div className="report-two-col-grid">
-                            <div className="report-two-col-left">
-                                <div className="card report-filter-card">
-                                    <div className="report-section-header">
-                                        <div className="report-section-title-group">
-                                            <div className="report-header-icon-box">
-                                                <BarChart3 size={18} />
-                                            </div>
-                                            <div>
-                                                <h3 className="report-section-title">
-                                                    📊 KPI Tracking &amp; SLA Performance
-                                                </h3>
-                                                <p className="report-section-subtitle">
-                                                    Track on-time task delivery rates, identify overdue trends, and evaluate employee SLA compliance.
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="kpi-header-actions-group">
-                                            <div className="kpi-mode-toggle-bar" role="group" aria-label="KPI View Mode">
-                                                <button
-                                                    type="button"
-                                                    className={`kpi-mode-toggle-btn ${kpiViewMode === 'drilldown' ? 'active' : ''}`}
-                                                    onClick={() => setKpiViewMode('drilldown')}
-                                                    data-testid="kpi-view-mode-drilldown"
-                                                >
-                                                    <BarChart3 size={14} />
-                                                    <span>Hierarchical Drill-Down</span>
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className={`kpi-mode-toggle-btn ${kpiViewMode === 'legacy' ? 'active' : ''}`}
-                                                    onClick={() => {
-                                                        setKpiViewMode('legacy');
-                                                        if (!kpiData && !kpiLoading && !kpiError) {
-                                                            handleKpiGenerate();
-                                                        }
-                                                    }}
-                                                    data-testid="kpi-view-mode-legacy"
-                                                >
-                                                    <FileText size={14} />
-                                                    <span>Legacy SLA Overview</span>
-                                                </button>
-                                            </div>
-                                            {canConfigureKpis && (
-                                                <button
-                                                    type="button"
-                                                    className="kpi-header-config-btn"
-                                                    onClick={handleConfigClick}
-                                                    title="Configure KPI weights and thresholds"
-                                                    data-testid="kpi-nav-to-config-btn"
-                                                >
-                                                    <Sliders size={14} />
-                                                    <span>Configure KPIs</span>
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                    <div className="report-filter-bar">
-                                        <div className="report-filter-fields">
-                                            <DateRangeEngineField
-                                                dateRangeStart={kpiFilter.dateRangeStart}
-                                                dateRangeEnd={kpiFilter.dateRangeEnd}
-                                                onChange={(start, end) => setKpiFilter(prev => ({ ...prev, dateRangeStart: start, dateRangeEnd: end }))}
-                                                showFiscalYear={false}
-                                            />
-                                            <div className="field" style={{ minWidth: 200 }}>
-                                                <label>Employee Filter</label>
-                                                <SearchableSelect
-                                                    value={kpiFilter.employeeId}
-                                                    onChange={val => setKpiFilter(prev => ({ ...prev, employeeId: val }))}
-                                                    options={allEmployeeOptions.map(m => ({ value: m.accountId, label: m.employeeName }))}
-                                                    placeholder="All Employees"
-                                                    searchPlaceholder="Search employees..."
-                                                    width="100%"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="report-filter-actions-right">
-                                            {kpiData && (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                    <select
-                                                        className="report-select"
-                                                        value={kpiExportFormat}
-                                                        onChange={e => setKpiExportFormat(e.target.value as 'Csv' | 'Excel')}
-                                                        style={{ width: 130, height: 34, fontSize: 12.5 }}
-                                                    >
-                                                        <option value="Csv">📝 CSV (.csv)</option>
-                                                        <option value="Excel">📊 Excel (.xlsx)</option>
-                                                    </select>
-                                                    <button className="btn" onClick={() => handleKpiExport(kpiExportFormat)} title="Export KPI Data" style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                                        <Download size={14} /> Export
-                                                    </button>
-                                                </div>
-                                            )}
-                                            <button className="btn btn-teal" onClick={() => handleKpiGenerate()} disabled={kpiLoading} style={{ height: 34 }}>
-                                                {kpiLoading ? <><Loader2 size={14} className="spin" /> Generating...</> : <><Filter size={14} /> Generate Report</>}
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {kpiError && (
-                                    <div className="card" style={{ marginTop: 16 }}>
-                                        <div className="empty-state">
-                                            <AlertCircle size={22} style={{ color: 'var(--danger)' }} />
-                                            <p>{kpiError}</p>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {kpiNoRecords && (
-                                    <div className="card" style={{ marginTop: 16 }}>
-                                        <div className="report-empty-state" style={{ textAlign: 'center', padding: '28px 20px' }}>
-                                            <FileText size={32} style={{ color: 'var(--text-muted)', marginBottom: 10 }} />
-                                            <p style={{ fontWeight: 700, fontSize: 15, margin: '0 0 6px', color: 'var(--text-primary)' }}>
-                                                No completed tasks found for the selected criteria.
-                                            </p>
-                                            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '0 auto 16px', maxWidth: 520, lineHeight: 1.5 }}>
-                                                KPI Tracking evaluates SLA compliance (on-time vs. late) specifically for tasks in <strong>Completed</strong> status within the selected timeframe.
-                                            </p>
-                                            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-secondary btn-sm"
-                                                    onClick={() => {
-                                                        const annual = computeDateRange('Annual', 'Calendar');
-                                                        const newFilter = { ...kpiFilter, dateRangeStart: annual.start, dateRangeEnd: annual.end };
-                                                        setKpiFilter(newFilter);
-                                                        handleKpiGenerate(newFilter);
-                                                    }}
-                                                >
-                                                    🗓️ Search Full Calendar Year
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-secondary btn-sm"
-                                                    onClick={() => {
-                                                        const today = formatLocalDate(new Date());
-                                                        const pastYear = formatLocalDate(new Date(new Date().setFullYear(new Date().getFullYear() - 2)));
-                                                        const newFilter = { ...kpiFilter, dateRangeStart: pastYear, dateRangeEnd: today };
-                                                        setKpiFilter(newFilter);
-                                                        handleKpiGenerate(newFilter);
-                                                    }}
-                                                >
-                                                    🌐 Search Past 2 Years
-                                                </button>
-                                                {kpiFilter.employeeId && (
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-secondary btn-sm"
-                                                        onClick={() => {
-                                                            const newFilter = { ...kpiFilter, employeeId: '' };
-                                                            setKpiFilter(newFilter);
-                                                            handleKpiGenerate(newFilter);
-                                                        }}
-                                                    >
-                                                        👥 Clear Employee Filter
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {kpiData && !kpiError && !kpiNoRecords && (
-                                    <>
-
-                                        {/* Unified DMS Delivery SLA Performance Sync (Integration 3) */}
-                                        {dmsPerfData && (
-                                            <div style={{
-                                                marginTop: 12,
-                                                padding: '12px 16px',
-                                                borderRadius: 10,
-                                                background: 'linear-gradient(135deg, rgba(67, 24, 255, 0.04) 0%, rgba(5, 205, 153, 0.04) 100%)',
-                                                border: '1px solid rgba(67, 24, 255, 0.12)',
-                                                display: 'flex',
-                                                justifyContent: 'space-between',
-                                                alignItems: 'center',
-                                                flexWrap: 'wrap',
-                                                gap: 12
-                                            }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                                    <div style={{
-                                                        width: 36,
-                                                        height: 36,
-                                                        borderRadius: 8,
-                                                        background: '#4318ff',
-                                                        color: '#fff',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center'
-                                                    }}>
-                                                        <Truck size={18} />
-                                                    </div>
-                                                    <div>
-                                                        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
-                                                            DMS Field Delivery SLA Integration Sync
-                                                        </div>
-                                                        <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                                                            {dmsPerfData.totalDeliveries} batch-synced deliveries • {dmsPerfData.onTimeCount} SLA Hits / {dmsPerfData.lateCount} SLA Misses
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                                    <div style={{ textAlign: 'right' }}>
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>Delivery SLA Hit Rate</div>
-                                                        <div style={{ fontSize: 16, fontWeight: 800, color: dmsPerfData.onTimePercentage >= 90 ? 'var(--status-active)' : '#4318ff' }}>
-                                                            {dmsPerfData.onTimePercentage}%
-                                                        </div>
-                                                    </div>
-                                                    <button
-                                                        className="btn btn-secondary btn-sm"
-                                                        onClick={() => setReportSubTab('dms-performance')}
-                                                        style={{ fontSize: 11.5, padding: '4px 10px', height: 30 }}
-                                                    >
-                                                        View Delivery Analytics <ArrowLeft size={12} style={{ transform: 'rotate(180deg)' }} />
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        {/* Visual Graphs for KPI Tracking */}
-                                        <div className="report-charts-grid">
-                                            <div className="card">
-                                                <div className="card-header-layout">
-                                                    <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>On-Time vs. Late Breakdown</h4>
-                                                    <span className="report-pill teal">Overall Compliance</span>
-                                                </div>
-                                                <div className="report-chart-box">
-                                                    <ResponsiveContainer width="100%" height="100%">
-                                                        <PieChart>
-                                                            <Pie
-                                                                data={[
-                                                                    { name: 'On-Time Tasks', value: kpiData.totalOnTimeTasks || 0 },
-                                                                    { name: 'Late Tasks', value: kpiData.totalLateTasks || 0 },
-                                                                ]}
-                                                                cx="50%"
-                                                                cy="50%"
-                                                                innerRadius={55}
-                                                                outerRadius={80}
-                                                                paddingAngle={4}
-                                                                dataKey="value"
-                                                            >
-                                                                <Cell fill="#05cd99" />
-                                                                <Cell fill="#ee5d50" />
-                                                            </Pie>
-                                                            <Tooltip formatter={(val: any) => [`${val} tasks`, 'Count']} />
-                                                            <Legend verticalAlign="bottom" height={36} />
-                                                        </PieChart>
-                                                    </ResponsiveContainer>
-                                                </div>
-                                            </div>
-
-                                            <div className="card">
-                                                <div className="card-header-layout">
-                                                    <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Completion Breakdown</h4>
-                                                    <span className="report-pill blue">Top Contributors</span>
-                                                </div>
-                                                <div className="report-chart-box">
-                                                    <ResponsiveContainer width="100%" height="100%">
-                                                        <BarChart data={kpiData.employeeKpis?.slice(0, 7).map((e: any) => ({
-                                                            name: (e.employeeName || 'Employee').split(' ')[0],
-                                                            'On-Time': e.onTimeCount || 0,
-                                                            'Late': e.lateCount || 0,
-                                                        })) || []} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                                                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                                            <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                                            <YAxis tick={{ fontSize: 11 }} />
-                                                            <Tooltip />
-                                                            <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-                                                            <Bar dataKey="On-Time" fill="#05cd99" radius={[4, 4, 0, 0]} />
-                                                            <Bar dataKey="Late" fill="#ee5d50" radius={[4, 4, 0, 0]} />
-                                                        </BarChart>
-                                                    </ResponsiveContainer>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                    </>
-                                )}
-                            </div>
-                            <div className="report-two-col-right">
-                                {kpiData && !kpiError && !kpiNoRecords && (
-                                    <>
-                                        <div className="stats-row stats-row-3">
-                                            {[
-                                                { label: 'Total Completed', value: kpiData.totalCompletedTasks, icon: <CheckCircle2 size={18} />, variant: 'teal', subtext: 'Completed tasks' },
-                                                { label: 'On-Time Tasks', value: kpiData.totalOnTimeTasks, icon: <CheckCircle2 size={18} />, variant: 'success', subtext: `${kpiData.overallOnTimeRate}% on-time rate` },
-                                                { label: 'Late Tasks', value: kpiData.totalLateTasks, icon: <AlertCircle size={18} />, variant: 'danger', subtext: `${kpiData.overallLateRate}% late rate` },
-                                            ].map(s => (
-                                                <StatusCard key={s.label} icon={s.icon} variant={s.variant as any} label={s.label} value={s.value} subtext={s.subtext} />
-                                            ))}
-                                        </div>
-                                        <div className="card" style={{ marginTop: 16 }}>
-                                            <div className="card-header-layout">
-                                                <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Per-Employee Breakdown</h4>
-                                                {kpiData.employeeKpis && <span className="report-pill blue">{kpiData.employeeKpis.length} employees</span>}
-                                            </div>
-                                            {kpiData.employeeKpis && kpiData.employeeKpis.length > 0 ? (
-                                                <>
-                                                    <div className="report-table-scroll-wrapper">
-                                                        <table className="table-card-data-table report-data-table" style={{ width: '100%', minWidth: 780 }}>
-                                                            <thead>
-                                                                <tr>
-                                                                    <th>Employee</th>
-                                                                    <th>Department</th>
-                                                                    <th style={{ textAlign: 'center' }}>Completed</th>
-                                                                    <th style={{ textAlign: 'center' }}>On-Time</th>
-                                                                    <th style={{ textAlign: 'center' }}>Late</th>
-                                                                    <th style={{ textAlign: 'center' }}>On-Time Rate</th>
-                                                                    <th style={{ textAlign: 'center' }}>Late Rate</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                {pagedEmployeeKpis.map((kpi: any) => {
-                                                                    const onTimeRate = kpi.onTimeRate ?? 0;
-                                                                    const isGood = onTimeRate >= 80;
-                                                                    const isWarning = onTimeRate >= 50 && onTimeRate < 80;
-                                                                    return (
-                                                                        <tr key={kpi.employeeId} style={{ borderBottom: '1px solid var(--border)' }}>
-                                                                            <td style={{ padding: '8px 10px', fontWeight: 600 }}>{kpi.employeeName}</td>
-                                                                            <td style={{ padding: '8px 10px', color: 'var(--text-secondary)' }}>{kpi.department}</td>
-                                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>{kpi.totalCompleted}</td>
-                                                                            <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--status-active)' }}>{kpi.onTimeCount}</td>
-                                                                            <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--status-failed)' }}>{kpi.lateCount}</td>
-                                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                                <span className={`report-pill ${isGood ? 'success' : isWarning ? 'warning' : 'danger'}`}>
-                                                                                    {onTimeRate}%
-                                                                                </span>
-                                                                            </td>
-                                                                            <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-secondary)' }}>{kpi.lateRate}%</td>
-                                                                        </tr>
-                                                                    );
-                                                                })}
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
-                                                        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                                            Showing {Math.min((kpiPage - 1) * REPORT_PAGE_SIZE + 1, kpiData.employeeKpis.length)}–{Math.min(kpiPage * REPORT_PAGE_SIZE, kpiData.employeeKpis.length)} of {kpiData.employeeKpis.length} records
-                                                        </span>
-                                                        <Pagination
-                                                            currentPage={kpiPage}
-                                                            totalPages={totalKpiPages}
-                                                            onPageChange={setKpiPage}
-                                                        />
-                                                    </div>
-                                                </>
-                                            ) : (
-                                                <div className="empty-state" style={{ padding: '32px 0' }}>
-                                                    <CheckCircle2 size={22} />
-                                                    <p>No completed tasks found for the selected criteria.</p>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </>
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </>
+                <KpiDrillDownView
+                    departments={departments.map(d => ({ id: d.id, name: d.name }))}
+                    onNavigateToConfig={canConfigureKpis ? handleConfigClick : undefined}
+                />
             )}
-
 
             {/* 2. Task Completion Report */}
             {reportSubTab === 'task-completion' && (
@@ -12356,9 +11873,7 @@ export default function OpsAdminDashboard() {
                                 const activityDesc = getActivityDescription(log, teamMembers);
                                 const empName = log.actorName || log.userName || (log.firstName ? [log.firstName, log.middleName, log.lastName].filter(Boolean).join(' ') : '');
                                 const displayName = empName || 'System';
-                                const shortId = log.userId ? `${String(log.userId).slice(0, 8)}…` : '—';
                                 const createdAt = log.timestamp || log.createdAt;
-                                const affectedId = log.targetEntityId ? `${String(log.targetEntityId).slice(0, 8)}…` : null;
 
                                 return (
                                     <tr key={log.id || log.activityLogId || `${createdAt}-${log.actionType}`}>
@@ -12370,9 +11885,6 @@ export default function OpsAdminDashboard() {
                                                         · {log.actorRole}
                                                     </span>
                                                 )}
-                                            </div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                {shortId}
                                             </div>
                                         </td>
                                         <td>
@@ -12419,16 +11931,9 @@ export default function OpsAdminDashboard() {
                                         </td>
                                         <td style={{ fontSize: 13 }}>
                                             {log.targetEntity ? (
-                                                <>
-                                                    <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                                                        {log.targetEntity}
-                                                    </div>
-                                                    {affectedId && (
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                            ID: {affectedId}
-                                                        </div>
-                                                    )}
-                                                </>
+                                                <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                                    {log.targetEntity}
+                                                </div>
                                             ) : (
                                                 <span style={{ color: 'var(--text-muted)' }}>—</span>
                                             )}

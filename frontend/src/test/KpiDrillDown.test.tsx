@@ -694,21 +694,6 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
                         }
                     });
                 }
-                if (url.startsWith('/api/reports/kpi')) {
-                    return Promise.resolve({
-                        data: {
-                            isSuccess: true,
-                            data: {
-                                totalCompletedTasks: 12,
-                                totalOnTimeTasks: 10,
-                                totalLateTasks: 2,
-                                overallOnTimeRate: 83,
-                                overallLateRate: 17,
-                                employeeKpis: []
-                            }
-                        }
-                    });
-                }
                 return Promise.resolve({ data: { isSuccess: true, data: {} } });
             });
         });
@@ -720,10 +705,6 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
                 </ToastProvider>
             );
 
-            // Verify the view mode toggle is present and set to drilldown
-            expect(screen.getByTestId('kpi-view-mode-drilldown')).toHaveClass('active');
-            expect(screen.getByTestId('kpi-view-mode-legacy')).not.toHaveClass('active');
-
             // Verify KpiDrillDownView is mounted and active
             await waitFor(() => {
                 expect(screen.getByTestId('kpi-hierarchical-view')).toBeInTheDocument();
@@ -732,7 +713,7 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
             expect(screen.getByText('Hierarchical KPI & Performance Drill-Down')).toBeInTheDocument();
         });
 
-        it('allows toggling between hierarchical drill-down and legacy SLA overview', async () => {
+        it('EC-8: opens the drill-down directly with no Legacy SLA Overview toggle or legacy KPI request', async () => {
             render(
                 <ToastProvider>
                     <ReportsTab teamMembers={[{ accountId: 'emp-1', employeeName: 'Carlos Courier' }]} />
@@ -743,20 +724,34 @@ describe('Hierarchical KPI Drill-Down UI Components', () => {
                 expect(screen.getByTestId('kpi-hierarchical-view')).toBeInTheDocument();
             });
 
-            // Switch to Legacy SLA Overview
-            const legacyBtn = screen.getByTestId('kpi-view-mode-legacy');
-            fireEvent.click(legacyBtn);
+            expect(screen.queryByText('Legacy SLA Overview')).not.toBeInTheDocument();
+            expect(screen.queryByText('Hierarchical Drill-Down')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('kpi-view-mode-legacy')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('kpi-view-mode-drilldown')).not.toBeInTheDocument();
+            expect(screen.queryByRole('group', { name: 'KPI View Mode' })).not.toBeInTheDocument();
 
-            expect(screen.getByTestId('kpi-view-mode-legacy')).toHaveClass('active');
-            expect(screen.getByTestId('kpi-view-mode-drilldown')).not.toHaveClass('active');
-            expect(screen.getByText('📊 KPI Tracking & SLA Performance')).toBeInTheDocument();
+            const urls = (api.get as any).mock.calls.map((c: any[]) => String(c[0]));
+            expect(urls.some((u: string) => /^\/api\/reports\/kpi(\?|$)/.test(u))).toBe(false);
+        });
 
-            // Switch back to Hierarchical Drill-Down
-            const drilldownBtn = screen.getByTestId('kpi-view-mode-drilldown');
-            fireEvent.click(drilldownBtn);
+        it('EC-9: Date Range Preset options carry no Unicode emojis', async () => {
+            render(
+                <ToastProvider>
+                    <ReportsTab teamMembers={[{ accountId: 'emp-1', employeeName: 'Carlos Courier' }]} />
+                </ToastProvider>
+            );
 
-            expect(screen.getByTestId('kpi-view-mode-drilldown')).toHaveClass('active');
-            expect(screen.getByTestId('kpi-hierarchical-view')).toBeInTheDocument();
+            fireEvent.click(screen.getByText('Task Completion'));
+
+            const monthly = await screen.findByRole('option', { name: 'Monthly' });
+            const presetSelect = monthly.closest('select')!;
+            const labels = Array.from(presetSelect.options).map(o => o.textContent);
+            expect(labels).toEqual(['Monthly', 'Quarterly', 'Annually (Calendar)']);
+
+            const emoji = /\p{Extended_Pictographic}/u;
+            for (const option of Array.from(document.querySelectorAll('option'))) {
+                expect(option.textContent ?? '').not.toMatch(emoji);
+            }
         });
 
         it('FR-063: hides every Configure KPIs entry point from the Coordinator workspace (no canConfigureKpis)', async () => {

@@ -96,7 +96,6 @@ export interface KpiDrillDownViewProps {
     initialTeamId?: string;
     initialRole?: string;
     onNavigateToConfig?: () => void;
-    viewModeControls?: React.ReactNode;
 }
 
 const getDefaultDates = () => {
@@ -114,8 +113,7 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
     initialDepartmentId,
     initialTeamId,
     initialRole = '',
-    onNavigateToConfig,
-    viewModeControls
+    onNavigateToConfig
 }) => {
     let toastMethods = { success: (_m: string) => {}, error: (_m: string) => {}, info: (_m: string) => {} };
     try {
@@ -563,7 +561,6 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                         </p>
                     </div>
                     <div className="kpi-header-actions-group">
-                        {viewModeControls}
                         <ExportDropdown
                             label="Export"
                             disabled={loading || !data}
@@ -603,7 +600,6 @@ export const KpiDrillDownView: React.FC<KpiDrillDownViewProps> = ({
                         </p>
                     </div>
                     <div className="kpi-header-actions-group">
-                        {viewModeControls}
                         <ExportDropdown
                             label="Export"
                             disabled={loading || !data}

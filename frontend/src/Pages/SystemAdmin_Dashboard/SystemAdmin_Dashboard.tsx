@@ -530,19 +530,18 @@ const getActivityDescription = (log: any): string => {
     if (desc) return desc;
 
     const empName = [log.firstName, log.middleName, log.lastName, log.suffix].filter(Boolean).join(' ');
-    const actor = empName || log.actorName || log.userName || (log.userId ? `User ${String(log.userId).slice(0, 8)}` : 'System');
+    const actor = empName || log.actorName || log.userName || (log.userId ? 'A user' : 'System');
     const action = formatActionType(log.activityType || log.actionType);
     const entity = log.targetEntity || 'record';
-    const idSnippet = log.targetEntityId ? ` (#${String(log.targetEntityId).slice(0, 8)})` : '';
 
     const actionKey = String(log.activityType || log.actionType || '');
     switch (actionKey) {
         case 'Create':
-            return `${actor} created new ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} created new ${entity.toLowerCase()}`;
         case 'Update':
-            return `${actor} updated ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} updated ${entity.toLowerCase()}`;
         case 'Delete':
-            return `${actor} deleted ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} deleted ${entity.toLowerCase()}`;
         case 'StatusChange':
             return `${actor} changed ${entity.toLowerCase()} status${log.newValue ? ` to "${log.newValue}"` : ''}`;
         case 'Login':
@@ -550,7 +549,7 @@ const getActivityDescription = (log: any): string => {
         case 'Logout':
             return `${actor} logged out`;
         case 'Upload':
-            return `${actor} uploaded attachment for ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} uploaded attachment for ${entity.toLowerCase()}`;
         case 'Export':
             return `${actor} exported ${entity.toLowerCase()} report data`;
         case 'AccessDenied':
@@ -560,7 +559,7 @@ const getActivityDescription = (log: any): string => {
         case 'DuplicateOverride':
             return `${actor} confirmed duplicate task override`;
         default:
-            return `${actor} performed ${action} on ${entity}${idSnippet}`;
+            return `${actor} performed ${action} on ${entity}`;
     }
 };
 
@@ -6127,24 +6126,11 @@ export default function Dashboard() {
                                 const isBiomarker = log.activityLogId.startsWith('bio-');
                                 const badge = getAuditBadgeStyle(log.activityType, isBiomarker);
 
-                                // ── User ID cell ─────────────────────────────────────────
-                                // Show the actor's name as primary text, with the UUID truncated
-                                // below it so auditors can quickly cross-reference by ID.
+                                // ── User cell ─────────────────────────────────────────────
+                                // Show only the actor's name and role; database keys stay hidden.
                                 const empName = [log.firstName, log.middleName, log.lastName, log.suffix]
                                     .filter(Boolean).join(' ');
                                 const displayName = isBiomarker ? 'System (Biomarker)' : (empName || 'System');
-                                const shortId = log.userId
-                                    ? log.userId.slice(0, 8) + '…'
-                                    : '—';
-
-                                // ── Affected Record cell ─────────────────────────────────
-                                // Combine entity type + entity ID when available
-                                const affectedRecord = (() => {
-                                    const parts: string[] = [];
-                                    if (log.targetEntity) parts.push(log.targetEntity);
-                                    if (log.targetEntityId) parts.push(log.targetEntityId.slice(0, 8) + '…');
-                                    return parts.length ? parts : null;
-                                })();
 
                                 return (
                                     <tr key={log.activityLogId}>
@@ -6158,9 +6144,6 @@ export default function Dashboard() {
                                                         · {log.actorRole}
                                                     </span>
                                                 )}
-                                            </div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                {shortId}
                                             </div>
                                         </td>
 
@@ -6215,17 +6198,10 @@ export default function Dashboard() {
 
                                         {/* ── Affected Record ── */}
                                         <td style={{ fontSize: 13 }}>
-                                            {affectedRecord ? (
-                                                <>
-                                                    <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                                                        {affectedRecord[0]}
-                                                    </div>
-                                                    {affectedRecord[1] && (
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                            ID: {affectedRecord[1]}
-                                                        </div>
-                                                    )}
-                                                </>
+                                            {log.targetEntity ? (
+                                                <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                                    {log.targetEntity}
+                                                </div>
                                             ) : (
                                                 <span style={{ color: 'var(--text-muted)' }}>—</span>
                                             )}

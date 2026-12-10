@@ -122,9 +122,9 @@ describe('useBiomarker hook', () => {
         expect(v1.status).toBe('New');
         expect(v1.employeeName).toBe('John Doe');
         expect(v1.employeeNumber).toBe('C-1001');
-        expect(v1.taskReference).toBe('OnTimeRate-dept-123');
+        expect(v1.referenceId).toBe('#C-1001');
 
-        // Test alert 2 (HighWorkload -> workload_overload, Warning -> High, regex regex name/number, taskReference '—')
+        // Test alert 2 (HighWorkload -> workload_overload, Warning -> High, regex name/number, employee reference)
         const v2 = result.current.violations[1];
         expect(v2.id).toBe('alert-2');
         expect(v2.type).toBe('workload_overload');
@@ -132,7 +132,7 @@ describe('useBiomarker hook', () => {
         expect(v2.status).toBe('Acknowledged');
         expect(v2.employeeName).toBe('Jane Smith');
         expect(v2.employeeNumber).toBe('C-1002');
-        expect(v2.taskReference).toBe('—');
+        expect(v2.referenceId).toBe('#C-1002');
 
         // Test alert 3 (InactiveEmployee + isAcknowledged -> Resolved, Info -> Low, regex number-only)
         const v3 = result.current.violations[2];
@@ -151,7 +151,7 @@ describe('useBiomarker hook', () => {
         expect(v4.status).toBe('New');
         expect(v4.employeeName).toBe('');
         expect(v4.employeeNumber).toBe('');
-        expect(v4.taskReference).toBe('CustomAnomaly-');
+        expect(v4.referenceId).toBe('CustomAnomaly');
 
         // Verify summary counts and metadata
         expect(result.current.totalCount).toBe(4);
@@ -164,6 +164,47 @@ describe('useBiomarker hook', () => {
         expect(result.current.summary.greenFlags).toBe(1);
         expect(result.current.scanMeta).not.toBeNull();
         expect(result.current.scanMeta?.totalViolations).toBe(4);
+        expect(result.current.scanMeta).not.toHaveProperty('batchId');
+        expect(result.current.scanMeta).not.toHaveProperty('duration');
+    });
+
+    it('builds reference IDs from the alert subject without department UUID fragments', async () => {
+        const base = mockAlerts[3];
+        const alerts: BiomarkerAlertDTO[] = [
+            { ...base, id: 'emp', metricName: 'InactiveEmployee', employeeName: 'Ana Cruz', employeeNumber: '0028', departmentId: 'c467e85b-1111-2222-3333-444455556666', departmentName: 'Dispatch Team' },
+            { ...base, id: 'kpi', metricName: 'OTIF', departmentId: '3d97c800-1111-2222-3333-444455556666', departmentName: 'Forwarding Team' },
+            { ...base, id: 'backlog', metricName: 'OverdueBacklog', departmentId: '3d97c800-1111-2222-3333-444455556666', departmentName: 'Forwarding Team' },
+            { ...base, id: 'system', metricName: 'OverallSlaCompliance', departmentId: null, departmentName: '' },
+            { ...base, id: 'prefixed', metricName: 'HighWorkload', employeeName: 'Ben Reyes', employeeNumber: '#0031' },
+        ];
+        vi.mocked(analyticsService.fetchLatestAlertsPaged).mockResolvedValue({
+            ...mockPagedResponse,
+            paged: { ...mockPagedResponse.paged, items: alerts, totalCount: alerts.length },
+        });
+
+        const { result } = renderHook(() => useBiomarker());
+
+        await waitFor(() => {
+            expect(result.current.violations).toHaveLength(5);
+        });
+
+        const refs = result.current.violations.map(v => v.referenceId);
+        expect(refs).toEqual(['#0028', 'OTIF', 'Overdue Backlog', 'Overall SLA', '#0031']);
+        refs.forEach(ref => {
+            expect(ref).not.toMatch(/c467e85b|3d97c800/);
+            expect(ref).not.toMatch(/-$/);
+        });
+    });
+
+    it('schedules the next scan at the next UTC midnight', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-12-10T23:30:00Z'));
+
+        const { result } = renderHook(() => useBiomarker());
+
+        await waitFor(() => {
+            expect(result.current.nextScan).toBe('2026-12-11T00:00:00.000Z');
+        });
     });
 
     it('sets analyticsStatus to offline and resets state when health check fails', async () => {
