@@ -11,7 +11,8 @@ public enum EmailJobKind
     MfaOtpCode = 4,
     LoginLockoutSecurityAlert = 5,
     EmailChangeVerification = 6,
-    EmailChangeSecurityAlert = 7
+    EmailChangeSecurityAlert = 7,
+    NewSignInSecurityAlert = 8
 }
 
 public sealed record EmailQueueItem
@@ -40,6 +41,12 @@ public sealed record EmailQueueItem
     public string? PendingNewEmail { get; init; }
     public string? InitiatedBy { get; init; }
     public bool Completed { get; init; }
+
+    // New sign-in security alert context (NewSignInSecurityAlert only; DeviceName, Location, IpAddress and
+    // OccurredAtUtc are shared)
+    public string? Browser { get; init; }
+    public string? OperatingSystem { get; init; }
+    public string? SignInMethod { get; init; }
 
     // Preserved 4-arg constructor for existing TaskNotification callers & tests
     public EmailQueueItem(string toEmail, string toName, string title, string message)
@@ -113,6 +120,28 @@ public sealed record EmailQueueItem
             LockoutDurationMinutes = lockoutDurationMinutes,
             DeviceName = deviceName,
             IpAddress = ipAddress,
+            OccurredAtUtc = occurredAtUtc
+        };
+
+    public static EmailQueueItem CreateNewSignInAlert(
+        string toEmail,
+        string toName,
+        string deviceName,
+        string browser,
+        string operatingSystem,
+        string location,
+        string ipAddress,
+        string signInMethod,
+        DateTime occurredAtUtc) =>
+        new(toEmail, toName, EmailService.NewSignInAlertEmailSubject, string.Empty)
+        {
+            Kind = EmailJobKind.NewSignInSecurityAlert,
+            DeviceName = deviceName,
+            Browser = browser,
+            OperatingSystem = operatingSystem,
+            Location = location,
+            IpAddress = ipAddress,
+            SignInMethod = signInMethod,
             OccurredAtUtc = occurredAtUtc
         };
 

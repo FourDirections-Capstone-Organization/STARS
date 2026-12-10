@@ -256,7 +256,7 @@ public class TrustedDeviceAuthTests : IDisposable
         var cookie = await TrustBrowserAsync(auth);
         var issued = await ReloadDeviceAsync(cookie);
         var challengesBefore = await _db.MfaChallenges.CountAsync();
-        var emailsBefore = _queue.Items.Count;
+        var mfaEmailsBefore = _queue.MfaItems.Count();
 
         // A browser update (Chrome 120 -> 131) keeps the same browser family and OS
         var result = await LoginWithCookieAsync(auth, cookie, WindowsChromeNewer);
@@ -272,9 +272,11 @@ public class TrustedDeviceAuthTests : IDisposable
         Assert.Equal(issued.ExpiresAt, result.Data.TrustedDeviceExpiresAt!.Value, TimeSpan.FromSeconds(1));
         Assert.True(rotated.LastUsedAt >= issued.LastUsedAt);
 
-        // No MFA challenge row and no email for the bypassed sign-in
+        // No MFA challenge row and no code email for the bypassed sign-in. The trusting session is still
+        // signed in, so the only new email is the new sign-in security alert to that account.
         Assert.Equal(challengesBefore, await _db.MfaChallenges.CountAsync());
-        Assert.Equal(emailsBefore, _queue.Items.Count);
+        Assert.Equal(mfaEmailsBefore, _queue.MfaItems.Count());
+        Assert.Single(_queue.Items, i => i.Kind == EmailJobKind.NewSignInSecurityAlert);
         Assert.True(await _db.UserSessions.AnyAsync(s => s.Id == result.Data.SessionId && s.UserId == user.Id && s.RevokedAt == null));
         Assert.True(await _db.AuditLogs.AnyAsync(l =>
             l.UserId == user.Id && l.ActionType == AuditActionType.Login && l.Description.Contains("trusted device — MFA bypassed")));
