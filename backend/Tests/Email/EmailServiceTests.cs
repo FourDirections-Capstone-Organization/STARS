@@ -96,21 +96,58 @@ public class EmailServiceTests
     }
 
     [Fact]
-    public void BuildWelcomeEmail_UsesConfiguredFrontendUrl()
+    public void BuildWelcomeEmail_UsesConfiguredCentralLoginUrl()
     {
         var service = CreateService(
             new SmtpSettings(),
             new Dictionary<string, string?>
             {
-                ["AppSettings:FrontendUrl"] = "https://stars.example.com"
+                ["AppSettings:FrontendUrl"] = "https://stars.example.com",
+                ["AppSettings:CentralLoginUrl"] = "https://portal.example.com/login"
             });
 
         var (subject, body) = service.BuildWelcomeEmail("Alice", "EMP-001", "Temp123!");
 
         Assert.Contains("Welcome to STARS", subject);
-        Assert.Contains("https://stars.example.com", body);
+        Assert.Contains("href='https://portal.example.com/login'", body);
+        Assert.DoesNotContain("https://stars.example.com", body);
         Assert.Contains("EMP-001", body);
         Assert.Contains("Temp123!", body);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public void BuildWelcomeEmail_DefaultsToUnifiedLoginPortal_WhenCentralLoginUrlMissing(string? configured)
+    {
+        var service = CreateService(
+            new SmtpSettings(),
+            new Dictionary<string, string?>
+            {
+                ["AppSettings:FrontendUrl"] = "https://stars.example.com",
+                ["AppSettings:CentralLoginUrl"] = configured
+            });
+
+        var (_, body) = service.BuildWelcomeEmail("Alice", "EMP-001", "Temp123!");
+
+        Assert.Contains("href='https://speedex-system.vercel.app/login'", body);
+        Assert.DoesNotContain("https://stars.example.com", body);
+    }
+
+    [Fact]
+    public void BuildWelcomeEmail_HtmlEncodesCentralLoginUrl()
+    {
+        var service = CreateService(
+            new SmtpSettings(),
+            new Dictionary<string, string?>
+            {
+                ["AppSettings:CentralLoginUrl"] = "https://portal.example.com/login?a=1&b='x'"
+            });
+
+        var (_, body) = service.BuildWelcomeEmail("Alice", "EMP-001", "Temp123!");
+
+        Assert.Contains("https://portal.example.com/login?a=1&amp;b=&#39;x&#39;", body);
+        Assert.DoesNotContain("b='x'", body);
     }
 
     [Fact]
