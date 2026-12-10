@@ -659,15 +659,14 @@ const getActivityDescription = (log: any, teamMembers?: TeamMember[]): string =>
     const actionKey = String(log.actionType || log.activityType || '');
     const action = formatActionType(actionKey);
     const entity = log.targetEntity || 'record';
-    const idSnippet = log.targetEntityId ? ` (#${String(log.targetEntityId).slice(0, 8)})` : '';
 
     switch (actionKey) {
         case 'Create':
-            return `${actor} created new ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} created new ${entity.toLowerCase()}`;
         case 'Update':
-            return `${actor} updated ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} updated ${entity.toLowerCase()}`;
         case 'Delete':
-            return `${actor} deleted ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} deleted ${entity.toLowerCase()}`;
         case 'StatusChange':
             return `${actor} changed ${entity.toLowerCase()} status${log.newValue ? ` to "${log.newValue}"` : ''}`;
         case 'Login':
@@ -675,7 +674,7 @@ const getActivityDescription = (log: any, teamMembers?: TeamMember[]): string =>
         case 'Logout':
             return `${actor} logged out`;
         case 'Upload':
-            return `${actor} uploaded attachment for ${entity.toLowerCase()}${idSnippet}`;
+            return `${actor} uploaded attachment for ${entity.toLowerCase()}`;
         case 'Export':
             return `${actor} exported ${entity.toLowerCase()} report data`;
         case 'AccessDenied':
@@ -685,7 +684,7 @@ const getActivityDescription = (log: any, teamMembers?: TeamMember[]): string =>
         case 'DuplicateOverride':
             return `${actor} confirmed duplicate task override`;
         default:
-            return `${actor} performed ${action} on ${entity}${idSnippet}`;
+            return `${actor} performed ${action} on ${entity}`;
     }
 };
 
@@ -12356,9 +12355,7 @@ export default function OpsAdminDashboard() {
                                 const activityDesc = getActivityDescription(log, teamMembers);
                                 const empName = log.actorName || log.userName || (log.firstName ? [log.firstName, log.middleName, log.lastName].filter(Boolean).join(' ') : '');
                                 const displayName = empName || 'System';
-                                const shortId = log.userId ? `${String(log.userId).slice(0, 8)}…` : '—';
                                 const createdAt = log.timestamp || log.createdAt;
-                                const affectedId = log.targetEntityId ? `${String(log.targetEntityId).slice(0, 8)}…` : null;
 
                                 return (
                                     <tr key={log.id || log.activityLogId || `${createdAt}-${log.actionType}`}>
@@ -12370,9 +12367,6 @@ export default function OpsAdminDashboard() {
                                                         · {log.actorRole}
                                                     </span>
                                                 )}
-                                            </div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                {shortId}
                                             </div>
                                         </td>
                                         <td>
@@ -12419,16 +12413,9 @@ export default function OpsAdminDashboard() {
                                         </td>
                                         <td style={{ fontSize: 13 }}>
                                             {log.targetEntity ? (
-                                                <>
-                                                    <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                                                        {log.targetEntity}
-                                                    </div>
-                                                    {affectedId && (
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
-                                                            ID: {affectedId}
-                                                        </div>
-                                                    )}
-                                                </>
+                                                <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                                    {log.targetEntity}
+                                                </div>
                                             ) : (
                                                 <span style={{ color: 'var(--text-muted)' }}>—</span>
                                             )}
