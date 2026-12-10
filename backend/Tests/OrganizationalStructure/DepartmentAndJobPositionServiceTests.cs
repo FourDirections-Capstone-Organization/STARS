@@ -447,6 +447,358 @@ public class DepartmentAndJobPositionServiceTests
         Assert.IsType<BadRequestObjectResult>(await controller.Activate(orphaned.Id));
         Assert.IsType<NotFoundObjectResult>(await controller.Activate(Guid.NewGuid()));
     }
+
+    [Fact]
+    public async Task DepartmentDelete_NonManager_IsRejected_AndDepartmentStaysActive()
+    {
+        var f = await CreateFixtureAsync();
+        var dept = NewDepartment("Night Ops Team");
+        var staff = NewUser(UserRole.Coordinator);
+        f.Db.Departments.Add(dept);
+        f.Db.Users.Add(staff);
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Departments.DeleteAsync(dept.Id, staff.Id);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Only Managers are allowed to modify department groupings", result.Message);
+        Assert.False((await f.Departments.DeleteAsync(dept.Id, Guid.NewGuid())).IsSuccess);
+        Assert.True((await f.Db.Departments.AsNoTracking().SingleAsync(d => d.Id == dept.Id)).IsActive);
+    }
+}
+
+/// <summary>
+/// Startup seeding (SeedDefaultDepartmentsAsync / SeedDefaultPositionsAsync) runs on every
+/// backend restart. Calling the seeders again simulates a restart or idle recycle; it must not
+/// undo Manager activations or deactivations, or move people out of active departments.
+/// </summary>
+public class DepartmentStartupSeedingTests
+{
+    private const string Coord = "Coordinator & Customer Service Team";
+    private const string Dispatch = "Dispatch Team";
+    private const string Forwarding = "Forwarding Team";
+
+    private static Department NewDepartment(string name, bool isActive = true) =>
+        DepartmentAndJobPositionServiceTests.NewDepartment(name, isActive);
+
+    private static JobPosition NewPosition(string name, Guid departmentId, bool isActive = true) =>
+        DepartmentAndJobPositionServiceTests.NewPosition(name, departmentId, isActive);
+
+    private static User NewUser(UserRole role, Guid? departmentId = null, Guid? jobPositionId = null,
+        bool isActive = true, bool isDeactivated = false) =>
+        DepartmentAndJobPositionServiceTests.NewUser(role, departmentId, jobPositionId, isActive, isDeactivated);
+
+    private static async Task RestartAsync(DepartmentService service)
+    {
+        await service.SeedDefaultDepartmentsAsync();
+        await service.SeedDefaultPositionsAsync();
+    }
+
+    private static async Task<Department> StoredAsync(AppDbContext db, Guid id) =>
+        await db.Departments.AsNoTracking().SingleAsync(d => d.Id == id);
+
+    private static async Task<Guid?> DepartmentOfAsync(AppDbContext db, Guid userId) =>
+        (await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId)).DepartmentId;
+
+    private static async Task<Guid> ActiveIdAsync(AppDbContext db, string name) =>
+        (await db.Departments.AsNoTracking().SingleAsync(d => d.Name == name && d.IsActive)).Id;
+
+    /// <summary>Counts SaveChanges calls so a test can assert that an already-seeded restart writes nothing.</summary>
+    private sealed class SaveCounter : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public int Saves { get; private set; }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Saves++;
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    // ─── EC-1 / EC-3: reactivation survives restarts ──────────────────────────
+
+    [Fact]
+    public async Task Restart_AfterReactivation_LegacyAndCustomDepartmentsStayActive_WithUsersAndPositions()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        await RestartAsync(f.Departments);
+
+        var accounting = NewDepartment("Accounting Team", isActive: false);
+        var forwardingLegacy = NewDepartment("Forwarding and Delivery Team", isActive: false);
+        var custom = NewDepartment("Night Ops Team", isActive: false);
+        f.Db.Departments.AddRange(accounting, forwardingLegacy, custom);
+        await f.Db.SaveChangesAsync();
+
+        foreach (var dept in new[] { accounting, forwardingLegacy, custom })
+            Assert.True((await f.Departments.ActivateAsync(dept.Id, f.Manager.Id)).IsSuccess);
+
+        var accountant = NewPosition("Accountant", accounting.Id);
+        var nightLead = NewPosition("Night Lead", custom.Id);
+        var accountUser = NewUser(UserRole.Coordinator, accounting.Id, accountant.Id);
+        var nightUser = NewUser(UserRole.Dispatcher, custom.Id, nightLead.Id);
+        var deliveryUser = NewUser(UserRole.Courier, forwardingLegacy.Id);
+        f.Db.JobPositions.AddRange(accountant, nightLead);
+        f.Db.Users.AddRange(accountUser, nightUser, deliveryUser);
+        await f.Db.SaveChangesAsync();
+
+        // Several restarts / idle recycles in a row.
+        for (var i = 0; i < 3; i++)
+            await RestartAsync(f.Departments);
+
+        Assert.True((await StoredAsync(f.Db, accounting.Id)).IsActive);
+        Assert.True((await StoredAsync(f.Db, forwardingLegacy.Id)).IsActive);
+        Assert.True((await StoredAsync(f.Db, custom.Id)).IsActive);
+        Assert.Equal(accounting.Id, await DepartmentOfAsync(f.Db, accountUser.Id));
+        Assert.Equal(custom.Id, await DepartmentOfAsync(f.Db, nightUser.Id));
+        Assert.Equal(forwardingLegacy.Id, await DepartmentOfAsync(f.Db, deliveryUser.Id));
+        Assert.Equal(accounting.Id, (await f.Db.JobPositions.AsNoTracking().SingleAsync(p => p.Id == accountant.Id)).DepartmentId);
+        Assert.Equal(custom.Id, (await f.Db.JobPositions.AsNoTracking().SingleAsync(p => p.Id == nightLead.Id)).DepartmentId);
+
+        var listed = await f.Departments.GetAllAsync(1, 100);
+        Assert.Contains(listed.Data!.Items, d => d.Id == custom.Id && d.IsActive && d.UserCount == 1 && d.PositionCount == 1);
+    }
+
+    // ─── EC-2: newly created custom department ────────────────────────────────
+
+    [Fact]
+    public async Task Restart_NewCustomDepartment_StaysActive_AndKeepsUsersAndPositions()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        await RestartAsync(f.Departments);
+
+        var created = await f.Departments.CreateAsync(new CreateDepartmentDTO { Name = "Warehouse Team" }, f.Manager.Id);
+        Assert.True(created.IsSuccess);
+        var deptId = created.Data!.Id;
+        var picker = NewPosition("Picker", deptId);
+        var users = new[] { NewUser(UserRole.Courier, deptId, picker.Id), NewUser(UserRole.Encoder, deptId, picker.Id) };
+        f.Db.JobPositions.Add(picker);
+        f.Db.Users.AddRange(users);
+        await f.Db.SaveChangesAsync();
+
+        await RestartAsync(f.Departments);
+
+        Assert.True((await StoredAsync(f.Db, deptId)).IsActive);
+        foreach (var u in users)
+            Assert.Equal(deptId, await DepartmentOfAsync(f.Db, u.Id));
+        Assert.Equal(deptId, (await f.Db.JobPositions.AsNoTracking().SingleAsync(p => p.Id == picker.Id)).DepartmentId);
+    }
+
+    // ─── EC-4: Manager deactivation of a default department is respected ─────
+
+    [Fact]
+    public async Task Restart_DeactivatedDefaultDepartment_StaysInactive_AndGetsNoNewPositions()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        f.Db.Departments.Add(NewDepartment(Dispatch));
+        await f.Db.SaveChangesAsync();
+        await f.Departments.SeedDefaultDepartmentsAsync();
+        var dispatchId = await ActiveIdAsync(f.Db, Dispatch);
+
+        Assert.True((await f.Departments.DeleteAsync(dispatchId, f.Manager.Id)).IsSuccess);
+        await RestartAsync(f.Departments);
+        await RestartAsync(f.Departments);
+
+        Assert.False((await StoredAsync(f.Db, dispatchId)).IsActive);
+        Assert.Equal(1, await f.Db.Departments.CountAsync(d => d.Name == Dispatch));
+        Assert.False(await f.Db.JobPositions.AnyAsync(p => p.DepartmentId == dispatchId));
+        // The other two defaults still get their positions (2 + 4).
+        Assert.Equal(6, await f.Db.JobPositions.CountAsync());
+    }
+
+    // ─── EC-5: fresh database ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Restart_FreshDatabase_SeedsThreeDefaultDepartmentsAndNinePositions()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+
+        await RestartAsync(f.Departments);
+
+        var depts = await f.Db.Departments.AsNoTracking().ToListAsync();
+        Assert.Equal(new[] { Coord, Dispatch, Forwarding }, depts.Select(d => d.Name).OrderBy(n => n));
+        Assert.All(depts, d => Assert.True(d.IsActive));
+        Assert.All(depts, d => Assert.False(string.IsNullOrEmpty(d.Description)));
+        Assert.Equal(9, await f.Db.JobPositions.CountAsync(p => p.IsActive));
+        // The fixture Manager had no department: assigned to the coordinator department.
+        Assert.Equal(await ActiveIdAsync(f.Db, Coord), await DepartmentOfAsync(f.Db, f.Manager.Id));
+    }
+
+    // ─── EC-6: duplicate default names ────────────────────────────────────────
+
+    [Fact]
+    public async Task Restart_DuplicateDefaultNames_DoesNotThrow_AndUsesTheActiveRow()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        var oldDispatch = NewDepartment(Dispatch, isActive: false);
+        var dispatch = NewDepartment(Dispatch);
+        var dispatcher = NewUser(UserRole.Dispatcher);
+        f.Db.Departments.AddRange(oldDispatch, dispatch);
+        f.Db.Users.Add(dispatcher);
+        await f.Db.SaveChangesAsync();
+
+        var ex = await Record.ExceptionAsync(() => RestartAsync(f.Departments));
+
+        Assert.Null(ex);
+        Assert.Equal(2, await f.Db.Departments.CountAsync(d => d.Name == Dispatch));
+        Assert.False((await StoredAsync(f.Db, oldDispatch.Id)).IsActive);
+        Assert.Equal(dispatch.Id, await DepartmentOfAsync(f.Db, dispatcher.Id));
+        Assert.Equal(3, await f.Db.JobPositions.CountAsync(p => p.DepartmentId == dispatch.Id));
+        Assert.False(await f.Db.JobPositions.AnyAsync(p => p.DepartmentId == oldDispatch.Id));
+    }
+
+    [Fact]
+    public async Task Restart_DefaultNameWithDifferentCasing_IsNotDuplicated()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        var lower = NewDepartment("dispatch team");
+        f.Db.Departments.Add(lower);
+        await f.Db.SaveChangesAsync();
+
+        await RestartAsync(f.Departments);
+
+        Assert.Equal(1, await f.Db.Departments.CountAsync(d => d.Name.ToLower() == "dispatch team"));
+        Assert.Equal(3, await f.Db.JobPositions.CountAsync(p => p.DepartmentId == lower.Id));
+    }
+
+    // ─── EC-7 / EC-8: orphaned users only ─────────────────────────────────────
+
+    [Fact]
+    public async Task Restart_AssignsOnlyOrphanedActiveUsers_ByRole()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        var legacy = NewDepartment("Legacy Team", isActive: false);
+        var custom = NewDepartment("Custom Team");
+        f.Db.Departments.AddRange(legacy, custom);
+        var unassignedDispatcher = NewUser(UserRole.Dispatcher);
+        var courierInInactiveDept = NewUser(UserRole.Courier, legacy.Id);
+        var encoderUnassigned = NewUser(UserRole.Encoder);
+        var coordinatorInCustom = NewUser(UserRole.Coordinator, custom.Id);
+        var courierInCustom = NewUser(UserRole.Courier, custom.Id);
+        var deactivatedUnassigned = NewUser(UserRole.Dispatcher, isActive: true, isDeactivated: true);
+        var inactiveInLegacy = NewUser(UserRole.Courier, legacy.Id, isActive: false);
+        f.Db.Users.AddRange(unassignedDispatcher, courierInInactiveDept, encoderUnassigned,
+            coordinatorInCustom, courierInCustom, deactivatedUnassigned, inactiveInLegacy);
+        await f.Db.SaveChangesAsync();
+
+        await RestartAsync(f.Departments);
+
+        var coordId = await ActiveIdAsync(f.Db, Coord);
+        var dispatchId = await ActiveIdAsync(f.Db, Dispatch);
+        var forwardingId = await ActiveIdAsync(f.Db, Forwarding);
+        Assert.Equal(coordId, await DepartmentOfAsync(f.Db, f.Manager.Id));
+        Assert.Equal(dispatchId, await DepartmentOfAsync(f.Db, unassignedDispatcher.Id));
+        Assert.Equal(forwardingId, await DepartmentOfAsync(f.Db, courierInInactiveDept.Id));
+        Assert.Equal(forwardingId, await DepartmentOfAsync(f.Db, encoderUnassigned.Id));
+        Assert.Equal(custom.Id, await DepartmentOfAsync(f.Db, coordinatorInCustom.Id));
+        Assert.Equal(custom.Id, await DepartmentOfAsync(f.Db, courierInCustom.Id));
+        Assert.Null(await DepartmentOfAsync(f.Db, deactivatedUnassigned.Id));
+        Assert.Equal(legacy.Id, await DepartmentOfAsync(f.Db, inactiveInLegacy.Id));
+        Assert.True((await StoredAsync(f.Db, custom.Id)).IsActive);
+        Assert.False((await StoredAsync(f.Db, legacy.Id)).IsActive);
+    }
+
+    [Fact]
+    public async Task Restart_RoleDepartmentInactive_FallsBackToAnotherActiveDefault()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        var coord = NewDepartment(Coord);
+        f.Db.Departments.AddRange(coord, NewDepartment(Dispatch, isActive: false), NewDepartment(Forwarding, isActive: false));
+        var dispatcher = NewUser(UserRole.Dispatcher);
+        var courier = NewUser(UserRole.Courier);
+        f.Db.Users.AddRange(dispatcher, courier);
+        await f.Db.SaveChangesAsync();
+
+        await RestartAsync(f.Departments);
+
+        Assert.Equal(coord.Id, await DepartmentOfAsync(f.Db, dispatcher.Id));
+        Assert.Equal(coord.Id, await DepartmentOfAsync(f.Db, courier.Id));
+        Assert.Equal(3, await f.Db.Departments.CountAsync());
+    }
+
+    [Fact]
+    public async Task Restart_AllDefaultDepartmentsInactive_DoesNotThrow_AndLeavesUsersUnassigned()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        f.Db.Departments.AddRange(
+            NewDepartment(Coord, isActive: false),
+            NewDepartment(Dispatch, isActive: false),
+            NewDepartment(Forwarding, isActive: false));
+        var dispatcher = NewUser(UserRole.Dispatcher);
+        f.Db.Users.Add(dispatcher);
+        await f.Db.SaveChangesAsync();
+
+        var ex = await Record.ExceptionAsync(() => RestartAsync(f.Departments));
+
+        Assert.Null(ex);
+        Assert.Null(await DepartmentOfAsync(f.Db, dispatcher.Id));
+        Assert.False(await f.Db.Departments.AnyAsync(d => d.IsActive));
+        Assert.Equal(0, await f.Db.JobPositions.CountAsync());
+    }
+
+    // ─── Idempotency ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SeedDefaultPositions_RunTwice_InsertsNineOnce_AndKeepsDeactivatedDefaults()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        await f.Departments.SeedDefaultDepartmentsAsync();
+
+        await f.Departments.SeedDefaultPositionsAsync();
+        Assert.Equal(9, await f.Db.JobPositions.CountAsync());
+
+        // A Manager deactivates one default position; a restart must not recreate or reactivate it.
+        var encoder = await f.Db.JobPositions.SingleAsync(p => p.Name == "Encoder");
+        Assert.True((await f.Positions.DeleteAsync(encoder.Id)).IsSuccess);
+
+        await f.Departments.SeedDefaultPositionsAsync();
+        await f.Departments.SeedDefaultPositionsAsync();
+
+        Assert.Equal(9, await f.Db.JobPositions.CountAsync());
+        Assert.False((await f.Db.JobPositions.AsNoTracking().SingleAsync(p => p.Id == encoder.Id)).IsActive);
+        // "Operational Admin" exists once in each of Dispatch and Forwarding.
+        Assert.Equal(2, await f.Db.JobPositions.CountAsync(p => p.Name == "Operational Admin"));
+    }
+
+    [Fact]
+    public async Task Restart_AlreadySeeded_WritesNothing()
+    {
+        var counter = new SaveCounter();
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .AddInterceptors(counter)
+            .Options);
+        var service = new DepartmentService(db, new Mock<IAuditLogService>().Object);
+        db.Users.Add(NewUser(UserRole.Coordinator));
+        db.Departments.Add(NewDepartment("Custom Team"));
+        await db.SaveChangesAsync();
+
+        await RestartAsync(service);
+        var savesAfterFirstStart = counter.Saves;
+
+        await RestartAsync(service);
+        await RestartAsync(service);
+
+        Assert.Equal(savesAfterFirstStart, counter.Saves);
+        Assert.False(db.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task Restart_EmptyDefaultDescription_IsBackfilled_WithoutChangingIsActive()
+    {
+        var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
+        var forwarding = NewDepartment(Forwarding, isActive: false);
+        f.Db.Departments.Add(forwarding);
+        await f.Db.SaveChangesAsync();
+
+        await f.Departments.SeedDefaultDepartmentsAsync();
+
+        var stored = await StoredAsync(f.Db, forwarding.Id);
+        Assert.False(stored.IsActive);
+        Assert.False(string.IsNullOrEmpty(stored.Description));
+    }
 }
 
 /// <summary>
@@ -564,5 +916,92 @@ public class OrgStructureQueryBenchmarkTests
         Assert.True(posListMs < LatencyThresholdMs, $"JobPosition GetAllAsync took {posListMs:F1} ms");
         Assert.True(deptExistsMs < LatencyThresholdMs, $"Department DeleteAsync (EXISTS check) took {deptExistsMs:F1} ms");
         Assert.True(posExistsMs < LatencyThresholdMs, $"JobPosition DeleteAsync (EXISTS check) took {posExistsMs:F1} ms");
+    }
+
+    private const int SeedBenchmarkDepartments = 200;
+    private const int SeedBenchmarkPositions = 500;
+    private const int SeedBenchmarkUsers = 1000;
+    private const int SeedBenchmarkOrphans = 100;
+
+    private sealed record SeedBenchmarkData(
+        DepartmentAndJobPositionServiceTests.Fixture Fixture,
+        List<Department> Departments,
+        List<JobPosition> Positions,
+        List<User> Users);
+
+    private static async Task<SeedBenchmarkData> CreateSeedBenchmarkDataAsync()
+    {
+        var f = await CreateFixtureAsync();
+        // Every 4th custom department is inactive; the rest are active (custom or reactivated).
+        var departments = Enumerable.Range(0, SeedBenchmarkDepartments)
+            .Select(i => NewDepartment($"Custom Department {i:D3}", isActive: i % 4 != 0))
+            .ToList();
+        var activeDepartments = departments.Where(d => d.IsActive).ToList();
+        var positions = Enumerable.Range(0, SeedBenchmarkPositions)
+            .Select(i => NewPosition($"Custom Position {i:D3}", departments[i % SeedBenchmarkDepartments].Id))
+            .ToList();
+        var users = Enumerable.Range(0, SeedBenchmarkUsers)
+            .Select(i => NewUser(UserRole.Courier, i < SeedBenchmarkOrphans ? null : activeDepartments[i % activeDepartments.Count].Id, null))
+            .ToList();
+        f.Db.Departments.AddRange(departments);
+        f.Db.JobPositions.AddRange(positions);
+        f.Db.Users.AddRange(users);
+        await f.Db.SaveChangesAsync();
+        // Program.cs seeds from a fresh DI scope, so the change tracker starts empty.
+        f.Db.ChangeTracker.Clear();
+        return new SeedBenchmarkData(f, departments, positions, users);
+    }
+
+    private static async Task<double> TimeSeedingMsAsync(DepartmentService service)
+    {
+        var sw = Stopwatch.StartNew();
+        await service.SeedDefaultDepartmentsAsync();
+        await service.SeedDefaultPositionsAsync();
+        sw.Stop();
+        return sw.Elapsed.TotalMilliseconds;
+    }
+
+    [Fact]
+    public async Task Benchmark_StartupSeeding_WithManyCustomDepartments_StaysUnderThreshold_AndChangesNothingCustom()
+    {
+        // Warm-up first start (not measured) so JIT and EF model building are excluded.
+        await TimeSeedingMsAsync((await CreateSeedBenchmarkDataAsync()).Fixture.Departments);
+
+        // First start, best of three fresh databases: inserts the 3 default departments and
+        // 9 positions and assigns the unassigned users.
+        SeedBenchmarkData data = null!;
+        var firstStartMs = double.MaxValue;
+        for (var i = 0; i < 3; i++)
+        {
+            data = await CreateSeedBenchmarkDataAsync();
+            firstStartMs = Math.Min(firstStartMs, await TimeSeedingMsAsync(data.Fixture.Departments));
+        }
+        var (f, departments, positions, users) = (data.Fixture, data.Departments, data.Positions, data.Users);
+
+        // Later restarts: nothing left to do.
+        var restartMs = await BestOfThreeMsAsync(async () =>
+        {
+            await f.Departments.SeedDefaultDepartmentsAsync();
+            await f.Departments.SeedDefaultPositionsAsync();
+        });
+
+        _output.WriteLine($"Startup seeding benchmark ({SeedBenchmarkDepartments} custom depts / {SeedBenchmarkPositions} positions / " +
+            $"{SeedBenchmarkUsers} users, {SeedBenchmarkOrphans} unassigned): first start {firstStartMs:F2} ms; " +
+            $"already-seeded restart (best of 3) {restartMs:F2} ms");
+
+        // Correctness: custom departments keep their state, members and positions.
+        var stored = await f.Db.Departments.AsNoTracking().ToDictionaryAsync(d => d.Id);
+        Assert.Equal(SeedBenchmarkDepartments + 3, stored.Count);
+        Assert.All(departments, d => Assert.Equal(d.IsActive, stored[d.Id].IsActive));
+        var forwardingId = stored.Values.Single(d => d.Name == "Forwarding Team").Id;
+        var userDepts = await f.Db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.DepartmentId);
+        Assert.All(users.Skip(SeedBenchmarkOrphans), u => Assert.Equal(u.DepartmentId, userDepts[u.Id]));
+        Assert.All(users.Take(SeedBenchmarkOrphans), u => Assert.Equal(forwardingId, userDepts[u.Id]));
+        var positionDepts = await f.Db.JobPositions.AsNoTracking().ToDictionaryAsync(p => p.Id, p => p.DepartmentId);
+        Assert.Equal(SeedBenchmarkPositions + 9, positionDepts.Count);
+        Assert.All(positions, p => Assert.Equal(p.DepartmentId, positionDepts[p.Id]));
+
+        Assert.True(firstStartMs < LatencyThresholdMs, $"First-start seeding took {firstStartMs:F1} ms");
+        Assert.True(restartMs < LatencyThresholdMs, $"Already-seeded restart seeding took {restartMs:F1} ms");
     }
 }

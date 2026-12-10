@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import OrgStructureTab from '../Pages/SystemAdmin_Dashboard/OrgStructureTab/OrgStructureTab';
 import api from '../api';
 import { ToastProvider } from '../components/Toast/Toast';
@@ -215,5 +215,106 @@ describe('OrgStructureTab deactivated filters and reactivation', () => {
         // Failed reactivation: no refresh, and the position stays in the deactivated list.
         expect(getUrls()).toEqual([]);
         expect(screen.getByText('Archivist')).toBeInTheDocument();
+    });
+});
+
+describe('OrgStructureTab confirmation modal in-flight guard', () => {
+    // A PATCH that stays pending until the test resolves it.
+    const deferPatch = () => {
+        let resolve!: (value: unknown) => void;
+        (api.patch as any).mockImplementation(() => new Promise(r => { resolve = r; }));
+        return () => resolve({ data: { isSuccess: true } });
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        window.history.pushState({}, '', '/');
+        (api.get as any).mockImplementation((url: string) => {
+            if (url.startsWith('/api/Department')) return Promise.resolve(paged(departments));
+            if (url.startsWith('/api/job-positions')) return Promise.resolve(paged(positions));
+            if (url.startsWith('/api/user')) return Promise.resolve({ data: employees });
+            if (url.startsWith('/api/Team')) return Promise.resolve({ data: { data: { items: [] } } });
+            return Promise.resolve({ data: [] });
+        });
+    });
+
+    it('department Reactivate shows a loading state and sends one PATCH despite repeated clicks', async () => {
+        const resolvePatch = deferPatch();
+        renderTab();
+        await openSubTab('Departments');
+        fireEvent.change(await screen.findByTestId('departments-status-filter'), { target: { value: 'inactive' } });
+        fireEvent.click(await screen.findByTestId('department-reactivate-btn'));
+
+        const dialog = await screen.findByRole('dialog');
+        const confirmBtn = within(dialog).getByRole('button', { name: 'Reactivate' });
+
+        // Two clicks in the same tick, before React re-renders the disabled button.
+        act(() => {
+            confirmBtn.click();
+            confirmBtn.click();
+        });
+
+        const processing = await within(dialog).findByRole('button', { name: /Processing/ });
+        expect(processing).toBeDisabled();
+        expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+
+        // Further clicks, Enter and Escape while the request is in flight change nothing.
+        fireEvent.click(processing);
+        fireEvent.keyDown(document, { key: 'Enter' });
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        expect(api.patch).toHaveBeenCalledTimes(1);
+        expect(api.patch).toHaveBeenCalledWith('/api/Department/dept-2/activate');
+
+        await act(async () => { resolvePatch(); });
+
+        expect(await screen.findByText('Department reactivated.')).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(api.patch).toHaveBeenCalledTimes(1);
+    });
+
+    it('position Reactivate shows a loading state and sends one PATCH despite repeated clicks', async () => {
+        const resolvePatch = deferPatch();
+        renderTab();
+        await openSubTab('Job Positions');
+        fireEvent.click(await screen.findByTestId('positions-show-deactivated-btn'));
+        fireEvent.click(within((await screen.findByText('Legacy Clerk')).closest('tr')!).getByLabelText('Actions'));
+        fireEvent.click(await screen.findByRole('button', { name: /Reactivate/ }));
+
+        const dialog = await screen.findByRole('dialog');
+        const confirmBtn = within(dialog).getByRole('button', { name: 'Reactivate' });
+        act(() => {
+            confirmBtn.click();
+            confirmBtn.click();
+        });
+
+        expect(await within(dialog).findByRole('button', { name: /Processing/ })).toBeDisabled();
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        expect(api.patch).toHaveBeenCalledTimes(1);
+
+        await act(async () => { resolvePatch(); });
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(api.patch).toHaveBeenCalledTimes(1);
+        expect(api.patch).toHaveBeenCalledWith('/api/job-positions/pos-2/activate');
+    });
+
+    it('modal returns to its normal state after a failed reactivation', async () => {
+        (api.patch as any).mockRejectedValue({ response: { status: 400, data: { message: 'Department is already active' } } });
+        renderTab();
+        await openSubTab('Departments');
+        fireEvent.change(await screen.findByTestId('departments-status-filter'), { target: { value: 'inactive' } });
+        fireEvent.click(await screen.findByTestId('department-reactivate-btn'));
+        fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reactivate' }));
+
+        expect(await screen.findByText('Department is already active')).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        // Opening it again shows an enabled confirm button, not a stuck loading state.
+        fireEvent.click(screen.getByTestId('department-reactivate-btn'));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByRole('button', { name: 'Reactivate' })).toBeEnabled();
+        expect(within(dialog).queryByRole('button', { name: /Processing/ })).not.toBeInTheDocument();
     });
 });
