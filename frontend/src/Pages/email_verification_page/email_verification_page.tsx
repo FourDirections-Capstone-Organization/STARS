@@ -14,6 +14,8 @@ function VerifyEmail() {
     // The backend issues temporary login credentials on first verification only;
     // re-verifying a changed email of an onboarded user sends none.
     const [credentialsSent, setCredentialsSent] = useState(false);
+    // A verified account's email change: the backend's message names the address now in use
+    const [emailChangeMessage, setEmailChangeMessage] = useState("");
     const [resendEmail, setResendEmail] = useState("");
     const [resending, setResending] = useState(false);
     const [resendSuccess, setResendSuccess] = useState(false);
@@ -61,7 +63,9 @@ function VerifyEmail() {
             try {
                 const res = await api.post('/api/email-verification/verify', { token });
                 if (res.data?.isSuccess) {
-                    setCredentialsSent(/credentials/i.test(res.data?.message ?? ""));
+                    const message: string = res.data?.message ?? "";
+                    setCredentialsSent(/credentials/i.test(message));
+                    setEmailChangeMessage(/email change verified/i.test(message) ? message : "");
                     setState("success");
                 } else {
                     setErrorMessage(res.data?.message || "Verification failed. The link may have expired or is invalid.");
@@ -158,12 +162,12 @@ function VerifyEmail() {
 
                         <h2 className="ev-header-title">
                             {state === "verifying" && "Verifying Your Email"}
-                            {state === "success" && "Email Verified!"}
+                            {state === "success" && (emailChangeMessage ? "Email Change Verified!" : "Email Verified!")}
                             {state === "error" && "Verification Failed"}
                         </h2>
                         <p className="ev-header-sub">
                             {state === "verifying" && "Please wait while we confirm your address…"}
-                            {state === "success" && "Your account is now fully activated."}
+                            {state === "success" && (emailChangeMessage ? "Your new email address is now active." : "Your account is now fully activated.")}
                             {state === "error" && "We couldn't verify your email address."}
                         </p>
                     </div>
@@ -190,7 +194,9 @@ function VerifyEmail() {
                                     <div>
                                         <p className="ev-alert-title">Verification Successful</p>
                                         <p className="ev-alert-desc">
-                                            {credentialsSent
+                                            {emailChangeMessage
+                                                ? emailChangeMessage
+                                                : credentialsSent
                                                 ? "Your email address has been confirmed and your temporary login credentials have been sent to your inbox. Sign in to set your permanent password and complete onboarding. The temporary password expires in 24 hours."
                                                 : "Your email address has been confirmed. You may now sign in."}
                                         </p>
