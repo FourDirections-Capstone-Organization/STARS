@@ -200,7 +200,7 @@ flowchart LR
 ### Phase 3: KPI & Reports Cleanup — Remove `Legacy SLA Overview` (Fullstack) & Strip Dropdown Emojis
 **Step Branch:** `step-3-remove-legacy-sla-and-report-emojis` (branched from `fix/stakeholder-ui-security-and-org-cleanup`)
 
-- [ ] **3.1 Backend — Remove Exclusive `Legacy SLA Overview` Endpoint, Service Method, DTOs & Tests**
+- [x] **3.1 Backend — Remove Exclusive `Legacy SLA Overview` Endpoint, Service Method, DTOs & Tests**
   - Edit `backend/Controllers/ReportController.cs`: remove `[HttpGet("kpi")] GetKpiTracking(...)` (`L28–68`).
   - Edit `backend/Modules/TaskManagement/IReportService.cs`: remove `GetKpiTrackingAsync` (`L9–14`).
   - Edit `backend/Modules/TaskManagement/ReportService.cs`: remove `GetKpiTrackingAsync` implementation (`L24–150+`).
@@ -210,7 +210,7 @@ flowchart LR
   - Delete exclusive test file:
     - `backend/Tests/Reporting/KPITrackingTests.cs`
   - Edit `backend/Modules/Analytics/KpiCalculationEngine.cs` (`L1096`): clean stale doc comment referencing `ReportService.GetKpiTrackingAsync`.
-- [ ] **3.2 Frontend — Remove `Legacy SLA Overview` UI, State, Toggle & CSS**
+- [x] **3.2 Frontend — Remove `Legacy SLA Overview` UI, State, Toggle & CSS**
   - Edit `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx`:
     - Remove `kpiPage`, `kpiViewMode`, `initialKpiDates`, `kpiFilter`, `kpiData`, `kpiLoading`, `kpiError`, `kpiNoRecords`, `handleKpiGenerate`, `kpiExportFormat`, `handleKpiExport`, `pagedEmployeeKpis`, `totalKpiPages`, and the `kpiViewMode === 'legacy'` auto-load branch (`L5773, L5783, L6289–6370, L6816–6821, L6867–6868`).
     - Render `<KpiDrillDownView />` directly without `viewModeControls` (`L6970–7002`) and delete the entire Legacy SLA Overview JSX block (`L7003–7362`).
@@ -221,7 +221,7 @@ flowchart LR
   - Update affected frontend tests:
     - `frontend/src/test/KpiDrillDown.test.tsx` (remove legacy mode toggle assertions; assert `Legacy SLA Overview` button does not exist).
     - `frontend/src/test/DeliveryAnalyticsAndCompletedStatusFix.test.tsx` (remove obsolete `/api/reports/kpi` mock if unused).
-- [ ] **3.3 Frontend — Remove Unicode Emojis from Reports Tab Dropdowns (Preserve All SVG Icons)**
+- [x] **3.3 Frontend — Remove Unicode Emojis from Reports Tab Dropdowns (Preserve All SVG Icons)**
   - Edit `frontend/src/Pages/OpAdmin_Dashboard/OpAdmin_Dashboard.tsx` (`DateRangeEngineField`, `L5677–5681`):
     - Replace:
       - `📅 Monthly` → `Monthly`
@@ -229,9 +229,18 @@ flowchart LR
       - `🗓️ Annually (Calendar)` → `Annually (Calendar)`
       - `🏢 Fiscal Year (Speedex)` → `Fiscal Year (Speedex)`
   - Audit all other `<select>` / `<option>` and custom dropdowns inside `ReportsTab` to confirm zero Unicode emojis remain while all Lucide/SVG icons (`<Calendar />`, `<Download />`, `<Filter />`, `<FileText />`, `<RotateCcw />`, etc.) remain completely untouched.
-- [ ] **3.4 Phase 3 Verification & Merge**
+- [x] **3.4 Phase 3 Verification & Merge**
   - Run `dotnet build` + `dotnet test` and `npx vitest run` on KPI/Reports tests.
   - Merge `step-3-remove-legacy-sla-and-report-emojis` into `fix/stakeholder-ui-security-and-org-cleanup`.
+
+> [!NOTE]
+> **Phase 3 implementation notes (Dec 10, 2026):**
+> - **Exclusive scope confirmed before deletion:** `/api/reports/kpi`, `GetKpiTrackingAsync`, `KpiTrackingDTO` (incl. `EmployeeKpiDTO`) and `KpiFilterDTO` had no other callers in backend or frontend. `GET /api/reports/kpi/department/{deptId}` is a separate endpoint and stays. `ReportService` still uses `IAuditLogService` in other methods, so the constructor is unchanged.
+> - **Frontend removal:** `kpiPage` (and its reset in the sub-tab effect), `kpiViewMode`, `initialKpiDates`, `kpiFilter`, `kpiData`, `kpiLoading`, `kpiError`, `kpiNoRecords`, `handleKpiGenerate`, `kpiExportFormat`, `handleKpiExport`, `pagedEmployeeKpis`, `totalKpiPages` and the legacy auto-load branch are gone. `KPI Tracking` renders `<KpiDrillDownView departments onNavigateToConfig />` directly. The legacy block's own `📊 KPI Tracking & SLA Performance` heading went with it.
+> - **Emoji audit:** after the 4 `DateRangeEngineField` options were cleaned, no `<option>` in `DateRangeEngineField`/`ReportsTab`, `ExportDropdown`, `SearchableSelect`, `DataTable` or `KpiDrillDown/*` contains an emoji. The emojis still in `ReportsTab` are status pills (e.g. `✅ On-Time`, `🌿 Balanced`), not dropdowns, so they were left as they are.
+> - **Tests:** the legacy toggle test was replaced with EC-8 (no toggle, no `/api/reports/kpi` request) and EC-9 (Date Range Preset options read `Monthly`, `Quarterly`, `Annually (Calendar)`, and no rendered `<option>` matches `\p{Extended_Pictographic}`). `Fiscal Year (Speedex)` only renders with `showFiscalYear`, which no current sub-tab sets. Obsolete `/api/reports/kpi` mocks were removed.
+> - **Dead code removed:** 1,047 lines deleted, 37 added (12 files; 3 deleted).
+> - **Results:** backend `dotnet build` 0 errors; `dotnet test` 2,185/2,185 passed (the 14 tests in the deleted `KPITrackingTests.cs` account for the drop from 2,199). Frontend `npx vitest run` 90 files / 998 tests passed; `npx tsc --noEmit` 222 errors (224 before; 2 pre-existing errors were in the deleted legacy code, no new ones); `npm run build` succeeded.
 
 ---
 
