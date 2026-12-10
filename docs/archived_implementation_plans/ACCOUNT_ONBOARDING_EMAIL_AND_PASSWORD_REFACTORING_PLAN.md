@@ -1,6 +1,6 @@
 # Implementation Plan: Verify-First Staged Account Onboarding Email & CSPRNG Temporary Password Refactoring
 
-**Status:** PENDING FINAL APPROVAL (Do Not Code Yet)  
+**Status:** COMPLETED (2026-12-10)  
 **Problem Statement:** When a Manager creates a new employee account via the STARS Create Account UI (`SystemAdmin_Dashboard.tsx` → `POST /api/User/register`), two architectural and security defects occur:
 1. **Premature Dual-Email Dispatch to Unverified Mailboxes:** `UserService.RegisterAsync` immediately enqueues **two separate emails** (`EmailVerification` + `WelcomeCredentials`) at account creation — sending login credentials (`Employee ID` + temporary password) **before** the employee has verified ownership of the email address. This doubles SMTP overhead at registration, risks leaking valid credentials if an email address is mistyped or unowned, and causes users to open the credentials email first and fail login (`!user.IsEmailVerified`).
 2. **Insecure Randomized Password Generation & Missing Temporary Password Lifecycle Controls:** `UserService.GenerateTempPassword()` uses deterministic `System.Random` (`new Random()`) and a biased LINQ `.OrderBy(_ => random.Next())` shuffle (**CWE-338 / .NET `CA5394`**), temporary passwords have **no expiration window** (violating **NIST SP 800-63B-4** & **OWASP ASVS** temporary-secret rules), `TempPasswordGenerationTests.cs` duplicates the generator locally instead of testing production code, and `BuildWelcomeEmail`/`BuildEmailVerificationEmail` omit HTML encoding (risking `&` corruption in passwords).
@@ -227,7 +227,7 @@ sequenceDiagram
 ---
 
 ### Phase 3: Regression, Edge-Case & Performance Verification, Archival, Report & PR
-- [ ] **Step 3: Full Verification Suite, Edge-Case Audit, Performance Benchmark, Archival & PR**
+- [x] **Step 3: Full Verification Suite, Edge-Case Audit, Performance Benchmark, Archival & PR**
   - **Branch:** `step-3-regression-edge-case-and-perf-verification`
   - **Edge-Case Verification Matrix:**
     - `EC-01`: `RegisterAsync` enqueues **exactly 1** email (`EmailVerification`) and **zero** `WelcomeCredentials` emails.
@@ -251,3 +251,4 @@ sequenceDiagram
     1. Mark all checkboxes `[x]` in this plan and archive it to `docs/archived_implementation_plans/ACCOUNT_ONBOARDING_EMAIL_AND_PASSWORD_REFACTORING_PLAN.md`.
     2. Write comprehensive report to `docs/reports/ACCOUNT_ONBOARDING_EMAIL_AND_PASSWORD_REFACTORING_REPORT.md` covering all created/modified files, regression test results, edge-case matrix results, and performance benchmarks.
     3. Merge verified step branches into `feature/account-email-and-password-refactor`, push feature branch, verify backup branch `backup/main-before-account-email-and-password-refactor` exists on `origin`, and open PR to `origin/main` using `gh pr create` (**zero AI attribution** in commits, PR title, or PR body).
+  - **Result (2026-12-10):** EC-01 to EC-09 were already covered by the Step 1 tests (`UserRegistrationEmailTests`, `TempPasswordGenerationTests`, `TempPasswordExpiryTests`, `EmailServiceTests`); the audit found only EC-10 uncovered, so `EmailQueueItemSecretHygieneTests` was added (2 tests). Logger calls in the changed code record only user id, email and employee number, never a password or token. Release build 0 errors / 0 warnings; backend **2129/2129**; frontend **927/928** with the same pre-existing `AnnouncementExpiryAndArchive` failure (hardcoded 2026-12-10 date, unrelated); frontend production build 0 errors. Benchmark: 10,000 passwords in **37.9 ms** (target < 50 ms); registration enqueues 1 email instead of 2. Archived to `docs/archived_implementation_plans/` and reported in `docs/reports/ACCOUNT_ONBOARDING_EMAIL_AND_PASSWORD_REFACTORING_REPORT.md`.
