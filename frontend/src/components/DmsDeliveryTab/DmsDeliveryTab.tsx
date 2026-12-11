@@ -1136,13 +1136,15 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
             const s = (d.dmsStatus || '').toLowerCase();
             const raw = (d.dmsRawStatus || '').toLowerCase();
             const isDelivered = (s.includes('delivered') || s.includes('completed') || raw.includes('delivered') || raw.includes('completed')) && !s.includes('undelivered');
-            const isTransit = !isDelivered && (s.includes('transit') || s.includes('pickup') || s.includes('route') || s.includes('out') || raw.includes('transit') || raw.includes('out'));
-            const isFailed = !isDelivered && !s.includes('cancel') && (s.includes('fail') || s.includes('undelivered') || raw.includes('fail') || raw.includes('undelivered'));
-            const isPending = !isDelivered && !isTransit && !isFailed && (s.includes('pending') || !d.dmsWaybillNo || raw.includes('pending'));
+            const isCancelled = s.includes('cancel') || raw.includes('cancel');
+            const isTransit = !isDelivered && !isCancelled && (s.includes('transit') || s.includes('pickup') || s.includes('route') || s.includes('out') || raw.includes('transit') || raw.includes('out'));
+            const isFailed = !isDelivered && !isCancelled && (s.includes('fail') || s.includes('undelivered') || raw.includes('fail') || raw.includes('undelivered'));
+            const isPending = !isDelivered && !isCancelled && !isTransit && !isFailed && (s.includes('pending') || !d.dmsWaybillNo || raw.includes('pending'));
 
             if (statusFilter === 'transit' && !isTransit) return false;
             if (statusFilter === 'delivered' && !isDelivered) return false;
             if (statusFilter === 'failed' && !isFailed) return false;
+            if (statusFilter === 'cancelled' && !isCancelled) return false;
             if (statusFilter === 'pending' && !isPending) return false;
 
             // Search query
@@ -2479,23 +2481,38 @@ export const DmsDeliveryTab: React.FC<DmsDeliveryTabProps> = ({
                     )}
                 </div>
 
-                <div className="dms-filter-pills">
-                    {[
-                        { id: 'all', label: `All (${deliveries.length})` },
-                        { id: 'transit', label: `In Transit (${stats.inTransit})` },
-                        { id: 'delivered', label: `Delivered (${stats.delivered})` },
-                        { id: 'failed', label: `Exceptions (${stats.failed})` },
-                        { id: 'pending', label: 'Pending' },
-                    ].map(f => (
-                        <button
-                            key={f.id}
-                            type="button"
-                            className={`dms-filter-btn ${statusFilter === f.id ? 'active' : ''}`}
-                            onClick={() => setStatusFilter(f.id)}
-                        >
-                            {f.label}
-                        </button>
-                    ))}
+                <div className="dms-filter-dropdown-wrap" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <label htmlFor="dms-status-filter-select" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                        Status:
+                    </label>
+                    <select
+                        id="dms-status-filter-select"
+                        data-testid="dms-status-filter-select"
+                        className="dt-filter-select"
+                        value={statusFilter}
+                        onChange={e => setStatusFilter(e.target.value)}
+                        style={{
+                            minWidth: 170,
+                            height: 36,
+                            padding: '0 12px',
+                            borderRadius: 8,
+                            border: '1px solid var(--border, #e2e8f0)',
+                            background: '#ffffff',
+                            color: 'var(--text-primary, #0f172a)',
+                            fontSize: 13,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                        }}
+                    >
+                        <option value="all">All ({deliveries.length})</option>
+                        <option value="transit">In Transit ({stats.inTransit})</option>
+                        <option value="delivered">Delivered ({stats.delivered})</option>
+                        <option value="failed">Exceptions ({stats.failed})</option>
+                        <option value="cancelled">
+                            Cancelled ({deliveries.filter(d => (d.dmsStatus || '').toLowerCase().includes('cancel') || (d.dmsRawStatus || '').toLowerCase().includes('cancel')).length})
+                        </option>
+                        <option value="pending">Pending</option>
+                    </select>
                 </div>
             </div>
 
