@@ -28,7 +28,13 @@ public class DuplicateController : ControllerBase
     [Authorize(Policy = AuthorizationPolicies.CoordinatorAndAbove)]
     public async Task<IActionResult> CheckForDuplicates([FromBody] DuplicateCheckDTO dto)
     {
-        var result = await _duplicateService.CheckForDuplicatesAsync(dto.Title, dto.Description);
+        var result = await _duplicateService.CheckForDuplicatesAsync(
+            dto.Title,
+            dto.Description,
+            dto.ExcludeTaskId,
+            dto.IntegrationSource,
+            dto.ExternalReferenceKey,
+            dto.DmsOrderId);
         return Ok(result);
     }
 
