@@ -417,6 +417,7 @@ using (var scope = app.Services.CreateScope())
         var departmentService = scope.ServiceProvider.GetRequiredService<IDepartmentService>();
         await departmentService.SeedDefaultDepartmentsAsync();
         await departmentService.SeedDefaultPositionsAsync();
+        await departmentService.AssignEncodersToEncodingDepartmentAsync();
 
         var notificationSettingsService = scope.ServiceProvider.GetRequiredService<INotificationSettingsService>();
         await notificationSettingsService.SeedDefaultSettingsAsync();

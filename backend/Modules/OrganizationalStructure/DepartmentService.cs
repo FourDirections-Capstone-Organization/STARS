@@ -602,4 +602,83 @@ public class DepartmentService : IDepartmentService
             await _db.SaveChangesAsync();
         }
     }
+
+    /// <summary>
+    /// Ensures Encoding Department and its Encoder job position are active and assigns all users
+    /// with the Encoder role under Encoding Department (with the Encoder job position). Idempotent.
+    /// </summary>
+    public async System.Threading.Tasks.Task AssignEncodersToEncodingDepartmentAsync()
+    {
+        var allEncodingDepts = await _db.Departments
+            .Where(d => d.Name.ToLower() == EncodingDepartmentName.ToLower())
+            .ToListAsync();
+
+        var encodingDept = PickByName(allEncodingDepts, EncodingDepartmentName, d => d.Name, d => d.IsActive);
+        if (encodingDept is null)
+            return;
+
+        var hasChanges = false;
+        if (!encodingDept.IsActive)
+        {
+            encodingDept.IsActive = true;
+            hasChanges = true;
+        }
+
+        var encodingDeptPositions = await _db.JobPositions
+            .Where(jp => jp.DepartmentId == encodingDept.Id
+                && (jp.Name.ToLower() == "encoder" || jp.Name.ToLower() == "encoding"))
+            .ToListAsync();
+
+        var encoderPos = PickByName(encodingDeptPositions, "Encoder", p => p.Name, p => p.IsActive)
+            ?? PickByName(encodingDeptPositions, "Encoding", p => p.Name, p => p.IsActive);
+
+        if (encoderPos is null)
+        {
+            encoderPos = new JobPosition
+            {
+                Name = "Encoder",
+                DepartmentId = encodingDept.Id,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            };
+            _db.JobPositions.Add(encoderPos);
+            hasChanges = true;
+        }
+        else
+        {
+            if (!string.Equals(encoderPos.Name, "Encoder", StringComparison.Ordinal))
+            {
+                encoderPos.Name = "Encoder";
+                hasChanges = true;
+            }
+            if (!encoderPos.IsActive)
+            {
+                encoderPos.IsActive = true;
+                hasChanges = true;
+            }
+        }
+
+        if (hasChanges)
+        {
+            await _db.SaveChangesAsync();
+        }
+
+        var encodersToUpdate = await _db.Users
+            .Where(u => u.Role == UserRole.Encoder
+                && (u.DepartmentId != encodingDept.Id || u.JobPositionId != encoderPos.Id))
+            .ToListAsync();
+
+        if (encodersToUpdate.Count > 0)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var user in encodersToUpdate)
+            {
+                user.DepartmentId = encodingDept.Id;
+                user.JobPositionId = encoderPos.Id;
+                user.UpdatedAt = now;
+            }
+            await _db.SaveChangesAsync();
+            Console.WriteLine($"[STARTUP] Assigned {encodersToUpdate.Count} Encoder account(s) to Encoding Department.");
+        }
+    }
 }

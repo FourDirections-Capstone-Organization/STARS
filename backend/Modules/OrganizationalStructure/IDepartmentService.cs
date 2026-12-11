@@ -16,4 +16,5 @@ public interface IDepartmentService
     Task<ApiResponseDTO<List<DepartmentRosterDTO>>> GetAllDepartmentRostersAsync();
     System.Threading.Tasks.Task SeedDefaultDepartmentsAsync();
     System.Threading.Tasks.Task SeedDefaultPositionsAsync();
+    System.Threading.Tasks.Task AssignEncodersToEncodingDepartmentAsync();
 }
