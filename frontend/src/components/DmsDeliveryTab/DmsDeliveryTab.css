@@ -1788,7 +1788,7 @@
    ───────────────────────────────────────────────────────────── */
 
 .dms-pod-card {
-    grid-column: 1 / -1;
+    grid-column: auto;
 }
 
 .dms-pod-loading {
