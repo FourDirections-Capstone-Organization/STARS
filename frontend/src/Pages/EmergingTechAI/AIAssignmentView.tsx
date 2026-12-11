@@ -2831,10 +2831,6 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                                 </div>
                                             </div>
                                             <div className="ai-field">
-                                                <label>DMS Order ID</label>
-                                                <input value={dmsMeta.dmsOrderId || '—'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
-                                            </div>
-                                            <div className="ai-field">
                                                 <label>Task Type</label>
                                                 <input value={dmsMeta.taskType || '—'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                             </div>
