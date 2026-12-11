@@ -235,9 +235,52 @@ describe('Create Task Page Dynamic DMS & FOMS Integrations', () => {
 
         expect(await screen.findByTestId('create-task-integration-banner')).toHaveTextContent('FOMS Liquidation Correction Integration — REQ-2026-01');
         expect(screen.getByTestId('foms-liquidation-integration-section')).toBeInTheDocument();
+        expect(screen.queryByText('Voucher / Trip Ref')).not.toBeInTheDocument();
         expect(screen.getAllByDisplayValue('REQ-2026-01').length).toBeGreaterThanOrEqual(1);
         expect(screen.getAllByDisplayValue('Missing OR attachment').length).toBeGreaterThanOrEqual(1);
         expect(screen.queryByTestId('dms-integration-section')).not.toBeInTheDocument();
+    });
+
+    it('renders FOMS Collection Details card and keeps Description concise without DMS delivery section', async () => {
+        render(
+            <AIAssignmentView
+                initialIntegration={{
+                    source: 'foms_collection',
+                    item: {
+                        id: 'col-1',
+                        invoiceNumber: 'INV-2026-099',
+                        clientAccountId: 'CLI-009',
+                        clientName: 'Beta Logistics',
+                        clientContactPerson: 'Juan Dela Cruz',
+                        clientContactNumber: '09171234567',
+                        clientEmail: 'ap@betalogistics.ph',
+                        clientAddress: 'Makati City',
+                        amountDue: 12500,
+                        dueDate: '2026-12-01T00:00:00Z',
+                        daysOverdue: 10,
+                        agingStatus: '1-30',
+                        alertTimestamp: '2026-12-11T00:00:00Z',
+                        remarks: 'Follow up with AP team',
+                    },
+                }}
+            />
+        );
+
+        expect(await screen.findByTestId('create-task-integration-banner')).toHaveTextContent('FOMS Collection Alert Integration — INV-2026-099');
+        const collectionCard = screen.getByTestId('foms-collection-integration-section');
+        expect(collectionCard).toBeInTheDocument();
+        expect(collectionCard).toHaveTextContent('FOMS Collection Details');
+        expect(screen.getByDisplayValue('INV-2026-099')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('CLI-009 (Beta Logistics)')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('₱12,500.00')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('Follow up with AP team')).toBeInTheDocument();
+
+        const descField = screen.getByDisplayValue(/Manual collection follow-up review from FOMS overdue invoice INV-2026-099/i);
+        expect(descField).toBeInTheDocument();
+        expect((descField as HTMLTextAreaElement).value).not.toContain('Amount Due:');
+        expect((descField as HTMLTextAreaElement).value).not.toContain('Client Account:');
+        expect(screen.queryByTestId('dms-integration-section')).not.toBeInTheDocument();
+        expect(screen.queryByText('Assignment Summary')).not.toBeInTheDocument();
     });
 
     it('renders FOMS Client Account integration view and blocks inactive client accounts', async () => {

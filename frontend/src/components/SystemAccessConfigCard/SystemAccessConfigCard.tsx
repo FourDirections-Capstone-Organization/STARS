@@ -70,8 +70,11 @@ export const getRolesForPosition = (positionName?: string, allRoles: string[] = 
         return ['Dispatcher', 'Coordinator'];
     }
 
-    // 4. Encoder / Clerk / Assistant / Staff
-    if (pos.includes('encoder') || pos.includes('clerk') || pos.includes('assistant') || pos.includes('staff')) {
+    // 4. Encoder / Encoding / Clerk / Assistant / Staff
+    if (pos === 'encoding' || pos === 'encoder') {
+        return ['Encoder'];
+    }
+    if (pos.includes('encoding') || pos.includes('encoder') || pos.includes('clerk') || pos.includes('assistant') || pos.includes('staff')) {
         return ['Encoder', 'Coordinator'];
     }
 
@@ -126,6 +129,27 @@ export const getDmsRoleForPosition = (positionName?: string): string => {
     return 'Encoder';
 };
 
+const HIERARCHY_DEPARTMENT_NAMES = ['coordinating department', 'encoding department'] as const;
+
+const getHierarchyPositionsForDept = (deptName?: string): string[] | null => {
+    const norm = (deptName || '').trim().toLowerCase();
+    if (norm === 'coordinating department') return ['manager', 'coordinator'];
+    if (norm === 'encoding department') return ['encoding', 'encoder'];
+    return null;
+};
+
+const getHierarchyRolesForDept = (deptName?: string): string[] | null => {
+    const norm = (deptName || '').trim().toLowerCase();
+    if (norm === 'coordinating department') return ['Manager', 'Coordinator'];
+    if (norm === 'encoding department') return ['Encoder'];
+    return null;
+};
+
+const formatStarsRoleLabel = (roleValue: string): string => {
+    if (roleValue.toLowerCase() === 'encoder') return 'Encoding';
+    return roleValue;
+};
+
 export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
     targetSystems,
     onChangeTargetSystems,
@@ -152,6 +176,20 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
 }) => {
     const selectedCount = targetSystems.length;
 
+    const filteredDepartments = useMemo(() => {
+        const hierarchyMatches = departments.filter(d =>
+            HIERARCHY_DEPARTMENT_NAMES.includes((d.name || '').trim().toLowerCase() as any)
+        );
+        if (hierarchyMatches.length > 0) {
+            return [...hierarchyMatches].sort((a, b) => {
+                const aIdx = HIERARCHY_DEPARTMENT_NAMES.indexOf((a.name || '').trim().toLowerCase() as any);
+                const bIdx = HIERARCHY_DEPARTMENT_NAMES.indexOf((b.name || '').trim().toLowerCase() as any);
+                return aIdx - bIdx;
+            });
+        }
+        return departments;
+    }, [departments]);
+
     const matchedDept = useMemo(() => {
         if (!departmentId) return undefined;
         return departments.find(d => {
@@ -174,11 +212,25 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
 
     const availablePositions = useMemo(() => {
         if (!selectedDeptId) return [];
-        return jobPositions.filter(p => {
+        const deptPositions = jobPositions.filter(p => {
             const pDeptId = p.departmentId;
             return pDeptId && String(pDeptId).toLowerCase() === String(selectedDeptId).toLowerCase();
         });
-    }, [selectedDeptId, jobPositions]);
+        const allowedPosNames = getHierarchyPositionsForDept(matchedDept?.name);
+        if (allowedPosNames) {
+            const filtered = deptPositions.filter(p =>
+                allowedPosNames.includes((p.name || '').trim().toLowerCase())
+            );
+            if (filtered.length > 0) {
+                return [...filtered].sort((a, b) => {
+                    const aIdx = allowedPosNames.indexOf((a.name || '').trim().toLowerCase());
+                    const bIdx = allowedPosNames.indexOf((b.name || '').trim().toLowerCase());
+                    return aIdx - bIdx;
+                });
+            }
+        }
+        return deptPositions;
+    }, [selectedDeptId, jobPositions, matchedDept?.name]);
 
     const allRolesList = useMemo(() => {
         const DEFAULT_ROLES = ['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier', 'Accountant'];
@@ -198,6 +250,13 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
     }, [availableRoles, role]);
 
     const starsRoleOptions = useMemo(() => {
+        const deptHierarchyRoles = getHierarchyRolesForDept(matchedDept?.name);
+        if (deptHierarchyRoles) {
+            if (role && !deptHierarchyRoles.includes(role)) {
+                return [...deptHierarchyRoles, role];
+            }
+            return deptHierarchyRoles;
+        }
         // 1. If position is selected, strictly filter based on that position
         if (matchedPos && matchedPos.name) {
             const posRoles = getRolesForPosition(matchedPos.name, availableRoles);
@@ -206,9 +265,16 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
             }
             return posRoles;
         }
-        // 2. If no position is selected yet, all available system roles can be selected
+        // 2. If using the Coordinating/Encoding hierarchy and no department is selected yet, restrict to hierarchy roles
+        const isHierarchyMode = filteredDepartments.some(d =>
+            HIERARCHY_DEPARTMENT_NAMES.includes((d.name || '').trim().toLowerCase() as any)
+        );
+        if (isHierarchyMode) {
+            return ['Manager', 'Coordinator', 'Encoder'];
+        }
+        // 3. Fallback for custom mock departments
         return allRolesList;
-    }, [matchedPos, availableRoles, allRolesList, role]);
+    }, [matchedDept?.name, matchedPos, availableRoles, allRolesList, role, filteredDepartments]);
 
     const handleDepartmentChange = (deptId: string) => {
         onChangeDepartmentId(deptId);
@@ -457,7 +523,7 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                                     disabled={disabled || loadingOrg}
                                                 >
                                                     <option value="">{loadingOrg ? 'Loading departments...' : 'Select a department'}</option>
-                                                    {departments.map(d => {
+                                                    {filteredDepartments.map(d => {
                                                         const dId = d.departmentId ?? d.id;
                                                         return (
                                                             <option key={dId} value={dId}>
@@ -521,7 +587,7 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                                     <option value="">Select a role</option>
                                                     {starsRoleOptions.map(r => (
                                                         <option key={r} value={r}>
-                                                            {r}
+                                                            {formatStarsRoleLabel(r)}
                                                         </option>
                                                     ))}
                                                 </select>

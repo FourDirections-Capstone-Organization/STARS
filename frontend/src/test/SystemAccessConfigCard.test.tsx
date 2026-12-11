@@ -332,4 +332,90 @@ describe('SystemAccessConfigCard', () => {
         expect(handleRoleChange).toHaveBeenCalledWith('Courier');
         expect(handleDmsRoleChange).toHaveBeenCalledWith('Driver');
     });
+
+    it('filters Department, Position, and STARS Operational Role by Coordinating/Encoding hierarchy', () => {
+        const hierarchyDepts = [
+            { departmentId: 'd-coord', name: 'Coordinating Department' },
+            { departmentId: 'd-enc', name: 'Encoding Department' },
+            { departmentId: 'd-old', name: 'Dispatch Team' },
+        ];
+        const hierarchyPositions = [
+            { jobPositionId: 'p-mgr', name: 'Manager', departmentId: 'd-coord' },
+            { jobPositionId: 'p-coord', name: 'Coordinator', departmentId: 'd-coord' },
+            { jobPositionId: 'p-enc', name: 'Encoding', departmentId: 'd-enc' },
+            { jobPositionId: 'p-other', name: 'Dispatcher Specialist', departmentId: 'd-old' },
+        ];
+
+        const { rerender } = render(
+            <SystemAccessConfigCard
+                targetSystems={['STARS']}
+                onChangeTargetSystems={vi.fn()}
+                departmentId="d-coord"
+                jobPositionId=""
+                role=""
+                onChangeDepartmentId={vi.fn()}
+                onChangeJobPositionId={vi.fn()}
+                onChangeRole={vi.fn()}
+                departments={hierarchyDepts}
+                jobPositions={hierarchyPositions}
+                availableRoles={mockRoles}
+                isCollapsed={false}
+                onToggleCollapse={vi.fn()}
+                onChangeDmsRole={vi.fn()}
+                onChangeDmsAreas={vi.fn()}
+                onChangeFomsRole={vi.fn()}
+            />
+        );
+
+        const deptSelect = screen.getByLabelText(/Department/i) as HTMLSelectElement;
+        expect(Array.from(deptSelect.options).map(o => o.text)).toEqual([
+            'Select a department',
+            'Coordinating Department',
+            'Encoding Department',
+        ]);
+
+        const posSelect = screen.getByLabelText(/Position/i) as HTMLSelectElement;
+        expect(Array.from(posSelect.options).map(o => o.text)).toEqual([
+            'Select a position',
+            'Manager',
+            'Coordinator',
+        ]);
+
+        const roleSelect = screen.getByLabelText(/STARS Operational Role/i) as HTMLSelectElement;
+        expect(Array.from(roleSelect.options).map(o => o.text)).toEqual([
+            'Select a role',
+            'Manager',
+            'Coordinator',
+        ]);
+
+        rerender(
+            <SystemAccessConfigCard
+                targetSystems={['STARS']}
+                onChangeTargetSystems={vi.fn()}
+                departmentId="d-enc"
+                jobPositionId=""
+                role=""
+                onChangeDepartmentId={vi.fn()}
+                onChangeJobPositionId={vi.fn()}
+                onChangeRole={vi.fn()}
+                departments={hierarchyDepts}
+                jobPositions={hierarchyPositions}
+                availableRoles={mockRoles}
+                isCollapsed={false}
+                onToggleCollapse={vi.fn()}
+                onChangeDmsRole={vi.fn()}
+                onChangeDmsAreas={vi.fn()}
+                onChangeFomsRole={vi.fn()}
+            />
+        );
+
+        expect(Array.from(posSelect.options).map(o => o.text)).toEqual([
+            'Select a position',
+            'Encoding',
+        ]);
+        expect(Array.from(roleSelect.options).map(o => ({ text: o.text, value: o.value }))).toEqual([
+            { text: 'Select a role', value: '' },
+            { text: 'Encoding', value: 'Encoder' },
+        ]);
+    });
 });

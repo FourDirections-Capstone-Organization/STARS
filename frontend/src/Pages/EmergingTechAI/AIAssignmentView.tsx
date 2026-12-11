@@ -331,7 +331,6 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
     // ── FOMS Liquidation Integration State ──
     const [liquidationMeta, setLiquidationMeta] = useState<{
         requestId: string;
-        voucherReference: string;
         requesterLabel: string;
         liquidationStatus: string;
         totalLiquidatedFormatted: string;
@@ -341,6 +340,19 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
         purpose: string;
         expenseSummary: string;
         supportingNotes: string;
+    } | null>(null);
+
+    // ── FOMS Collection Integration State ──
+    const [collectionMeta, setCollectionMeta] = useState<{
+        invoiceNumber: string;
+        amountDueFormatted: string;
+        agingDisplay: string;
+        dueDate: string;
+        clientAccount: string;
+        contactDisplay: string;
+        email: string;
+        address: string;
+        remarks: string;
     } | null>(null);
 
     // ── FOMS Client Integration State ──
@@ -381,6 +393,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
         if (!initialIntegration) {
             setDmsMeta(null);
             setLiquidationMeta(null);
+            setCollectionMeta(null);
             return;
         }
 
@@ -392,23 +405,23 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
             const dueDateOnly = item.dueDate
                 ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
                 : 'N/A';
+            const agingDisplay = `${item.agingStatus || '1-30'} (${item.daysOverdue ?? 0} days overdue)`;
+            const clientAccount = `${item.clientAccountId} (${item.clientName})`;
+            const contactDisplay = `${item.clientContactPerson || 'N/A'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}`;
+            const email = item.clientEmail || 'N/A';
+            const address = item.clientAddress || 'N/A';
+            const remarks = item.remarks || 'Overdue invoice follow-up';
             const effectiveDue = formatDateForInput(new Date(Date.now() + 3 * 86400000));
             const isUrgent = Number(item.daysOverdue || 0) >= 30 || item.priorityLevel === 'Urgent';
 
+            setStep('form');
+            setFormError('');
+            setErrors({});
+            setEnableDelivery(false);
+            setDmsMeta(null);
             setForm({
                 taskTitle: `[Collection Follow-up] Invoice ${item.invoiceNumber} - ${item.clientName}`,
-                taskDescription: [
-                    `Manual collection follow-up review from FOMS overdue invoice.`,
-                    `Invoice: ${item.invoiceNumber}`,
-                    `Amount Due: ${amountStr}`,
-                    `Aging: ${item.agingStatus || '1-30'} (${item.daysOverdue ?? 0} days overdue)`,
-                    `Due Date: ${dueDateOnly}`,
-                    `Client Account: ${item.clientAccountId} (${item.clientName})`,
-                    `Contact: ${item.clientContactPerson || 'N/A'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}`,
-                    `Email: ${item.clientEmail || 'N/A'}`,
-                    `Address: ${item.clientAddress || 'N/A'}`,
-                    `Remarks: ${item.remarks || 'Overdue invoice follow-up'}`,
-                ].join('\n'),
+                taskDescription: `Manual collection follow-up review from FOMS overdue invoice ${item.invoiceNumber} (${item.clientName}).`,
                 dueAt: effectiveDue,
                 priority: isUrgent ? 'Urgent' : 'High',
                 classification: 1,
@@ -417,8 +430,21 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
             });
             setIncludeEndorsementDetails(false);
             setLiquidationMeta(null);
+            setCollectionMeta({
+                invoiceNumber: item.invoiceNumber,
+                amountDueFormatted: amountStr,
+                agingDisplay,
+                dueDate: dueDateOnly,
+                clientAccount,
+                contactDisplay,
+                email,
+                address,
+                remarks,
+            });
             return;
         }
+
+        setCollectionMeta(null);
 
         setStep('form');
         setFormError('');
@@ -607,7 +633,6 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
             });
             setLiquidationMeta({
                 requestId: item.requestId,
-                voucherReference: voucherRef,
                 requesterLabel: `${item.requester}${item.requesterEmployeeId ? ` (${item.requesterEmployeeId})` : ''}`,
                 liquidationStatus: item.liquidationStatus,
                 totalLiquidatedFormatted: totalLiq,
@@ -1498,6 +1523,19 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                 `Document: ${endorsementDetails.documentUrl || 'Attached in FOMS'}`,
                 endorsementDetails.remarks ? `Remarks: ${endorsementDetails.remarks}` : '',
             ].filter(Boolean).join('\n');
+        } else if (initialIntegration?.source === 'foms_collection' && collectionMeta) {
+            finalDescription = [
+                finalDescription,
+                `Invoice: ${collectionMeta.invoiceNumber}`,
+                `Amount Due: ${collectionMeta.amountDueFormatted}`,
+                `Aging: ${collectionMeta.agingDisplay}`,
+                `Due Date: ${collectionMeta.dueDate}`,
+                `Client Account: ${collectionMeta.clientAccount}`,
+                `Contact: ${collectionMeta.contactDisplay}`,
+                `Email: ${collectionMeta.email}`,
+                `Address: ${collectionMeta.address}`,
+                `Remarks: ${collectionMeta.remarks}`,
+            ].join('\n');
         } else if (initialIntegration?.source === 'foms_client' && selectedFomsClient) {
             const clientTag = `[FOMS Client: ${selectedFomsClient.clientAccountId} - ${selectedFomsClient.clientName}]`;
             if (!finalDescription.includes(selectedFomsClient.clientAccountId)) {
@@ -1875,6 +1913,22 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                             <div className="ai-review-row">
                                                 <span className="ai-review-row-label">Total Liquidated</span>
                                                 <span className="ai-review-row-val">{liquidationMeta.totalLiquidatedFormatted}</span>
+                                            </div>
+                                        </>
+                                    )}
+                                    {initialIntegration.source === 'foms_collection' && collectionMeta && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Invoice Number</span>
+                                                <span className="ai-review-row-val">{collectionMeta.invoiceNumber}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Client Account</span>
+                                                <span className="ai-review-row-val">{collectionMeta.clientAccount}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Amount Due</span>
+                                                <span className="ai-review-row-val">{collectionMeta.amountDueFormatted}</span>
                                             </div>
                                         </>
                                     )}
@@ -2284,6 +2338,26 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                             </div>
                                         </>
                                     )}
+                                    {initialIntegration.source === 'foms_collection' && collectionMeta && (
+                                        <>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Invoice Number</span>
+                                                <span className="ai-review-row-val" style={{ fontWeight: 600 }}>{collectionMeta.invoiceNumber}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Client Account</span>
+                                                <span className="ai-review-row-val">{collectionMeta.clientAccount}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Amount Due</span>
+                                                <span className="ai-review-row-val">{collectionMeta.amountDueFormatted}</span>
+                                            </div>
+                                            <div className="ai-review-row">
+                                                <span className="ai-review-row-label">Aging Status</span>
+                                                <span className="ai-review-row-val">{collectionMeta.agingDisplay}</span>
+                                            </div>
+                                        </>
+                                    )}
                                     {initialIntegration.source === 'foms_client' && selectedFomsClient && (
                                         <>
                                             <div className="ai-review-row">
@@ -2404,7 +2478,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                             <Truck size={18} color="#0284c7" />
                         ) : initialIntegration.source === 'foms_endorsement' ? (
                             <FileCheck size={18} color="#00A99D" />
-                        ) : initialIntegration.source === 'foms_liquidation' ? (
+                        ) : initialIntegration.source === 'foms_liquidation' || initialIntegration.source === 'foms_collection' ? (
                             <Receipt size={18} color="#00A99D" />
                         ) : (
                             <Building2 size={18} color="#00A99D" />
@@ -2414,6 +2488,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                 {initialIntegration.source === 'dms_pre_delivery' && `DMS Pre-Delivery Integration — Waybill ${initialIntegration.order.waybillNo}`}
                                 {initialIntegration.source === 'foms_endorsement' && `FOMS Invoice Endorsement Integration — ${initialIntegration.item.invoiceNumber}`}
                                 {initialIntegration.source === 'foms_liquidation' && `FOMS Liquidation Correction Integration — ${initialIntegration.item.requestId}`}
+                                {initialIntegration.source === 'foms_collection' && `FOMS Collection Alert Integration — ${initialIntegration.item.invoiceNumber}`}
                                 {initialIntegration.source === 'foms_client' && `FOMS Client Account Integration — ${selectedFomsClient?.clientName || initialIntegration.client.clientName}`}
                             </div>
                             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
@@ -2732,11 +2807,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                         <div className="ai-field-row" style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                             <div className="ai-field">
                                                 <label>DMS Waybill No.</label>
-                                                <input value={dmsMeta.dmsWaybillNo || '—'} readOnly style={{ background: '#f1f5f9', fontWeight: 600 }} />
-                                            </div>
-                                            <div className="ai-field">
-                                                <label>DMS Order ID</label>
-                                                <input value={dmsMeta.dmsOrderId || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                                <input value={dmsMeta.dmsWaybillNo || '—'} readOnly tabIndex={-1} style={{ background: '#f1f5f9', fontWeight: 600 }} />
                                             </div>
                                             <div className="ai-field">
                                                 <label>DMS Status</label>
@@ -2760,29 +2831,34 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                                 </div>
                                             </div>
                                             <div className="ai-field">
+                                                <label>DMS Order ID</label>
+                                                <input value={dmsMeta.dmsOrderId || '—'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
+                                            </div>
+                                            <div className="ai-field">
                                                 <label>Task Type</label>
-                                                <input value={dmsMeta.taskType || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                                <input value={dmsMeta.taskType || '—'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                             </div>
                                             <div className="ai-field">
                                                 <label>Package Type</label>
-                                                <input value={dmsMeta.packageType || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                                <input value={dmsMeta.packageType || '—'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                             </div>
                                             <div className="ai-field">
                                                 <label>Weight</label>
                                                 <input
                                                     value={dmsMeta.weight ? (/kg$/i.test(String(dmsMeta.weight).trim()) ? String(dmsMeta.weight).trim() : `${String(dmsMeta.weight).trim()} kg`) : '—'}
                                                     readOnly
+                                                    tabIndex={-1}
                                                     style={{ background: '#f1f5f9' }}
                                                 />
                                             </div>
                                             <div className="ai-field">
                                                 <label>Item Count</label>
-                                                <input value={dmsMeta.itemCount !== undefined && dmsMeta.itemCount !== null ? `${dmsMeta.itemCount} item(s)` : '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                                <input value={dmsMeta.itemCount !== undefined && dmsMeta.itemCount !== null ? `${dmsMeta.itemCount} item(s)` : '—'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                             </div>
                                             {dmsMeta.courierFullName && (
                                                 <div className="ai-field">
                                                     <label>DMS Assigned Courier</label>
-                                                    <input value={dmsMeta.courierFullName} readOnly style={{ background: '#f1f5f9' }} />
+                                                    <input value={dmsMeta.courierFullName} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                                 </div>
                                             )}
                                         </div>
@@ -2896,7 +2972,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                     <div className="ai-field-row">
                                         <div className="ai-field">
                                             <label>Invoice Number</label>
-                                            <input value={endorsementDetails.invoiceNumber} readOnly style={{ background: '#f8fafc', fontWeight: 600 }} />
+                                            <input value={endorsementDetails.invoiceNumber} readOnly tabIndex={-1} style={{ background: '#f8fafc', fontWeight: 600 }} />
                                         </div>
                                         <div className="ai-field">
                                             <label>Invoice Amount</label>
@@ -2909,7 +2985,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                     <div className="ai-field-row">
                                         <div className="ai-field">
                                             <label>Client Name</label>
-                                            <input value={endorsementDetails.clientName} readOnly style={{ background: '#f8fafc' }} />
+                                            <input value={endorsementDetails.clientName} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                         </div>
                                         <div className="ai-field">
                                             <label>Billing Date</label>
@@ -3049,6 +3125,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                                 <input
                                                     value={endorsementDetails.documentUrl || 'Attached in FOMS'}
                                                     readOnly
+                                                    tabIndex={-1}
                                                     style={{ background: '#f1f5f9' }}
                                                 />
                                             )}
@@ -3125,55 +3202,112 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                             </p>
 
                             <div className="ai-form-grid" style={{ marginTop: 12 }}>
-                                <div className="ai-field-row">
-                                    <div className="ai-field">
-                                        <label>Request ID</label>
-                                        <input value={liquidationMeta.requestId} readOnly style={{ background: '#f8fafc', fontWeight: 600 }} />
-                                    </div>
-                                    <div className="ai-field">
-                                        <label>Voucher / Trip Ref</label>
-                                        <input value={liquidationMeta.voucherReference} readOnly style={{ background: '#f8fafc' }} />
-                                    </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Request ID</label>
+                                    <input value={liquidationMeta.requestId} readOnly tabIndex={-1} style={{ background: '#f8fafc', fontWeight: 600 }} />
                                 </div>
                                 <div className="ai-field-row">
                                     <div className="ai-field">
                                         <label>Requester</label>
-                                        <input value={liquidationMeta.requesterLabel} readOnly style={{ background: '#f8fafc' }} />
+                                        <input value={liquidationMeta.requesterLabel} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                     </div>
                                     <div className="ai-field">
                                         <label>Liquidation Status</label>
-                                        <input value={liquidationMeta.liquidationStatus} readOnly style={{ background: '#f8fafc' }} />
+                                        <input value={liquidationMeta.liquidationStatus} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                     </div>
                                 </div>
                                 <div className="ai-field-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                                     <div className="ai-field">
                                         <label>Total Liquidated</label>
-                                        <input value={liquidationMeta.totalLiquidatedFormatted} readOnly style={{ background: '#f8fafc', fontWeight: 600 }} />
+                                        <input value={liquidationMeta.totalLiquidatedFormatted} readOnly tabIndex={-1} style={{ background: '#f8fafc', fontWeight: 600 }} />
                                     </div>
                                     <div className="ai-field">
                                         <label>Leftover Cash</label>
-                                        <input value={liquidationMeta.leftoverCashFormatted} readOnly style={{ background: '#f8fafc' }} />
+                                        <input value={liquidationMeta.leftoverCashFormatted} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                     </div>
                                     <div className="ai-field">
                                         <label>Reimbursement Due</label>
-                                        <input value={liquidationMeta.reimbursementDueFormatted} readOnly style={{ background: '#f8fafc' }} />
+                                        <input value={liquidationMeta.reimbursementDueFormatted} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                     </div>
                                 </div>
                                 <div className="ai-field ai-field-full">
                                     <label>Correction Reason</label>
-                                    <input value={liquidationMeta.correctionReason} readOnly style={{ background: '#f8fafc' }} />
+                                    <input value={liquidationMeta.correctionReason} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                 </div>
                                 <div className="ai-field ai-field-full">
                                     <label>Purpose</label>
-                                    <input value={liquidationMeta.purpose} readOnly style={{ background: '#f8fafc' }} />
+                                    <input value={liquidationMeta.purpose} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                 </div>
                                 <div className="ai-field ai-field-full">
                                     <label>Expense Summary</label>
-                                    <input value={liquidationMeta.expenseSummary} readOnly style={{ background: '#f8fafc' }} />
+                                    <input value={liquidationMeta.expenseSummary} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                 </div>
                                 <div className="ai-field ai-field-full">
                                     <label>Supporting Notes / Receipt Remarks</label>
-                                    <textarea rows={2} value={liquidationMeta.supportingNotes} readOnly style={{ background: '#f8fafc' }} />
+                                    <textarea rows={2} value={liquidationMeta.supportingNotes} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* SECTION 1.5 (FOMS Collection): FOMS Collection Details */}
+                    {initialIntegration?.source === 'foms_collection' && collectionMeta && (
+                        <div className="ai-card" data-testid="foms-collection-integration-section" style={{ border: '1.5px solid var(--primary, #00A99D)', background: 'rgba(0, 169, 157, 0.02)' }}>
+                            <div className="ai-card-header" style={{ justifyContent: 'space-between' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <Receipt size={18} color="var(--primary, #00A99D)" />
+                                    <h3>FOMS Collection Details</h3>
+                                </div>
+                                <span style={{ fontSize: 11, background: 'rgba(0, 169, 157, 0.12)', color: '#007a71', padding: '3px 8px', borderRadius: 6, fontWeight: 700 }}>
+                                    From FOMS
+                                </span>
+                            </div>
+                            <p className="ai-card-desc">
+                                Pre-filled overdue invoice breakdown and client contact details synced from FOMS.
+                            </p>
+
+                            <div className="ai-form-grid" style={{ marginTop: 12 }}>
+                                <div className="ai-field-row">
+                                    <div className="ai-field">
+                                        <label>Invoice Number</label>
+                                        <input value={collectionMeta.invoiceNumber} readOnly tabIndex={-1} style={{ background: '#f8fafc', fontWeight: 600 }} />
+                                    </div>
+                                    <div className="ai-field">
+                                        <label>Due Date</label>
+                                        <input value={collectionMeta.dueDate} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
+                                    </div>
+                                </div>
+                                <div className="ai-field-row">
+                                    <div className="ai-field">
+                                        <label>Amount Due</label>
+                                        <input value={collectionMeta.amountDueFormatted} readOnly tabIndex={-1} style={{ background: '#f8fafc', fontWeight: 600 }} />
+                                    </div>
+                                    <div className="ai-field">
+                                        <label>Aging Status</label>
+                                        <input value={collectionMeta.agingDisplay} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
+                                    </div>
+                                </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Client Account</label>
+                                    <input value={collectionMeta.clientAccount} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
+                                </div>
+                                <div className="ai-field-row">
+                                    <div className="ai-field">
+                                        <label>Contact</label>
+                                        <input value={collectionMeta.contactDisplay} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
+                                    </div>
+                                    <div className="ai-field">
+                                        <label>Email</label>
+                                        <input value={collectionMeta.email} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
+                                    </div>
+                                </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Address</label>
+                                    <input value={collectionMeta.address} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
+                                </div>
+                                <div className="ai-field ai-field-full">
+                                    <label>Remarks</label>
+                                    <textarea rows={2} value={collectionMeta.remarks} readOnly tabIndex={-1} style={{ background: '#f8fafc' }} />
                                 </div>
                             </div>
                         </div>
@@ -3239,23 +3373,24 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                     <div className="ai-field-row" style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                         <div className="ai-field">
                                             <label>Account Status</label>
-                                            <input value={selectedFomsClient.status} readOnly style={{ background: '#f1f5f9', fontWeight: 600 }} />
+                                            <input value={selectedFomsClient.status} readOnly tabIndex={-1} style={{ background: '#f1f5f9', fontWeight: 600 }} />
                                         </div>
                                         <div className="ai-field">
                                             <label>Managing Coordinator</label>
-                                            <input value={selectedFomsClient.assignedCoordinatorName || 'Unassigned'} readOnly style={{ background: '#f1f5f9' }} />
+                                            <input value={selectedFomsClient.assignedCoordinatorName || 'Unassigned'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                         </div>
                                         <div className="ai-field">
                                             <label>Contact Person</label>
                                             <input
                                                 value={`${selectedFomsClient.contactPerson || 'N/A'}${selectedFomsClient.contactNumber ? ` (${selectedFomsClient.contactNumber})` : ''}`}
                                                 readOnly
+                                                tabIndex={-1}
                                                 style={{ background: '#f1f5f9' }}
                                             />
                                         </div>
                                         <div className="ai-field">
                                             <label>Client Email</label>
-                                            <input value={selectedFomsClient.email || 'N/A'} readOnly style={{ background: '#f1f5f9' }} />
+                                            <input value={selectedFomsClient.email || 'N/A'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                         </div>
                                     </div>
                                 )}
@@ -3553,33 +3688,10 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                         </div>
                     </div>
 
-                    {/* Assignment Summary + CTA */}
+                    {/* Review & Validate CTA */}
                     <div className="ai-card">
-                        <div className="ai-card-header">
-                            <CheckCircle2 size={16} color="var(--teal, #00A99D)" />
-                            <h3>Assignment Summary</h3>
-                        </div>
-                        <div className="ai-summary-mini-grid">
-                            <div className="ai-summary-mini-item">
-                                <div className="ai-summary-mini-label">Priority</div>
-                                <div className="ai-summary-mini-value">{form.priorityLevel || 'Not set'}</div>
-                            </div>
-                            <div className="ai-summary-mini-item">
-                                <div className="ai-summary-mini-label">Type</div>
-                                <div className="ai-summary-mini-value">{form.classification || 'Routine'}</div>
-                            </div>
-                            <div className="ai-summary-mini-item">
-                                <div className="ai-summary-mini-label">Deadline</div>
-                                <div className="ai-summary-mini-value">{form.deadline ? form.deadline.replace('T', ' ') : 'Not set'}</div>
-                            </div>
-                            <div className="ai-summary-mini-item">
-                                <div className="ai-summary-mini-label">Visibility</div>
-                                <div className="ai-summary-mini-value">{form.isConfidential ? 'Confidential' : 'Standard'}</div>
-                            </div>
-                        </div>
-
                         {formError && (
-                            <div className="ai-error-banner" style={{ margin: '10px 0 0', padding: '8px 12px', fontSize: 12.5, width: '100%', boxSizing: 'border-box' }}>
+                            <div className="ai-error-banner" style={{ margin: '0 0 12px', padding: '8px 12px', fontSize: 12.5, width: '100%', boxSizing: 'border-box' }}>
                                 <AlertCircle size={14} />
                                 <span>{formError}</span>
                             </div>
@@ -3589,7 +3701,6 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                             className="btn btn-primary"
                             onClick={handleReview}
                             style={{
-                                marginTop: 12,
                                 width: '100%',
                                 display: 'inline-flex',
                                 alignItems: 'center',

@@ -416,9 +416,13 @@ public class DepartmentService : IDepartmentService
     private const string CoordinatorDepartmentName = "Coordinator & Customer Service Team";
     private const string DispatchDepartmentName = "Dispatch Team";
     private const string ForwardingDepartmentName = "Forwarding Team";
+    private const string CoordinatingDepartmentName = "Coordinating Department";
+    private const string EncodingDepartmentName = "Encoding Department";
 
     private static readonly (string Name, string Description)[] DefaultDepartments =
     {
+        (CoordinatingDepartmentName, "Handles coordination, operations management, and workflow oversight"),
+        (EncodingDepartmentName, "Handles data encoding and operational record processing"),
         (CoordinatorDepartmentName, "Handles customer coordination, operations scheduling, and client service operations"),
         (DispatchDepartmentName, "Manages task dispatching, logistics execution, and fleet tracking"),
         (ForwardingDepartmentName, "Handles forwarding, cargo transit, deliveries, and data encoding")
@@ -426,6 +430,10 @@ public class DepartmentService : IDepartmentService
 
     private static readonly (string Name, string DepartmentName)[] DefaultPositions =
     {
+        ("Manager", CoordinatingDepartmentName),
+        ("Coordinator", CoordinatingDepartmentName),
+        ("Encoding", EncodingDepartmentName),
+
         ("Operational Manager", CoordinatorDepartmentName),
         ("Customer Service Lead", CoordinatorDepartmentName),
 

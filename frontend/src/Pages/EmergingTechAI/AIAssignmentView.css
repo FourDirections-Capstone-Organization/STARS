@@ -169,8 +169,15 @@
     border-radius: 8px;
 }
 
-.ai-creation-layout .ai-emp-search input {
+.ai-creation-layout .ai-emp-search {
     height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    box-sizing: border-box;
+}
+
+.ai-creation-layout .ai-emp-search input {
+    height: 100%;
     font-size: 12px;
 }
 
@@ -1022,7 +1029,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 14px;
+    padding: 6px 12px;
     border: 1.5px solid var(--border);
     border-radius: 10px;
     background: var(--bg-primary, #fff);
@@ -2008,4 +2015,22 @@
         padding-left: 28px;
     }
 }
+
+/* ─── Non-clickable Read-Only Integration Fields (DMS & FOMS) ──────────── */
+[data-testid="dms-integration-section"] input[readonly],
+[data-testid="dms-integration-section"] textarea[readonly],
+[data-testid="foms-endorsement-integration-section"] input[readonly],
+[data-testid="foms-endorsement-integration-section"] textarea[readonly],
+[data-testid="foms-liquidation-integration-section"] input[readonly],
+[data-testid="foms-liquidation-integration-section"] textarea[readonly],
+[data-testid="foms-collection-integration-section"] input[readonly],
+[data-testid="foms-collection-integration-section"] textarea[readonly],
+[data-testid="foms-client-integration-section"] input[readonly],
+[data-testid="foms-client-integration-section"] textarea[readonly] {
+    pointer-events: none;
+    user-select: none;
+    cursor: default;
+    resize: none;
+}
+
 

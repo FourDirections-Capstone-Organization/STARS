@@ -604,8 +604,8 @@ public class DepartmentStartupSeedingTests
         Assert.False((await StoredAsync(f.Db, dispatchId)).IsActive);
         Assert.Equal(1, await f.Db.Departments.CountAsync(d => d.Name == Dispatch));
         Assert.False(await f.Db.JobPositions.AnyAsync(p => p.DepartmentId == dispatchId));
-        // The other two defaults still get their positions (2 + 4).
-        Assert.Equal(6, await f.Db.JobPositions.CountAsync());
+        // The remaining defaults still get their positions (2 + 4 + 2 + 1).
+        Assert.Equal(9, await f.Db.JobPositions.CountAsync());
     }
 
     // ─── EC-5: fresh database ─────────────────────────────────────────────────
@@ -618,10 +618,10 @@ public class DepartmentStartupSeedingTests
         await RestartAsync(f.Departments);
 
         var depts = await f.Db.Departments.AsNoTracking().ToListAsync();
-        Assert.Equal(new[] { Coord, Dispatch, Forwarding }, depts.Select(d => d.Name).OrderBy(n => n));
+        Assert.Equal(new[] { "Coordinating Department", Coord, Dispatch, "Encoding Department", Forwarding }, depts.Select(d => d.Name).OrderBy(n => n));
         Assert.All(depts, d => Assert.True(d.IsActive));
         Assert.All(depts, d => Assert.False(string.IsNullOrEmpty(d.Description)));
-        Assert.Equal(9, await f.Db.JobPositions.CountAsync(p => p.IsActive));
+        Assert.Equal(12, await f.Db.JobPositions.CountAsync(p => p.IsActive));
         // The fixture Manager had no department: assigned to the coordinator department.
         Assert.Equal(await ActiveIdAsync(f.Db, Coord), await DepartmentOfAsync(f.Db, f.Manager.Id));
     }
@@ -705,7 +705,12 @@ public class DepartmentStartupSeedingTests
     {
         var f = await DepartmentAndJobPositionServiceTests.CreateFixtureAsync();
         var coord = NewDepartment(Coord);
-        f.Db.Departments.AddRange(coord, NewDepartment(Dispatch, isActive: false), NewDepartment(Forwarding, isActive: false));
+        f.Db.Departments.AddRange(
+            coord,
+            NewDepartment(Dispatch, isActive: false),
+            NewDepartment(Forwarding, isActive: false),
+            NewDepartment("Coordinating Department", isActive: false),
+            NewDepartment("Encoding Department", isActive: false));
         var dispatcher = NewUser(UserRole.Dispatcher);
         var courier = NewUser(UserRole.Courier);
         f.Db.Users.AddRange(dispatcher, courier);
@@ -715,7 +720,7 @@ public class DepartmentStartupSeedingTests
 
         Assert.Equal(coord.Id, await DepartmentOfAsync(f.Db, dispatcher.Id));
         Assert.Equal(coord.Id, await DepartmentOfAsync(f.Db, courier.Id));
-        Assert.Equal(3, await f.Db.Departments.CountAsync());
+        Assert.Equal(5, await f.Db.Departments.CountAsync());
     }
 
     [Fact]
@@ -725,7 +730,9 @@ public class DepartmentStartupSeedingTests
         f.Db.Departments.AddRange(
             NewDepartment(Coord, isActive: false),
             NewDepartment(Dispatch, isActive: false),
-            NewDepartment(Forwarding, isActive: false));
+            NewDepartment(Forwarding, isActive: false),
+            NewDepartment("Coordinating Department", isActive: false),
+            NewDepartment("Encoding Department", isActive: false));
         var dispatcher = NewUser(UserRole.Dispatcher);
         f.Db.Users.Add(dispatcher);
         await f.Db.SaveChangesAsync();
@@ -747,7 +754,7 @@ public class DepartmentStartupSeedingTests
         await f.Departments.SeedDefaultDepartmentsAsync();
 
         await f.Departments.SeedDefaultPositionsAsync();
-        Assert.Equal(9, await f.Db.JobPositions.CountAsync());
+        Assert.Equal(12, await f.Db.JobPositions.CountAsync());
 
         // A Manager deactivates one default position; a restart must not recreate or reactivate it.
         var encoder = await f.Db.JobPositions.SingleAsync(p => p.Name == "Encoder");
@@ -756,7 +763,7 @@ public class DepartmentStartupSeedingTests
         await f.Departments.SeedDefaultPositionsAsync();
         await f.Departments.SeedDefaultPositionsAsync();
 
-        Assert.Equal(9, await f.Db.JobPositions.CountAsync());
+        Assert.Equal(12, await f.Db.JobPositions.CountAsync());
         Assert.False((await f.Db.JobPositions.AsNoTracking().SingleAsync(p => p.Id == encoder.Id)).IsActive);
         // "Operational Admin" exists once in each of Dispatch and Forwarding.
         Assert.Equal(2, await f.Db.JobPositions.CountAsync(p => p.Name == "Operational Admin"));
