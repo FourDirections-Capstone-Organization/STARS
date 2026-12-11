@@ -167,7 +167,7 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
             });
 
             // "Create STARS Task" button is present (like in DMS)
-            const createTaskBtns = screen.getAllByRole('button', { name: /create stars task/i });
+            const createTaskBtns = screen.getAllByRole('button', { name: /^create task$/i });
             expect(createTaskBtns.length).toBeGreaterThanOrEqual(1);
 
             // Click Create STARS Task -> opens Task Creation modal (STARS #75)
@@ -820,7 +820,7 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
                 expect(screen.getByText('INV-2026-8850')).toBeInTheDocument();
             });
 
-            const createBtn = screen.getByRole('button', { name: /create stars task/i });
+            const createBtn = screen.getByRole('button', { name: /^create task$/i });
             expect(createBtn).toBeInTheDocument();
 
             // Click Create STARS Task -> opens Task Creation modal

@@ -59,6 +59,8 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
     const [loadingCoordinators, setLoadingCoordinators] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [agingFilter, setAgingFilter] = useState<string>('all');
+    const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active'>('pending');
+    const [hasManualTabSwitch, setHasManualTabSwitch] = useState(false);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
     // Pagination state
@@ -299,10 +301,25 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
         return [...coordinators].sort((a, b) => a.workload - b.workload)[0];
     }, [coordinators]);
 
+    // Split alerts into Awaiting STARS Task (manual review) vs Active Collection Tasks
+    const pendingAlerts = useMemo(() => alerts.filter(a => !a.starsTaskId), [alerts]);
+    const activeAlerts = useMemo(() => alerts.filter(a => Boolean(a.starsTaskId)), [alerts]);
+
+    useEffect(() => {
+        if (!hasManualTabSwitch && alerts.length > 0) {
+            if (pendingAlerts.length > 0) {
+                setActiveSubTab('pending');
+            } else if (activeAlerts.length > 0) {
+                setActiveSubTab('active');
+            }
+        }
+    }, [alerts.length, pendingAlerts.length, activeAlerts.length, hasManualTabSwitch]);
+
     // Filtering Alerts
     const filteredAlerts = useMemo(() => {
+        const sourceList = activeSubTab === 'pending' ? pendingAlerts : activeAlerts;
         const query = searchQuery.trim().toLowerCase();
-        return alerts.filter(a => {
+        return sourceList.filter(a => {
             if (query) {
                 const matchInv = a.invoiceNumber.toLowerCase().includes(query);
                 const matchClient = a.clientName.toLowerCase().includes(query);
@@ -320,7 +337,7 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
             if (agingFilter === '90_plus') return a.agingStatus.includes('90+') || a.daysOverdue > 90;
             return true;
         });
-    }, [alerts, searchQuery, agingFilter]);
+    }, [activeSubTab, pendingAlerts, activeAlerts, searchQuery, agingFilter]);
 
     // Pagination calculations
     const totalPages = Math.max(1, Math.ceil(filteredAlerts.length / pageSize));
@@ -510,6 +527,30 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                         );
                     })}
                 </div>
+            </div>
+
+            {/* ── Sub-navigation Tabs: Awaiting STARS Task vs Active Collection Tasks ── */}
+            <div className="pre-delivery-nav-tabs" style={{ marginBottom: 16 }}>
+                <button
+                    type="button"
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'pending' ? 'active' : ''}`}
+                    onClick={() => { setHasManualTabSwitch(true); setActiveSubTab('pending'); setCurrentPage(1); }}
+                    data-testid="collection-awaiting-tab"
+                >
+                    <Clock size={16} />
+                    Awaiting STARS Task
+                    <span className="pre-delivery-tab-count">{pendingAlerts.length}</span>
+                </button>
+                <button
+                    type="button"
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'active' ? 'active' : ''}`}
+                    onClick={() => { setHasManualTabSwitch(true); setActiveSubTab('active'); setCurrentPage(1); }}
+                    data-testid="collection-active-tab"
+                >
+                    <FileCheck size={16} />
+                    Active Collection Tasks
+                    <span className="pre-delivery-tab-count">{activeAlerts.length}</span>
+                </button>
             </div>
 
             {/* ── Intercepted Alerts Stream Table ── */}

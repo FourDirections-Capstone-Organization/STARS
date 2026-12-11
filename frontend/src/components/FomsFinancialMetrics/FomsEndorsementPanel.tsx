@@ -866,7 +866,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         </div>
                         <p style={{ fontSize: '0.78rem', color: 'var(--tt, #6B7280)', margin: '0.25rem 0 0' }}>
                             {activeSubTab === 'pending'
-                                ? 'Finalized invoices transmitted from FOMS awaiting operational task creation in STARS. Click "Create STARS Task" to dispatch for delivery and wet-signature endorsement.'
+                                ? 'Finalized invoices transmitted from FOMS awaiting operational task creation in STARS. Click "Create Task" to dispatch for delivery and wet-signature endorsement.'
                                 : 'Physical invoice deliveries in progress. Submitting the signed receiving copy transmits the exact receipt date to FOMS to begin the 30-day term.'}
                         </p>
                     </div>
@@ -984,7 +984,6 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                     <th>INVOICE VALUE</th>
                                     <th>BILLING &amp; DUE DATE</th>
                                     <th>DELIVERY LOCATION &amp; CONTACT</th>
-                                    <th>STATUS</th>
                                     <th style={{ textAlign: 'right' }}>ACTION</th>
                                 </tr>
                             </thead>
@@ -1067,11 +1066,6 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                 </div>
                                             )}
                                         </td>
-                                        <td>
-                                            <span className="status-badge-pending">
-                                                <Clock size={12} /> Awaiting STARS Task
-                                            </span>
-                                        </td>
                                         <td style={{ textAlign: 'right' }}>
                                             {(() => {
                                                 const isInactive = String((item as any).clientStatus).toLowerCase() === 'inactive' || Boolean((item as any).isInactive);
@@ -1084,7 +1078,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                         onClick={() => handleCreateStarsTask(item)}
                                                         style={isInactive ? { opacity: 0.5, cursor: 'not-allowed' } : {}}
                                                     >
-                                                        <PlusCircle size={14} /> Create STARS Task
+                                                        <PlusCircle size={14} /> Create Task
                                                     </button>
                                                 );
                                             })()}

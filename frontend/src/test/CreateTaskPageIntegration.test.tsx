@@ -274,7 +274,7 @@ describe('Create Task Page Dynamic DMS & FOMS Integrations', () => {
         const onNavigate = vi.fn();
 
         const { unmount: u1 } = render(<FomsEndorsementPanel onNavigateToCreateTask={onNavigate} />);
-        const endorseBtn = await screen.findByRole('button', { name: /Create STARS Task/i });
+        const endorseBtn = await screen.findByRole('button', { name: /^Create Task$/i });
         fireEvent.click(endorseBtn);
         expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ source: 'foms_endorsement' }));
         u1();
