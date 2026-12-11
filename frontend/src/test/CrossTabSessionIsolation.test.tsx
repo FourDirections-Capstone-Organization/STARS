@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import {
+    LOGIN_SIGNAL_KEY,
     LOGOUT_SIGNAL_KEY,
     clearAuthStorage,
+    emitLoginSignal,
     getTabAuthItem,
     setTabAuthItem,
 } from '../components/Auth/authRedirect';
@@ -12,6 +14,12 @@ import { useAuthSync } from '../components/Auth/useAuthSync';
 function fireSignal(signal: Record<string, unknown>) {
     window.dispatchEvent(
         new StorageEvent('storage', { key: LOGOUT_SIGNAL_KEY, newValue: JSON.stringify(signal) })
+    );
+}
+
+function fireLoginSignal(signal: Record<string, unknown>) {
+    window.dispatchEvent(
+        new StorageEvent('storage', { key: LOGIN_SIGNAL_KEY, newValue: JSON.stringify(signal) })
     );
 }
 
@@ -116,5 +124,70 @@ describe('STARS per-tab session isolation & scoped cross-tab logout', () => {
         expect(url).toContain('/login?action=logout&reason=inactivity&system=stars');
         expect(url).not.toBe('/');
         expect(sessionStorage.getItem('authToken')).toBeNull();
+    });
+
+    it('emitLoginSignal broadcasts the signed-in account identity via localStorage', () => {
+        emitLoginSignal({ employeeId: '2002', userId: 'uid-2002' });
+        const raw = localStorage.getItem(LOGIN_SIGNAL_KEY);
+        expect(raw).not.toBeNull();
+        expect(JSON.parse(raw!)).toMatchObject({ employeeId: '2002', userId: 'uid-2002' });
+    });
+
+    it('Tab 1 automatically logs out when a different account logs in on Tab 2 without wiping Tab 2 localStorage', () => {
+        sessionStorage.setItem('employeeId', '1001');
+        sessionStorage.setItem('authToken', 'manager-token');
+        // Tab 2 has already written Account B into localStorage before emitting the login signal
+        localStorage.setItem('employeeId', '2002');
+        localStorage.setItem('authToken', 'encoder-token');
+
+        renderHook(() => useAuthSync());
+
+        fireLoginSignal({ employeeId: '2002', userId: 'uid-2002', at: Date.now() });
+
+        expect(hrefSetter).toHaveBeenCalledTimes(1);
+        const url = hrefSetter.mock.calls[0][0] as string;
+        expect(url).toContain('/login?action=logout&reason=account_switched&system=stars');
+        // Tab 1's sessionStorage is cleared
+        expect(sessionStorage.getItem('authToken')).toBeNull();
+        expect(sessionStorage.getItem('employeeId')).toBeNull();
+        // Tab 2's shared localStorage session is preserved and no logout signal was emitted
+        expect(localStorage.getItem('authToken')).toBe('encoder-token');
+        expect(localStorage.getItem('employeeId')).toBe('2002');
+        expect(localStorage.getItem(LOGOUT_SIGNAL_KEY)).toBeNull();
+    });
+
+    it('Tab 1 automatically logs out on different userId when employeeId is absent', () => {
+        sessionStorage.setItem('userId', 'uid-1001');
+        sessionStorage.setItem('authToken', 'manager-token');
+        localStorage.setItem('userId', 'uid-2002');
+        localStorage.setItem('authToken', 'encoder-token');
+
+        renderHook(() => useAuthSync());
+
+        fireLoginSignal({ userId: 'uid-2002', at: Date.now() });
+
+        expect(hrefSetter).toHaveBeenCalledTimes(1);
+        expect(sessionStorage.getItem('authToken')).toBeNull();
+        expect(localStorage.getItem('authToken')).toBe('encoder-token');
+    });
+
+    it('Tab 1 stays logged in when the SAME account logs in on Tab 2', () => {
+        sessionStorage.setItem('employeeId', '1001');
+        sessionStorage.setItem('authToken', 'manager-token');
+
+        renderHook(() => useAuthSync());
+
+        fireLoginSignal({ employeeId: '1001', userId: 'uid-1001', at: Date.now() });
+
+        expect(hrefSetter).not.toHaveBeenCalled();
+        expect(sessionStorage.getItem('authToken')).toBe('manager-token');
+    });
+
+    it('unauthenticated tab does not redirect when another tab logs in', () => {
+        renderHook(() => useAuthSync());
+
+        fireLoginSignal({ employeeId: '2002', at: Date.now() });
+
+        expect(hrefSetter).not.toHaveBeenCalled();
     });
 });

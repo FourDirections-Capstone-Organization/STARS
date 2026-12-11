@@ -4,7 +4,7 @@ import { Package, User, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, Ma
 import { useToast } from '../../components/Toast/Toast';
 import api from '../../api';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
-import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl, getTabAuthItem, setTabAuthItem, removeTabAuthItem } from '../../components/Auth/authRedirect';
+import { captureRedirectUriFromQuery, getStoredRedirectUri, redirectToExternalPortal, bootstrapIncomingAuth, normalizeRole, dashboardRoutes, getDashboardRoute, getPublicWebsiteUrl, getTabAuthItem, setTabAuthItem, removeTabAuthItem, emitLoginSignal } from '../../components/Auth/authRedirect';
 import { clearVoluntaryLogout } from '../../components/Auth/sessionSuperseded';
 import { markLoginAlertSeen } from '../../components/Auth/useSessionTimeout';
 import { cleanEmail } from '../../utils/emailHelper';
@@ -239,7 +239,12 @@ export default function Login() {
         }
         setTabAuthItem('userRole', normalizedRole);
         setTabAuthItem('role', normalizedRole);
-        setTabAuthItem('employeeId', d.employeeNumber ?? employeeId.trim());
+        const signedInEmployeeId = d.employeeNumber ?? employeeId.trim();
+        setTabAuthItem('employeeId', signedInEmployeeId);
+        emitLoginSignal({
+            employeeId: signedInEmployeeId,
+            userId: d.id ? String(d.id) : (d.userId ? String(d.userId) : undefined),
+        });
         setTabAuthItem('isPasswordChanged', (d.isPasswordChanged ?? false).toString());
         setTabAuthItem('hasAcceptedTerms', (d.hasAcceptedTerms ?? false).toString());
         setTabAuthItem('termsVersionAccepted', d.termsVersionAccepted ?? '');

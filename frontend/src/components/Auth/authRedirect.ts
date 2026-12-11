@@ -77,6 +77,7 @@ export function removeTabAuthItem(key: string): void {
 }
 
 export const LOGOUT_SIGNAL_KEY = 'stars_logout_signal';
+export const LOGIN_SIGNAL_KEY = 'stars_login_signal';
 
 export type LogoutScope = 'full' | 'portal_switch';
 
@@ -85,6 +86,34 @@ export interface LogoutSignal {
     scope: LogoutScope;
     reason: string;
     at: number;
+}
+
+export interface LoginSignal {
+    employeeId?: string;
+    userId?: string;
+    at: number;
+}
+
+/**
+ * Broadcasts that an account has just signed in on this tab so any other open
+ * tab signed in as a different account can immediately log itself out.
+ */
+export function emitLoginSignal(identity: { employeeId?: string; userId?: string }): void {
+    if (typeof window === 'undefined') return;
+    const employeeId = identity.employeeId?.trim() || '';
+    const userId = identity.userId?.trim() || '';
+    if (!employeeId && !userId) return;
+
+    const signal: LoginSignal = {
+        ...(employeeId ? { employeeId } : {}),
+        ...(userId ? { userId } : {}),
+        at: Date.now(),
+    };
+    try {
+        localStorage.setItem(LOGIN_SIGNAL_KEY, JSON.stringify(signal));
+    } catch {
+        // ignore storage quota / access errors
+    }
 }
 
 const REDIRECT_STORAGE_KEY = 'speedex_redirect_uri';
@@ -258,21 +287,25 @@ const AUTH_STORAGE_KEYS = [
 export interface ClearAuthOptions {
     scope?: LogoutScope;
     reason?: string;
+    /** When true, only clears this tab's sessionStorage and never touches localStorage or emits a logout signal. */
+    tabOnly?: boolean;
 }
 
 /**
  * Clears this tab's auth session. `sessionStorage` is always cleared; shared
  * `localStorage` keys are only cleared when they still belong to this tab's
- * account, so logging out Account B never wipes Account A's session in another
- * tab. A cross-tab `stars_logout_signal` is emitted only for full/forced
- * logouts (never for `portal_switch`). UI preferences are preserved.
+ * account (unless `tabOnly` is true), so logging out Account B never wipes
+ * Account A's session in another tab. A cross-tab `stars_logout_signal` is
+ * emitted only for full/forced logouts (never for `portal_switch` or `tabOnly`).
+ * UI preferences are preserved.
  */
 export function clearAuthStorage(options?: ClearAuthOptions): void {
     if (typeof window === 'undefined') return;
     const scope: LogoutScope = options?.scope ?? 'full';
-    const ownerId = getTabAuthItem('employeeId') || '';
-    const sharedId = localStorage.getItem('employeeId') || '';
-    const ownsShared = !ownerId || !sharedId || ownerId === sharedId;
+    const tabOnly = options?.tabOnly === true;
+    const ownerId = tabOnly ? '' : (getTabAuthItem('employeeId') || '');
+    const sharedId = tabOnly ? '' : (localStorage.getItem('employeeId') || '');
+    const ownsShared = !tabOnly && (!ownerId || !sharedId || ownerId === sharedId);
 
     AUTH_STORAGE_KEYS.forEach(k => {
         removeTabAuthItem(k);
@@ -280,7 +313,7 @@ export function clearAuthStorage(options?: ClearAuthOptions): void {
     });
     clearStoredRedirectUri();
 
-    if (scope === 'full' && ownerId) {
+    if (!tabOnly && scope === 'full' && ownerId) {
         const signal: LogoutSignal = {
             employeeId: ownerId,
             scope,
@@ -565,6 +598,9 @@ export function bootstrapIncomingAuth(): IncomingAuthResult {
     setTabAuthItem('isPasswordChanged', 'true');
     setTabAuthItem('hasAcceptedTerms', 'true');
     setTabAuthItem('termsVersionAccepted', 'v1.0');
+
+    // Notify other tabs so any tab signed in as a different account logs out automatically
+    emitLoginSignal({ employeeId, userId });
 
     // Clean the URL query/hash from the address bar as required
     window.history.replaceState(null, '', window.location.pathname);
