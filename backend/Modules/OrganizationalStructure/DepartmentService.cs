@@ -604,81 +604,151 @@ public class DepartmentService : IDepartmentService
     }
 
     /// <summary>
-    /// Ensures Encoding Department and its Encoder job position are active and assigns all users
-    /// with the Encoder role under Encoding Department (with the Encoder job position). Idempotent.
+    /// Ensures Encoding Department (Encoder position) and Coordinating Department (Coordinator position)
+    /// are active, moves all Encoder/Dispatcher/Courier accounts under Encoding Department as Encoder,
+    /// and ensures all Coordinator accounts are under Coordinating Department with the Coordinator position.
+    /// Idempotent.
     /// </summary>
     public async System.Threading.Tasks.Task AssignEncodersToEncodingDepartmentAsync()
     {
-        var allEncodingDepts = await _db.Departments
-            .Where(d => d.Name.ToLower() == EncodingDepartmentName.ToLower())
+        var targetDeptNamesLower = new[]
+        {
+            EncodingDepartmentName.ToLower(),
+            CoordinatingDepartmentName.ToLower()
+        };
+
+        var matchingDepts = await _db.Departments
+            .Where(d => targetDeptNamesLower.Contains(d.Name.ToLower()))
             .ToListAsync();
 
-        var encodingDept = PickByName(allEncodingDepts, EncodingDepartmentName, d => d.Name, d => d.IsActive);
-        if (encodingDept is null)
-            return;
+        var encodingDept = PickByName(matchingDepts, EncodingDepartmentName, d => d.Name, d => d.IsActive);
+        var coordinatingDept = PickByName(matchingDepts, CoordinatingDepartmentName, d => d.Name, d => d.IsActive);
 
-        var hasChanges = false;
-        if (!encodingDept.IsActive)
+        var hasStructureChanges = false;
+        JobPosition? encoderPos = null;
+        JobPosition? coordinatorPos = null;
+
+        if (encodingDept is not null)
         {
-            encodingDept.IsActive = true;
-            hasChanges = true;
-        }
-
-        var encodingDeptPositions = await _db.JobPositions
-            .Where(jp => jp.DepartmentId == encodingDept.Id
-                && (jp.Name.ToLower() == "encoder" || jp.Name.ToLower() == "encoding"))
-            .ToListAsync();
-
-        var encoderPos = PickByName(encodingDeptPositions, "Encoder", p => p.Name, p => p.IsActive)
-            ?? PickByName(encodingDeptPositions, "Encoding", p => p.Name, p => p.IsActive);
-
-        if (encoderPos is null)
-        {
-            encoderPos = new JobPosition
+            if (!encodingDept.IsActive)
             {
-                Name = "Encoder",
-                DepartmentId = encodingDept.Id,
-                IsActive = true,
-                CreatedAt = DateTime.UtcNow
-            };
-            _db.JobPositions.Add(encoderPos);
-            hasChanges = true;
-        }
-        else
-        {
-            if (!string.Equals(encoderPos.Name, "Encoder", StringComparison.Ordinal))
-            {
-                encoderPos.Name = "Encoder";
-                hasChanges = true;
+                encodingDept.IsActive = true;
+                hasStructureChanges = true;
             }
-            if (!encoderPos.IsActive)
+
+            var encodingDeptPositions = await _db.JobPositions
+                .Where(jp => jp.DepartmentId == encodingDept.Id
+                    && (jp.Name.ToLower() == "encoder" || jp.Name.ToLower() == "encoding"))
+                .ToListAsync();
+
+            encoderPos = PickByName(encodingDeptPositions, "Encoder", p => p.Name, p => p.IsActive)
+                ?? PickByName(encodingDeptPositions, "Encoding", p => p.Name, p => p.IsActive);
+
+            if (encoderPos is null)
             {
-                encoderPos.IsActive = true;
-                hasChanges = true;
+                encoderPos = new JobPosition
+                {
+                    Name = "Encoder",
+                    DepartmentId = encodingDept.Id,
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+                _db.JobPositions.Add(encoderPos);
+                hasStructureChanges = true;
+            }
+            else
+            {
+                if (!string.Equals(encoderPos.Name, "Encoder", StringComparison.Ordinal))
+                {
+                    encoderPos.Name = "Encoder";
+                    hasStructureChanges = true;
+                }
+                if (!encoderPos.IsActive)
+                {
+                    encoderPos.IsActive = true;
+                    hasStructureChanges = true;
+                }
             }
         }
 
-        if (hasChanges)
+        if (coordinatingDept is not null)
+        {
+            if (!coordinatingDept.IsActive)
+            {
+                coordinatingDept.IsActive = true;
+                hasStructureChanges = true;
+            }
+
+            var coordDeptPositions = await _db.JobPositions
+                .Where(jp => jp.DepartmentId == coordinatingDept.Id
+                    && jp.Name.ToLower() == "coordinator")
+                .ToListAsync();
+
+            coordinatorPos = PickByName(coordDeptPositions, "Coordinator", p => p.Name, p => p.IsActive);
+            if (coordinatorPos is null)
+            {
+                coordinatorPos = new JobPosition
+                {
+                    Name = "Coordinator",
+                    DepartmentId = coordinatingDept.Id,
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+                _db.JobPositions.Add(coordinatorPos);
+                hasStructureChanges = true;
+            }
+            else if (!coordinatorPos.IsActive)
+            {
+                coordinatorPos.IsActive = true;
+                hasStructureChanges = true;
+            }
+        }
+
+        if (hasStructureChanges)
         {
             await _db.SaveChangesAsync();
         }
 
-        var encodersToUpdate = await _db.Users
-            .Where(u => u.Role == UserRole.Encoder
-                && (u.DepartmentId != encodingDept.Id || u.JobPositionId != encoderPos.Id))
-            .ToListAsync();
+        var now = DateTime.UtcNow;
+        var updatedUsers = 0;
 
-        if (encodersToUpdate.Count > 0)
+        if (encodingDept is not null && encoderPos is not null)
         {
-            var now = DateTime.UtcNow;
-            foreach (var user in encodersToUpdate)
+            var toEncodeUsers = await _db.Users
+                .Where(u => (u.Role == UserRole.Encoder || u.Role == UserRole.Dispatcher || u.Role == UserRole.Courier)
+                    && (u.Role != UserRole.Encoder || u.DepartmentId != encodingDept.Id || u.JobPositionId != encoderPos.Id))
+                .ToListAsync();
+
+            foreach (var user in toEncodeUsers)
             {
+                user.Role = UserRole.Encoder;
                 user.DepartmentId = encodingDept.Id;
                 user.JobPositionId = encoderPos.Id;
                 user.UpdatedAt = now;
+                updatedUsers++;
             }
+        }
+
+        if (coordinatingDept is not null && coordinatorPos is not null)
+        {
+            var toCoordUsers = await _db.Users
+                .Where(u => u.Role == UserRole.Coordinator
+                    && (u.DepartmentId != coordinatingDept.Id || u.JobPositionId != coordinatorPos.Id))
+                .ToListAsync();
+
+            foreach (var user in toCoordUsers)
+            {
+                user.DepartmentId = coordinatingDept.Id;
+                user.JobPositionId = coordinatorPos.Id;
+                user.UpdatedAt = now;
+                updatedUsers++;
+            }
+        }
+
+        if (updatedUsers > 0)
+        {
             await _db.SaveChangesAsync();
-            Console.WriteLine($"[STARTUP] Assigned {encodersToUpdate.Count} Encoder account(s) to Encoding Department.");
+            Console.WriteLine($"[STARTUP] Aligned {updatedUsers} account(s) to Encoding/Coordinating Departments.");
         }
     }
 }
