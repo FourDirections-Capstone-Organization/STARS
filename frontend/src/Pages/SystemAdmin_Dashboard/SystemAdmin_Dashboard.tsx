@@ -51,8 +51,6 @@ import {
     Zap,
     FileSpreadsheet,
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from 'recharts';
 import './SystemAdmin_Dashboard.css';
 import { useNavigate } from 'react-router-dom';
@@ -68,7 +66,6 @@ import {
 import SearchBar from '../../components/ui/SearchBar';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorBanner from '../../components/ui/ErrorBanner';
-import ExportDropdown from '../../components/ui/ExportDropdown';
 import StatusBadge from '../../components/ui/StatusBadge';
 import RoleBadge from '../../components/ui/RoleBadge';
 import Select from '../../components/ui/Select';
@@ -115,7 +112,6 @@ import BiomarkerDashboard from '../EmergingTechAI/BiomarkerDashboard';
 import AIAssignmentView from '../EmergingTechAI/AIAssignmentView';
 import { AI_ANALYTICS_ENABLED } from '../../config/features';
 import { FomsFinancialMetricsView, FomsEndorsementItem } from '../../components/FomsFinancialMetrics';
-import type { FomsDashboardFinancialSummary } from '../../components/FomsFinancialMetrics/types';
 import { formatDateOnly, parseLocalDate } from '../../utils/dateUtils';
 import { formatDriverDisplay } from '../../utils/driverUtils';
 import { recordCreatedDmsOrder, syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
@@ -2404,9 +2400,6 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
     const [tableRosterPage, setTableRosterPage] = useState(1);
     const [tableRoleFilter, setTableRoleFilter] = useState('');
     const [tableStatusFilter, setTableStatusFilter] = useState('');
-    const [exportingPdf, setExportingPdf] = useState(false);
-    const [fomsSummary, setFomsSummary] = useState<FomsDashboardFinancialSummary | null>(null);
-    const dashboardExportRef = useRef<HTMLDivElement | null>(null);
 
     const activeCount = (employees || []).filter(e => e.accountStatus === 'Active').length;
     const deactivatedCount = (employees || []).filter(e => e.accountStatus === 'Deactivated').length;
@@ -2493,110 +2486,6 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
         return filteredRoster.slice(start, start + ROSTER_PAGE_SIZE);
     }, [filteredRoster, tableRosterPage]);
 
-    const handleExportDashboardPdf = async () => {
-        if (!dashboardExportRef.current || exportingPdf) return;
-        setExportingPdf(true);
-        try {
-            const el = dashboardExportRef.current;
-            const canvas = await html2canvas(el, {
-                scale: 2,
-                useCORS: true,
-                backgroundColor: '#f8fafc',
-                width: el.scrollWidth,
-                windowWidth: Math.max(el.scrollWidth, document.documentElement.clientWidth),
-                onclone: (clonedDoc) => {
-                    clonedDoc.querySelectorAll('.kpi-card, .kpi-val, .card').forEach(node => {
-                        (node as HTMLElement).style.overflow = 'visible';
-                    });
-                    clonedDoc.querySelectorAll('.kpi-val').forEach(node => {
-                        const h = node as HTMLElement;
-                        h.style.lineHeight = '1.35';
-                        h.style.paddingBottom = '4px';
-                    });
-                },
-            });
-            const imgData = canvas.toDataURL('image/png');
-            const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-            const pageW = pdf.internal.pageSize.getWidth();
-            const pageH = pdf.internal.pageSize.getHeight();
-            const margin = 24;
-            const titleLabel = dashboardMetricsMode === 'foms'
-                ? 'Speedex STARS — FOMS Client Financial Status & Invoices Summary'
-                : 'Speedex STARS — Operations & Workload Summary';
-
-            pdf.setFontSize(13);
-            pdf.setTextColor(15, 23, 42);
-            pdf.text(titleLabel, margin, 28);
-            pdf.setFontSize(9);
-            pdf.setTextColor(100, 116, 139);
-            pdf.text(`Generated: ${new Date().toLocaleString()}`, margin, 42);
-
-            const maxW = pageW - margin * 2;
-            const maxH = pageH - 58 - margin;
-            const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
-            const drawW = canvas.width * ratio;
-            const drawH = canvas.height * ratio;
-            pdf.addImage(imgData, 'PNG', margin, 54, drawW, drawH);
-
-            const dateStr = new Date().toISOString().slice(0, 10);
-            const suffix = dashboardMetricsMode === 'foms' ? 'Financial-Summary' : 'Workload-Summary';
-            pdf.save(`STARS-Dashboard-${suffix}-${dateStr}.pdf`);
-        } finally {
-            setExportingPdf(false);
-        }
-    };
-
-    const handleExportDashboardExcel = () => {
-        const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-        const rows: string[] = [];
-        const dateStr = new Date().toISOString().slice(0, 10);
-
-        if (dashboardMetricsMode === 'foms' && fomsSummary) {
-            rows.push(['Speedex STARS — FOMS Client Financial Status & Invoices Summary', `Generated: ${new Date().toLocaleString()}`].map(esc).join(','));
-            rows.push('');
-            rows.push(['Metric', 'Value'].map(esc).join(','));
-            rows.push(['Total Outstanding', fomsSummary.totalOutstandingBalance].map(esc).join(','));
-            rows.push(['Overdue Exposure', fomsSummary.totalOverdueBalance].map(esc).join(','));
-            rows.push(['Tracked Invoices', fomsSummary.totalInvoicesTracked].map(esc).join(','));
-            rows.push(['Settled / Paid Invoices', fomsSummary.paidInvoicesCount].map(esc).join(','));
-            rows.push(['Overdue Invoices', fomsSummary.overdueInvoicesCount].map(esc).join(','));
-            rows.push(['Pending Invoices', fomsSummary.pendingInvoicesCount].map(esc).join(','));
-            rows.push('');
-            rows.push(['Top Outstanding Clients', 'Outstanding Balance', 'Overdue Balance', 'Status', 'Aging Bracket'].map(esc).join(','));
-            (fomsSummary.topOutstandingClients || []).forEach(c => {
-                rows.push([c.clientName, c.outstandingBalance, c.overdueBalance, c.latestStatus, c.agingBracket].map(esc).join(','));
-            });
-        } else {
-            rows.push(['Speedex STARS — Operations & Workload Summary', `Generated: ${new Date().toLocaleString()}`].map(esc).join(','));
-            rows.push('');
-            rows.push(['Metric', 'Value'].map(esc).join(','));
-            rows.push(['Total Employees', employees.length].map(esc).join(','));
-            rows.push(['Active Accounts', activeCount].map(esc).join(','));
-            rows.push(['Deactivated Accounts', deactivatedCount].map(esc).join(','));
-            rows.push(['Roles', rolesCount ?? SYSTEM_ROLES.length].map(esc).join(','));
-            rows.push('');
-            rows.push(['Role Distribution', 'Staff Count'].map(esc).join(','));
-            roleDistribution.forEach(r => rows.push([r.name, r.value].map(esc).join(',')));
-            rows.push('');
-            rows.push(['Account Status', 'Count'].map(esc).join(','));
-            statusDistribution.forEach(s => rows.push([s.name, s.value].map(esc).join(',')));
-            rows.push('');
-            rows.push(['Avg Workload by Role', 'Avg Tasks / Emp'].map(esc).join(','));
-            avgWorkloadByRole.forEach(w => rows.push([w.role, w.avg].map(esc).join(',')));
-        }
-
-        const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        const suffix = dashboardMetricsMode === 'foms' ? 'Financial-Summary' : 'Workload-Summary';
-        link.href = url;
-        link.download = `STARS-Dashboard-${suffix}-${dateStr}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-    };
-
     return (
         <div className="dashboard-content" style={{ gap: 14 }}>
             {/* ── Sub-Nav: Operations & Workload Overview vs FOMS Financial Metrics View ── */}
@@ -2610,24 +2499,13 @@ function DashboardTab({ employees, recentEmployees, activityLogs, loading, onSel
                     activeTab={dashboardMetricsMode}
                     onTabChange={key => setDashboardMetricsMode(key as 'workload' | 'foms')}
                 />
-                <ExportDropdown
-                    label="Export"
-                    isExporting={exportingPdf}
-                    onExportPdf={handleExportDashboardPdf}
-                    onExportExcel={handleExportDashboardExcel}
-                    pdfTitle="Export PDF"
-                    pdfDesc="Formatted dashboard summary report"
-                    excelTitle="Export Excel"
-                    excelDesc="Workbook with dashboard metrics & logs"
-                />
             </div>
 
-            <div ref={dashboardExportRef} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {dashboardMetricsMode === 'foms' ? (
                     <FomsFinancialMetricsView
                         embedded={true}
                         summaryOnly={true}
-                        onSummaryDataChange={setFomsSummary}
                         onCreateTaskForEndorsement={onCreateTaskForEndorsement}
                         onNavigateToCreateTask={onNavigateToCreateTask}
                         onViewClientTasks={onNavigateToFinance}
@@ -3265,19 +3143,28 @@ export function ManageEmployeesTab({
     roleContent,
     initialSubTab = 'employees',
 }: ManageEmployeesTabProps) {
-    const [subTab, setSubTab] = useState<EmployeeSubTab>(initialSubTab);
+    const [subTab, setSubTab] = useState<EmployeeSubTab>(initialSubTab === 'archived' ? 'employees' : initialSubTab);
+    const [showArchived, setShowArchived] = useState(initialSubTab === 'archived');
 
     useEffect(() => {
-        setSubTab(initialSubTab);
+        if (initialSubTab === 'archived') {
+            setSubTab('employees');
+            setShowArchived(true);
+        } else {
+            setSubTab(initialSubTab);
+        }
     }, [initialSubTab]);
     const [search, setSearch] = useState('');
     const [filterRole, setFilterRole] = useState('');
     const [filterStatus, setFilterStatus] = useState('');
     const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
-    const displayEmployees = employees.filter(
-        e => (e.accountStatus || '').toLowerCase() !== 'archived' && !e.isArchived
-    );
+    const effectiveStatus = showArchived ? 'Archived' : filterStatus;
+
+    const displayEmployees = employees.filter(e => {
+        const isEmpArchived = (e.accountStatus || '').toLowerCase() === 'archived' || Boolean(e.isArchived);
+        return showArchived ? isEmpArchived : !isEmpArchived;
+    });
     const displayLoading = loading;
 
     // Re-render every 30 s while a row is temporarily locked so "Xm left" stays current and the badge
@@ -3296,7 +3183,7 @@ export function ManageEmployeesTab({
         ...(onUnlockEmployee && lockSecondsLeft > 0 ? [
             { label: 'Unlock Account', icon: <LockOpen size={12} />, onClick: () => onUnlockEmployee(emp), variant: 'success' as const },
         ] : []),
-        ...(emp.accountStatus !== 'Archived' ? [
+        ...(emp.accountStatus !== 'Archived' && !emp.isArchived ? [
             { label: 'Edit', icon: <Pencil size={12} />, onClick: () => onEditEmployee(emp) },
             { label: 'Archive', icon: <Archive size={12} />, onClick: () => onArchiveEmployee(emp), variant: 'warning' as const },
         ] : []),
@@ -3305,12 +3192,40 @@ export function ManageEmployeesTab({
     const displayTotalPages = empTotalPages;
 
     const handlePageChange = (page: number) => {
-        onEmpPageChange(page, { search, role: filterRole, status: filterStatus });
+        onEmpPageChange(page, { search, role: filterRole, status: effectiveStatus });
     };
 
     useEffect(() => {
-        onEmpPageChange(1, { search, role: filterRole, status: filterStatus });
-    }, [search, filterRole, filterStatus]);
+        onEmpPageChange(1, { search, role: filterRole, status: effectiveStatus });
+    }, [search, filterRole, effectiveStatus]);
+
+    const binToggleButton = (
+        <button
+            type="button"
+            title={showArchived ? 'Back to Employee List' : 'View Archived Accounts'}
+            aria-pressed={showArchived}
+            onClick={() => setShowArchived(prev => !prev)}
+            style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                height: 36,
+                padding: '0 12px',
+                borderRadius: 8,
+                border: showArchived ? '1px solid #0d9488' : '1px solid var(--border)',
+                background: showArchived ? '#0d9488' : 'var(--bg-card)',
+                color: showArchived ? '#ffffff' : 'var(--text-secondary)',
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+                whiteSpace: 'nowrap',
+            }}
+        >
+            <Trash2 size={14} />
+            <span>{showArchived ? 'Archived Bin' : 'Bin'}</span>
+        </button>
+    );
 
     const viewSwitcher = (
         <div className="view-toggle-group" style={{ height: 36, padding: 2 }}>
@@ -3361,7 +3276,7 @@ export function ManageEmployeesTab({
             {subTab === 'employees' && (
                 viewMode === 'table' ? (
                     <DataTable
-                        title="Employee List"
+                        title={showArchived ? 'Archived Accounts' : 'Employee List'}
                         searchQuery={search}
                         onSearchChange={setSearch}
                         searchPlaceholder="Search by name or ID…"
@@ -3369,19 +3284,22 @@ export function ManageEmployeesTab({
                             <>
                                 <Select value={filterRole} onChange={setFilterRole} placeholder="All Roles"
                                     options={rolesList.map(r => ({ value: r, label: r }))} />
-                                <Select value={filterStatus} onChange={setFilterStatus} placeholder="All Statuses"
-                                    options={[
-                                        { value: 'Active', label: 'Active' },
-                                        { value: 'Inactive', label: 'Inactive' },
-                                        { value: 'Deactivated', label: 'Deactivated' },
-                                    ]} />
+                                {!showArchived && (
+                                    <Select value={filterStatus} onChange={setFilterStatus} placeholder="All Statuses"
+                                        options={[
+                                            { value: 'Active', label: 'Active' },
+                                            { value: 'Inactive', label: 'Inactive' },
+                                            { value: 'Deactivated', label: 'Deactivated' },
+                                        ]} />
+                                )}
                                 {viewSwitcher}
+                                {binToggleButton}
                             </>
                         }
                         actionButton={{ label: 'Add Employee', icon: <Plus size={14} />, onClick: onAddEmployee }}
                         headers={['NAME', 'EMPLOYEE NO', 'ROLE', 'CONTACT', 'STATUS', 'ACTION']}
                         loading={displayLoading}
-                        emptyMessage="No employees match your filters"
+                        emptyMessage={showArchived ? 'No archived accounts found' : 'No employees match your filters'}
                         currentPage={displayPage}
                         totalPages={displayTotalPages}
                         onPageChange={handlePageChange}
@@ -3420,7 +3338,7 @@ export function ManageEmployeesTab({
                 ) : (
                     <div className="card table-card dashboard-emp-cards-section">
                         <div className="table-card-header">
-                            <h3 className="table-card-title">Employee List</h3>
+                            <h3 className="table-card-title">{showArchived ? 'Archived Accounts' : 'Employee List'}</h3>
                         </div>
                         {/* Top Filters Row matching DataTable */}
                         <div className="table-card-controls" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
@@ -3434,17 +3352,20 @@ export function ManageEmployeesTab({
                                     placeholder="All Roles"
                                     options={rolesList.map(r => ({ value: r, label: r }))}
                                 />
-                                <Select
-                                    value={filterStatus}
-                                    onChange={setFilterStatus}
-                                    placeholder="All Statuses"
-                                    options={[
-                                        { value: 'Active', label: 'Active' },
-                                        { value: 'Inactive', label: 'Inactive' },
-                                        { value: 'Deactivated', label: 'Deactivated' },
-                                    ]}
-                                />
+                                {!showArchived && (
+                                    <Select
+                                        value={filterStatus}
+                                        onChange={setFilterStatus}
+                                        placeholder="All Statuses"
+                                        options={[
+                                            { value: 'Active', label: 'Active' },
+                                            { value: 'Inactive', label: 'Inactive' },
+                                            { value: 'Deactivated', label: 'Deactivated' },
+                                        ]}
+                                    />
+                                )}
                                 {viewSwitcher}
+                                {binToggleButton}
                             </div>
                             <ActionButton icon={<Plus size={14} />} onClick={onAddEmployee}>
                                 Add Employee
@@ -3458,7 +3379,7 @@ export function ManageEmployeesTab({
                             </div>
                         ) : displayEmployees.length === 0 ? (
                             <div style={{ padding: 36 }}>
-                                <EmptyState message="No employees match your filters" />
+                                <EmptyState message={showArchived ? 'No archived accounts found' : 'No employees match your filters'} />
                             </div>
                         ) : (
                             <div className="manage-emp-cards-grid">
@@ -5590,6 +5511,7 @@ export default function Dashboard() {
                 const result = res.data;
                 if (!result.isSuccess) throw new Error(result.message ?? 'Failed to fetch');
                 const raw: any[] = Array.isArray(result.data?.items) ? result.data.items : (Array.isArray(result.data) ? result.data : []);
+                const wantsArchived = (filters.status || '').toLowerCase() === 'archived';
                 const list: RecentEmployee[] = raw.map((e: any) => ({
                     id: e.id,
                     isEmailVerified: Boolean(e.isEmailVerified),
@@ -5624,7 +5546,11 @@ export default function Dashboard() {
                     attachments: e.attachments ?? [],
                 })).filter((e: RecentEmployee) => {
                     const statusLower = (e.accountStatus || '').toLowerCase();
-                    if (e.accountStatus === 'Deleted' || statusLower === 'archived' || e.isArchived || e.employeeNumber === currentEmployeeId) return false;
+                    if (e.accountStatus === 'Deleted' || e.employeeNumber === currentEmployeeId) return false;
+                    if (wantsArchived) {
+                        return statusLower === 'archived' || Boolean(e.isArchived);
+                    }
+                    if (statusLower === 'archived' || e.isArchived) return false;
                     if (filters.status) {
                         const filterLower = filters.status.toLowerCase();
                         if (statusLower !== filterLower) {
@@ -5634,7 +5560,7 @@ export default function Dashboard() {
                     return true;
                 });
                 setEmployees(list);
-                setRecentEmployees(list);
+                if (!wantsArchived) setRecentEmployees(list);
                 setEmpTotalPages(result.data?.totalPages ?? 1);
                 setEmpPage(page);
             })

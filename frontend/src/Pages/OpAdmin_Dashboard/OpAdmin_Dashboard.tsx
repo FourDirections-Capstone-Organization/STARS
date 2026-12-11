@@ -7057,132 +7057,127 @@ export const ReportsTab: React.FC<{
                             </div>
                         )}
 
-                        {tcReport && (
-                            <>
-
-                                {/* Visual Charts for Task Completion */}
-                                <div className="report-charts-grid">
-                                    <div className="card">
-                                        <div className="card-header-layout">
-                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Task Status Distribution</h4>
-                                            <span className="report-pill teal">Status Breakdown</span>
-                                        </div>
-                                        <div className="report-chart-box">
-                                            {tcChartData.length === 0 ? (
-                                                <div className="report-empty-state"><p>No status data available.</p></div>
-                                            ) : (
-                                                <ResponsiveContainer width="100%" height="100%">
-                                                    <PieChart>
-                                                        <Pie
-                                                            data={tcChartData}
-                                                            cx="50%"
-                                                            cy="43%"
-                                                            innerRadius={40}
-                                                            outerRadius={60}
-                                                            paddingAngle={3}
-                                                            dataKey="value"
-                                                        >
-                                                            {tcChartData.map((entry, index) => (
-                                                                <Cell key={`cell-${index}`} fill={entry.fill} />
-                                                            ))}
-                                                        </Pie>
-                                                        <Tooltip />
-                                                        <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-                                                    </PieChart>
-                                                </ResponsiveContainer>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    <div className="card">
-                                        <div className="card-header-layout">
-                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Tasks by Priority</h4>
-                                            <span className="report-pill blue">Priority Distribution</span>
-                                        </div>
-                                        <div className="report-chart-box">
-                                            <ResponsiveContainer width="100%" height="100%">
-                                                <BarChart data={tcPriorityChartData} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                                    <YAxis tick={{ fontSize: 11 }} />
-                                                    <Tooltip />
-                                                    <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                                                        {tcPriorityChartData.map((entry, idx) => (
-                                                            <Cell key={`prio-${idx}`} fill={entry.fill} />
-                                                        ))}
-                                                    </Bar>
-                                                </BarChart>
-                                            </ResponsiveContainer>
-                                        </div>
-                                    </div>
-                                </div>
-
-                            </>
-                        )}
                     </div>
                     <div className="report-two-col-right">
                         {tcReport && (
-                            <>
-                                <div className="report-summary-grid">
-                                    <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="ASSIGNED" value={String(tcReport.totalTasksAssigned)} subtext="Total tasks" />
-                                    <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(tcReport.totalTasksCompleted)} subtext="Tasks finished" />
-                                    <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="IN PROGRESS" value={String(tcReport.totalTasksInProgress)} subtext="Ongoing" />
-                                    <StatusCard icon={<Eye size={20} strokeWidth={2.3} />} variant='teal' label="PENDING REVIEW" value={String(tcReport.totalTasksPendingReview)} subtext="Awaiting review" />
-                                    <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(tcReport.totalOverdueTasks)} subtext="Past deadline" />
-                                    <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${tcReport.taskCompletionRate}%`} subtext="Completion rate" />
-                                    <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${tcReport.overallOnTimeRate ?? 0}%`} subtext="On-time delivery" />
-                                    <StatusCard icon={<Calendar size={20} strokeWidth={2.3} />} variant="warning" label="AVG TIME" value={`${(tcReport.averageTaskCompletionTimeHours ?? 0).toFixed(1)}h`} subtext="Per task avg" />
-                                </div>
-                                {resolvedTcEmployeeSummary.length > 0 && (
-                                    <div className="card" style={{ marginTop: 16 }}>
-                                        <div className="card-header-layout">
-                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Performance Summary ({resolvedTcEmployeeSummary.length} employees)</h4>
-                                        </div>
-                                        <div className="report-table-scroll-wrapper">
-                                            <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
-                                                <thead>
-                                                    <tr>
-                                                        <th>Employee</th>
-                                                        <th style={{ textAlign: 'center' }}>Assigned</th>
-                                                        <th style={{ textAlign: 'center' }}>Completed</th>
-                                                        <th style={{ textAlign: 'center' }}>Rate</th>
-                                                        <th style={{ textAlign: 'center' }}>Avg Time (h)</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {pagedTcEmp.map(ep => (
-                                                        <tr key={ep.employeeName} style={{ borderBottom: '1px solid var(--border)' }}>
-                                                            <td style={{ padding: '8px 10px', fontWeight: 600 }}>{ep.employeeName}</td>
-                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalAssigned}</td>
-                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalCompleted}</td>
-                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                <span className={`report-pill ${ep.completionRate >= 80 ? 'success' : ep.completionRate >= 50 ? 'warning' : 'danger'}`}>
-                                                                    {ep.completionRate}%
-                                                                </span>
-                                                            </td>
-                                                            <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-secondary)' }}>{(ep.averageCompletionTimeHours ?? 0).toFixed(1)}h</td>
-                                                        </tr>
-                                                    ))}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
-                                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                                Showing {Math.min((tcEmpPage - 1) * REPORT_PAGE_SIZE + 1, resolvedTcEmployeeSummary.length)}–{Math.min(tcEmpPage * REPORT_PAGE_SIZE, resolvedTcEmployeeSummary.length)} of {resolvedTcEmployeeSummary.length} records
-                                            </span>
-                                            <Pagination
-                                                currentPage={tcEmpPage}
-                                                totalPages={totalTcEmpPages}
-                                                onPageChange={setTcEmpPage}
-                                            />
-                                        </div>
-                                    </div>
-                                )}
-                            </>
+                            <div className="report-summary-grid">
+                                <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="ASSIGNED" value={String(tcReport.totalTasksAssigned)} subtext="Total tasks" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(tcReport.totalTasksCompleted)} subtext="Tasks finished" />
+                                <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="IN PROGRESS" value={String(tcReport.totalTasksInProgress)} subtext="Ongoing" />
+                                <StatusCard icon={<Eye size={20} strokeWidth={2.3} />} variant='teal' label="PENDING REVIEW" value={String(tcReport.totalTasksPendingReview)} subtext="Awaiting review" />
+                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(tcReport.totalOverdueTasks)} subtext="Past deadline" />
+                                <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${tcReport.taskCompletionRate}%`} subtext="Completion rate" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${tcReport.overallOnTimeRate ?? 0}%`} subtext="On-time delivery" />
+                                <StatusCard icon={<Calendar size={20} strokeWidth={2.3} />} variant="warning" label="AVG TIME" value={`${(tcReport.averageTaskCompletionTimeHours ?? 0).toFixed(1)}h`} subtext="Per task avg" />
+                            </div>
                         )}
                     </div>
                     {tcReport && (
-                        <div className="card report-full-width-span">
+                        <>
+                            {/* Visual Charts side-by-side */}
+                            <div className="report-charts-grid report-full-width-span">
+                                <div className="card">
+                                    <div className="card-header-layout">
+                                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Task Status Distribution</h4>
+                                        <span className="report-pill teal">Status Breakdown</span>
+                                    </div>
+                                    <div className="report-chart-box">
+                                        {tcChartData.length === 0 ? (
+                                            <div className="report-empty-state"><p>No status data available.</p></div>
+                                        ) : (
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <PieChart>
+                                                    <Pie
+                                                        data={tcChartData}
+                                                        cx="50%"
+                                                        cy="43%"
+                                                        innerRadius={40}
+                                                        outerRadius={60}
+                                                        paddingAngle={3}
+                                                        dataKey="value"
+                                                    >
+                                                        {tcChartData.map((entry, index) => (
+                                                            <Cell key={`cell-${index}`} fill={entry.fill} />
+                                                        ))}
+                                                    </Pie>
+                                                    <Tooltip />
+                                                    <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+                                                </PieChart>
+                                            </ResponsiveContainer>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="card">
+                                    <div className="card-header-layout">
+                                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Tasks by Priority</h4>
+                                        <span className="report-pill blue">Priority Distribution</span>
+                                    </div>
+                                    <div className="report-chart-box">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <BarChart data={tcPriorityChartData} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                                                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                                                <YAxis tick={{ fontSize: 11 }} />
+                                                <Tooltip />
+                                                <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                                                    {tcPriorityChartData.map((entry, idx) => (
+                                                        <Cell key={`prio-${idx}`} fill={entry.fill} />
+                                                    ))}
+                                                </Bar>
+                                            </BarChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {resolvedTcEmployeeSummary.length > 0 && (
+                                <div className="card report-full-width-span">
+                                    <div className="card-header-layout">
+                                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Performance Summary ({resolvedTcEmployeeSummary.length} employees)</h4>
+                                    </div>
+                                    <div className="report-table-scroll-wrapper">
+                                        <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
+                                            <thead>
+                                                <tr>
+                                                    <th>Employee</th>
+                                                    <th style={{ textAlign: 'center' }}>Assigned</th>
+                                                    <th style={{ textAlign: 'center' }}>Completed</th>
+                                                    <th style={{ textAlign: 'center' }}>Rate</th>
+                                                    <th style={{ textAlign: 'center' }}>Avg Time (h)</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {pagedTcEmp.map(ep => (
+                                                    <tr key={ep.employeeName} style={{ borderBottom: '1px solid var(--border)' }}>
+                                                        <td style={{ padding: '8px 10px', fontWeight: 600 }}>{ep.employeeName}</td>
+                                                        <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalAssigned}</td>
+                                                        <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalCompleted}</td>
+                                                        <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                                                            <span className={`report-pill ${ep.completionRate >= 80 ? 'success' : ep.completionRate >= 50 ? 'warning' : 'danger'}`}>
+                                                                {ep.completionRate}%
+                                                            </span>
+                                                        </td>
+                                                        <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-secondary)' }}>{(ep.averageCompletionTimeHours ?? 0).toFixed(1)}h</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
+                                        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                            Showing {Math.min((tcEmpPage - 1) * REPORT_PAGE_SIZE + 1, resolvedTcEmployeeSummary.length)}–{Math.min(tcEmpPage * REPORT_PAGE_SIZE, resolvedTcEmployeeSummary.length)} of {resolvedTcEmployeeSummary.length} records
+                                        </span>
+                                        <Pagination
+                                            currentPage={tcEmpPage}
+                                            totalPages={totalTcEmpPages}
+                                            onPageChange={setTcEmpPage}
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="card report-full-width-span">
                             <div className="card-header-layout">
                                 <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Granular Task Execution Logs ({tcReport.tasks?.length || 0} tasks)</h4>
                             </div>
@@ -7288,8 +7283,8 @@ export const ReportsTab: React.FC<{
                                     <p>No task execution logs available for selected range.</p>
                                 </div>
                             )}
-                        </div>
-
+                            </div>
+                        </>
                     )}
                 </div>
             )}
