@@ -176,6 +176,7 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""IsArchived"" boolean NOT NULL DEFAULT false;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""ArchivedAt"" timestamp with time zone NULL;
         ALTER TABLE ""Teams"" ADD COLUMN IF NOT EXISTS ""TeamLeaderId"" uuid NULL;
+        ALTER TABLE ""FomsClientAccounts"" ADD COLUMN IF NOT EXISTS ""TinId"" character varying(50) NULL;
 
         CREATE TABLE IF NOT EXISTS ""KpiConfigurations"" (
             ""Id"" uuid NOT NULL PRIMARY KEY,

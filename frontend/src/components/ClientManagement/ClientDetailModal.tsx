@@ -185,6 +185,15 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                    TIN ID
+                                </label>
+                                <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0f172a', fontFamily: 'monospace' }}>
+                                    {client.tinId || '—'}
+                                </span>
+                            </div>
+
+                            <div>
+                                <label style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
                                     Contact Person
                                 </label>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: 2 }}>

@@ -310,6 +310,10 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                                         <span>{client.email}</span>
                                                     </div>
                                                 )}
+                                                <div className="client-account-card-meta">
+                                                    <span style={{ fontWeight: 600, color: '#64748b' }}>TIN:</span>
+                                                    <span>{client.tinId || '—'}</span>
+                                                </div>
                                             </div>
                                         </div>
 
@@ -384,6 +388,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                         <tr>
                             <th>Client ID</th>
                             <th>Client Name</th>
+                            <th>TIN ID</th>
                             <th>Contact Person</th>
                             <th>Status</th>
                             <th>Managing Coordinator</th>
@@ -393,14 +398,14 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                     <tbody>
                         {loading && clients.length === 0 ? (
                             <tr>
-                                <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
+                                <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
                                     <RefreshCw size={20} className="spin" style={{ margin: '0 auto 8px' }} />
                                     <div>Loading synchronized client reference records...</div>
                                 </td>
                             </tr>
                         ) : filteredClients.length === 0 ? (
                             <tr>
-                                <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
+                                <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
                                     <Building2 size={24} style={{ margin: '0 auto 8px', opacity: 0.5 }} />
                                     <div>No client accounts found matching your query.</div>
                                 </td>
@@ -437,6 +442,13 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                                     </span>
                                                 )}
                                             </div>
+                                        </td>
+
+                                        {/* TIN ID */}
+                                        <td>
+                                            <span style={{ fontSize: '0.82rem', color: '#334155', fontFamily: 'monospace' }}>
+                                                {client.tinId || '—'}
+                                            </span>
                                         </td>
 
                                         {/* Contact Person */}

@@ -12,6 +12,7 @@ export interface FomsClientAccount {
     contactNumber?: string | null;
     email?: string | null;
     address?: string | null;
+    tinId?: string | null;
     accountHandlerEmployeeNumber?: string | null;
     accountHandlerUserId?: string | null;
     accountHandlerName?: string | null;

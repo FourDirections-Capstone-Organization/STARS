@@ -2201,6 +2201,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 ContactNumber = dto.ContactNumber?.Trim(),
                 Email = dto.Email?.Trim(),
                 Address = dto.Address?.Trim(),
+                TinId = dto.TinId?.Trim(),
                 AccountHandlerEmployeeNumber = empNo,
                 AccountHandlerUserId = matchedUserId,
                 Status = status,
@@ -2272,6 +2273,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (!string.IsNullOrWhiteSpace(dto.ContactNumber)) client.ContactNumber = dto.ContactNumber.Trim();
         if (!string.IsNullOrWhiteSpace(dto.Email)) client.Email = dto.Email.Trim();
         if (!string.IsNullOrWhiteSpace(dto.Address)) client.Address = dto.Address.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.TinId)) client.TinId = dto.TinId.Trim();
         if (empNo != null)
         {
             client.AccountHandlerEmployeeNumber = empNo;
@@ -2468,11 +2470,17 @@ public class FomsIntegrationService : IFomsIntegrationService
             {
                 var httpClient = _http.CreateClient(HttpClientName);
                 httpClient.Timeout = TimeSpan.FromSeconds(8);
-                var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/clients";
+                var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/clients?pageSize=1000";
                 using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
                 req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
 
                 var res = await httpClient.SendAsync(req);
+                if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    using var fallbackReq = new HttpRequestMessage(HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/client-accounts?pageSize=1000");
+                    fallbackReq.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+                    res = await httpClient.SendAsync(fallbackReq);
+                }
                 if (res.IsSuccessStatusCode)
                 {
                     syncSucceeded = true;
@@ -2541,6 +2549,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                             var contactNumber = el.TryGetProperty("contactNumber", out var pCn) && pCn.ValueKind == JsonValueKind.String ? pCn.GetString() : null;
                             var email = el.TryGetProperty("email", out var pEm) && pEm.ValueKind == JsonValueKind.String ? pEm.GetString() : null;
                             var address = el.TryGetProperty("address", out var pAddr) && pAddr.ValueKind == JsonValueKind.String ? pAddr.GetString() : null;
+                            var tinId = Str(el, "tinId") ?? Str(el, "tin") ?? Str(el, "tinNumber") ?? Str(el, "taxId");
                             var handlerEmp = el.TryGetProperty("accountHandler", out var pAh) && pAh.ValueKind == JsonValueKind.String
                                 ? pAh.GetString()?.Trim()
                                 : (el.TryGetProperty("accountHandlerEmployeeNumber", out var pAh2) && pAh2.ValueKind == JsonValueKind.String ? pAh2.GetString()?.Trim() : null);
@@ -2566,6 +2575,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                                 ContactNumber = contactNumber,
                                 Email = email,
                                 Address = address,
+                                TinId = tinId?.Trim(),
                                 AccountHandler = handlerEmp,
                                 Status = status,
                                 LastUpdatedTimestamp = lastUpdated
@@ -2587,6 +2597,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                                     ContactNumber = contactNumber?.Trim(),
                                     Email = email?.Trim(),
                                     Address = address?.Trim(),
+                                    TinId = tinId?.Trim(),
                                     AccountHandlerEmployeeNumber = handlerEmp,
                                     AccountHandlerUserId = matchedHandlerId,
                                     Status = status,
@@ -2599,6 +2610,34 @@ public class FomsIntegrationService : IFomsIntegrationService
                                 existingByAccountId[cleanId] = created;
                                 hasChanges = true;
                             }
+                        }
+
+                        // Also backfill any distinct clients present in FomsClientFinancialStatuses that are missing from FomsClientAccounts
+                        var arClients = await _db.FomsClientFinancialStatuses
+                            .AsNoTracking()
+                            .Where(s => !string.IsNullOrWhiteSpace(s.ClientAccountId) && !string.IsNullOrWhiteSpace(s.ClientName))
+                            .Select(s => new { s.ClientAccountId, s.ClientName, s.LastUpdatedFromFoms })
+                            .ToListAsync();
+
+                        foreach (var ar in arClients)
+                        {
+                            var arKey = NormalizeClientAccountId(ar.ClientAccountId);
+                            if (existingByAccountId.ContainsKey(arKey)) continue;
+                            if (IsTestMockFomsRecord(ar.ClientAccountId, ar.ClientName, null)) continue;
+
+                            var seeded = new FomsClientAccount
+                            {
+                                Id = Guid.NewGuid(),
+                                ClientAccountId = arKey,
+                                ClientName = ar.ClientName.Trim(),
+                                Status = "Active",
+                                LastSyncedAt = ar.LastUpdatedFromFoms,
+                                CreatedAt = nowUtc,
+                                UpdatedAt = nowUtc
+                            };
+                            _db.FomsClientAccounts.Add(seeded);
+                            existingByAccountId[arKey] = seeded;
+                            hasChanges = true;
                         }
 
                         if (hasChanges)
@@ -2649,6 +2688,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 ContactNumber = c.ContactNumber,
                 Email = c.Email,
                 Address = c.Address,
+                TinId = c.TinId,
                 AccountHandlerEmployeeNumber = c.AccountHandlerEmployeeNumber,
                 AccountHandlerUserId = c.AccountHandlerUserId,
                 AccountHandlerName = c.AccountHandlerUser != null
@@ -2774,6 +2814,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             ContactNumber = client.ContactNumber,
             Email = client.Email,
             Address = client.Address,
+            TinId = client.TinId,
             AccountHandlerEmployeeNumber = client.AccountHandlerEmployeeNumber,
             AccountHandlerUserId = client.AccountHandlerUserId,
             AccountHandlerName = handlerName,

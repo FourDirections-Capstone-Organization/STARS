@@ -413,6 +413,9 @@ public class FomsClientSyncDTO
     public string? Address { get; set; }
 
     [MaxLength(50)]
+    public string? TinId { get; set; }
+
+    [MaxLength(50)]
     public string? AccountHandler { get; set; }
 
     [Required]
@@ -470,6 +473,7 @@ public class FomsClientAccountResponseDTO
     public string? ContactNumber { get; set; }
     public string? Email { get; set; }
     public string? Address { get; set; }
+    public string? TinId { get; set; }
     public string? AccountHandlerEmployeeNumber { get; set; }
     public Guid? AccountHandlerUserId { get; set; }
     public string? AccountHandlerName { get; set; }

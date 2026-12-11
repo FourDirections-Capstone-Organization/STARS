@@ -35,6 +35,9 @@ public class FomsClientAccount
     public string? Address { get; set; }
 
     [MaxLength(50)]
+    public string? TinId { get; set; }
+
+    [MaxLength(50)]
     public string? AccountHandlerEmployeeNumber { get; set; }
 
     public Guid? AccountHandlerUserId { get; set; }
