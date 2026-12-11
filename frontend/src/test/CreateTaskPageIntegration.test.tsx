@@ -173,8 +173,8 @@ describe('Create Task Page Dynamic DMS & FOMS Integrations', () => {
         expect(await screen.findByTestId('create-task-integration-banner')).toHaveTextContent('DMS Pre-Delivery Integration — Waybill WB-2026-099');
         expect(screen.getByTestId('dms-integration-section')).toBeInTheDocument();
         expect(screen.getByDisplayValue('WB-2026-099')).toBeInTheDocument();
-        expect(screen.queryByDisplayValue('ORD-99')).not.toBeInTheDocument();
-        expect(screen.queryByText('DMS Status')).not.toBeInTheDocument();
+        expect(screen.getByDisplayValue('ORD-99')).toHaveAttribute('readonly');
+        expect(screen.getByTestId('dms-status-pill')).toBeInTheDocument();
         expect(screen.getByDisplayValue('Carlos Mendoza')).toBeInTheDocument();
         expect(screen.queryByTestId('foms-endorsement-integration-section')).not.toBeInTheDocument();
         expect(screen.queryByTestId('foms-liquidation-integration-section')).not.toBeInTheDocument();

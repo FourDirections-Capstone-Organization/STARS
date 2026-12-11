@@ -2748,6 +2748,31 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                                 <input value={dmsMeta.dmsWaybillNo || '—'} readOnly style={{ background: '#f1f5f9', fontWeight: 600 }} />
                                             </div>
                                             <div className="ai-field">
+                                                <label>DMS Order ID</label>
+                                                <input value={dmsMeta.dmsOrderId || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                            </div>
+                                            <div className="ai-field">
+                                                <label>DMS Status</label>
+                                                <div style={{ display: 'flex', alignItems: 'center', minHeight: 38 }}>
+                                                    <span
+                                                        data-testid="dms-status-pill"
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            padding: '4px 10px',
+                                                            borderRadius: 9999,
+                                                            fontSize: 12,
+                                                            fontWeight: 700,
+                                                            background: 'rgba(2, 132, 199, 0.1)',
+                                                            color: '#0369a1',
+                                                            border: '1px solid rgba(2, 132, 199, 0.25)',
+                                                        }}
+                                                    >
+                                                        {dmsMeta.dmsStatus || '—'}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <div className="ai-field">
                                                 <label>Task Type</label>
                                                 <input value={dmsMeta.taskType || '—'} readOnly style={{ background: '#f1f5f9' }} />
                                             </div>
