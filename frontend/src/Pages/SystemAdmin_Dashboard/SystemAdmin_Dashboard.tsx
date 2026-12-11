@@ -758,7 +758,7 @@ export const isValidNewEmployeeNumber = (value: string): boolean => {
 };
 
 
-function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
+export function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
     const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });
     const [errors, setErrors] = useState<FieldError>({});
     const [dirty, setDirty] = useState(false);
