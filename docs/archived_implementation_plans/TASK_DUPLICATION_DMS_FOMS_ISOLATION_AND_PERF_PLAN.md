@@ -136,7 +136,7 @@ Incoming FOMS and DMS webhooks insert internal staging/synced rows directly into
 **Step Branch:** `step-2-verification-archive-report-and-pr` (from `fix/defect-94-task-duplication-dms-foms-isolation`)
 
 #### 2.1 Targeted Unit & Edge-Case Tests
-- [ ] **STARS Backend (`backend/Tests/Utilities/DuplicateDetectionServiceTests.cs`):**
+- [x] **STARS Backend (`backend/Tests/Utilities/DuplicateDetectionServiceTests.cs`):**
   - **Edge Case 1 (Defect #94 core — STARS task vs DMS/FOMS active tasks):** Creating a regular STARS task with similar title/description to active DMS delivery, FOMS endorsement, FOMS liquidation, or FOMS collection tasks returns `HasDuplicates = false`.
   - **Edge Case 2 (Hidden staging placeholder):** Creating a FOMS Liquidation task when an `AwaitingTask` staging row exists with the exact same title/description returns `HasDuplicates = false` (and `GenerateUniqueTaskTitleAsync` does NOT append `" 1"`).
   - **Edge Case 3 (Unassigned FOMS Endorsement / Collection staging row):** Creating a FOMS Endorsement or Collection task when only an unassigned staging row exists returns `HasDuplicates = false`, and `LinkTaskToEndorsement` cleans up the orphaned staging task.
@@ -145,19 +145,26 @@ Incoming FOMS and DMS webhooks insert internal staging/synced rows directly into
   - **Edge Case 6 (Completed & Cancelled tasks excluded):** Completed or Cancelled tasks (both regular STARS and integration tasks) never trigger duplicate warnings.
   - **Edge Case 7 (Regular STARS-to-STARS duplicate still works):** Creating a regular STARS task matching an active regular STARS task returns `HasDuplicates = true` with enriched `TaskNumber`, `Description`, `Deadline`, `Priority`, and `AssigneeName`.
   - **Edge Case 8 (Waybill-authoritative DMS collision):** Reused `DmsOrderId` with a different `DmsWaybillNo` does NOT trigger a false duplicate; waybill-less legacy row still matches by `DmsOrderId`.
-- [ ] **STARS Frontend (`frontend/src/test/CreateTaskPageIntegration.test.tsx` + targeted duplicate check test):**
+- [x] **STARS Frontend (`frontend/src/test/CreateTaskPageIntegration.test.tsx` + targeted duplicate check test):**
   - Verify `AIAssignmentView` sends `integrationSource` + `externalReferenceKey` (and `dmsOrderId` / `excludeTaskId` where applicable) to `/api/Duplicate/check` for DMS Pre-Delivery, FOMS Endorsement, FOMS Liquidation, and FOMS Collection, and omits them for regular STARS tasks.
   - Verify `OpAdmin_Dashboard` uses enriched `DuplicateMatchDTO` fields without firing N+1 `GET /api/Task/{id}` calls.
 
 #### 2.2 Full Regression Suite (STARS Only — NO DMS Tests)
-- [ ] Run full STARS backend test suite (`dotnet test` in `backend/Tests`) — 100% pass.
-- [ ] Run full STARS frontend test suite (`npm test` in `frontend`) — 100% pass.
-- [ ] Run STARS frontend production build (`npm run build` in `frontend`) — 0 errors.
-- [ ] Confirm **zero** DMS tests were executed and DMS repo is untouched.
+- [x] Run full STARS backend test suite (`dotnet test` in `backend/Tests`) — 100% pass.
+- [x] Run full STARS frontend test suite (`npm test` in `frontend`) — 100% pass.
+- [x] Run STARS frontend production build (`npm run build` in `frontend`) — 0 errors.
+- [x] Confirm **zero** DMS tests were executed and DMS repo is untouched.
 
 #### 2.3 Archive, Final Report & Pull Request
-- [ ] Merge `step-2-verification-archive-report-and-pr` into `fix/defect-94-task-duplication-dms-foms-isolation`.
-- [ ] Mark all checkboxes complete and move this plan to `docs/archived_implementation_plans/TASK_DUPLICATION_DMS_FOMS_ISOLATION_AND_PERF_PLAN.md`.
-- [ ] Write comprehensive final report to `docs/reports/TASK_DUPLICATION_DMS_FOMS_ISOLATION_AND_PERF_REPORT.md` (created/modified files, root-cause summary, performance improvements, regression & edge-case results, PR link).
-- [ ] Push `backup/main-before-defect-94-task-duplication-fix` and `fix/defect-94-task-duplication-dms-foms-isolation` to `origin`.
-- [ ] Open PR to `origin/main` via `gh pr create` (strictly **no AI/Claude attribution** in title, body, or commits) and record the PR URL in the final report.
+- [x] Merge `step-2-verification-archive-report-and-pr` into `fix/defect-94-task-duplication-dms-foms-isolation`.
+- [x] Mark all checkboxes complete and move this plan to `docs/archived_implementation_plans/TASK_DUPLICATION_DMS_FOMS_ISOLATION_AND_PERF_PLAN.md`.
+- [x] Write comprehensive final report to `docs/reports/TASK_DUPLICATION_DMS_FOMS_ISOLATION_AND_PERF_REPORT.md` (created/modified files, root-cause summary, performance improvements, regression & edge-case results, PR link).
+- [x] Push `backup/main-before-defect-94-task-duplication-fix` and `fix/defect-94-task-duplication-dms-foms-isolation` to `origin`.
+- [x] Open PR to `origin/main` via `gh pr create` (strictly **no AI/Claude attribution** in title, body, or commits) and record the PR URL in the final report.
+
+> [!NOTE]
+> **Phase 2 implementation notes (2026-12-11):**
+> - **Step branch name:** `step-2-verification-archive-report-and-pr` already exists locally from an earlier, unrelated plan, so this phase used `step-2-defect-94-verification-archive-report-and-pr`. The old branch was not touched.
+> - **Backend tests:** the plan named `DuplicateDetectionServiceTests.cs`; it is new (the existing `DuplicateDetectionLogicTests.cs` only tests a local copy of the formula). 23 tests cover Edge Cases 1-8, plus `foms_client` scope, `excludeTaskId`, keyless record-keyed sources, `GenerateUniqueTaskTitleAsync` (staging rows ignored, real active task still increments) and `LinkTaskToEndorsement` (orphan placeholder removed; a placeholder that already has assignments is kept).
+> - **Frontend tests:** the wizard in `AIAssignmentView` and the `OpAdmin_Dashboard` monolith cannot be driven to the submit step by the existing test harness, so `src/test/DuplicateCheckIntegrationContext.test.tsx` (new, 10 tests) is a source-contract test, the same style as `DashboardLoadOptimization.test.tsx`. It asserts the context sent per source, the GUID-only `excludeTaskId`, no context for regular tasks, the removal of the dead `foms_collection` blocks, and that `fetchDuplicateDetails` returns before any `GET /api/Task/{id}` when every match is enriched. It does not exercise the code at runtime.
+> - **Full regression:** backend 2,227 tests: 2,226 passed; `GroqTaskSuggestionServiceTests.SuggestTaskTextAsync_CacheHitPerformance_StaysWithinBudget` (a 50 ms timing budget, 129 ms under load) failed once and passed alone. Frontend: 93 files / 1,026 tests: 1,025 passed; `OrgStructureAssignmentAndTransfers` EC-11 hit the 5 s timeout under load and passed alone (6/6). `npm run build` passed. No DMS tests were run and the DMS repo was not touched.
