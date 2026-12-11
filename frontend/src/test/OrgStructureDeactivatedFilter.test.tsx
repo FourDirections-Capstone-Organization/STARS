@@ -148,35 +148,13 @@ describe('OrgStructureTab deactivated filters and reactivation', () => {
         expect(screen.queryByRole('button', { name: /^Deactivate$/ })).not.toBeInTheDocument();
     });
 
-    it('Departments tab Inactive filter lists deactivated departments with a Reactivate action', async () => {
+    it('Departments tab hides inactive/deactivated departments and shows only active departments', async () => {
         renderTab();
         await openSubTab('Departments');
 
-        const filter = await screen.findByTestId('departments-status-filter');
-        expect(filter).toHaveTextContent('Deactivated (1)');
-        fireEvent.change(filter, { target: { value: 'inactive' } });
-
-        expect(await screen.findByRole('heading', { name: 'Archive Team' })).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Dispatch Team' })).not.toBeInTheDocument();
-        expect(screen.getByTestId('department-reactivate-btn')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Assign/ })).not.toBeInTheDocument();
-        expect(screen.queryByTitle('Deactivate department')).not.toBeInTheDocument();
-    });
-
-    it('reactivating a department calls PATCH and refreshes only the department list', async () => {
-        renderTab();
-        await openSubTab('Departments');
-        fireEvent.change(await screen.findByTestId('departments-status-filter'), { target: { value: 'inactive' } });
-        fireEvent.click(await screen.findByTestId('department-reactivate-btn'));
-
-        const dialog = await screen.findByRole('dialog');
-        (api.get as any).mockClear();
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Reactivate' }));
-
-        await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/api/Department/dept-2/activate'));
-        await waitFor(() => expect(getUrls()).toEqual(['/api/Department?pageNumber=1&pageSize=100&includeInactive=true']));
-        expect(await screen.findByText('Department reactivated.')).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'Dispatch Team' })).toBeInTheDocument();
+        expect(screen.queryByTestId('departments-status-filter')).not.toBeInTheDocument();
+        expect(screen.queryByText('Archive Team')).not.toBeInTheDocument();
     });
 
     it('reactivating a position calls PATCH and refreshes only the position list', async () => {
@@ -238,41 +216,6 @@ describe('OrgStructureTab confirmation modal in-flight guard', () => {
         });
     });
 
-    it('department Reactivate shows a loading state and sends one PATCH despite repeated clicks', async () => {
-        const resolvePatch = deferPatch();
-        renderTab();
-        await openSubTab('Departments');
-        fireEvent.change(await screen.findByTestId('departments-status-filter'), { target: { value: 'inactive' } });
-        fireEvent.click(await screen.findByTestId('department-reactivate-btn'));
-
-        const dialog = await screen.findByRole('dialog');
-        const confirmBtn = within(dialog).getByRole('button', { name: 'Reactivate' });
-
-        // Two clicks in the same tick, before React re-renders the disabled button.
-        act(() => {
-            confirmBtn.click();
-            confirmBtn.click();
-        });
-
-        const processing = await within(dialog).findByRole('button', { name: /Processing/ });
-        expect(processing).toBeDisabled();
-        expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
-
-        // Further clicks, Enter and Escape while the request is in flight change nothing.
-        fireEvent.click(processing);
-        fireEvent.keyDown(document, { key: 'Enter' });
-        fireEvent.keyDown(document, { key: 'Escape' });
-        expect(screen.getByRole('dialog')).toBeInTheDocument();
-        expect(api.patch).toHaveBeenCalledTimes(1);
-        expect(api.patch).toHaveBeenCalledWith('/api/Department/dept-2/activate');
-
-        await act(async () => { resolvePatch(); });
-
-        expect(await screen.findByText('Department reactivated.')).toBeInTheDocument();
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-        expect(api.patch).toHaveBeenCalledTimes(1);
-    });
-
     it('position Reactivate shows a loading state and sends one PATCH despite repeated clicks', async () => {
         const resolvePatch = deferPatch();
         renderTab();
@@ -301,18 +244,20 @@ describe('OrgStructureTab confirmation modal in-flight guard', () => {
     });
 
     it('modal returns to its normal state after a failed reactivation', async () => {
-        (api.patch as any).mockRejectedValue({ response: { status: 400, data: { message: 'Department is already active' } } });
+        (api.patch as any).mockRejectedValue({ response: { status: 400, data: { message: 'Position is already active' } } });
         renderTab();
-        await openSubTab('Departments');
-        fireEvent.change(await screen.findByTestId('departments-status-filter'), { target: { value: 'inactive' } });
-        fireEvent.click(await screen.findByTestId('department-reactivate-btn'));
+        await openSubTab('Job Positions');
+        fireEvent.click(await screen.findByTestId('positions-show-deactivated-btn'));
+        fireEvent.click(within((await screen.findByText('Legacy Clerk')).closest('tr')!).getByLabelText('Actions'));
+        fireEvent.click(await screen.findByRole('button', { name: /Reactivate/ }));
         fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reactivate' }));
 
-        expect(await screen.findByText('Department is already active')).toBeInTheDocument();
+        expect(await screen.findByText('Position is already active')).toBeInTheDocument();
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
         // Opening it again shows an enabled confirm button, not a stuck loading state.
-        fireEvent.click(screen.getByTestId('department-reactivate-btn'));
+        fireEvent.click(within((await screen.findByText('Legacy Clerk')).closest('tr')!).getByLabelText('Actions'));
+        fireEvent.click(await screen.findByRole('button', { name: /Reactivate/ }));
         const dialog = await screen.findByRole('dialog');
         expect(within(dialog).getByRole('button', { name: 'Reactivate' })).toBeEnabled();
         expect(within(dialog).queryByRole('button', { name: /Processing/ })).not.toBeInTheDocument();

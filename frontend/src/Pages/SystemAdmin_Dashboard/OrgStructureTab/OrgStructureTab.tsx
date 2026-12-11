@@ -1732,7 +1732,6 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
 }) {
     const { success, error } = useToast();
     const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
     const [selectedDeptId, setSelectedDeptId] = useState<string>('');
     const [expandedDeptIds, setExpandedDeptIds] = useState<Set<string>>(() => new Set());
     const [detailTab, setDetailTab] = useState<'overview' | 'employees' | 'positions'>('overview');
@@ -1748,15 +1747,13 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
     const [viewDept, setViewDept] = useState<DeptDTO | null>(null);
     const [showAssignModal, setShowAssignModal] = useState(false);
 
-    const filtered = departments.filter(d => {
-        const matchesStatus = statusFilter === 'all' || (statusFilter === 'active' ? d.isActive : !d.isActive);
-        if (!matchesStatus) return false;
+    const activeDepartments = departments.filter(d => d.isActive);
+    const filtered = activeDepartments.filter(d => {
         if (!search) return true;
         const q = search.toLowerCase();
         return d.name.toLowerCase().includes(q) || (d.description || '').toLowerCase().includes(q);
     });
-    const activeDepts = departments.filter(d => d.isActive).length;
-    const inactiveDepts = departments.length - activeDepts;
+    const activeDepts = activeDepartments.length;
     const activePositionCount = positions.filter(p => p.isActive).length;
     const selectedDept = filtered.find(d => d.id === selectedDeptId) ?? filtered[0] ?? null;
 
@@ -1852,8 +1849,8 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
     return (
         <div className="org-content">
             <div className="org-stats-grid">
-                <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={departments.length} subtext="Corporate units" variant="teal" />
-                <StatusCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext={inactiveDepts > 0 ? `${inactiveDepts} deactivated` : 'Currently operational'} variant="success" />
+                <StatusCard icon={<Building2 size={18} />} label="Total Departments" value={activeDepts} subtext="Corporate units" variant="teal" />
+                <StatusCard icon={<CheckCircle2 size={18} />} label="Active Departments" value={activeDepts} subtext="Currently operational" variant="success" />
                 <StatusCard icon={<Users size={18} />} label="Total Employees" value={totalActiveEmps} subtext="Assigned personnel" variant="info" />
                 <StatusCard icon={<Briefcase size={18} />} label="Total Positions" value={activePositionCount} subtext="Active, across departments" variant="warning" />
             </div>
@@ -1879,17 +1876,6 @@ function DepartmentsView({ departments, employees, positions, onRefresh, onDepar
                                 onChange={e => setSearch(e.target.value)}
                             />
                         </div>
-                        <select
-                            value={statusFilter}
-                            onChange={e => setStatusFilter(e.target.value as any)}
-                            aria-label="Filter departments by status"
-                            data-testid="departments-status-filter"
-                            style={{ height: 32, borderRadius: 8, border: '1px solid var(--border, #e2e8f0)', background: '#f8fafc', fontSize: 11, fontWeight: 600, padding: '0 6px', color: 'var(--text-primary)' }}
-                        >
-                            <option value="all">All ({departments.length})</option>
-                            <option value="active">Active ({activeDepts})</option>
-                            <option value="inactive">Deactivated ({inactiveDepts})</option>
-                        </select>
                     </div>
 
                     <div className="org-tree-list">
