@@ -3,7 +3,7 @@
 **Date:** 2026-12-11
 **Branches:** STARS `feature/unified-login-discovery-and-id-overhaul`; Capstone-Frontend-Integration `feature/unified-login-system-discovery`
 **Plan:** `docs/archived_implementation_plans/UNIFIED_LOGIN_SYSTEM_DISCOVERY_AND_EMPLOYEE_ID_OVERHAUL_PLAN.md`
-**Pull requests:** STARS: PENDING_STARS_PR | Capstone-Frontend-Integration: PENDING_PORTAL_PR
+**Pull requests:** STARS: https://github.com/FourDirections-Capstone-Organization/STARS/pull/131 | Capstone-Frontend-Integration: https://github.com/Hermione-Benitez/Capstone-Frontend-Integration/pull/17
 
 ---
 
