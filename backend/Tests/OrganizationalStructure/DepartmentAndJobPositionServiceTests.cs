@@ -974,8 +974,8 @@ public class OrgStructureQueryBenchmarkTests
         // Warm-up first start (not measured) so JIT and EF model building are excluded.
         await TimeSeedingMsAsync((await CreateSeedBenchmarkDataAsync()).Fixture.Departments);
 
-        // First start, best of three fresh databases: inserts the 3 default departments and
-        // 9 positions and assigns the unassigned users.
+        // First start, best of three fresh databases: inserts the 5 default departments and
+        // 12 positions and assigns the unassigned users.
         SeedBenchmarkData data = null!;
         var firstStartMs = double.MaxValue;
         for (var i = 0; i < 3; i++)
@@ -998,14 +998,14 @@ public class OrgStructureQueryBenchmarkTests
 
         // Correctness: custom departments keep their state, members and positions.
         var stored = await f.Db.Departments.AsNoTracking().ToDictionaryAsync(d => d.Id);
-        Assert.Equal(SeedBenchmarkDepartments + 3, stored.Count);
+        Assert.Equal(SeedBenchmarkDepartments + 5, stored.Count);
         Assert.All(departments, d => Assert.Equal(d.IsActive, stored[d.Id].IsActive));
         var forwardingId = stored.Values.Single(d => d.Name == "Forwarding Team").Id;
         var userDepts = await f.Db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.DepartmentId);
         Assert.All(users.Skip(SeedBenchmarkOrphans), u => Assert.Equal(u.DepartmentId, userDepts[u.Id]));
         Assert.All(users.Take(SeedBenchmarkOrphans), u => Assert.Equal(forwardingId, userDepts[u.Id]));
         var positionDepts = await f.Db.JobPositions.AsNoTracking().ToDictionaryAsync(p => p.Id, p => p.DepartmentId);
-        Assert.Equal(SeedBenchmarkPositions + 9, positionDepts.Count);
+        Assert.Equal(SeedBenchmarkPositions + 12, positionDepts.Count);
         Assert.All(positions, p => Assert.Equal(p.DepartmentId, positionDepts[p.Id]));
 
         Assert.True(firstStartMs < LatencyThresholdMs, $"First-start seeding took {firstStartMs:F1} ms");
