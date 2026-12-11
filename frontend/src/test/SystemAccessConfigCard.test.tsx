@@ -411,11 +411,11 @@ describe('SystemAccessConfigCard', () => {
 
         expect(Array.from(posSelect.options).map(o => o.text)).toEqual([
             'Select a position',
-            'Encoding',
+            'Encoder',
         ]);
         expect(Array.from(roleSelect.options).map(o => ({ text: o.text, value: o.value }))).toEqual([
             { text: 'Select a role', value: '' },
-            { text: 'Encoding', value: 'Encoder' },
+            { text: 'Encoder', value: 'Encoder' },
         ]);
     });
 
@@ -471,7 +471,7 @@ describe('SystemAccessConfigCard', () => {
             { text: 'Select a role', value: '' },
             { text: 'Manager', value: 'Manager' },
             { text: 'Coordinator', value: 'Coordinator' },
-            { text: 'Encoding', value: 'Encoder' },
+            { text: 'Encoder', value: 'Encoder' },
         ]);
 
         // Selecting Coordinating Department clears legacy position and syncs role to Manager

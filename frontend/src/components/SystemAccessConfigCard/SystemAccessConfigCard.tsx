@@ -145,9 +145,15 @@ export const getHierarchyRolesForDept = (deptName?: string): string[] | null => 
     return null;
 };
 
-const formatStarsRoleLabel = (roleValue: string): string => {
-    if (roleValue.toLowerCase() === 'encoder') return 'Encoding';
+export const formatStarsRoleLabel = (roleValue: string): string => {
+    const norm = (roleValue || '').trim().toLowerCase();
+    if (norm === 'encoder' || norm === 'encoding') return 'Encoder';
     return roleValue;
+};
+
+export const formatPositionLabel = (positionName: string): string => {
+    if ((positionName || '').trim().toLowerCase() === 'encoding') return 'Encoder';
+    return positionName;
 };
 
 export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
@@ -569,7 +575,7 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                                         const pId = p.jobPositionId ?? p.id;
                                                         return (
                                                             <option key={pId} value={pId}>
-                                                                {p.name}
+                                                                {formatPositionLabel(p.name)}
                                                             </option>
                                                         );
                                                     })}
