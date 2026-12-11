@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import {
     Calendar,
     Filter,
@@ -132,6 +133,8 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
         });
     };
 
+    const visibleDepartments = useMemo(() => filterHierarchyDepartments(departments), [departments]);
+
     return (
         <div className="kpi-controls-card">
             <div className="kpi-controls-top-row">
@@ -228,7 +231,7 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                 </div>
 
                 {/* Department Dropdown (Scope Jump) */}
-                {departments.length > 0 && onDepartmentSelect && (
+                {visibleDepartments.length > 0 && onDepartmentSelect && (
                     <div className="kpi-filter-item">
                         <label htmlFor="kpi-dept-filter">
                             <Layers size={14} />
@@ -241,7 +244,7 @@ export const KpiScopeControls: React.FC<KpiScopeControlsProps> = ({
                             aria-label="Filter by department"
                         >
                             <option value="">All Departments (Company)</option>
-                            {departments.map((dept) => (
+                            {visibleDepartments.map((dept) => (
                                 <option key={dept.id} value={dept.id}>
                                     {dept.name}
                                 </option>

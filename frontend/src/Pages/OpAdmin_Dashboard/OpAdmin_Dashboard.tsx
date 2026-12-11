@@ -102,6 +102,7 @@ import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
 import TaskTemplatesTab from './TaskTemplates/TaskTemplatesTab';
 import { KpiDrillDownView } from './KpiDrillDown';
+import { filterHierarchyDepartments } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import OrgStructureTab from '../SystemAdmin_Dashboard/OrgStructureTab/OrgStructureTab';
 import { EvaluationTemplateTab, PerformanceReviewTab } from './PerformanceEvaluation';
 import DmsDeliveryTab from '../../components/DmsDeliveryTab/DmsDeliveryTab';
@@ -5750,12 +5751,12 @@ export const ReportsTab: React.FC<{
         }
     };
 
-    // Shared filter options
-    const [departments, setDepartments] = useState<ReportFilterOption[]>(initialDepartments ?? []);
+    // Shared filter options (restricted to active account-creation hierarchy departments)
+    const [departments, setDepartments] = useState<ReportFilterOption[]>(() => filterHierarchyDepartments(initialDepartments ?? []));
     const [employees, setEmployees] = useState<ReportFilterOption[]>(initialEmployees ?? []);
 
     useEffect(() => {
-        if (initialDepartments !== undefined) setDepartments(initialDepartments);
+        if (initialDepartments !== undefined) setDepartments(filterHierarchyDepartments(initialDepartments));
     }, [initialDepartments]);
 
     useEffect(() => {
@@ -5769,7 +5770,7 @@ export const ReportsTab: React.FC<{
                 const res = await api.get('/api/reports/filter-options');
                 const data = res.data;
                 if (data.isSuccess && data.data) {
-                    setDepartments(data.data.departments || []);
+                    setDepartments(filterHierarchyDepartments(data.data.departments || []));
                     setEmployees(data.data.employees || []);
                 }
             } catch { }

@@ -131,6 +131,20 @@ export const getDmsRoleForPosition = (positionName?: string): string => {
 
 const HIERARCHY_DEPARTMENT_NAMES = ['coordinating department', 'encoding department'] as const;
 
+export function filterHierarchyDepartments<T extends { name?: string }>(departments: T[]): T[] {
+    const hierarchyMatches = departments.filter(d =>
+        HIERARCHY_DEPARTMENT_NAMES.includes((d.name || '').trim().toLowerCase() as any)
+    );
+    if (hierarchyMatches.length > 0) {
+        return [...hierarchyMatches].sort((a, b) => {
+            const aIdx = HIERARCHY_DEPARTMENT_NAMES.indexOf((a.name || '').trim().toLowerCase() as any);
+            const bIdx = HIERARCHY_DEPARTMENT_NAMES.indexOf((b.name || '').trim().toLowerCase() as any);
+            return aIdx - bIdx;
+        });
+    }
+    return departments;
+}
+
 export const getHierarchyPositionsForDept = (deptName?: string): string[] | null => {
     const norm = (deptName || '').trim().toLowerCase();
     if (norm === 'coordinating department') return ['manager', 'coordinator'];
@@ -182,19 +196,7 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
 }) => {
     const selectedCount = targetSystems.length;
 
-    const filteredDepartments = useMemo(() => {
-        const hierarchyMatches = departments.filter(d =>
-            HIERARCHY_DEPARTMENT_NAMES.includes((d.name || '').trim().toLowerCase() as any)
-        );
-        if (hierarchyMatches.length > 0) {
-            return [...hierarchyMatches].sort((a, b) => {
-                const aIdx = HIERARCHY_DEPARTMENT_NAMES.indexOf((a.name || '').trim().toLowerCase() as any);
-                const bIdx = HIERARCHY_DEPARTMENT_NAMES.indexOf((b.name || '').trim().toLowerCase() as any);
-                return aIdx - bIdx;
-            });
-        }
-        return departments;
-    }, [departments]);
+    const filteredDepartments = useMemo(() => filterHierarchyDepartments(departments), [departments]);
 
     const matchedDept = useMemo(() => {
         if (!departmentId) return undefined;
