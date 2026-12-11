@@ -247,6 +247,7 @@ export interface RecentEmployee {
     contactNumber: string;
     role: string;
     accountStatus: string;
+    isArchived?: boolean;
     presenceStatus?: string;
     /** Verified address; a requested change waits in pendingEmail until its link is redeemed. */
     email?: string;
@@ -1737,7 +1738,7 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                         suffix: uData.suffix ?? employee.suffix ?? '',
                         contactNumber: uData.contactNumber ?? employee.contactNumber ?? '',
                         role: toDisplayRole(uData.role) || toDisplayRole(employee.role),
-                        accountStatus: uData.accountStatus ?? (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive')),
+                        accountStatus: uData.accountStatus ?? (uData.isArchived ? 'Archived' : (uData.isDeactivated ? 'Deactivated' : (uData.isActive ? 'Active' : 'Inactive'))),
                         email: uData.email ?? employee.email ?? '',
                         targetSystems: loadedSystems,
                         departmentId: uData.departmentId ?? employee.departmentId ?? '',
@@ -1989,9 +1990,9 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                     const lookupData = lookupRes.data;
                     const userId = lookupData?.data?.id ?? lookupData?.id;
                     if (!userId) throw new Error('Employee not found.');
-                    await api.patch(`/api/User/${userId}/deactivate`);
+                    await api.patch(`/api/User/${userId}/archive`);
                     success(`${displayName} has been archived.`);
-                    onUpdated({ ...employee, accountStatus: 'Archived', isActive: false, isDeactivated: true });
+                    onUpdated({ ...employee, accountStatus: 'Archived', isArchived: true });
                     onClose();
                 } catch (err: any) {
                     setApiError(err.response?.data?.message || err.response?.data?.Message || err.message || 'Something went wrong. Please try again.');
@@ -3274,7 +3275,9 @@ export function ManageEmployeesTab({
     const [filterStatus, setFilterStatus] = useState('');
     const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
-    const displayEmployees = employees;
+    const displayEmployees = employees.filter(
+        e => (e.accountStatus || '').toLowerCase() !== 'archived' && !e.isArchived
+    );
     const displayLoading = loading;
 
     // Re-render every 30 s while a row is temporarily locked so "Xm left" stays current and the badge
@@ -3371,7 +3374,6 @@ export function ManageEmployeesTab({
                                         { value: 'Active', label: 'Active' },
                                         { value: 'Inactive', label: 'Inactive' },
                                         { value: 'Deactivated', label: 'Deactivated' },
-                                        { value: 'Archived', label: 'Archived' }
                                     ]} />
                                 {viewSwitcher}
                             </>
@@ -3440,7 +3442,6 @@ export function ManageEmployeesTab({
                                         { value: 'Active', label: 'Active' },
                                         { value: 'Inactive', label: 'Inactive' },
                                         { value: 'Deactivated', label: 'Deactivated' },
-                                        { value: 'Archived', label: 'Archived' }
                                     ]}
                                 />
                                 {viewSwitcher}
@@ -5583,7 +5584,7 @@ export default function Dashboard() {
         const params: Record<string, any> = { PageNumber: String(page), PageSize: String(PAGE_SIZE) };
         if (filters.search) params.search = filters.search;
         if (filters.role) params.role = toBackendRole(filters.role);
-        if (filters.status) params.status = filters.status === 'Archived' ? 'Deactivated' : filters.status;
+        if (filters.status) params.status = filters.status;
         api.get('/api/User', params)
             .then(res => {
                 const result = res.data;
@@ -5600,7 +5601,8 @@ export default function Dashboard() {
                     employeeName: e.employeeName ?? buildDisplayName(e.firstName ?? '', e.middleName ?? '', e.lastName ?? '', e.suffix ?? ''),
                     contactNumber: e.contactNumber,
                     role: e.role,
-                    accountStatus: e.accountStatus || (e.isDeactivated ? 'Archived' : (e.isActive ? 'Active' : 'Inactive')),
+                    accountStatus: e.accountStatus || (e.isArchived ? 'Archived' : (e.isDeactivated ? 'Deactivated' : (e.isActive ? 'Active' : 'Inactive'))),
+                    isArchived: Boolean(e.isArchived),
                     presenceStatus: e.presenceStatus ?? 'Offline',
                     email: e.email ?? '',
                     pendingEmail: e.pendingEmail ?? null,
@@ -5621,13 +5623,11 @@ export default function Dashboard() {
                     isTemporarilyLocked: Boolean(e.isTemporarilyLocked),
                     attachments: e.attachments ?? [],
                 })).filter((e: RecentEmployee) => {
-                    if (e.accountStatus === 'Deleted' || e.employeeNumber === currentEmployeeId) return false;
+                    const statusLower = (e.accountStatus || '').toLowerCase();
+                    if (e.accountStatus === 'Deleted' || statusLower === 'archived' || e.isArchived || e.employeeNumber === currentEmployeeId) return false;
                     if (filters.status) {
                         const filterLower = filters.status.toLowerCase();
-                        const statusLower = (e.accountStatus || '').toLowerCase();
-                        if (filterLower === 'archived' || filterLower === 'deactivated') {
-                            if (statusLower !== 'archived' && statusLower !== 'deactivated') return false;
-                        } else if (statusLower !== filterLower) {
+                        if (statusLower !== filterLower) {
                             return false;
                         }
                     }
@@ -5699,7 +5699,7 @@ export default function Dashboard() {
     };
 
     const handleEmployeeUpdated = (updated: RecentEmployee) => {
-        if (updated.accountStatus === '__deleted__') {
+        if (updated.accountStatus === '__deleted__' || (updated.accountStatus || '').toLowerCase() === 'archived' || updated.isArchived) {
             setEmployees(prev => prev.filter(e => e.employeeNumber !== updated.employeeNumber));
             setRecentEmployees(prev => prev.filter(e => e.employeeNumber !== updated.employeeNumber));
         } else {
@@ -6335,11 +6335,11 @@ export default function Dashboard() {
                         const lookupData = lookupRes.data;
                         const userId = lookupData?.data?.id ?? lookupData?.id;
                         if (!userId) throw new Error('Employee not found.');
-                        await api.patch(`/api/User/${userId}/deactivate`);
+                        await api.patch(`/api/User/${userId}/archive`);
                         success(`${getEmployeeDisplayName(archiveConfirmEmp)} has been archived.`);
-                        const updatedEmp = { ...archiveConfirmEmp, accountStatus: 'Archived', isActive: false, isDeactivated: true };
-                        setEmployees(prev => prev.map(e => e.employeeNumber === archiveConfirmEmp.employeeNumber ? updatedEmp : e));
-                        setRecentEmployees(prev => prev.map(e => e.employeeNumber === archiveConfirmEmp.employeeNumber ? updatedEmp : e));
+                        setEmployees(prev => prev.filter(e => e.employeeNumber !== archiveConfirmEmp.employeeNumber));
+                        setRecentEmployees(prev => prev.filter(e => e.employeeNumber !== archiveConfirmEmp.employeeNumber));
+                        fetchEmployees(empPageRef.current, empFiltersRef.current, true);
                     } catch (err: any) {
                         error(err.response?.data?.message || err.response?.data?.Message || err.message || 'Failed to Archive employee.');
                     } finally {

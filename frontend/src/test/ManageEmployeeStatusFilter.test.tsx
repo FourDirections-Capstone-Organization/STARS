@@ -58,39 +58,52 @@ describe('Manage Employee Status Filter & Inactive Status', () => {
 
         expect(statusSelect).toBeDefined();
         const optionValues = Array.from(statusSelect!.querySelectorAll('option')).map(o => o.value);
-        expect(optionValues).toEqual(['', 'Active', 'Inactive', 'Deactivated', 'Archived']);
+        expect(optionValues).toEqual(['', 'Active', 'Inactive', 'Deactivated']);
     });
 
-    it('triggers onEmpPageChange with status "Archived" when Archived is selected', () => {
-        const onEmpPageChange = vi.fn();
+    it('hides archived employee accounts from the Employee List view', () => {
+        const employeesWithArchived: RecentEmployee[] = [
+            ...mockEmployees,
+            {
+                employeeNumber: 'EMP004',
+                employeeName: 'Archie Archived',
+                role: 'Encoder',
+                contactNumber: '1234567893',
+                accountStatus: 'Archived',
+                isArchived: true,
+                email: 'archie@example.com',
+            },
+            {
+                employeeNumber: 'EMP005',
+                employeeName: 'Flagged Archived',
+                role: 'Encoder',
+                contactNumber: '1234567894',
+                accountStatus: 'Deactivated',
+                isArchived: true,
+                email: 'flagged@example.com',
+            },
+        ];
+
         render(
             <ManageEmployeesTab
-                employees={mockEmployees}
+                employees={employeesWithArchived}
                 loading={false}
                 onSelectEmployee={vi.fn()}
                 onAddEmployee={vi.fn()}
                 empPage={1}
                 empTotalPages={1}
-                onEmpPageChange={onEmpPageChange}
+                onEmpPageChange={vi.fn()}
                 onEditEmployee={vi.fn()}
                 onArchiveEmployee={vi.fn()}
                 onViewEmployee={vi.fn()}
             />
         );
 
-        const selectElements = screen.getAllByRole('combobox');
-        const statusSelect = selectElements.find(el => {
-            const options = Array.from(el.querySelectorAll('option')).map(o => o.value);
-            return options.includes('Archived');
-        })!;
-
-        fireEvent.change(statusSelect, { target: { value: 'Archived' } });
-
-        expect(onEmpPageChange).toHaveBeenCalledWith(1, {
-            search: '',
-            role: '',
-            status: 'Archived',
-        });
+        expect(screen.getByText('Alice Active')).toBeInTheDocument();
+        expect(screen.getByText('Ian Inactive')).toBeInTheDocument();
+        expect(screen.getByText('Dan Deactivated')).toBeInTheDocument();
+        expect(screen.queryByText('Archie Archived')).not.toBeInTheDocument();
+        expect(screen.queryByText('Flagged Archived')).not.toBeInTheDocument();
     });
 
     it('renders StatusBadge with archived class for Archived status', () => {

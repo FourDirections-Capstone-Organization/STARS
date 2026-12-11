@@ -107,7 +107,7 @@ describe('Defect Fix: STARS Account Archiving and No Deletion', () => {
         expect(screen.getAllByText('Archived').length).toBeGreaterThanOrEqual(1);
     });
 
-    it('ManageEmployeesTab renders Archive action and omits Archive option for already archived employees', () => {
+    it('ManageEmployeesTab excludes archived employees from the list and renders no Delete action', () => {
         render(
             <ManageEmployeesTab
                 employees={[mockActiveEmployee, mockArchivedEmployee]}
@@ -123,9 +123,8 @@ describe('Defect Fix: STARS Account Archiving and No Deletion', () => {
             />
         );
 
-        // Active employee row: clicking row actions dropdown shows Archive, NOT Delete
-        const dropdownToggles = screen.getAllByRole('button');
-        // Find action dropdown for active employee
+        expect(screen.getByText('John Doe')).toBeInTheDocument();
+        expect(screen.queryByText('Jane Smith')).not.toBeInTheDocument();
         expect(screen.queryByText('Delete')).not.toBeInTheDocument();
     });
 });
