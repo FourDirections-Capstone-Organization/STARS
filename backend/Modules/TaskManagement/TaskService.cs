@@ -1086,8 +1086,18 @@ public class TaskService : ITaskService
         var lowerTrimmed = trimmed.ToLower();
         var prefix = lowerTrimmed + " ";
 
+        // Cancelled tasks and hidden FOMS staging placeholders (AwaitingTask liquidations and
+        // unassigned, not-started endorsement / collection rows) never reserve a title, so a
+        // task created from them is not suffixed with " 1" (Defect #94).
         var candidateTitles = await _db.Tasks
+            .AsNoTracking()
             .Where(t => t.Title.ToLower() == lowerTrimmed || t.Title.ToLower().StartsWith(prefix))
+            .Where(t => t.Status != Models.Enums.TaskStatus.Cancelled)
+            .Where(t => !_db.TaskFomsLiquidationDetails.Any(l => l.TaskId == t.Id && l.CorrectionStatus == "AwaitingTask"))
+            .Where(t => !(t.Status == Models.Enums.TaskStatus.NotStarted
+                          && !t.Assignments.Any()
+                          && (_db.TaskFomsInvoiceDetails.Any(d => d.TaskId == t.Id)
+                              || _db.TaskFomsCollectionDetails.Any(d => d.TaskId == t.Id))))
             .Select(t => t.Title)
             .ToListAsync();
 
