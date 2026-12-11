@@ -8,7 +8,7 @@ import {
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { useToast } from '../../../components/Toast/Toast';
-import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
+import { filterHierarchyDepartments, formatPositionLabel } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import DataTable, { ActionsDropdown } from '../../../components/ui/DataTable';
 import SubTabNav from '../../../components/ui/SubTabNav';
 import FormModal from '../../../components/FormModal/FormModal';
@@ -1333,7 +1333,7 @@ function HierarchyMappingView({
                                     disabled={!targetDeptId}
                                     placeholder={targetDeptId ? 'Select job position (Optional)' : 'Select department first'}
                                     searchPlaceholder="Search positions..."
-                                    options={targetPositions.map(p => ({ value: p.id, label: p.name }))}
+                                    options={targetPositions.map(p => ({ value: p.id, label: formatPositionLabel(p.name) }))}
                                     width="100%"
                                 />
                             </div>
@@ -1634,7 +1634,7 @@ function DepartmentAssignmentModal({
                                         disabled={!selectedDeptId}
                                         placeholder={selectedDeptId ? 'Select job position' : 'Select department first'}
                                         searchPlaceholder="Search positions..."
-                                        options={targetPositions.map(p => ({ value: p.id, label: p.name }))}
+                                        options={targetPositions.map(p => ({ value: p.id, label: formatPositionLabel(p.name) }))}
                                         width="100%"
                                     />
                                 </div>
@@ -2607,7 +2607,7 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
                                     disabled={!targetDeptId}
                                     placeholder={targetDeptId ? 'Select job position' : 'Select department first'}
                                     searchPlaceholder="Search positions..."
-                                    options={targetPositions.map(p => ({ value: p.id, label: p.name }))}
+                                    options={targetPositions.map(p => ({ value: p.id, label: formatPositionLabel(p.name) }))}
                                     width="100%"
                                 />
                             </div>

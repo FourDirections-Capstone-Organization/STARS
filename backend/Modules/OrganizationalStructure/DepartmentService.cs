@@ -432,7 +432,7 @@ public class DepartmentService : IDepartmentService
     {
         ("Manager", CoordinatingDepartmentName),
         ("Coordinator", CoordinatingDepartmentName),
-        ("Encoding", EncodingDepartmentName),
+        ("Encoder", EncodingDepartmentName),
 
         ("Operational Manager", CoordinatorDepartmentName),
         ("Customer Service Lead", CoordinatorDepartmentName),
@@ -544,6 +544,30 @@ public class DepartmentService : IDepartmentService
             return;
 
         var departmentIds = departments.Select(d => d.Id).ToList();
+
+        // Rename legacy "Encoding" job position in Encoding Department to "Encoder" (idempotent).
+        var encodingDept = PickByName(departments, EncodingDepartmentName, d => d.Name, _ => true);
+        var renamedLegacyPosition = false;
+        if (encodingDept is not null)
+        {
+            var legacyEncodingPositions = await _db.JobPositions
+                .Where(jp => jp.DepartmentId == encodingDept.Id && jp.Name.ToLower() == "encoding")
+                .ToListAsync();
+
+            if (legacyEncodingPositions.Count > 0)
+            {
+                var hasEncoderAlready = await _db.JobPositions
+                    .AsNoTracking()
+                    .AnyAsync(jp => jp.DepartmentId == encodingDept.Id && jp.Name.ToLower() == "encoder");
+
+                if (!hasEncoderAlready)
+                {
+                    legacyEncodingPositions[0].Name = "Encoder";
+                    renamedLegacyPosition = true;
+                }
+            }
+        }
+
         var existingPairs = await _db.JobPositions
             .AsNoTracking()
             .Where(jp => departmentIds.Contains(jp.DepartmentId))
@@ -552,6 +576,8 @@ public class DepartmentService : IDepartmentService
 
         var existing = new HashSet<(Guid DepartmentId, string Name)>(
             existingPairs.Select(p => (p.DepartmentId, p.Name.ToLowerInvariant())));
+        if (renamedLegacyPosition && encodingDept is not null)
+            existing.Add((encodingDept.Id, "encoder"));
 
         var toAdd = new List<JobPosition>();
         foreach (var (name, departmentName) in DefaultPositions)
@@ -569,9 +595,10 @@ public class DepartmentService : IDepartmentService
             });
         }
 
-        if (toAdd.Count > 0)
+        if (toAdd.Count > 0 || renamedLegacyPosition)
         {
-            _db.JobPositions.AddRange(toAdd);
+            if (toAdd.Count > 0)
+                _db.JobPositions.AddRange(toAdd);
             await _db.SaveChangesAsync();
         }
     }

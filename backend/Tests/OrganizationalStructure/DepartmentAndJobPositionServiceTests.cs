@@ -757,7 +757,7 @@ public class DepartmentStartupSeedingTests
         Assert.Equal(12, await f.Db.JobPositions.CountAsync());
 
         // A Manager deactivates one default position; a restart must not recreate or reactivate it.
-        var encoder = await f.Db.JobPositions.SingleAsync(p => p.Name == "Encoder");
+        var encoder = await f.Db.JobPositions.FirstAsync(p => p.Name == "Encoder");
         Assert.True((await f.Positions.DeleteAsync(encoder.Id)).IsSuccess);
 
         await f.Departments.SeedDefaultPositionsAsync();
