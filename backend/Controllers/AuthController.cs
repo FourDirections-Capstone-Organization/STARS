@@ -47,6 +47,20 @@ public class AuthController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Identifier-first login: lists the systems that hold an account for an Employee ID, username or email, so the
+    /// Unified Login page sends the password only to the chosen system. POST keeps the identifier out of URL logs.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("discover-systems")]
+    [EnableRateLimiting("SystemDiscoveryRateLimit")]
+    public async Task<IActionResult> DiscoverSystems([FromBody] DiscoverSystemsRequestDTO dto, CancellationToken cancellationToken)
+    {
+        SetNoStoreAuthHeaders();
+        var result = await _authService.DiscoverSystemsAsync(dto.Identifier, cancellationToken);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
     [AllowAnonymous]
     [HttpPost("mfa/verify")]
     [EnableRateLimiting("MfaVerifyRateLimit")]

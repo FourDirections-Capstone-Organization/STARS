@@ -22,7 +22,8 @@ public interface IUserService
     Task<ApiResponseDTO<bool>> UnlockAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ArchiveAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ResendLoginCredentialsAsync(Guid userId, Guid? requestUserId = null);
-    Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync();
+    /// <summary>Next PREFIX-NNN Employee ID for a 3-letter prefix (default EMP); fails for an invalid prefix.</summary>
+    Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync(string? prefix = EmployeeNumberHelper.DefaultPrefix);
     System.Threading.Tasks.Task SeedDefaultManagerAsync();
     System.Threading.Tasks.Task SeedTestAccountsAsync();
 }
