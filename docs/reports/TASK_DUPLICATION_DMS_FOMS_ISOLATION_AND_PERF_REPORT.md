@@ -4,7 +4,7 @@
 **Branch:** `fix/defect-94-task-duplication-dms-foms-isolation` (step 1 and step 2 merged)
 **Backup branch:** `backup/main-before-defect-94-task-duplication-fix`
 **Plan:** `docs/archived_implementation_plans/TASK_DUPLICATION_DMS_FOMS_ISOLATION_AND_PERF_PLAN.md`
-**PR:** PR_URL_PLACEHOLDER
+**PR:** https://github.com/FourDirections-Capstone-Organization/STARS/pull/132
 
 ---
 
