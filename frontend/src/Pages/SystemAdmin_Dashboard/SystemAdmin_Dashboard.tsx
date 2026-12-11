@@ -82,7 +82,7 @@ import { emailChangeNotice, storeEmailState } from '../../utils/pendingEmail';
 import PendingEmailNotice from '../../components/PendingEmailNotice/PendingEmailNotice';
 import { usePreventBackNav } from '../../components/Auth/usePreventBackNav';
 import ConfirmationModal from '../../components/ConfirmationModal/ConfirmationModal';
-import { SystemAccessConfigCard, DepartmentOption, JobPositionOption, getRolesForPosition, getFomsRoleForPosition, getDmsRoleForPosition } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
+import { SystemAccessConfigCard, DepartmentOption, JobPositionOption, getRolesForPosition, getFomsRoleForPosition, getDmsRoleForPosition, getHierarchyRolesForDept } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import { ManagerPasswordGateModal } from '../../components/ManagerPasswordGateModal/ManagerPasswordGateModal';
 import RoleManagementTab, { DepartmentResponseDTO, JobPositionResponseDTO } from './RoleManagementTab/RoleManagementTab';
 import GlobalHeader from '../../components/GlobalHeader/GlobalHeader';
@@ -1157,8 +1157,13 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                                     const nextPosId = posMatchesDept ? prev.jobPositionId : '';
                                     let nextRole = prev.role;
                                     if (!posMatchesDept) {
+                                        const newDept = departments.find(d => {
+                                            const dId = d.departmentId ?? d.id;
+                                            return dId && deptId && String(dId).toLowerCase() === String(deptId).toLowerCase();
+                                        });
+                                        const hierarchyRoles = getHierarchyRolesForDept(newDept?.name);
                                         const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
-                                        const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
+                                        const deptRoles = hierarchyRoles || Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
                                         if (deptRoles.length > 0 && (!prev.role || !deptRoles.includes(prev.role))) {
                                             nextRole = deptRoles[0];
                                         }
@@ -2047,8 +2052,13 @@ function EmployeeDetailModal({ employee, onClose, onUpdated, initialEditMode = f
                                             const nextPosId = posMatchesDept ? prev.jobPositionId : '';
                                             let nextRole = prev.role;
                                             if (!posMatchesDept) {
+                                                const newDept = departments.find(d => {
+                                                    const dId = d.departmentId ?? d.id;
+                                                    return dId && deptId && String(dId).toLowerCase() === String(deptId).toLowerCase();
+                                                });
+                                                const hierarchyRoles = getHierarchyRolesForDept(newDept?.name);
                                                 const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
-                                                const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
+                                                const deptRoles = hierarchyRoles || Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
                                                 if (deptRoles.length > 0 && (!prev.role || !deptRoles.includes(prev.role))) {
                                                     nextRole = deptRoles[0];
                                                 }

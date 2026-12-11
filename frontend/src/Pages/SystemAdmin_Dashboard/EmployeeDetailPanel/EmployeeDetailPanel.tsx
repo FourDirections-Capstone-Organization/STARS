@@ -37,7 +37,7 @@ import './EmployeeDetailPanel.css';
 import { useToast } from '../../../components/Toast/Toast';
 import FormModal from '../../../components/FormModal/FormModal';
 import ConfirmationModal from '../../../components/ConfirmationModal/ConfirmationModal';
-import { SystemAccessConfigCard, DepartmentOption, JobPositionOption, getRolesForPosition, getFomsRoleForPosition, getDmsRoleForPosition } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
+import { SystemAccessConfigCard, DepartmentOption, JobPositionOption, getRolesForPosition, getFomsRoleForPosition, getDmsRoleForPosition, getHierarchyRolesForDept } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import { ManagerPasswordGateModal } from '../../../components/ManagerPasswordGateModal/ManagerPasswordGateModal';
 import DataTable from '../../../components/ui/DataTable';
 import Pagination from '../../../components/ui/Pagination';
@@ -637,8 +637,13 @@ function EditProfileModal({ profile, onClose, onSaved, rolesList }: EditModalPro
                             const nextPosId = posMatchesDept ? prev.jobPositionId : '';
                             let nextRole = prev.role;
                             if (!posMatchesDept) {
+                                const newDept = departments.find(d => {
+                                    const dId = d.departmentId ?? d.id;
+                                    return dId && deptId && String(dId).toLowerCase() === String(deptId).toLowerCase();
+                                });
+                                const hierarchyRoles = getHierarchyRolesForDept(newDept?.name);
                                 const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
-                                const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
+                                const deptRoles = hierarchyRoles || Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
                                 if (deptRoles.length > 0 && (!prev.role || !deptRoles.includes(prev.role))) {
                                     nextRole = deptRoles[0];
                                 }

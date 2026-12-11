@@ -418,4 +418,66 @@ describe('SystemAccessConfigCard', () => {
             { text: 'Encoding', value: 'Encoder' },
         ]);
     });
+
+    it('applies account-creation hierarchy rules when editing an employee with a legacy department and position', () => {
+        const hierarchyDepts = [
+            { departmentId: 'd-coord', name: 'Coordinating Department' },
+            { departmentId: 'd-enc', name: 'Encoding Department' },
+            { departmentId: 'd-legacy', name: 'Coordinator & Customer Service Team' },
+        ];
+        const hierarchyPositions = [
+            { jobPositionId: 'p-mgr', name: 'Manager', departmentId: 'd-coord' },
+            { jobPositionId: 'p-coord', name: 'Coordinator', departmentId: 'd-coord' },
+            { jobPositionId: 'p-enc', name: 'Encoding', departmentId: 'd-enc' },
+            { jobPositionId: 'p-cs-lead', name: 'Customer Service Lead', departmentId: 'd-legacy' },
+            { jobPositionId: 'p-acct', name: 'Accountant', departmentId: 'd-legacy' },
+        ];
+        const onChangeDepartmentId = vi.fn();
+        const onChangeJobPositionId = vi.fn();
+        const onChangeRole = vi.fn();
+
+        render(
+            <SystemAccessConfigCard
+                targetSystems={['STARS']}
+                onChangeTargetSystems={vi.fn()}
+                departmentId="d-legacy"
+                jobPositionId="p-cs-lead"
+                role="Encoder"
+                onChangeDepartmentId={onChangeDepartmentId}
+                onChangeJobPositionId={onChangeJobPositionId}
+                onChangeRole={onChangeRole}
+                departments={hierarchyDepts}
+                jobPositions={hierarchyPositions}
+                availableRoles={mockRoles}
+                isCollapsed={false}
+                onToggleCollapse={vi.fn()}
+                onChangeDmsRole={vi.fn()}
+                onChangeDmsAreas={vi.fn()}
+                onChangeFomsRole={vi.fn()}
+            />
+        );
+
+        const deptSelect = screen.getByLabelText(/Department/i) as HTMLSelectElement;
+        const posSelect = screen.getByLabelText(/Position/i) as HTMLSelectElement;
+        const roleSelect = screen.getByLabelText(/STARS Operational Role/i) as HTMLSelectElement;
+
+        // Legacy department is not in hierarchy options -> treated as unselected
+        expect(deptSelect.value).toBe('');
+        // Position dropdown must be disabled and must NOT leak legacy positions (e.g. Customer Service Lead, Accountant)
+        expect(posSelect).toBeDisabled();
+        expect(Array.from(posSelect.options).map(o => o.text)).toEqual(['Select a department first']);
+        // Role options remain restricted to hierarchy roles
+        expect(Array.from(roleSelect.options).map(o => ({ text: o.text, value: o.value }))).toEqual([
+            { text: 'Select a role', value: '' },
+            { text: 'Manager', value: 'Manager' },
+            { text: 'Coordinator', value: 'Coordinator' },
+            { text: 'Encoding', value: 'Encoder' },
+        ]);
+
+        // Selecting Coordinating Department clears legacy position and syncs role to Manager
+        fireEvent.change(deptSelect, { target: { value: 'd-coord' } });
+        expect(onChangeDepartmentId).toHaveBeenCalledWith('d-coord');
+        expect(onChangeJobPositionId).toHaveBeenCalledWith('');
+        expect(onChangeRole).toHaveBeenCalledWith('Manager');
+    });
 });

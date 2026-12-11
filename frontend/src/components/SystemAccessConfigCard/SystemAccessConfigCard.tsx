@@ -131,14 +131,14 @@ export const getDmsRoleForPosition = (positionName?: string): string => {
 
 const HIERARCHY_DEPARTMENT_NAMES = ['coordinating department', 'encoding department'] as const;
 
-const getHierarchyPositionsForDept = (deptName?: string): string[] | null => {
+export const getHierarchyPositionsForDept = (deptName?: string): string[] | null => {
     const norm = (deptName || '').trim().toLowerCase();
     if (norm === 'coordinating department') return ['manager', 'coordinator'];
     if (norm === 'encoding department') return ['encoding', 'encoder'];
     return null;
 };
 
-const getHierarchyRolesForDept = (deptName?: string): string[] | null => {
+export const getHierarchyRolesForDept = (deptName?: string): string[] | null => {
     const norm = (deptName || '').trim().toLowerCase();
     if (norm === 'coordinating department') return ['Manager', 'Coordinator'];
     if (norm === 'encoding department') return ['Encoder'];
@@ -192,23 +192,15 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
 
     const matchedDept = useMemo(() => {
         if (!departmentId) return undefined;
-        return departments.find(d => {
+        return filteredDepartments.find(d => {
             const dId = d.departmentId ?? d.id;
             return dId && String(dId).toLowerCase() === String(departmentId).toLowerCase();
         });
-    }, [departmentId, departments]);
+    }, [departmentId, filteredDepartments]);
 
-    const selectedDeptId = matchedDept ? (matchedDept.departmentId ?? matchedDept.id ?? departmentId) : departmentId;
-
-    const matchedPos = useMemo(() => {
-        if (!jobPositionId) return undefined;
-        return jobPositions.find(p => {
-            const pId = p.jobPositionId ?? p.id;
-            return pId && String(pId).toLowerCase() === String(jobPositionId).toLowerCase();
-        });
-    }, [jobPositionId, jobPositions]);
-
-    const selectedPosId = matchedPos ? (matchedPos.jobPositionId ?? matchedPos.id ?? jobPositionId) : jobPositionId;
+    const selectedDeptId = matchedDept
+        ? (matchedDept.departmentId ?? matchedDept.id ?? '')
+        : (filteredDepartments.length > 0 ? '' : departmentId);
 
     const availablePositions = useMemo(() => {
         if (!selectedDeptId) return [];
@@ -232,6 +224,16 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
         return deptPositions;
     }, [selectedDeptId, jobPositions, matchedDept?.name]);
 
+    const matchedPos = useMemo(() => {
+        if (!jobPositionId) return undefined;
+        return availablePositions.find(p => {
+            const pId = p.jobPositionId ?? p.id;
+            return pId && String(pId).toLowerCase() === String(jobPositionId).toLowerCase();
+        });
+    }, [jobPositionId, availablePositions]);
+
+    const selectedPosId = matchedPos ? (matchedPos.jobPositionId ?? matchedPos.id ?? '') : '';
+
     const allRolesList = useMemo(() => {
         const DEFAULT_ROLES = ['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier', 'Accountant'];
         const base = availableRoles && availableRoles.length > 0 ? availableRoles : DEFAULT_ROLES;
@@ -252,9 +254,6 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
     const starsRoleOptions = useMemo(() => {
         const deptHierarchyRoles = getHierarchyRolesForDept(matchedDept?.name);
         if (deptHierarchyRoles) {
-            if (role && !deptHierarchyRoles.includes(role)) {
-                return [...deptHierarchyRoles, role];
-            }
             return deptHierarchyRoles;
         }
         // 1. If position is selected, strictly filter based on that position
@@ -286,8 +285,13 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
         const posBelongsToDept = pos && deptId && String(pos.departmentId).toLowerCase() === String(deptId).toLowerCase();
         if (!posBelongsToDept) {
             onChangeJobPositionId('');
+            const newDept = filteredDepartments.find(d => {
+                const dId = d.departmentId ?? d.id;
+                return dId && deptId && String(dId).toLowerCase() === String(deptId).toLowerCase();
+            });
+            const hierarchyRoles = getHierarchyRolesForDept(newDept?.name);
             const deptPositions = jobPositions.filter(p => p.departmentId && String(p.departmentId).toLowerCase() === String(deptId).toLowerCase());
-            const deptRoles = Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
+            const deptRoles = hierarchyRoles || Array.from(new Set(deptPositions.flatMap(p => getRolesForPosition(p.name, availableRoles))));
             if (deptRoles.length > 0 && (!role || !deptRoles.includes(role))) {
                 onChangeRole(deptRoles[0]);
             }
