@@ -1522,26 +1522,45 @@
 @media (max-width: 900px) {
     .tv-tabs {
         display: flex;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding: 0 8px;
+        gap: 2px;
+        scrollbar-width: none;
+    }
+
+    .tv-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    .tv-tab {
+        padding: 10px 10px;
+        font-size: 12.5px;
+        white-space: nowrap;
+        flex-shrink: 0;
     }
 
     .tv-body {
         grid-template-columns: 1fr;
     }
 
-    .tv-details,
     .tv-comments {
         display: none;
         grid-column: 1;
         grid-row: 1;
     }
 
-    .tv-details.tv-mobile-visible,
     .tv-comments.tv-mobile-visible {
         display: flex;
         flex-direction: column;
     }
 
     .tv-details {
+        display: flex;
+        flex-direction: column;
+        grid-column: 1;
+        grid-row: 1;
+        width: 100%;
         border-right: none;
         padding: 12px;
         gap: 12px;
