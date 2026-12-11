@@ -741,6 +741,22 @@ interface AddEmployeeModalProps {
     onSuccess: (employee: RecentEmployee) => void;
 }
 
+// Employee IDs are `AAA-NNN`: a 3-letter uppercase prefix and a 1-based sequence assigned by the server.
+const EMPLOYEE_ID_PREFIX_PATTERN = /^[A-Z]{3}$/;
+const EMPLOYEE_ID_PATTERN = /^[A-Z]{3}-([0-9]{3,})$/;
+const DEFAULT_EMPLOYEE_ID_PREFIX = 'EMP';
+const EMPLOYEE_ID_PREFIX_SUGGESTIONS = ['EMP', 'MGR', 'CRD', 'DSP', 'ENC', 'ACC', 'CRR'] as const;
+
+/** Keeps letters only, uppercased, at most 3 (covers Caps Lock off and pasted text). */
+export const sanitizeEmployeeIdPrefix = (raw: string): string =>
+    raw.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
+
+/** True for `AAA-NNN` IDs with a sequence of at least 1 (`EMP-000` is rejected). */
+export const isValidNewEmployeeNumber = (value: string): boolean => {
+    const match = EMPLOYEE_ID_PATTERN.exec(value);
+    return !!match && Number(match[1]) >= 1;
+};
+
 
 function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
     const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });
@@ -751,8 +767,11 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
     const [submitting, setSubmitting] = useState(false);
     const [apiError, setApiError] = useState('');
     const [successData, setSuccessData] = useState<{ employeeNumber: string } | null>(null);
+    const [empPrefix, setEmpPrefix] = useState(DEFAULT_EMPLOYEE_ID_PREFIX);
+    const [empNumRetry, setEmpNumRetry] = useState(0);
     const [empNumLoading, setEmpNumLoading] = useState(true);
     const [empNumError, setEmpNumError] = useState('');
+    const isEmpPrefixValid = EMPLOYEE_ID_PREFIX_PATTERN.test(empPrefix);
     const [departments, setDepartments] = useState<DepartmentResponseDTO[]>([]);
     const [jobPositions, setJobPositions] = useState<JobPositionResponseDTO[]>([]);
     const [availableRoles, setAvailableRoles] = useState<string[]>(['Manager', 'Coordinator', 'Dispatcher', 'Encoder', 'Courier', 'Accountant']);
@@ -807,23 +826,50 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
         loadOrgData();
     }, []);
 
+    // Fetch the next ID for the current prefix (debounced; stale requests are aborted).
     useEffect(() => {
-        const generateEmployeeNumber = async () => {
-            setEmpNumLoading(true);
-            setEmpNumError('');
+        // Drop the previous preview right away so an ID for another prefix can never be submitted.
+        setForm(prev => (prev.employeeNumber ? { ...prev, employeeNumber: '' } : prev));
+        setEmpNumError('');
+        if (!EMPLOYEE_ID_PREFIX_PATTERN.test(empPrefix)) {
+            setEmpNumLoading(false);
+            return;
+        }
+
+        setEmpNumLoading(true);
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
             try {
-                const res = await api.get<any>('/api/User/next-employee-number');
-                const empNum = res.data?.data ?? res.data;
-                setForm(prev => ({ ...prev, employeeNumber: String(empNum).padStart(4, '0') }));
+                const res = await api.get<any>(
+                    `/api/User/next-employee-number?prefix=${encodeURIComponent(empPrefix)}`,
+                    { signal: controller.signal }
+                );
+                const next = String(res.data?.data ?? res.data ?? '').trim().toUpperCase();
+                if (!isValidNewEmployeeNumber(next) || !next.startsWith(`${empPrefix}-`)) {
+                    throw new Error(`Unexpected employee number "${next}" for prefix ${empPrefix}.`);
+                }
+                setForm(prev => ({ ...prev, employeeNumber: next }));
             } catch (err) {
+                if (controller.signal.aborted) return;
                 console.error('Error generating employee number:', err);
                 setEmpNumError('Could not generate employee number. Please try again.');
             } finally {
-                setEmpNumLoading(false);
+                if (!controller.signal.aborted) setEmpNumLoading(false);
             }
+        }, 200);
+
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
         };
-        generateEmployeeNumber();
-    }, []);
+    }, [empPrefix, empNumRetry]);
+
+    const handlePrefixChange = (raw: string) => {
+        const next = sanitizeEmployeeIdPrefix(raw);
+        setDirty(true);
+        setApiError('');
+        setEmpPrefix(next);
+    };
 
     // Derive available positions based on selected department
     const availablePositions = form.departmentId
@@ -943,7 +989,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
             const cleanMail = cleanEmail(form.email);
 
             const res = await api.post('/api/User/register', {
-                employeeNumber: form.employeeNumber,
+                employeeNumber: form.employeeNumber.trim().toUpperCase(),
                 firstName: form.firstName.trim() || 'New',
                 middleName: form.middleName.trim() || null,
                 lastName: form.lastName.trim() || 'Employee',
@@ -1001,7 +1047,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
     };
 
     const handleSubmit = () => {
-        if (submitting || empNumLoading || !form.employeeNumber) return;
+        if (submitting || empNumLoading || !isEmpPrefixValid || !isValidNewEmployeeNumber(form.employeeNumber)) return;
         const errs = validate(form);
         if (Object.keys(errs).length > 0) {
             setErrors(errs);
@@ -1048,6 +1094,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
     // Detect if user has entered or modified any form fields
     const hasEnteredFormValues = useMemo(() => {
         if (dirty) return true;
+        if (empPrefix !== DEFAULT_EMPLOYEE_ID_PREFIX) return true;
         if (form.firstName.trim().length > 0) return true;
         if (form.lastName.trim().length > 0) return true;
         if (form.middleName.trim().length > 0) return true;
@@ -1063,13 +1110,17 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
         if (form.fomsRole && form.fomsRole !== 'Accountant') return true;
         if (form.employmentStatus && form.employmentStatus !== 'Regular') return true;
         return false;
-    }, [form, dirty]);
+    }, [form, dirty, empPrefix]);
 
     // Validate that all required fields across system configurations and general profile are filled
     const isFormValidForRegistration = useMemo(() => {
-        if (empNumLoading || !!empNumError || !form.employeeNumber || loadingOrg || submitting) {
+        if (empNumLoading || !!empNumError || loadingOrg || submitting) {
             return false;
         }
+
+        // Employee ID must be a 3-letter prefix plus a server-assigned sequence (never -000)
+        if (!EMPLOYEE_ID_PREFIX_PATTERN.test(empPrefix)) return false;
+        if (!isValidNewEmployeeNumber(form.employeeNumber) || !form.employeeNumber.startsWith(`${empPrefix}-`)) return false;
 
         // At least one system must be selected
         const selectedSystems = form.targetSystems || [];
@@ -1101,7 +1152,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
         if (!form.hireDate) return false;
 
         return true;
-    }, [form, empNumLoading, empNumError, loadingOrg, submitting]);
+    }, [form, empPrefix, empNumLoading, empNumError, loadingOrg, submitting]);
 
     const handleRequestClose = () => {
         if (hasEnteredFormValues) {
@@ -1127,7 +1178,7 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                 confirmOnCancel={false}
                 dirty={hasEnteredFormValues}
                 infoCard={form.employeeNumber ? {
-                    avatarText: form.employeeNumber.slice(-4),
+                    avatarText: form.employeeNumber.split('-')[0],
                     title: `Employee #${form.employeeNumber}`,
                     subtitle: form.email || 'Enter email address below',
                     badgeText: 'NEW',
@@ -1238,35 +1289,96 @@ function AddEmployeeModal({ onClose, onSuccess }: AddEmployeeModalProps) {
                         <div className="fm-field-grid">
                             {/* Employee Number */}
                             <div className="fm-field">
-                                <label className="fm-label" htmlFor="emp-number">
-                                    Employee ID <span className="optional" style={{ fontWeight: 600, background: 'var(--status-new-bg)', color: 'var(--primary)', padding: '1px 6px', borderRadius: 4, textTransform: 'uppercase' }}>AUTO</span>
+                                <label className="fm-label" htmlFor="emp-prefix">
+                                    Employee ID <span style={{ color: 'var(--status-failed)' }}>*</span>
                                 </label>
-                                <div style={{ position: 'relative' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                     <input
-                                        id="emp-number"
+                                        id="emp-prefix"
                                         type="text"
-                                        value={empNumLoading ? '' : form.employeeNumber}
-                                        readOnly
-                                        placeholder={empNumLoading ? 'Generating…' : ''}
+                                        aria-label="Employee ID prefix"
+                                        value={empPrefix}
+                                        onChange={e => handlePrefixChange(e.target.value)}
+                                        placeholder="EMP"
+                                        autoCapitalize="characters"
+                                        autoComplete="off"
+                                        spellCheck={false}
+                                        pattern="[A-Z]{3}"
+                                        title="3 letters (A–Z)"
                                         className="fm-input"
                                         style={{
-                                            background: 'var(--bg-input)',
-                                            color: empNumLoading ? 'var(--text-secondary)' : 'var(--text-primary)',
-                                            cursor: 'not-allowed',
-                                            paddingRight: 36,
-                                            border: empNumError ? '1px solid var(--status-failed)' : '1px solid var(--border)'
+                                            ...inputStyle(isEmpPrefixValid ? undefined : 'invalid'),
+                                            width: 72,
+                                            flex: '0 0 72px',
+                                            textAlign: 'center',
+                                            textTransform: 'uppercase',
+                                            fontWeight: 600,
+                                            letterSpacing: 1,
                                         }}
                                     />
-                                    <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', color: empNumLoading ? 'var(--text-secondary)' : 'var(--status-active)' }}>
-                                        {empNumLoading ? <Loader2 size={13} className="fm-spin" /> : <CheckCircle2 size={13} />}
-                                    </span>
+                                    <span aria-hidden="true" style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>-</span>
+                                    <div style={{ position: 'relative', flex: 1 }}>
+                                        <input
+                                            id="emp-number"
+                                            type="text"
+                                            aria-label="Auto-assigned employee number"
+                                            value={empNumLoading || !form.employeeNumber ? '' : form.employeeNumber.slice(empPrefix.length + 1)}
+                                            readOnly
+                                            tabIndex={-1}
+                                            placeholder={empNumLoading ? 'Generating…' : '—'}
+                                            className="fm-input"
+                                            style={{
+                                                background: 'var(--bg-input)',
+                                                color: empNumLoading ? 'var(--text-secondary)' : 'var(--text-primary)',
+                                                cursor: 'not-allowed',
+                                                paddingRight: 36,
+                                                border: empNumError ? '1px solid var(--status-failed)' : '1px solid var(--border)'
+                                            }}
+                                        />
+                                        <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', color: empNumLoading ? 'var(--text-secondary)' : 'var(--status-active)' }}>
+                                            {empNumLoading ? <Loader2 size={13} className="fm-spin" /> : form.employeeNumber ? <CheckCircle2 size={13} /> : null}
+                                        </span>
+                                    </div>
                                 </div>
-                                {empNumError ? (
+                                <div role="group" aria-label="Suggested prefixes" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                                    {EMPLOYEE_ID_PREFIX_SUGGESTIONS.map(p => (
+                                        <button
+                                            key={p}
+                                            type="button"
+                                            onClick={() => handlePrefixChange(p)}
+                                            aria-pressed={empPrefix === p}
+                                            style={{
+                                                fontSize: 10,
+                                                fontWeight: 600,
+                                                padding: '2px 8px',
+                                                borderRadius: 999,
+                                                cursor: 'pointer',
+                                                border: `1px solid ${empPrefix === p ? 'var(--primary)' : 'var(--border)'}`,
+                                                background: empPrefix === p ? 'var(--status-new-bg)' : 'transparent',
+                                                color: empPrefix === p ? 'var(--primary)' : 'var(--text-secondary)',
+                                            }}
+                                        >
+                                            {p}
+                                        </button>
+                                    ))}
+                                </div>
+                                {!isEmpPrefixValid ? (
+                                    <FieldErr msg="Enter a 3-letter prefix (A–Z)." />
+                                ) : empNumError ? (
                                     <span className="field-error" style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--status-failed)', fontSize: 11, marginTop: 4 }}>
                                         <AlertCircle size={12} /> {empNumError}
+                                        <button
+                                            type="button"
+                                            onClick={() => setEmpNumRetry(n => n + 1)}
+                                            style={{ background: 'none', border: 'none', padding: 0, color: 'var(--primary)', fontSize: 11, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                                        >
+                                            Retry
+                                        </button>
                                     </span>
-                                ) : !empNumLoading && (
-                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>Assigned automatically. Cannot be changed.</span>
+                                ) : !empNumLoading && form.employeeNumber && (
+                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
+                                        Will be registered as <strong>{form.employeeNumber}</strong>. The number is assigned automatically.
+                                    </span>
                                 )}
                             </div>
 

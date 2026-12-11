@@ -238,7 +238,7 @@ function VerifyEmail() {
                                                     }
                                                 }
                                             }}
-                                            placeholder="e.g. employee@company.com or 0001"
+                                            placeholder="e.g. employee@company.com or EMP-001"
                                             style={{
                                                 flex: 1,
                                                 padding: '8px 12px',
