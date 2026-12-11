@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import {
     Sliders,
     Plus,
@@ -382,7 +383,7 @@ export const KpiConfigurationTab: React.FC<KpiConfigurationTabProps> = ({
                         data-testid="kpi-filter-department"
                     >
                         <option value="">All Departments</option>
-                        {resolvedDepartments.map(d => (
+                        {filterHierarchyDepartments(resolvedDepartments).map(d => (
                             <option key={d.id} value={d.id}>{d.name}</option>
                         ))}
                     </select>

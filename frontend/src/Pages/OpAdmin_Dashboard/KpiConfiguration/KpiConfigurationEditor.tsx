@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import {
     Save,
     X,
@@ -610,7 +611,7 @@ export const KpiConfigurationEditor: React.FC<KpiConfigurationEditorProps> = ({
                                     data-testid="config-department-select"
                                 >
                                     <option value="">Company-wide (all departments)</option>
-                                    {departments.map(dept => (
+                                    {filterHierarchyDepartments(departments).map(dept => (
                                         <option key={dept.id} value={dept.id}>{dept.name}</option>
                                     ))}
                                 </select>

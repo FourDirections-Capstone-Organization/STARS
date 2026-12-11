@@ -2132,7 +2132,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                                     style={{ width: '100%', fontSize: 12, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)' }}
                                                 >
                                                     <option value="">All Departments</option>
-                                                    {departments.map(d => (
+                                                    {filterHierarchyDepartments(departments).map(d => (
                                                         <option key={d.id} value={d.id}>{d.name}</option>
                                                     ))}
                                                 </select>
@@ -2222,7 +2222,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                                 style={{ width: '100%', fontSize: 12, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)' }}
                                             >
                                                 <option value="">All Departments</option>
-                                                {departments.map(d => (
+                                                {filterHierarchyDepartments(departments).map(d => (
                                                     <option key={d.id} value={d.id}>{d.name}</option>
                                                 ))}
                                             </select>
@@ -2260,7 +2260,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                                             className={errors.assignedDepartmentId ? 'input-error' : ''}
                                         >
                                             <option value="">Select department</option>
-                                            {departments.map(d => (
+                                            {filterHierarchyDepartments(departments).map(d => (
                                                 <option key={d.id} value={d.id}>{d.name}</option>
                                             ))}
                                         </select>
@@ -4847,7 +4847,7 @@ export const TeamTab: React.FC<{
                                 style={{ height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 10px', fontSize: 13, outline: 'none', background: 'var(--s0, var(--bg-primary))', color: 'var(--tp, var(--text-primary))' }}
                             >
                                 <option value="">Select Department</option>
-                                {departmentsList.map(d => (
+                                {filterHierarchyDepartments(departmentsList).map(d => (
                                     <option key={d.id} value={d.id}>{d.name}</option>
                                 ))}
                             </select>

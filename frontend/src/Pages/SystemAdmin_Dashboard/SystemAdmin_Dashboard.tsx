@@ -55,6 +55,7 @@ import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Toolti
 import './SystemAdmin_Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../../components/Toast/Toast';
+import { filterHierarchyDepartments } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
 import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
@@ -6906,7 +6907,7 @@ export default function Dashboard() {
                                                     onChange={e => setNewTaskForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
                                                 >
                                                     <option value="">Select department</option>
-                                                    {departments.map(d => (
+                                                    {filterHierarchyDepartments(departments).map(d => (
                                                         <option key={d.id} value={d.id}>{d.name}</option>
                                                     ))}
                                                 </select>
@@ -7003,8 +7004,8 @@ export default function Dashboard() {
                                                                 }
                                                             }}
                                                         >
-                                                            <option value="">All Departments ({departments.length})</option>
-                                                            {departments.map(d => (
+                                                            <option value="">All Departments ({filterHierarchyDepartments(departments).length})</option>
+                                                            {filterHierarchyDepartments(departments).map(d => (
                                                                 <option key={d.id} value={d.id}>{d.name}</option>
                                                             ))}
                                                         </select>
@@ -7396,7 +7397,7 @@ export default function Dashboard() {
                                             onChange={e => setEditForm(p => ({ ...p, assignedDepartmentId: e.target.value }))}
                                         >
                                             <option value="">Select department</option>
-                                            {departments.map(d => (
+                                            {filterHierarchyDepartments(departments).map(d => (
                                                 <option key={d.id} value={d.id}>{d.name}</option>
                                             ))}
                                         </select>
@@ -7435,8 +7436,8 @@ export default function Dashboard() {
                                                         }
                                                     }}
                                                 >
-                                                    <option value="">All Departments ({departments.length})</option>
-                                                    {departments.map(d => (
+                                                    <option value="">All Departments ({filterHierarchyDepartments(departments).length})</option>
+                                                    {filterHierarchyDepartments(departments).map(d => (
                                                         <option key={d.id} value={d.id}>{d.name}</option>
                                                     ))}
                                                 </select>

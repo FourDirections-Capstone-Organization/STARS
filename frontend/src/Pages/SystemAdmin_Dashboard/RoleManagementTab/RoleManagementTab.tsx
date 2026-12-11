@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import {
     Shield,
     Plus,
@@ -1667,12 +1668,20 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                 onChange={e => handleTeamDeptChange(e.target.value)}
                             >
                                 <option value="">— Select Department —</option>
-                                {/* Active departments only; keep an edited team's current department selectable. */}
-                                {departments.filter(d => d.status === 'Active' || d.isActive !== false || d.departmentId === teamForm.departmentId).map(d => (
-                                    <option key={d.departmentId} value={d.departmentId}>
-                                        {d.name} {d.code ? `(${d.code})` : ''}
-                                    </option>
-                                ))}
+                                {/* Account-creation hierarchy departments only; keep an edited team's current department selectable. */}
+                                {(() => {
+                                    const activeHierarchyDepts = filterHierarchyDepartments(
+                                        departments.filter(d => d.status === 'Active' || d.isActive !== false)
+                                    );
+                                    const currentEditedDept = teamForm.departmentId && !activeHierarchyDepts.some(d => d.departmentId === teamForm.departmentId)
+                                        ? departments.filter(d => d.departmentId === teamForm.departmentId)
+                                        : [];
+                                    return [...activeHierarchyDepts, ...currentEditedDept].map(d => (
+                                        <option key={d.departmentId} value={d.departmentId}>
+                                            {d.name} {d.code ? `(${d.code})` : ''}
+                                        </option>
+                                    ));
+                                })()}
                             </select>
                             {teamFormErrors.departmentId ? (
                                 <span className="rm2-field-error"><AlertCircle size={11} /> {teamFormErrors.departmentId}</span>
@@ -2768,8 +2777,8 @@ export default function RoleManagementTab({ initialSubTab, hideTeamsTab = false,
                                 </div>
                                 <div className="rm2-master-controls">
                                     <select className="rm2-filter-select" value={teamDeptFilter} onChange={e => { setTeamDeptFilter(e.target.value); setTeamPage(1); }}>
-                                        <option value="">All Depts ({departments.length})</option>
-                                        {departments.map(d => (
+                                        <option value="">All Depts ({filterHierarchyDepartments(departments).length})</option>
+                                        {filterHierarchyDepartments(departments).map(d => (
                                             <option key={d.departmentId} value={d.departmentId}>{d.name}</option>
                                         ))}
                                     </select>

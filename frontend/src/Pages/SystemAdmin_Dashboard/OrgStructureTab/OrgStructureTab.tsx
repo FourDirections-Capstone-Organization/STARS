@@ -8,6 +8,7 @@ import {
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { useToast } from '../../../components/Toast/Toast';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import DataTable, { ActionsDropdown } from '../../../components/ui/DataTable';
 import SubTabNav from '../../../components/ui/SubTabNav';
 import FormModal from '../../../components/FormModal/FormModal';
@@ -1316,7 +1317,7 @@ function HierarchyMappingView({
                                     }}
                                     placeholder="Unassigned"
                                     searchPlaceholder="Search departments..."
-                                    options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
+                                    options={filterHierarchyDepartments(departments.filter(d => d.isActive)).map(d => ({ value: d.id, label: d.name }))}
                                     width="100%"
                                 />
                             </div>
@@ -1620,7 +1621,7 @@ function DepartmentAssignmentModal({
                                         }}
                                         placeholder="Select a department"
                                         searchPlaceholder="Search departments..."
-                                        options={departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name }))}
+                                        options={filterHierarchyDepartments(departments.filter(d => d.isActive)).map(d => ({ value: d.id, label: d.name }))}
                                         width="100%"
                                     />
                                 </div>
@@ -2363,7 +2364,7 @@ function PositionsView({ positions, departments, employees, onPositionsChanged }
                             onChange={val => setFormDeptId(val)}
                             placeholder="Select department"
                             searchPlaceholder="Search departments..."
-                            options={activeDepartments.map(d => ({ value: d.id, label: d.name }))}
+                            options={filterHierarchyDepartments(activeDepartments).map(d => ({ value: d.id, label: d.name }))}
                             width="100%"
                         />
                     </div>
@@ -2588,8 +2589,8 @@ function TransfersView({ employees, departments, positions, onRefresh }: {
                                     }}
                                     placeholder="Select destination department/team"
                                     searchPlaceholder="Search departments..."
-                                    options={departments
-                                        .filter(d => d.isActive && d.id !== selectedEmp?.departmentId)
+                                    options={filterHierarchyDepartments(departments.filter(d => d.isActive))
+                                        .filter(d => d.id !== selectedEmp?.departmentId)
                                         .map(d => ({ value: d.id, label: d.name }))}
                                     width="100%"
                                 />

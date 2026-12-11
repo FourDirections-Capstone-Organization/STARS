@@ -9,6 +9,7 @@ import {
 import './AIAssignmentView.css';
 import api from '../../api';
 import { useToast } from '../../components/Toast/Toast';
+import { filterHierarchyDepartments } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import FormModal from '../../components/FormModal/FormModal';
 import StatusBadge from '../../components/ui/StatusBadge';
 import { aiService, SlaRiskResponseDTO, SuitabilityResponseDTO } from '../../services/aiService';
@@ -3539,7 +3540,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                     }}
                                 >
                                     <option value="">All Departments (Company-Wide)</option>
-                                    {departments.map(d => (
+                                    {filterHierarchyDepartments(departments).map(d => (
                                         <option key={d.departmentId} value={d.departmentId}>
                                             {d.name} ({d.employeeCount} employees) {d.code ? `[${d.code}]` : ''}
                                         </option>

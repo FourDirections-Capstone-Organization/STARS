@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import {
     Sliders,
     Plus,
@@ -225,7 +226,7 @@ export const EvaluationTemplateTab: React.FC<EvaluationTemplateTabProps> = ({
                     onChange={e => setFilterDepartment(e.target.value)}
                 >
                     <option value="">All Departments</option>
-                    {departments.map(d => (
+                    {filterHierarchyDepartments(departments).map(d => (
                         <option key={d.id} value={d.id}>{d.name}</option>
                     ))}
                 </select>

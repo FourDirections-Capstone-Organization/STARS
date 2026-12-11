@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import {
     Plus,
     Search,
@@ -1044,7 +1045,7 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
                                         }}
                                     >
                                         <option value="">-- Select Department --</option>
-                                        {departments.map(d => (
+                                        {filterHierarchyDepartments(departments).map(d => (
                                             <option key={d.id} value={d.id}>{d.name}</option>
                                         ))}
                                     </select>
@@ -1134,7 +1135,7 @@ export const PerformanceReviewTab: React.FC<PerformanceReviewTabProps> = ({
                                                 }}
                                             >
                                                 <option value="">-- All Departments --</option>
-                                                {departments.map(d => (
+                                                {filterHierarchyDepartments(departments).map(d => (
                                                     <option key={d.id} value={d.id}>{d.name}</option>
                                                 ))}
                                             </select>

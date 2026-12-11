@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import { 
     ArrowLeft, 
     CheckSquare, 
@@ -699,7 +700,7 @@ export const TaskTemplateEditor: React.FC<TaskTemplateEditorProps> = ({
                             }}
                         >
                             <option value="">All / Any Department (No department restriction)</option>
-                            {departments.map(dept => (
+                            {filterHierarchyDepartments(departments).map(dept => (
                                 <option key={dept.id} value={dept.id}>
                                     {dept.name}
                                 </option>

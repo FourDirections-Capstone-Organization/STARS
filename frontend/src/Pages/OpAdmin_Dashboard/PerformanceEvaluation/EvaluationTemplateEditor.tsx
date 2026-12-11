@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { filterHierarchyDepartments } from '../../../components/SystemAccessConfigCard/SystemAccessConfigCard';
 import {
     Save,
     RotateCcw,
@@ -591,7 +592,7 @@ export const EvaluationTemplateEditor: React.FC<EvaluationTemplateEditorProps> =
                                 onChange={e => setDepartmentId(e.target.value)}
                             >
                                 <option value="">All Departments (Company-wide)</option>
-                                {departments.map(dept => (
+                                {filterHierarchyDepartments(departments).map(dept => (
                                     <option key={dept.id} value={dept.id}>
                                         {dept.name}
                                     </option>
