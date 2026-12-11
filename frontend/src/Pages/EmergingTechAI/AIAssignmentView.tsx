@@ -145,7 +145,7 @@ const formatDateForInput = (d: Date): string => {
 export const getPriorityDeadlineRange = (priority: Priority | ''): { min: string; max?: string; maxDate?: Date; helperText: string } => {
     const now = new Date();
     const minStr = formatDateForInput(now);
-    
+
     if (priority === 'Urgent') {
         const d = new Date(now.getTime() + 24 * 60 * 60 * 1000);
         return {
@@ -242,7 +242,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
         category: '',
         isConfidential: false,
     });
-    
+
     // Cascading Assignment Selections
     const [selectedDepartmentId, setSelectedDepartmentId] = useState('');
     const [selectedTeamId, setSelectedTeamId] = useState('');
@@ -700,7 +700,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                         const data = res.data?.data || res.data || [];
                         if (Array.isArray(data) && data.length > 0) setFomsClients(data);
                     })
-                    .catch(() => {});
+                    .catch(() => { });
             }
         }
     }, [initialIntegration]);
@@ -1349,7 +1349,6 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                         courierEmployeeId: deliveryForm.courierEmployeeId?.trim() || null,
                         ...(dmsMeta?.dmsOrderId ? { dmsOrderId: dmsMeta.dmsOrderId } : {}),
                         ...(dmsMeta?.dmsWaybillNo ? { dmsWaybillNo: dmsMeta.dmsWaybillNo } : {}),
-                        ...(dmsMeta?.dmsStatus ? { dmsStatus: dmsMeta.dmsStatus } : {}),
                         ...(dmsMeta?.taskType ? { taskType: dmsMeta.taskType } : {}),
                         ...(dmsMeta?.packageType ? { packageType: dmsMeta.packageType } : {}),
                         ...(dmsMeta?.weight !== undefined && dmsMeta?.weight !== null ? { weight: dmsMeta.weight } : {}),
@@ -2709,155 +2708,151 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
 
                     {/* SECTION 1.5: DMS Delivery & Dispatch Details (shown for standard tasks or DMS Pre-Delivery integration) */}
                     {(!initialIntegration || initialIntegration.source === 'dms_pre_delivery') && (
-                    <div className="ai-card" data-testid="dms-integration-section" style={{ border: enableDelivery ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)', background: enableDelivery ? 'rgba(2, 132, 199, 0.02)' : 'var(--bg-card, #ffffff)' }}>
-                        <div className="ai-card-header" style={{ justifyContent: 'space-between' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <Truck size={18} color="var(--primary, #0284c7)" />
-                                <h3>Require Delivery via DMS (Auto-Generate Waybill)</h3>
-                            </div>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: 13, color: 'var(--primary, #0284c7)' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={enableDelivery}
-                                    onChange={e => {
-                                        const checked = e.target.checked;
-                                        setEnableDelivery(checked);
-                                        if (checked && !deliveryForm.packageDescription) {
-                                            setDeliveryForm(prev => ({ ...prev, packageDescription: form.taskTitle }));
-                                        }
-                                    }}
-                                />
-                                <span>{enableDelivery ? 'Enabled' : 'Enable Delivery'}</span>
-                            </label>
-                        </div>
-                        <p className="ai-card-desc">
-                            When enabled, completing and approving this task will automatically dispatch a delivery order to the Delivery Management System (DMS) and generate an official Waybill.
-                        </p>
-
-                        {dmsMeta?.isHistoricalDeadline && (
-                            <div style={{ marginTop: 8, marginBottom: 8, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: 12, color: '#92400e' }}>
-                                Original DMS expected delivery ({dmsMeta.originalExpectedDelivery}) was in the past and has been adjusted to a valid future SLA deadline.
-                            </div>
-                        )}
-
-                        {enableDelivery && (
-                            <div className="ai-form-grid" style={{ marginTop: 12 }}>
-                                {dmsMeta && (
-                                    <div className="ai-field-row" style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
-                                        <div className="ai-field">
-                                            <label>DMS Waybill No.</label>
-                                            <input value={dmsMeta.dmsWaybillNo || '—'} readOnly style={{ background: '#f1f5f9', fontWeight: 600 }} />
-                                        </div>
-                                        <div className="ai-field">
-                                            <label>DMS Order ID</label>
-                                            <input value={dmsMeta.dmsOrderId || '—'} readOnly style={{ background: '#f1f5f9' }} />
-                                        </div>
-                                        <div className="ai-field">
-                                            <label>DMS Status</label>
-                                            <input value={dmsMeta.dmsStatus || '—'} readOnly style={{ background: '#f1f5f9' }} />
-                                        </div>
-                                        <div className="ai-field">
-                                            <label>Task Type</label>
-                                            <input value={dmsMeta.taskType || '—'} readOnly style={{ background: '#f1f5f9' }} />
-                                        </div>
-                                        <div className="ai-field">
-                                            <label>Package Type</label>
-                                            <input value={dmsMeta.packageType || '—'} readOnly style={{ background: '#f1f5f9' }} />
-                                        </div>
-                                        <div className="ai-field">
-                                            <label>Weight</label>
-                                            <input value={dmsMeta.weight ? `${dmsMeta.weight} kg` : '—'} readOnly style={{ background: '#f1f5f9' }} />
-                                        </div>
-                                        <div className="ai-field">
-                                            <label>Item Count</label>
-                                            <input value={dmsMeta.itemCount !== undefined && dmsMeta.itemCount !== null ? `${dmsMeta.itemCount} item(s)` : '—'} readOnly style={{ background: '#f1f5f9' }} />
-                                        </div>
-                                        {dmsMeta.courierFullName && (
-                                            <div className="ai-field">
-                                                <label>DMS Assigned Courier</label>
-                                                <input value={dmsMeta.courierFullName} readOnly style={{ background: '#f1f5f9' }} />
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                                <div className="ai-field-row">
-                                    <div className="ai-field">
-                                        <label>Recipient Full Name <span className="ai-required">*</span></label>
-                                        <input
-                                            value={deliveryForm.recipientName}
-                                            onChange={e => setDeliveryForm(prev => ({ ...prev, recipientName: e.target.value }))}
-                                            placeholder="e.g. Engr. Roberto Cruz"
-                                        />
-                                    </div>
-                                    <div className="ai-field">
-                                        <label>Recipient Contact Number <span className="ai-required">*</span></label>
-                                        <input
-                                            value={deliveryForm.recipientContact}
-                                            onChange={e => setDeliveryForm(prev => ({ ...prev, recipientContact: e.target.value }))}
-                                            placeholder="e.g. 09171234567"
-                                        />
-                                    </div>
+                        <div className="ai-card" data-testid="dms-integration-section" style={{ border: enableDelivery ? '1.5px solid var(--primary, #0284c7)' : '1px solid var(--border, #e2e8f0)', background: enableDelivery ? 'rgba(2, 132, 199, 0.02)' : 'var(--bg-card, #ffffff)' }}>
+                            <div className="ai-card-header" style={{ justifyContent: 'space-between' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <Truck size={18} color="var(--primary, #0284c7)" />
+                                    <h3>Require Delivery via DMS (Auto-Generate Waybill)</h3>
                                 </div>
-
-                                <div className="ai-field-row">
-                                    <div className="ai-field">
-                                        <label>Area / City</label>
-                                        <input
-                                            value={deliveryForm.area}
-                                            onChange={e => setDeliveryForm(prev => ({ ...prev, area: e.target.value }))}
-                                            placeholder="e.g. Taguig, Makati"
-                                        />
-                                    </div>
-                                    <div className="ai-field">
-                                        <label>Sender / Pickup Address <span className="ai-opt">(optional)</span></label>
-                                        <input
-                                            value={deliveryForm.senderAddress}
-                                            onChange={e => setDeliveryForm(prev => ({ ...prev, senderAddress: e.target.value }))}
-                                            placeholder="e.g. STARS Operations Office"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="ai-field ai-field-full">
-                                    <label>Delivery Destination Address <span className="ai-required">*</span></label>
-                                    <textarea
-                                        rows={2}
-                                        value={deliveryForm.deliveryAddress}
-                                        onChange={e => setDeliveryForm(prev => ({ ...prev, deliveryAddress: e.target.value }))}
-                                        placeholder="e.g. Tower 2, High Street South, Bonifacio Global City, Taguig"
-                                    />
-                                </div>
-
-                                <div className="ai-field-row">
-                                    <div className="ai-field">
-                                        <label>Package Description <span className="ai-opt">(optional)</span></label>
-                                        <input
-                                            value={deliveryForm.packageDescription}
-                                            onChange={e => setDeliveryForm(prev => ({ ...prev, packageDescription: e.target.value }))}
-                                            placeholder="e.g. Confidential Project Dossier"
-                                        />
-                                    </div>
-                                    <div className="ai-field">
-                                        <label>Courier Employee ID <span className="ai-opt">(optional)</span></label>
-                                        <input
-                                            value={deliveryForm.courierEmployeeId}
-                                            onChange={e => setDeliveryForm(prev => ({ ...prev, courierEmployeeId: e.target.value }))}
-                                            placeholder="e.g. DRV-001"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="ai-field ai-field-full">
-                                    <label>Special Instructions <span className="ai-opt">(optional notes for DMS courier)</span></label>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: 13, color: 'var(--primary, #0284c7)' }}>
                                     <input
-                                        value={deliveryForm.specialInstructions}
-                                        onChange={e => setDeliveryForm(prev => ({ ...prev, specialInstructions: e.target.value }))}
-                                        placeholder="e.g. Fragile documents, call recipient upon arrival"
+                                        type="checkbox"
+                                        checked={enableDelivery}
+                                        onChange={e => {
+                                            const checked = e.target.checked;
+                                            setEnableDelivery(checked);
+                                            if (checked && !deliveryForm.packageDescription) {
+                                                setDeliveryForm(prev => ({ ...prev, packageDescription: form.taskTitle }));
+                                            }
+                                        }}
                                     />
-                                </div>
+                                    <span>{enableDelivery ? 'Enabled' : 'Enable Delivery'}</span>
+                                </label>
                             </div>
-                        )}
-                    </div>
+                            <p className="ai-card-desc">
+                                When enabled, completing and approving this task will automatically dispatch a delivery order to the Delivery Management System (DMS) and generate an official Waybill.
+                            </p>
+
+                            {dmsMeta?.isHistoricalDeadline && (
+                                <div style={{ marginTop: 8, marginBottom: 8, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: 12, color: '#92400e' }}>
+                                    Original DMS expected delivery ({dmsMeta.originalExpectedDelivery}) was in the past and has been adjusted to a valid future SLA deadline.
+                                </div>
+                            )}
+
+                            {enableDelivery && (
+                                <div className="ai-form-grid" style={{ marginTop: 12 }}>
+                                    {dmsMeta && (
+                                        <div className="ai-field-row" style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                            <div className="ai-field">
+                                                <label>DMS Waybill No.</label>
+                                                <input value={dmsMeta.dmsWaybillNo || '—'} readOnly style={{ background: '#f1f5f9', fontWeight: 600 }} />
+                                            </div>
+                                            <div className="ai-field">
+                                                <label>Task Type</label>
+                                                <input value={dmsMeta.taskType || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                            </div>
+                                            <div className="ai-field">
+                                                <label>Package Type</label>
+                                                <input value={dmsMeta.packageType || '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                            </div>
+                                            <div className="ai-field">
+                                                <label>Weight</label>
+                                                <input
+                                                    value={dmsMeta.weight ? (/kg$/i.test(String(dmsMeta.weight).trim()) ? String(dmsMeta.weight).trim() : `${String(dmsMeta.weight).trim()} kg`) : '—'}
+                                                    readOnly
+                                                    style={{ background: '#f1f5f9' }}
+                                                />
+                                            </div>
+                                            <div className="ai-field">
+                                                <label>Item Count</label>
+                                                <input value={dmsMeta.itemCount !== undefined && dmsMeta.itemCount !== null ? `${dmsMeta.itemCount} item(s)` : '—'} readOnly style={{ background: '#f1f5f9' }} />
+                                            </div>
+                                            {dmsMeta.courierFullName && (
+                                                <div className="ai-field">
+                                                    <label>DMS Assigned Courier</label>
+                                                    <input value={dmsMeta.courierFullName} readOnly style={{ background: '#f1f5f9' }} />
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Recipient Full Name <span className="ai-required">*</span></label>
+                                            <input
+                                                value={deliveryForm.recipientName}
+                                                onChange={e => setDeliveryForm(prev => ({ ...prev, recipientName: e.target.value }))}
+                                                placeholder="e.g. Engr. Roberto Cruz"
+                                            />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Recipient Contact Number <span className="ai-required">*</span></label>
+                                            <input
+                                                value={deliveryForm.recipientContact}
+                                                onChange={e => setDeliveryForm(prev => ({ ...prev, recipientContact: e.target.value }))}
+                                                placeholder="e.g. 09171234567"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Area / City</label>
+                                            <input
+                                                value={deliveryForm.area}
+                                                onChange={e => setDeliveryForm(prev => ({ ...prev, area: e.target.value }))}
+                                                placeholder="e.g. Taguig, Makati"
+                                            />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Sender / Pickup Address <span className="ai-opt">(optional)</span></label>
+                                            <input
+                                                value={deliveryForm.senderAddress}
+                                                onChange={e => setDeliveryForm(prev => ({ ...prev, senderAddress: e.target.value }))}
+                                                placeholder="e.g. STARS Operations Office"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="ai-field ai-field-full">
+                                        <label>Delivery Destination Address <span className="ai-required">*</span></label>
+                                        <textarea
+                                            rows={2}
+                                            value={deliveryForm.deliveryAddress}
+                                            onChange={e => setDeliveryForm(prev => ({ ...prev, deliveryAddress: e.target.value }))}
+                                            placeholder="e.g. Tower 2, High Street South, Bonifacio Global City, Taguig"
+                                        />
+                                    </div>
+
+                                    <div className="ai-field-row">
+                                        <div className="ai-field">
+                                            <label>Package Description <span className="ai-opt">(optional)</span></label>
+                                            <input
+                                                value={deliveryForm.packageDescription}
+                                                onChange={e => setDeliveryForm(prev => ({ ...prev, packageDescription: e.target.value }))}
+                                                placeholder="e.g. Confidential Project Dossier"
+                                            />
+                                        </div>
+                                        <div className="ai-field">
+                                            <label>Courier Employee ID <span className="ai-opt">(optional)</span></label>
+                                            <input
+                                                value={deliveryForm.courierEmployeeId}
+                                                onChange={e => setDeliveryForm(prev => ({ ...prev, courierEmployeeId: e.target.value }))}
+                                                placeholder="e.g. DRV-001"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="ai-field ai-field-full">
+                                        <label>Special Instructions <span className="ai-opt">(optional notes for DMS courier)</span></label>
+                                        <input
+                                            value={deliveryForm.specialInstructions}
+                                            onChange={e => setDeliveryForm(prev => ({ ...prev, specialInstructions: e.target.value }))}
+                                            placeholder="e.g. Fragile documents, call recipient upon arrival"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
                     )}
 
                     {/* SECTION 1.5 (FOMS Endorsement): FOMS Invoice Endorsement Details */}
@@ -3145,7 +3140,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                     )}
 
                     {/* SECTION 2: Cascading Assignment Hierarchy (Right Column) */}
-                    </div>
+                </div>
 
                 <div className="ai-creation-side">
                     <div className="ai-card">
