@@ -2475,12 +2475,6 @@ public class FomsIntegrationService : IFomsIntegrationService
                 req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
 
                 var res = await httpClient.SendAsync(req);
-                if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
-                {
-                    using var fallbackReq = new HttpRequestMessage(HttpMethod.Get, $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/client-accounts?pageSize=1000");
-                    fallbackReq.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
-                    res = await httpClient.SendAsync(fallbackReq);
-                }
                 if (res.IsSuccessStatusCode)
                 {
                     syncSucceeded = true;
