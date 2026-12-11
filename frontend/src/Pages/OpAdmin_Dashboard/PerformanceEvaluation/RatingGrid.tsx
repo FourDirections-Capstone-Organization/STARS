@@ -27,6 +27,7 @@ export interface RatingGridProps {
     onSaveRatings?: (employeeId: string, ratings: CriterionRatingSubmissionDTO[]) => Promise<void>;
     isSaving?: boolean;
     isReadOnly?: boolean;
+    hideKpiSummaryBox?: boolean;
 }
 
 interface LocalCriterionRating {
@@ -43,7 +44,8 @@ export const RatingGrid: React.FC<RatingGridProps> = ({
     onEmployeeChange,
     onSaveRatings,
     isSaving = false,
-    isReadOnly = false
+    isReadOnly = false,
+    hideKpiSummaryBox = false
 }) => {
     // Current employee selection
     const activeEmployeeId = selectedEmployeeId || (review.employees && review.employees.length > 0 ? review.employees[0].employeeId : '');
@@ -259,7 +261,6 @@ export const RatingGrid: React.FC<RatingGridProps> = ({
                             {/* Section Header */}
                             <div className="pe-section-card-header">
                                 <div className="pe-section-title-wrap">
-                                    <span className="pe-section-order-badge">{sIdx + 1}</span>
                                     <div>
                                         <div className="pe-section-heading-row">
                                             <h4 className="pe-section-name">{section.sectionTitle}</h4>
@@ -279,7 +280,7 @@ export const RatingGrid: React.FC<RatingGridProps> = ({
                             </div>
 
                             {/* If KPI Section, display automated metrics summary and tooltips */}
-                            {section.isKpiSection && (
+                            {section.isKpiSection && !hideKpiSummaryBox && (
                                 <div className="pe-kpi-summary-box">
                                     <div className="pe-kpi-box-header">
                                         <span className="pe-kpi-box-title">

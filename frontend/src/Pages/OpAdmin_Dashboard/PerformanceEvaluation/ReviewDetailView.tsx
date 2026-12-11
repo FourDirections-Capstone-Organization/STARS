@@ -574,6 +574,83 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
                                 })}
                             </div>
                         </div>
+
+                        {/* Overall KPI Performance Card under Workflow Progression */}
+                        {(() => {
+                            const kpiSection = currentEmployee?.sections?.find(
+                                s => s.isKpiSection || /overall\s*kpi/i.test(s.sectionTitle || '')
+                            );
+                            if (!kpiSection) return null;
+                            return (
+                                <div className="pe-section-card pe-section-kpi" data-testid="pe-overall-kpi-card">
+                                    <div className="pe-section-card-header">
+                                        <div className="pe-section-title-wrap">
+                                            <div>
+                                                <div className="pe-section-heading-row">
+                                                    <h4 className="pe-section-name">Overall KPI Performance</h4>
+                                                    <span className="pe-badge pe-badge-kpi">
+                                                        <BarChart3 size={12} /> Automated KPI Section
+                                                    </span>
+                                                </div>
+                                                <div className="pe-section-meta-row">
+                                                    <span>Weight: <strong>{kpiSection.weight ?? 0}%</strong> of total</span>
+                                                    <span className="pe-bullet">•</span>
+                                                    <span>
+                                                        Section Score: <strong>{(kpiSection.score ?? 0).toFixed(1)} / 100</strong> (Weighted: <strong>{(kpiSection.weightedScore ?? 0).toFixed(1)}%</strong>)
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="pe-kpi-summary-box">
+                                        <div className="pe-kpi-box-header">
+                                            <span className="pe-kpi-box-title">
+                                                <BarChart3 size={15} color="var(--teal, #00A99D)" />
+                                                STARS Calculation Engine Performance Snapshot (Read-Only)
+                                            </span>
+                                            <span className="pe-kpi-live-badge">Live KPI Pass-Through: {(kpiSection.score ?? 0).toFixed(1)}</span>
+                                        </div>
+                                        <p className="pe-kpi-box-description">
+                                            Scores in this section are calculated automatically by the STARS calculation engine based on logged operational tasks, punctuality, and SLA accuracy over the evaluation window.
+                                        </p>
+                                        {kpiSection.kpiMetrics && kpiSection.kpiMetrics.length > 0 && (
+                                            <div className="pe-kpi-metrics-grid">
+                                                {kpiSection.kpiMetrics.map((km: any, kmIdx: number) => {
+                                                    const metricCode = km.metricCode || '';
+                                                    const metricName = km.metricName || km.name || metricCode || 'KPI Metric';
+                                                    const actualVal = km.actualValue ?? km.value ?? 0;
+                                                    const targetVal = km.targetValue ?? km.target ?? 0;
+                                                    const scoreVal = km.score ?? km.actualValue ?? km.weightedScore ?? 0;
+                                                    const unit = km.unit || '';
+                                                    return (
+                                                        <div key={metricCode || kmIdx} className="pe-kpi-metric-card">
+                                                            <div className="pe-kpi-metric-header">
+                                                                <span className="pe-kpi-metric-name">{metricName}</span>
+                                                                <span className="pe-kpi-metric-code">{metricCode}</span>
+                                                            </div>
+                                                            <div className="pe-kpi-metric-values">
+                                                                <div>
+                                                                    <span className="pe-metric-sublabel">Actual</span>
+                                                                    <span className="pe-metric-num">{actualVal} {unit}</span>
+                                                                </div>
+                                                                <div>
+                                                                    <span className="pe-metric-sublabel">Target</span>
+                                                                    <span className="pe-metric-num">{targetVal} {unit}</span>
+                                                                </div>
+                                                                <div>
+                                                                    <span className="pe-metric-sublabel">Score</span>
+                                                                    <span className="pe-metric-score-tag">{Number(scoreVal).toFixed(1)}%</span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })()}
                     </div>
                 </div>
 
@@ -600,6 +677,11 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
                             onSaveRatings={handleSaveRatings}
                             isSaving={isSavingRatings}
                             isReadOnly={review.isFinalized}
+                            hideKpiSummaryBox={Boolean(
+                                currentEmployee?.sections?.some(
+                                    s => s.isKpiSection || /overall\s*kpi/i.test(s.sectionTitle || '')
+                                )
+                            )}
                         />
                     )}
 
