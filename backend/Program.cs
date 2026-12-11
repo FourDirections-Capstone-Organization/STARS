@@ -173,6 +173,7 @@ builder.Services.AddSingleton<ISessionStateCache, MemorySessionStateCache>();
 builder.Services.AddSingleton<IMfaChallengeCache, MemoryMfaChallengeCache>();
 builder.Services.AddSingleton<ILoginLockoutCache, MemoryLoginLockoutCache>();
 builder.Services.AddSingleton<ITrustedDeviceCache, MemoryTrustedDeviceCache>();
+builder.Services.AddSingleton<ISystemDiscoveryCache, MemorySystemDiscoveryCache>();
 builder.Services.AddSingleton<ITotpSecretProtector, TotpSecretProtector>();
 builder.Services.AddSingleton<IIpLocationResolver, IpLocationResolver>();
 builder.Services.AddHttpClient(IpLocationResolver.HttpClientName, c =>
@@ -312,6 +313,22 @@ builder.Services.AddRateLimiter(options =>
             SegmentsPerWindow = 6,
             QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
             QueueLimit = 10
+        });
+    });
+
+    // Unified Login system discovery: its own per-IP window so debounced lookups while typing never use up
+    // the AuthRateLimit permits that /login needs. 60/min, rejected immediately (the page then offers every system).
+    options.AddPolicy("SystemDiscoveryRateLimit", httpContext =>
+    {
+        var clientIp = ResolveClientIp(httpContext);
+
+        return RateLimitPartition.GetSlidingWindowLimiter(clientIp, _ => new SlidingWindowRateLimiterOptions
+        {
+            PermitLimit = 60,
+            Window = TimeSpan.FromMinutes(1),
+            SegmentsPerWindow = 6,
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 0
         });
     });
 
