@@ -492,6 +492,14 @@
 @media (max-width: 640px) {
     .bd-cards-row {
         grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+    .bd-flags-summary {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+    .bd-flag-stat-card {
+        padding: 12px 14px;
     }
     .bd-scan-header {
         flex-direction: column;

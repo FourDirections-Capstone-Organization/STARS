@@ -1647,11 +1647,15 @@ export default function EmployeeDetailPanel({
                                         <td style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                                             {fmtDateTime(log.timestamp)}
                                         </td>
-                                        <td>
-                                            <span style={{
-                                                display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 10px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 600,
-                                                background: badge.background, color: badge.color,
-                                            }}>
+                                        <td style={{ whiteSpace: 'nowrap' }}>
+                                            <span
+                                                className="status-badge"
+                                                style={{
+                                                    display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 10px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 600,
+                                                    whiteSpace: 'nowrap',
+                                                    background: badge.background, color: badge.color,
+                                                }}
+                                            >
                                                 {formatActionType(log.activityType)}
                                             </span>
                                         </td>

@@ -451,6 +451,8 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: 8,
                                         padding: '12px 14px',
                                         cursor: isOnlyOne ? 'not-allowed' : 'pointer',
                                         background: isChecked ? 'rgba(59, 130, 246, 0.06)' : 'transparent',
@@ -458,7 +460,7 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                     }}
                                     title={isOnlyOne ? 'At least one operational system must remain selected.' : undefined}
                                 >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 180px', minWidth: 0 }}>
                                         <input
                                             type="checkbox"
                                             checked={isChecked}
@@ -466,18 +468,19 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                             style={{
                                                 width: 17,
                                                 height: 17,
+                                                flexShrink: 0,
                                                 accentColor: 'var(--primary, #3b82f6)',
                                                 cursor: isOnlyOne ? 'not-allowed' : 'pointer',
                                             }}
                                             onChange={() => handleToggleSystem('STARS')}
                                         />
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                            <Shield size={16} style={{ color: 'var(--primary, #3b82f6)' }} />
-                                            <div>
-                                                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
+                                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
+                                            <Shield size={16} style={{ color: 'var(--primary, #3b82f6)', flexShrink: 0, marginTop: 2 }} />
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
                                                     STARS <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)' }}>• Head Office & Operations Review</span>
                                                 </div>
-                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1 }}>
+                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1, wordBreak: 'break-word' }}>
                                                     Task allocation, operational review, workflow control
                                                 </div>
                                             </div>
@@ -489,6 +492,8 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                             fontWeight: 600,
                                             padding: '2px 8px',
                                             borderRadius: 4,
+                                            whiteSpace: 'nowrap',
+                                            flexShrink: 0,
                                             background: isChecked ? 'rgba(59, 130, 246, 0.15)' : 'rgba(100, 116, 139, 0.1)',
                                             color: isChecked ? 'var(--primary, #3b82f6)' : 'var(--text-secondary)',
                                         }}
@@ -620,6 +625,8 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: 8,
                                         padding: '12px 14px',
                                         cursor: isOnlyOne ? 'not-allowed' : 'pointer',
                                         background: isChecked ? 'rgba(16, 185, 129, 0.06)' : 'transparent',
@@ -627,7 +634,7 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                     }}
                                     title={isOnlyOne ? 'At least one operational system must remain selected.' : undefined}
                                 >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 180px', minWidth: 0 }}>
                                         <input
                                             type="checkbox"
                                             checked={isChecked}
@@ -635,18 +642,19 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                             style={{
                                                 width: 17,
                                                 height: 17,
+                                                flexShrink: 0,
                                                 accentColor: '#10b981',
                                                 cursor: isOnlyOne ? 'not-allowed' : 'pointer',
                                             }}
                                             onChange={() => handleToggleSystem('DMS')}
                                         />
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                            <Truck size={16} style={{ color: '#10b981' }} />
-                                            <div>
-                                                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
+                                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
+                                            <Truck size={16} style={{ color: '#10b981', flexShrink: 0, marginTop: 2 }} />
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
                                                     DMS <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)' }}>• Delivery & Fleet System</span>
                                                 </div>
-                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1 }}>
+                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1, wordBreak: 'break-word' }}>
                                                     Driver routing, parcel dispatch, courier management
                                                 </div>
                                             </div>
@@ -658,6 +666,8 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                             fontWeight: 600,
                                             padding: '2px 8px',
                                             borderRadius: 4,
+                                            whiteSpace: 'nowrap',
+                                            flexShrink: 0,
                                             background: isChecked ? 'rgba(16, 185, 129, 0.15)' : 'rgba(100, 116, 139, 0.1)',
                                             color: isChecked ? '#059669' : 'var(--text-secondary)',
                                         }}
@@ -748,6 +758,8 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: 8,
                                         padding: '12px 14px',
                                         cursor: isOnlyOne ? 'not-allowed' : 'pointer',
                                         background: isChecked ? 'rgba(245, 158, 11, 0.06)' : 'transparent',
@@ -755,7 +767,7 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                     }}
                                     title={isOnlyOne ? 'At least one operational system must remain selected.' : undefined}
                                 >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 180px', minWidth: 0 }}>
                                         <input
                                             type="checkbox"
                                             checked={isChecked}
@@ -763,18 +775,19 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                             style={{
                                                 width: 17,
                                                 height: 17,
+                                                flexShrink: 0,
                                                 accentColor: '#f59e0b',
                                                 cursor: isOnlyOne ? 'not-allowed' : 'pointer',
                                             }}
                                             onChange={() => handleToggleSystem('FOMS')}
                                         />
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                            <FileText size={16} style={{ color: '#f59e0b' }} />
-                                            <div>
-                                                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)' }}>
+                                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
+                                            <FileText size={16} style={{ color: '#f59e0b', flexShrink: 0, marginTop: 2 }} />
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
                                                     FOMS <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)' }}>• Finance & Billing System</span>
                                                 </div>
-                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1 }}>
+                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1, wordBreak: 'break-word' }}>
                                                     Financial accounting, audits, payroll, order ledger
                                                 </div>
                                             </div>
@@ -786,6 +799,8 @@ export const SystemAccessConfigCard: React.FC<SystemAccessConfigCardProps> = ({
                                             fontWeight: 600,
                                             padding: '2px 8px',
                                             borderRadius: 4,
+                                            whiteSpace: 'nowrap',
+                                            flexShrink: 0,
                                             background: isChecked ? 'rgba(245, 158, 11, 0.15)' : 'rgba(100, 116, 139, 0.1)',
                                             color: isChecked ? '#d97706' : 'var(--text-secondary)',
                                         }}

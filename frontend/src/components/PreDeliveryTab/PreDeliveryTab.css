@@ -530,6 +530,20 @@
         gap: 12px;
     }
 
+    .pre-delivery-nav-tabs {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    .pre-delivery-tab-btn {
+        white-space: nowrap;
+        flex-shrink: 0;
+        padding: 8px 12px;
+        font-size: 0.78rem;
+    }
+
     .pre-delivery-controls {
         flex-direction: column;
         align-items: stretch;
@@ -544,6 +558,29 @@
     .pre-delivery-kpi-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
+    }
+
+    .pre-delivery-table-wrapper {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .pre-delivery-table {
+        table-layout: auto;
+        min-width: 720px;
+    }
+
+    .pre-delivery-table td,
+    .pre-delivery-table th {
+        word-break: normal;
+    }
+
+    .priority-badge,
+    .status-badge-pending,
+    .status-badge-active {
+        white-space: nowrap !important;
+        font-size: 0.68rem;
+        padding: 2px 7px;
     }
 }
 

@@ -1409,6 +1409,11 @@
     flex-shrink: 0;
 }
 
+.rm2-subtab-wrapper {
+    position: relative;
+    max-width: 100%;
+}
+
 .rm2-subtab-nav {
     display: flex;
     align-items: center;
@@ -1422,6 +1427,134 @@
     max-width: 100%;
     flex-wrap: wrap;
     margin-bottom: 0;
+}
+
+.rm2-subtab-mobile {
+    display: none;
+    position: relative;
+    width: 100%;
+}
+
+.rm2-subtab-mobile-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+    background: var(--bg-card, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--r-md, 12px);
+    box-shadow: var(--sh1, 0 1px 3px rgba(15, 23, 42, 0.04));
+    color: var(--tp, #0f172a);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rm2-subtab-mobile-trigger.open,
+.rm2-subtab-mobile-trigger:focus-visible {
+    border-color: var(--teal, #00a99d);
+    box-shadow: 0 0 0 3px var(--teal-ring, rgba(0, 169, 157, 0.2));
+}
+
+.rm2-subtab-mobile-active {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--teal-dark, #007a72);
+}
+
+.rm2-subtab-mobile-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rm2-subtab-mobile-chevron {
+    flex-shrink: 0;
+    color: var(--tt, #6b7280);
+    transition: transform 0.18s ease;
+}
+
+.rm2-subtab-mobile-chevron.rotated {
+    transform: rotate(180deg);
+}
+
+.rm2-subtab-mobile-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: var(--z-dropdown, 40);
+    background: var(--s0, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--r-md, 12px);
+    box-shadow: var(--sh3, 0 8px 24px rgba(15, 23, 42, 0.12));
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.rm2-subtab-mobile-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 12px;
+    border: none;
+    border-radius: var(--r-sm, 8px);
+    background: transparent;
+    color: var(--ts, #374151);
+    font-size: 0.84rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.rm2-subtab-mobile-item:hover {
+    background: var(--s1, #f7f9ff);
+    color: var(--tp, #0f172a);
+}
+
+.rm2-subtab-mobile-item.active {
+    background: var(--teal-bg, rgba(0, 169, 157, 0.1));
+    color: var(--teal-dark, #007a72);
+    font-weight: 700;
+}
+
+.rm2-subtab-mobile-item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.rm2-subtab-mobile-check {
+    flex-shrink: 0;
+    color: var(--teal, #00a99d);
+}
+
+@media (max-width: 768px) {
+    .rm2-subtab-wrapper {
+        width: 100%;
+    }
+
+    .rm2-subtab-nav {
+        display: none !important;
+    }
+
+    .rm2-subtab-mobile {
+        display: block;
+    }
 }
 
 .rm2-subtab-btn {
@@ -1591,8 +1724,29 @@
     .dt-table .badge,
     .dt-table .status-badge,
     .table-card-data-table .badge,
-    .table-card-data-table .status-badge {
+    .table-card-data-table .status-badge,
+    .dt-table [class*="badge"],
+    .dt-table [class*="pill"],
+    .table-card-data-table [class*="badge"],
+    .table-card-data-table [class*="pill"] {
+        white-space: nowrap !important;
+        word-break: normal !important;
+    }
+    .table-card-tabs {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        flex-wrap: nowrap;
+        gap: 4px;
+        scrollbar-width: none;
+    }
+    .table-card-tabs::-webkit-scrollbar {
+        display: none;
+    }
+    .table-card-tab-btn {
         white-space: nowrap;
+        flex-shrink: 0;
+        padding: 10px 10px;
+        font-size: 0.78rem;
     }
     .dt-toolbar {
         flex-direction: column;
@@ -1610,6 +1764,14 @@
     .table-card-header {
         flex-wrap: wrap;
         gap: 8px;
+    }
+    .table-card-header-right {
+        flex-wrap: wrap;
+        width: 100%;
+        gap: 8px;
+    }
+    .table-card-header-action {
+        white-space: nowrap;
     }
     .table-card-search-input-wrap {
         min-width: 0;

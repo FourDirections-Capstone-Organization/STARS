@@ -441,12 +441,15 @@
 
 .kpi-role-tag,
 .kpi-config-tag {
+    display: inline-block;
     font-size: 11px;
     padding: 2px 8px;
     background: rgba(13, 148, 136, 0.3);
     color: #5eead4;
     border-radius: 10px;
     margin-left: 6px;
+    max-width: 100%;
+    vertical-align: middle;
 }
 
 .kpi-banner-title {
@@ -571,6 +574,50 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 12px;
+}
+
+@media (max-width: 640px) {
+    .kpi-overall-banner {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 12px 14px;
+        gap: 12px;
+        overflow: hidden;
+    }
+
+    .kpi-banner-info {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .kpi-config-tag,
+    .kpi-role-tag {
+        margin-left: 0;
+        margin-top: 4px;
+        white-space: normal;
+        word-break: break-word;
+    }
+
+    .kpi-banner-stats {
+        flex-wrap: wrap;
+        width: 100%;
+        justify-content: space-between;
+        gap: 10px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .kpi-banner-divider {
+        display: none;
+    }
+
+    .kpi-overall-score-box {
+        align-items: flex-start;
+    }
+
+    .kpi-score-number {
+        font-size: 1.15rem;
+    }
 }
 
 @media (max-width: 580px) {

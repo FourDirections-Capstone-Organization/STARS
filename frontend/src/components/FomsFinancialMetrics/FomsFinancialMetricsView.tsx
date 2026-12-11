@@ -76,6 +76,8 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
 }) => {
     const [activeHubTab, setActiveHubTab] = useState<'balances' | 'routing' | 'endorsement' | 'clients' | 'liquidation'>(initialTab || 'balances');
     const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const [mobileHubMenuOpen, setMobileHubMenuOpen] = useState(false);
+    const mobileHubRef = useRef<HTMLDivElement | null>(null);
     const [visibleHubTabCount, setVisibleHubTabCount] = useState(5);
     const hubNavRef = useRef<HTMLDivElement | null>(null);
     const moreDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -110,6 +112,17 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
         document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [moreMenuOpen]);
+
+    useEffect(() => {
+        if (!mobileHubMenuOpen) return;
+        const handleClickOutside = (e: MouseEvent) => {
+            if (mobileHubRef.current && !mobileHubRef.current.contains(e.target as Node)) {
+                setMobileHubMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [mobileHubMenuOpen]);
 
     const [tableTab, setTableTab] = useState<'clients' | 'recent_invoices' | 'payments'>('clients');
     const [payments, setPayments] = useState<any[]>([]);
@@ -510,8 +523,8 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                 </button>
                             )}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1, minHeight: 220 }}>
-                            <div style={{ width: 165, height: 165, position: 'relative', flexShrink: 0 }}>
+                        <div className="foms-donut-layout">
+                            <div className="foms-donut-ring">
                                 <ResponsiveContainer width="100%" height="100%">
                                     <PieChart>
                                         <Pie
@@ -594,22 +607,24 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                 </button>
                             )}
                         </div>
-                        <ResponsiveContainer width="100%" height={230}>
-                            <BarChart data={topClientsChartData} layout="vertical" margin={{ top: 8, right: 20, left: 4, bottom: 4 }}>
-                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" horizontal={false} />
-                                <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
-                                <YAxis dataKey="name" type="category" width={115} tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
-                                <Tooltip
-                                    contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
-                                    formatter={(v: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, 'Outstanding']}
-                                />
-                                <Bar dataKey="balance" radius={[0, 6, 6, 0]} maxBarSize={22}>
-                                    {topClientsChartData.map((_, i) => (
-                                        <Cell key={i} fill={AGING_COLORS[i % AGING_COLORS.length]} />
-                                    ))}
-                                </Bar>
-                            </BarChart>
-                        </ResponsiveContainer>
+                        <div className="foms-chart-wrap">
+                            <ResponsiveContainer width="100%" height={230}>
+                                <BarChart data={topClientsChartData} layout="vertical" margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" horizontal={false} />
+                                    <XAxis type="number" tick={{ fontSize: 10, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
+                                    <YAxis dataKey="name" type="category" width={95} tick={{ fontSize: 10, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
+                                    <Tooltip
+                                        contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
+                                        formatter={(v: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, 'Outstanding']}
+                                    />
+                                    <Bar dataKey="balance" radius={[0, 6, 6, 0]} maxBarSize={22}>
+                                        {topClientsChartData.map((_, i) => (
+                                            <Cell key={i} fill={AGING_COLORS[i % AGING_COLORS.length]} />
+                                        ))}
+                                    </Bar>
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
                     </div>
 
                     {/* Chart 3: Exposure by Aging Bracket */}
@@ -625,27 +640,29 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                 </button>
                             )}
                         </div>
-                        <ResponsiveContainer width="100%" height={230}>
-                            <BarChart data={agingChartData} margin={{ top: 14, right: 12, left: -12, bottom: 4 }}>
-                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
-                                <XAxis dataKey="bracket" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
-                                <YAxis tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
-                                <Tooltip
-                                    contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
-                                    formatter={(v: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, 'Balance']}
-                                />
-                                <Bar dataKey="amountK" radius={[6, 6, 0, 0]} maxBarSize={40}>
-                                    {agingChartData.map((_, i) => (
-                                        <Cell key={i} fill={AGING_COLORS[i % AGING_COLORS.length]} />
-                                    ))}
-                                </Bar>
-                            </BarChart>
-                        </ResponsiveContainer>
+                        <div className="foms-chart-wrap">
+                            <ResponsiveContainer width="100%" height={230}>
+                                <BarChart data={agingChartData} margin={{ top: 14, right: 10, left: -16, bottom: 4 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
+                                    <XAxis dataKey="bracket" tick={{ fontSize: 10, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
+                                    <YAxis tick={{ fontSize: 10, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
+                                    <Tooltip
+                                        contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
+                                        formatter={(v: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, 'Balance']}
+                                    />
+                                    <Bar dataKey="amountK" radius={[6, 6, 0, 0]} maxBarSize={40}>
+                                        {agingChartData.map((_, i) => (
+                                            <Cell key={i} fill={AGING_COLORS[i % AGING_COLORS.length]} />
+                                        ))}
+                                    </Bar>
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
                     </div>
                 </div>
 
                 {/* Row 2: Receivables Risk & Settlement Health + Client In-Term vs Overdue Exposure */}
-                <div className="dashboard-grid" style={{ gridTemplateColumns: '1fr 1.25fr' }}>
+                <div className="dashboard-grid foms-risk-grid">
                     {/* Card 4: Receivables Risk & Settlement Health */}
                     <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                         <div>
@@ -745,26 +762,28 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                 </button>
                             )}
                         </div>
-                        <ResponsiveContainer width="100%" height={240}>
-                            <BarChart data={topClientsChartData} margin={{ top: 12, right: 16, left: -8, bottom: 4 }}>
-                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
-                                <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} />
-                                <YAxis tick={{ fontSize: 11, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
-                                <Tooltip
-                                    contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
-                                    formatter={(v: unknown, name: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, String(name)]}
-                                />
-                                <Legend
-                                    verticalAlign="top"
-                                    align="right"
-                                    iconType="circle"
-                                    iconSize={8}
-                                    wrapperStyle={{ fontSize: 11, paddingBottom: 8 }}
-                                />
-                                <Bar dataKey="inTerm" name="In-Term" stackId="exposure" fill="#00A99D" radius={[0, 0, 0, 0]} maxBarSize={38} />
-                                <Bar dataKey="overdue" name="Overdue" stackId="exposure" fill="#DC2626" radius={[6, 6, 0, 0]} maxBarSize={38} />
-                            </BarChart>
-                        </ResponsiveContainer>
+                        <div className="foms-chart-wrap">
+                            <ResponsiveContainer width="100%" height={240}>
+                                <BarChart data={topClientsChartData} margin={{ top: 12, right: 10, left: -14, bottom: 16 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border, #E2E8F0)" vertical={false} />
+                                    <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--ts, #374151)' }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
+                                    <YAxis tick={{ fontSize: 10, fill: 'var(--tt, #6B7280)' }} axisLine={false} tickLine={false} />
+                                    <Tooltip
+                                        contentStyle={{ borderRadius: 10, border: '1px solid var(--border)', fontSize: 12, boxShadow: 'var(--sh2)' }}
+                                        formatter={(v: unknown, name: unknown) => [`₱${Number(v ?? 0).toLocaleString()}k`, String(name)]}
+                                    />
+                                    <Legend
+                                        verticalAlign="top"
+                                        align="right"
+                                        iconType="circle"
+                                        iconSize={8}
+                                        wrapperStyle={{ fontSize: 11, paddingBottom: 8 }}
+                                    />
+                                    <Bar dataKey="inTerm" name="In-Term" stackId="exposure" fill="#00A99D" radius={[0, 0, 0, 0]} maxBarSize={38} />
+                                    <Bar dataKey="overdue" name="Overdue" stackId="exposure" fill="#DC2626" radius={[6, 6, 0, 0]} maxBarSize={38} />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -868,54 +887,97 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                 const overflowTabs = hubTabs.slice(visibleHubTabCount);
                 const activeOverflowTab = overflowTabs.find(t => t.key === activeHubTab);
 
-                return (
-                    <div className="foms-hub-nav" ref={hubNavRef}>
-                        {primaryTabs.map(tab => (
-                            <button
-                                key={tab.key}
-                                type="button"
-                                className={`foms-hub-tab ${activeHubTab === tab.key ? 'active' : ''}`}
-                                onClick={() => { setActiveHubTab(tab.key); setMoreMenuOpen(false); }}
-                                data-testid={tab.testId}
-                            >
-                                {tab.icon}
-                                <span>{tab.label}</span>
-                            </button>
-                        ))}
+                const activeHubItem = hubTabs.find(t => t.key === activeHubTab) || hubTabs[0];
 
-                        {overflowTabs.length > 0 && (
-                            <div className="foms-hub-more-wrap" ref={moreDropdownRef}>
+                return (
+                    <div className="foms-hub-nav-wrapper">
+                        <div className="foms-hub-nav" ref={hubNavRef}>
+                            {primaryTabs.map(tab => (
                                 <button
+                                    key={tab.key}
                                     type="button"
-                                    className={`foms-hub-tab foms-hub-more-btn ${activeOverflowTab ? 'active' : ''}`}
-                                    onClick={() => setMoreMenuOpen(prev => !prev)}
-                                    aria-expanded={moreMenuOpen}
-                                    aria-haspopup="menu"
+                                    className={`foms-hub-tab ${activeHubTab === tab.key ? 'active' : ''}`}
+                                    onClick={() => { setActiveHubTab(tab.key); setMoreMenuOpen(false); }}
+                                    data-testid={tab.testId}
                                 >
-                                    <span>{activeOverflowTab ? activeOverflowTab.label : `More (${overflowTabs.length})`}</span>
-                                    <ChevronDown size={13} style={{ transform: moreMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }} />
+                                    {tab.icon}
+                                    <span>{tab.label}</span>
                                 </button>
-                                {moreMenuOpen && (
-                                    <div className="foms-hub-more-menu" role="menu">
-                                        {overflowTabs.map(tab => (
+                            ))}
+
+                            {overflowTabs.length > 0 && (
+                                <div className="foms-hub-more-wrap" ref={moreDropdownRef}>
+                                    <button
+                                        type="button"
+                                        className={`foms-hub-tab foms-hub-more-btn ${activeOverflowTab ? 'active' : ''}`}
+                                        onClick={() => setMoreMenuOpen(prev => !prev)}
+                                        aria-expanded={moreMenuOpen}
+                                        aria-haspopup="menu"
+                                    >
+                                        <span>{activeOverflowTab ? activeOverflowTab.label : `More (${overflowTabs.length})`}</span>
+                                        <ChevronDown size={13} style={{ transform: moreMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }} />
+                                    </button>
+                                    {moreMenuOpen && (
+                                        <div className="foms-hub-more-menu" role="menu">
+                                            {overflowTabs.map(tab => (
+                                                <button
+                                                    key={tab.key}
+                                                    type="button"
+                                                    role="menuitem"
+                                                    className={`foms-hub-more-item ${activeHubTab === tab.key ? 'active' : ''}`}
+                                                    onClick={() => { setActiveHubTab(tab.key); setMoreMenuOpen(false); }}
+                                                    data-testid={tab.testId}
+                                                >
+                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                                        {tab.icon}
+                                                        <span>{tab.label}</span>
+                                                    </span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Mobile dropdown for FOMS subtabs (visible at <= 768px) */}
+                        <div className="foms-hub-mobile rm2-subtab-mobile" ref={mobileHubRef}>
+                            <button
+                                type="button"
+                                className={`rm2-subtab-mobile-trigger${mobileHubMenuOpen ? ' open' : ''}`}
+                                onClick={() => setMobileHubMenuOpen(prev => !prev)}
+                                aria-haspopup="listbox"
+                                aria-expanded={mobileHubMenuOpen}
+                            >
+                                <span className="rm2-subtab-mobile-active">
+                                    {activeHubItem.icon}
+                                    <span className="rm2-subtab-mobile-label">{activeHubItem.label}</span>
+                                </span>
+                                <ChevronDown size={16} className={`rm2-subtab-mobile-chevron${mobileHubMenuOpen ? ' rotated' : ''}`} />
+                            </button>
+                            {mobileHubMenuOpen && (
+                                <div className="rm2-subtab-mobile-menu" role="listbox">
+                                    {hubTabs.map(tab => {
+                                        const isActive = tab.key === activeHubTab;
+                                        return (
                                             <button
                                                 key={tab.key}
                                                 type="button"
-                                                role="menuitem"
-                                                className={`foms-hub-more-item ${activeHubTab === tab.key ? 'active' : ''}`}
-                                                onClick={() => { setActiveHubTab(tab.key); setMoreMenuOpen(false); }}
-                                                data-testid={tab.testId}
+                                                role="option"
+                                                aria-selected={isActive}
+                                                className={`rm2-subtab-mobile-item${isActive ? ' active' : ''}`}
+                                                onClick={() => { setActiveHubTab(tab.key); setMobileHubMenuOpen(false); }}
                                             >
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                                <span className="rm2-subtab-mobile-item-left">
                                                     {tab.icon}
                                                     <span>{tab.label}</span>
                                                 </span>
                                             </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        )}
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
                     </div>
                 );
             })()}
@@ -1036,8 +1098,8 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                 <span className="foms-panel-subtitle">{activeSummary.totalInvoicesTracked} total invoices</span>
                             </div>
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', minHeight: 180 }}>
-                                <div style={{ width: 170, height: 170, position: 'relative', flexShrink: 0 }}>
+                            <div className="foms-donut-layout">
+                                <div className="foms-donut-ring">
                                     <ResponsiveContainer width="100%" height="100%">
                                         <PieChart>
                                             <Pie

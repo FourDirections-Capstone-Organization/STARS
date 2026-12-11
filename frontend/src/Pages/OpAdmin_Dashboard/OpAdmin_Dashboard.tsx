@@ -11945,13 +11945,17 @@ export default function OpsAdminDashboard() {
                                                 )}
                                             </div>
                                         </td>
-                                        <td>
-                                            <span style={{
-                                                display: 'inline-flex', alignItems: 'center', gap: 4,
-                                                padding: '3px 10px', borderRadius: 999,
-                                                fontSize: '0.72rem', fontWeight: 700,
-                                                background: badge.background, color: badge.color,
-                                            }}>
+                                        <td style={{ whiteSpace: 'nowrap' }}>
+                                            <span
+                                                className="status-badge"
+                                                style={{
+                                                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                                                    padding: '3px 10px', borderRadius: 999,
+                                                    fontSize: '0.72rem', fontWeight: 700,
+                                                    whiteSpace: 'nowrap',
+                                                    background: badge.background, color: badge.color,
+                                                }}
+                                            >
                                                 {formatActionType(log.actionType)}
                                             </span>
                                         </td>

@@ -1983,7 +1983,38 @@
 
 @media (max-width: 480px) {
     .ai-container {
-        padding: 10px 10px 16px;
+        padding: 10px 6px 16px;
+    }
+
+    .ai-stepper-header {
+        padding: 8px 10px;
+        gap: 6px;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .ai-stepper-step {
+        flex: 0 0 auto;
+        gap: 6px;
+    }
+
+    .ai-step-num {
+        width: 26px;
+        height: 26px;
+        font-size: 11.5px;
+    }
+
+    .ai-step-title {
+        font-size: 11.5px;
+    }
+
+    .ai-step-sub {
+        font-size: 10px;
+    }
+
+    .ai-stepper-divider {
+        min-width: 12px;
+        flex: 0 0 12px;
     }
 
     .ai-hero-header {
@@ -2001,18 +2032,22 @@
 
     .ai-emp-row-main {
         flex-wrap: wrap;
+        gap: 8px;
+        align-items: flex-start;
     }
 
     .ai-emp-info {
-        flex: 1 1 180px;
+        flex: 1 1 150px;
+        min-width: 0;
     }
 
     .ai-emp-score-col {
         width: 100%;
         flex-direction: row;
         align-items: center;
-        justify-content: space-between;
-        padding-left: 28px;
+        justify-content: flex-start;
+        gap: 8px;
+        padding-left: 0;
     }
 }
 

@@ -1463,6 +1463,14 @@
 
   /* ── sm: Mobile (≤ 480px) ── */
   @media (max-width: 480px) {
+    html {
+      font-size: 14.5px;
+    }
+
+    h1 { font-size: clamp(1.15rem, 4.5vw, 1.45rem); }
+    h2 { font-size: clamp(1.02rem, 4vw, 1.25rem); }
+    h3 { font-size: clamp(0.92rem, 3.6vw, 1.08rem); }
+    h4 { font-size: clamp(0.85rem, 3.2vw, 0.96rem); }
 
     /* Hide sidebar entirely — use mobile drawer instead */
     .sidebar {
@@ -1555,10 +1563,16 @@
 
   /* ── sm & md: Mobile + Tablet (<= 768px) ── */
   @media (max-width: 768px) {
+    html {
+      font-size: 15px;
+    }
+
     .table-card-scroll,
     .dt-table-wrap,
     .report-table-scroll-wrapper,
-    .dms-table-container {
+    .dms-table-container,
+    .pre-delivery-table-wrapper,
+    .foms-table-wrap {
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
       max-width: 100%;
@@ -1569,6 +1583,45 @@
     table .status-badge,
     table .report-pill {
       white-space: nowrap;
+    }
+
+    /* Keep status & priority badges compact and single-line across mobile views */
+    .badge,
+    .status-badge,
+    .status-pill,
+    .priority-badge,
+    .report-pill,
+    .action-badge,
+    .audit-action-badge,
+    .status-badge-pending,
+    .status-badge-active,
+    .dms-status-pill,
+    .foms-badge-m2m,
+    .foms-badge-scope,
+    .notif-badge-classification,
+    .kpi-status-badge,
+    .tm-status-badge,
+    .tm-priority-badge,
+    .role-badge {
+      white-space: nowrap !important;
+      word-break: normal !important;
+      overflow-wrap: normal !important;
+      flex-shrink: 0;
+      font-size: 0.68rem;
+      padding: 2px 7px;
+      line-height: 1.25;
+    }
+
+    /* Compact KPI / Status Cards on mobile */
+    .kpi-grid,
+    .foms-kpi-grid,
+    .foms-balances-kpi-grid {
+      gap: 10px;
+    }
+
+    .foms-kpi-card {
+      padding: 12px 14px;
+      gap: 8px;
     }
   }
 

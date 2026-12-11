@@ -710,4 +710,38 @@
 .notif-pagination-wrap {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+@media (max-width: 640px) {
+    .notif-row {
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 12px;
+    }
+
+    .notif-row-main {
+        flex: 1 1 calc(100% - 48px);
+        min-width: 0;
+    }
+
+    .notif-row-right {
+        width: 100%;
+        justify-content: space-between;
+        padding-left: 44px;
+        margin-top: 2px;
+    }
+
+    .notif-main-footer {
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 10px 12px;
+    }
+
+    .notif-pagination-wrap {
+        width: 100%;
+    }
 }

@@ -129,3 +129,67 @@
 .spark-b.hi { opacity: 0.6; }
 .kpi:hover .spark-b { opacity: 0.22; }
 .kpi:hover .spark-b.hi { opacity: 0.7; }
+
+@media (max-width: 768px) {
+    .kpi {
+        padding: 13px 15px;
+        gap: 8px;
+        border-radius: 10px;
+    }
+
+    .kpi-top {
+        gap: 8px;
+    }
+
+    .kpi-label {
+        font-size: 10px;
+        letter-spacing: 0.5px;
+    }
+
+    .kpi-icon-box {
+        width: 28px;
+        height: 28px;
+        flex-shrink: 0;
+    }
+
+    .kpi-icon-box svg {
+        width: 14px;
+        height: 14px;
+    }
+
+    .kpi-val {
+        font-size: clamp(17px, 4.5vw, 22px);
+        line-height: 1.2;
+    }
+
+    .kpi-trend {
+        font-size: 11px;
+        gap: 4px;
+        flex-wrap: wrap;
+    }
+
+    .kpi-period {
+        font-size: 10px;
+    }
+
+    .kpi-spark {
+        height: 18px;
+        margin-top: 2px;
+    }
+}
+
+@media (max-width: 480px) {
+    .kpi {
+        padding: 11px 13px;
+        gap: 6px;
+    }
+
+    .kpi-icon-box {
+        width: 26px;
+        height: 26px;
+    }
+
+    .kpi-val {
+        font-size: clamp(16px, 4.6vw, 20px);
+    }
+}

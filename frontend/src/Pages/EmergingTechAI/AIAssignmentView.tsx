@@ -2461,6 +2461,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
+                        flexWrap: 'wrap',
                         gap: 12,
                         padding: '12px 16px',
                         marginBottom: 14,
@@ -2473,7 +2474,7 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                             : 'rgba(0, 169, 157, 0.06)',
                     }}
                 >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: '1 1 220px', minWidth: 0 }}>
                         {initialIntegration.source === 'dms_pre_delivery' ? (
                             <Truck size={18} color="#0284c7" />
                         ) : initialIntegration.source === 'foms_endorsement' ? (

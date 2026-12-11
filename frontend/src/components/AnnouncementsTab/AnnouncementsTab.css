@@ -924,6 +924,27 @@
     }
 
     .ann-card-body {
-        padding: 16px;
+        padding: 14px;
+    }
+
+    .ann-attachment-card {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .ann-attach-info {
+        flex: 1 1 160px;
+        min-width: 0;
+    }
+
+    .ann-actions-bar {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .ann-left-actions,
+    .ann-right-actions {
+        flex-wrap: wrap;
+        gap: 8px;
     }
 }
