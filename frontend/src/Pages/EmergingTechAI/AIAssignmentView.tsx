@@ -21,6 +21,10 @@ import {
     AiTextSuggestButton,
     AiTextSuggestPreview,
 } from '../../components/AiTextSuggestControl/AiTextSuggestControl';
+import {
+    resolveEndorsementInvoicePdf,
+    type ResolvedInvoicePdf,
+} from '../../utils/invoicePdfFallback';
 
 const getLocalMockEmployees = (): AvailableEmployee[] => {
     if (!import.meta.env.DEV) return [];
@@ -313,6 +317,9 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
     // ── FOMS Endorsement Integration State ──
     const [includeEndorsementDetails, setIncludeEndorsementDetails] = useState(true);
     const [showInvoicePdfPreview, setShowInvoicePdfPreview] = useState(false);
+    const [resolvedInvoicePdf, setResolvedInvoicePdf] = useState<ResolvedInvoicePdf | null>(null);
+    const [loadingInvoicePdf, setLoadingInvoicePdf] = useState(false);
+    const resolvedInvoicePdfRef = useRef<ResolvedInvoicePdf | null>(null);
     const [endorsementDetails, setEndorsementDetails] = useState({
         invoiceNumber: '',
         clientName: '',
@@ -327,6 +334,67 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
         documentUrl: '',
         remarks: '',
     });
+
+    useEffect(() => {
+        // Reset cached blob URL when endorsement document changes
+        if (resolvedInvoicePdfRef.current) {
+            URL.revokeObjectURL(resolvedInvoicePdfRef.current.blobUrl);
+            resolvedInvoicePdfRef.current = null;
+        }
+        setResolvedInvoicePdf(null);
+        setShowInvoicePdfPreview(false);
+    }, [endorsementDetails.documentUrl, endorsementDetails.invoiceNumber]);
+
+    useEffect(() => {
+        return () => {
+            if (resolvedInvoicePdfRef.current) {
+                URL.revokeObjectURL(resolvedInvoicePdfRef.current.blobUrl);
+                resolvedInvoicePdfRef.current = null;
+            }
+        };
+    }, []);
+
+    const ensureResolvedInvoicePdf = useCallback(async (): Promise<ResolvedInvoicePdf> => {
+        if (resolvedInvoicePdfRef.current) return resolvedInvoicePdfRef.current;
+        setLoadingInvoicePdf(true);
+        try {
+            const pdf = await resolveEndorsementInvoicePdf({
+                ...endorsementDetails,
+                paymentTerms: endorsementDetails.dueTerms,
+            });
+            resolvedInvoicePdfRef.current = pdf;
+            setResolvedInvoicePdf(pdf);
+            return pdf;
+        } finally {
+            setLoadingInvoicePdf(false);
+        }
+    }, [endorsementDetails]);
+
+    const handleToggleInvoicePdfPreview = useCallback(async () => {
+        if (showInvoicePdfPreview) {
+            setShowInvoicePdfPreview(false);
+            return;
+        }
+        setShowInvoicePdfPreview(true);
+        await ensureResolvedInvoicePdf();
+    }, [showInvoicePdfPreview, ensureResolvedInvoicePdf]);
+
+    const handleDownloadInvoicePdf = useCallback(async () => {
+        try {
+            const pdf = await ensureResolvedInvoicePdf();
+            const link = document.createElement('a');
+            link.href = pdf.blobUrl;
+            link.download = pdf.filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            if (pdf.source === 'fallback') {
+                success('Invoice PDF unavailable in FOMS storage — downloaded generated summary PDF.');
+            }
+        } catch {
+            error('Failed to prepare invoice PDF for download.');
+        }
+    }, [ensureResolvedInvoicePdf, success, error]);
 
     // ── FOMS Liquidation Integration State ──
     const [liquidationMeta, setLiquidationMeta] = useState<{
@@ -3028,105 +3096,104 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                             />
                                         </div>
                                     </div>
-                                    <div className="ai-field-row">
-                                        <div className="ai-field">
-                                            <label>Client Email</label>
-                                            <input
-                                                value={endorsementDetails.email}
-                                                onChange={(e) => setEndorsementDetails(prev => ({ ...prev, email: e.target.value }))}
-                                                placeholder="N/A"
-                                            />
-                                        </div>
-                                        <div className="ai-field">
-                                            <label>Invoice Document</label>
-                                            {/^https?:\/\//i.test(endorsementDetails.documentUrl || '') || (endorsementDetails.documentUrl || '').startsWith('/') ? (
-                                                <div
-                                                    data-testid="endorsement-pdf-card"
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'space-between',
-                                                        gap: 8,
-                                                        padding: '7px 10px',
-                                                        borderRadius: 8,
-                                                        border: '1px solid #cbd5e1',
-                                                        background: '#ffffff',
-                                                        minHeight: 38,
-                                                    }}
-                                                >
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                                                        <FileText size={15} color="#00A99D" style={{ flexShrink: 0 }} />
-                                                        <span
-                                                            style={{
-                                                                fontSize: 12.5,
-                                                                fontWeight: 600,
-                                                                color: 'var(--text-primary, #0f172a)',
-                                                                overflow: 'hidden',
-                                                                textOverflow: 'ellipsis',
-                                                                whiteSpace: 'nowrap',
-                                                            }}
-                                                            title={endorsementDetails.documentUrl}
-                                                        >
-                                                            {`${endorsementDetails.invoiceNumber || 'Invoice'}.pdf`}
-                                                        </span>
-                                                        <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#fee2e2', color: '#b91c1c', flexShrink: 0 }}>
-                                                            PDF
-                                                        </span>
-                                                    </div>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                                                        <button
-                                                            type="button"
-                                                            data-testid="endorsement-pdf-preview-btn"
-                                                            onClick={() => setShowInvoicePdfPreview(prev => !prev)}
-                                                            style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4,
-                                                                padding: '4px 8px',
-                                                                fontSize: 11.5,
-                                                                fontWeight: 600,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #cbd5e1',
-                                                                background: showInvoicePdfPreview ? '#e0f2fe' : '#f8fafc',
-                                                                color: '#0369a1',
-                                                                cursor: 'pointer',
-                                                            }}
-                                                        >
-                                                            <Eye size={12} /> {showInvoicePdfPreview ? 'Hide' : 'Preview'}
-                                                        </button>
-                                                        <a
-                                                            href={endorsementDetails.documentUrl}
-                                                            download={`${endorsementDetails.invoiceNumber || 'invoice'}.pdf`}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            data-testid="endorsement-pdf-download-btn"
-                                                            style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4,
-                                                                padding: '4px 8px',
-                                                                fontSize: 11.5,
-                                                                fontWeight: 600,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #00A99D',
-                                                                background: '#00A99D',
-                                                                color: '#ffffff',
-                                                                textDecoration: 'none',
-                                                            }}
-                                                        >
-                                                            <Download size={12} /> Download
-                                                        </a>
-                                                    </div>
+                                    <div className="ai-field ai-field-full">
+                                        <label>Client Email</label>
+                                        <input
+                                            value={endorsementDetails.email}
+                                            onChange={(e) => setEndorsementDetails(prev => ({ ...prev, email: e.target.value }))}
+                                            placeholder="N/A"
+                                        />
+                                    </div>
+                                    <div className="ai-field ai-field-full">
+                                        <label>Invoice Document</label>
+                                        {/^https?:\/\//i.test(endorsementDetails.documentUrl || '') || (endorsementDetails.documentUrl || '').startsWith('/') ? (
+                                            <div
+                                                data-testid="endorsement-pdf-card"
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    gap: 8,
+                                                    padding: '7px 10px',
+                                                    borderRadius: 8,
+                                                    border: '1px solid #cbd5e1',
+                                                    background: '#ffffff',
+                                                    minHeight: 38,
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                                    <FileText size={15} color="#00A99D" style={{ flexShrink: 0 }} />
+                                                    <span
+                                                        style={{
+                                                            fontSize: 12.5,
+                                                            fontWeight: 600,
+                                                            color: 'var(--text-primary, #0f172a)',
+                                                            overflow: 'hidden',
+                                                            textOverflow: 'ellipsis',
+                                                            whiteSpace: 'nowrap',
+                                                        }}
+                                                        title={endorsementDetails.documentUrl}
+                                                    >
+                                                        {`${endorsementDetails.invoiceNumber || 'Invoice'}.pdf`}
+                                                    </span>
+                                                    <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#fee2e2', color: '#b91c1c', flexShrink: 0 }}>
+                                                        PDF
+                                                    </span>
                                                 </div>
-                                            ) : (
-                                                <input
-                                                    value={endorsementDetails.documentUrl || 'Attached in FOMS'}
-                                                    readOnly
-                                                    tabIndex={-1}
-                                                    style={{ background: '#f1f5f9' }}
-                                                />
-                                            )}
-                                        </div>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                                    <button
+                                                        type="button"
+                                                        data-testid="endorsement-pdf-preview-btn"
+                                                        onClick={() => { void handleToggleInvoicePdfPreview(); }}
+                                                        disabled={loadingInvoicePdf}
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: 4,
+                                                            padding: '4px 8px',
+                                                            fontSize: 11.5,
+                                                            fontWeight: 600,
+                                                            borderRadius: 6,
+                                                            border: '1px solid #cbd5e1',
+                                                            background: showInvoicePdfPreview ? '#e0f2fe' : '#f8fafc',
+                                                            color: '#0369a1',
+                                                            cursor: loadingInvoicePdf ? 'wait' : 'pointer',
+                                                        }}
+                                                    >
+                                                        {loadingInvoicePdf ? <Loader2 size={12} className="spin" /> : <Eye size={12} />}
+                                                        {showInvoicePdfPreview ? 'Hide' : 'Preview'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { void handleDownloadInvoicePdf(); }}
+                                                        disabled={loadingInvoicePdf}
+                                                        data-testid="endorsement-pdf-download-btn"
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: 4,
+                                                            padding: '4px 8px',
+                                                            fontSize: 11.5,
+                                                            fontWeight: 600,
+                                                            borderRadius: 6,
+                                                            border: '1px solid #00A99D',
+                                                            background: '#00A99D',
+                                                            color: '#ffffff',
+                                                            cursor: loadingInvoicePdf ? 'wait' : 'pointer',
+                                                        }}
+                                                    >
+                                                        <Download size={12} /> Download
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <input
+                                                value={endorsementDetails.documentUrl || 'Attached in FOMS'}
+                                                readOnly
+                                                tabIndex={-1}
+                                                style={{ background: '#f1f5f9' }}
+                                            />
+                                        )}
                                     </div>
                                     {showInvoicePdfPreview && (/^https?:\/\//i.test(endorsementDetails.documentUrl || '') || (endorsementDetails.documentUrl || '').startsWith('/')) && (
                                         <div
@@ -3152,11 +3219,36 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                                     <X size={14} />
                                                 </button>
                                             </div>
-                                            <iframe
-                                                src={endorsementDetails.documentUrl}
-                                                title={`Invoice PDF Preview ${endorsementDetails.invoiceNumber || ''}`}
-                                                style={{ width: '100%', height: 380, border: 'none', display: 'block' }}
-                                            />
+                                            {resolvedInvoicePdf?.notice && (
+                                                <div
+                                                    data-testid="endorsement-pdf-unavailable-notice"
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: 8,
+                                                        padding: '8px 12px',
+                                                        background: '#fffbeb',
+                                                        borderBottom: '1px solid #fde68a',
+                                                        color: '#92400e',
+                                                        fontSize: 12,
+                                                        fontWeight: 500,
+                                                    }}
+                                                >
+                                                    <AlertCircle size={14} style={{ flexShrink: 0, color: '#d97706' }} />
+                                                    <span>{resolvedInvoicePdf.notice}</span>
+                                                </div>
+                                            )}
+                                            {loadingInvoicePdf || !resolvedInvoicePdf ? (
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, height: 180, color: '#64748b', fontSize: 13 }}>
+                                                    <Loader2 size={16} className="spin" /> Loading invoice PDF…
+                                                </div>
+                                            ) : (
+                                                <iframe
+                                                    src={resolvedInvoicePdf.blobUrl}
+                                                    title={`Invoice PDF Preview ${endorsementDetails.invoiceNumber || ''}`}
+                                                    style={{ width: '100%', height: 380, border: 'none', display: 'block' }}
+                                                />
+                                            )}
                                         </div>
                                     )}
                                     <div className="ai-field ai-field-full">
