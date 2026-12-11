@@ -1030,17 +1030,12 @@ export default function Login() {
                                         id="employeeId"
                                         type="text"
                                         className="field-input"
-                                        placeholder="e.g. EMP-001"
+                                        placeholder="e.g. 0001"
                                         value={employeeId}
                                         onChange={(e) => {
-                                            // Employee IDs are uppercase (EMP-001); emails are left as typed.
-                                            const raw = e.target.value;
-                                            const next = raw.includes('@') ? raw : raw.toUpperCase();
-                                            setEmployeeId(next);
-                                            setEmployeeIdError(validateEmployeeId(next));
+                                            setEmployeeId(e.target.value);
+                                            setEmployeeIdError(validateEmployeeId(e.target.value));
                                         }}
-                                        autoCapitalize="characters"
-                                        spellCheck={false}
                                         disabled={isLoading}
                                         autoComplete="username"
                                         autoFocus

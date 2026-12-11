@@ -29,7 +29,6 @@ public class UserService : IUserService
     private readonly IEmailBackgroundQueue? _emailBackgroundQueue;
     private readonly Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? _loginLockoutCache;
     private readonly Backend.Modules.AuthenticationAndCredentials.ITrustedDeviceCache? _trustedDeviceCache;
-    private readonly ISystemDiscoveryCache? _systemDiscoveryCache;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _resendCredentialsCooldowns = new();
 
     public UserService(
@@ -45,10 +44,8 @@ public class UserService : IUserService
         IEmailBackgroundQueue? emailBackgroundQueue = null,
         Backend.Modules.AuthenticationAndCredentials.IMfaChallengeCache? mfaChallengeCache = null,
         Backend.Modules.AuthenticationAndCredentials.ILoginLockoutCache? loginLockoutCache = null,
-        Backend.Modules.AuthenticationAndCredentials.ITrustedDeviceCache? trustedDeviceCache = null,
-        ISystemDiscoveryCache? systemDiscoveryCache = null)
+        Backend.Modules.AuthenticationAndCredentials.ITrustedDeviceCache? trustedDeviceCache = null)
     {
-        _systemDiscoveryCache = systemDiscoveryCache;
         _db = db;
         _emailService = emailService;
         _emailVerificationService = emailVerificationService;
@@ -85,15 +82,9 @@ public class UserService : IUserService
             return ApiResponseDTO<UserResponseDTO>.Failure("At least one target operational system must be selected.");
         }
 
-        // 2. Canonicalize the Employee ID (uppercase PREFIX-NNN, sequence >= 1) and check it is unused.
-        // The comparison is case-insensitive so "emp-001" cannot sit beside "EMP-001".
-        dto.EmployeeNumber = EmployeeNumberHelper.NormalizeEmployeeNumber(dto.EmployeeNumber);
-        if (!EmployeeNumberHelper.IsValidNewEmployeeNumber(dto.EmployeeNumber))
-            return ApiResponseDTO<UserResponseDTO>.Failure(
-                "Employee ID must use the format AAA-001: 3 letters, a hyphen and a number starting at 001.");
-
+        // 2. Check if employee number already exists
         var empNumExists = await _db.Users
-            .AnyAsync(u => u.EmployeeNumber.ToUpper() == dto.EmployeeNumber);
+            .AnyAsync(u => u.EmployeeNumber == dto.EmployeeNumber);
 
         if (empNumExists)
             return ApiResponseDTO<UserResponseDTO>.Failure("Employee number already exists");
@@ -214,20 +205,7 @@ public class UserService : IUserService
         user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
 
         _db.Users.Add(user);
-        try
-        {
-            await _db.SaveChangesAsync();
-        }
-        catch (DbUpdateException ex)
-        {
-            // Two managers registering the same ID at once: the unique index rejects the second insert
-            _db.Entry(user).State = EntityState.Detached;
-            _logger.LogWarning(ex, "Registration of {EmployeeNumber} conflicted with a concurrent insert", dto.EmployeeNumber);
-            return ApiResponseDTO<UserResponseDTO>.Failure(
-                "Employee ID or email was just registered by another request. Refresh the Employee ID and try again.");
-        }
-
-        InvalidateSystemDiscovery(user.EmployeeNumber, user.Email);
+        await _db.SaveChangesAsync();
 
         // Load related data for response
         if (user.DepartmentId.HasValue) await _db.Entry(user).Reference(u => u.Department).LoadAsync();
@@ -621,8 +599,6 @@ public class UserService : IUserService
             return ApiResponseDTO<UserResponseDTO>.Failure("This account was changed by another request. Reload and try again.");
         }
 
-        InvalidateSystemDiscovery(user.EmployeeNumber, user.Username, oldEmail, user.Email);
-
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
 
         if (emailChangeToken is not null)
@@ -880,7 +856,6 @@ public class UserService : IUserService
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
-        InvalidateSystemDiscovery(user.EmployeeNumber, user.Username, user.Email);
         _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
@@ -940,7 +915,6 @@ public class UserService : IUserService
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
-        InvalidateSystemDiscovery(user.EmployeeNumber, user.Username, user.Email);
         _loginLockoutCache?.Invalidate(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
@@ -1066,7 +1040,6 @@ public class UserService : IUserService
 
         await _db.SaveChangesAsync();
         _sessionStateCache?.Invalidate(user.Id);
-        InvalidateSystemDiscovery(user.EmployeeNumber, user.Username, user.Email);
         _sessionStateCache?.BumpSessionsVersion(user.Id);
 
         var fullName = $"{user.FirstName} {user.MiddleName} {user.LastName} {user.Suffix}".Replace("  ", " ").Trim();
@@ -1172,38 +1145,35 @@ public class UserService : IUserService
         return ApiResponseDTO<bool>.Success(true, message);
     }
 
-    public async Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync(string? prefix = EmployeeNumberHelper.DefaultPrefix)
+    public async Task<ApiResponseDTO<string>> GenerateEmployeeNumberAsync()
     {
-        if (!EmployeeNumberHelper.TryNormalizePrefix(prefix, out var normalizedPrefix))
-            return ApiResponseDTO<string>.Failure("Prefix must be exactly 3 letters (A-Z).");
-
-        // Prefix-filtered index range scan. Archived and deactivated rows are included so a retired ID
-        // is never handed out again; the lower-case variant covers rows stored before IDs were canonicalized.
-        var upperPrefix = normalizedPrefix + "-";
-        var lowerPrefix = upperPrefix.ToLowerInvariant();
-        var existing = await _db.Users
-            .AsNoTracking()
-            .Where(u => u.EmployeeNumber.StartsWith(upperPrefix) || u.EmployeeNumber.StartsWith(lowerPrefix))
+        // Get all employee numbers and find the next available
+        var allUsers = await _db.Users
             .Select(u => u.EmployeeNumber)
             .ToListAsync();
 
-        var maxSequence = 0;
-        foreach (var employeeNumber in existing)
+        var usedNumbers = new HashSet<int>();
+
+        foreach (var empNum in allUsers)
         {
-            if (EmployeeNumberHelper.TryParsePrefixSequence(employeeNumber, normalizedPrefix, out var sequence)
-                && sequence > maxSequence)
+            if (int.TryParse(empNum, out var num))
             {
-                maxSequence = sequence;
+                usedNumbers.Add(num);
             }
         }
 
-        // 1-based monotonic: MGR-001 for a new prefix, never MGR-000
-        return ApiResponseDTO<string>.Success(EmployeeNumberHelper.Format(normalizedPrefix, Math.Max(1, maxSequence + 1)));
-    }
+        // Find next available number
+        var nextNumber = 1;
+        while (usedNumbers.Contains(nextNumber))
+        {
+            nextNumber++;
+        }
 
-    /// <summary>Drops cached system-discovery results for every login identifier of the user.</summary>
-    private void InvalidateSystemDiscovery(params string?[] identifiers) =>
-        _systemDiscoveryCache?.Invalidate(identifiers);
+        // Format with leading zeros (e.g., "0001")
+        var formattedNumber = nextNumber.ToString("D4");
+
+        return ApiResponseDTO<string>.Success(formattedNumber);
+    }
 
     private async System.Threading.Tasks.Task SyncCompanionSystemsStatusAsync(
         User user,

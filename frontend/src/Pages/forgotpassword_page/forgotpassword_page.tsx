@@ -145,11 +145,9 @@ export default function ForgotPassword() {
                                     <input
                                         className={`forgot-input${status?.type === 'error' && !employeeNumber ? ' input-error' : ''}`}
                                         type="text"
-                                        placeholder="e.g. EMP-001"
+                                        placeholder="e.g. 0001 or MGR001"
                                         value={employeeNumber}
-                                        onChange={(e) => { setEmployeeNumber(e.target.value.toUpperCase()); setStatus(null); }}
-                                        autoCapitalize="characters"
-                                        spellCheck={false}
+                                        onChange={(e) => { setEmployeeNumber(e.target.value); setStatus(null); }}
                                         autoFocus
                                     />
                                 </div>

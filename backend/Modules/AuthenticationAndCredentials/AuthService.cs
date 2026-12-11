@@ -39,7 +39,6 @@ public class AuthService : IAuthService
     private readonly ILoginLockoutCache? _loginLockoutCache;
     private readonly TrustedDeviceSettings _trustedDeviceSettings;
     private readonly ITrustedDeviceCache? _trustedDeviceCache;
-    private readonly ISystemDiscoveryCache? _systemDiscoveryCache;
     private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthService(
@@ -60,10 +59,8 @@ public class AuthService : IAuthService
         IOptions<LockoutSettings>? lockoutSettings = null,
         ILoginLockoutCache? loginLockoutCache = null,
         IOptions<TrustedDeviceSettings>? trustedDeviceSettings = null,
-        ITrustedDeviceCache? trustedDeviceCache = null,
-        ISystemDiscoveryCache? systemDiscoveryCache = null)
+        ITrustedDeviceCache? trustedDeviceCache = null)
     {
-        _systemDiscoveryCache = systemDiscoveryCache;
         _db = db;
         _jwtSettings = jwtSettings.Value;
         _emailService = emailService;
@@ -1275,163 +1272,6 @@ public class AuthService : IAuthService
         var response = BuildAuthResponse(user, accessToken, refreshToken, fullName, session.Id);
 
         return ApiResponseDTO<AuthResponseDTO>.Success(response, "Onboarding completed successfully. Permanent password saved.");
-    }
-
-    public const string SystemStars = "STARS";
-    public const string SystemDms = "DMS";
-    public const string SystemFoms = "FOMS";
-    private const string SuperAdminEmployeeNumber = "0000";
-
-    private static readonly (string Key, string FullName)[] DiscoverableSystems =
-    {
-        (SystemStars, "Speedex Tasks Allocation and Review System"),
-        (SystemDms, "Delivery Management System"),
-        (SystemFoms, "Financial Operations Management System"),
-    };
-
-    /// <summary>Upper bound on each DMS/FOMS existence check, so a cold companion backend cannot stall the login page.</summary>
-    public TimeSpan DiscoveryProbeTimeout { get; set; } = TimeSpan.FromSeconds(3.5);
-
-    public async Task<ApiResponseDTO<DiscoverSystemsResponseDTO>> DiscoverSystemsAsync(
-        string identifier, CancellationToken cancellationToken = default)
-    {
-        var normalized = ISystemDiscoveryCache.Normalize(identifier);
-        if (normalized.Length == 0)
-            return ApiResponseDTO<DiscoverSystemsResponseDTO>.Failure("Identifier is required.");
-
-        if (_systemDiscoveryCache is not null && _systemDiscoveryCache.TryGet(normalized, out var cached))
-            return ApiResponseDTO<DiscoverSystemsResponseDTO>.Success(cached);
-
-        var isEmail = normalized.Contains('@');
-
-        // FOMS matches by Employee ID or email, so it can start alongside the STARS lookup. DMS only knows
-        // Employee IDs: for an email it waits for STARS to resolve one, and is skipped when STARS has none.
-        var starsTask = FindDiscoveryAccountAsync(normalized, isEmail);
-        var fomsTask = ProbeAsync(
-            _fomsService?.IsConfigured == true
-                ? () => _fomsService!.CheckUserExistsInFomsAsync(isEmail ? normalized : null, isEmail ? null : normalized)
-                : null,
-            cancellationToken);
-        Task<ProbeOutcome>? dmsTask = isEmail
-            ? null
-            : ProbeAsync(_dmsService?.IsConfigured == true ? () => _dmsService!.CheckEmployeeExistsInDmsAsync(normalized) : null, cancellationToken);
-
-        var account = await starsTask;
-        if (dmsTask is null && account is not null && _dmsService?.IsConfigured == true)
-        {
-            var employeeNumber = account.EmployeeNumber;
-            dmsTask = ProbeAsync(() => _dmsService!.CheckEmployeeExistsInDmsAsync(employeeNumber), cancellationToken);
-        }
-
-        var foms = await fomsTask;
-        var dms = dmsTask is null ? ProbeOutcome.NotFound : await dmsTask;
-
-        var starsSystems = account is null
-            ? new HashSet<string>()
-            : string.Equals(account.EmployeeNumber, SuperAdminEmployeeNumber, StringComparison.Ordinal)
-                ? new HashSet<string> { SystemStars, SystemDms, SystemFoms }
-                : (account.AllowedSystems ?? SystemStars)
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(s => s.ToUpperInvariant())
-                    .ToHashSet();
-
-        var response = new DiscoverSystemsResponseDTO
-        {
-            NormalizedIdentifier = normalized,
-            HasCentralAccount = account is not null
-        };
-
-        foreach (var (key, fullName) in DiscoverableSystems)
-        {
-            // A STARS-provisioned system always signs in through STARS (MFA, lockout, onboarding). Otherwise a
-            // native DMS/FOMS account with the same ID is offered and authenticated by that system only.
-            string? authProvider = null;
-            if (starsSystems.Contains(key))
-                authProvider = SystemStars;
-            else if (key == SystemDms && dms == ProbeOutcome.Found)
-                authProvider = SystemDms;
-            else if (key == SystemFoms && foms == ProbeOutcome.Found)
-                authProvider = SystemFoms;
-
-            // Only a failed check whose answer matters makes the list incomplete
-            if (authProvider is null
-                && ((key == SystemDms && dms == ProbeOutcome.Failed) || (key == SystemFoms && foms == ProbeOutcome.Failed)))
-            {
-                response.Degraded = true;
-            }
-
-            if (authProvider is not null)
-                response.Systems.Add(new DiscoveredSystemDTO { Key = key, FullName = fullName, AuthProvider = authProvider });
-        }
-
-        if (!response.Degraded)
-            _systemDiscoveryCache?.Set(normalized, response);
-
-        return ApiResponseDTO<DiscoverSystemsResponseDTO>.Success(response);
-    }
-
-    private sealed record DiscoveryAccount(string EmployeeNumber, string? AllowedSystems);
-
-    private enum ProbeOutcome { NotFound, Found, Failed }
-
-    /// <summary>Lightweight, untracked mirror of <see cref="FindUserByIdentifier"/>; archived accounts are retired and skipped.</summary>
-    private async Task<DiscoveryAccount?> FindDiscoveryAccountAsync(string normalized, bool isEmail)
-    {
-        var lower = normalized.ToLowerInvariant();
-        var query = _db.Users.AsNoTracking().Where(u => !u.IsArchived);
-
-        if (isEmail)
-        {
-            var corrected = EmailHelper.AutoCorrectEmail(lower).ToLowerInvariant();
-            query = query.Where(u => u.Email.ToLower() == lower || u.Email.ToLower() == corrected);
-        }
-        else
-        {
-            query = query.Where(u =>
-                u.EmployeeNumber.ToLower() == lower ||
-                (u.Username != null && u.Username.ToLower() == lower));
-        }
-
-        return await query
-            .Select(u => new DiscoveryAccount(u.EmployeeNumber, u.AllowedSystems))
-            .FirstOrDefaultAsync();
-    }
-
-    /// <summary>
-    /// Runs one DMS/FOMS existence check, bounded by <see cref="DiscoveryProbeTimeout"/>. The integration services
-    /// report transport errors as a non-match whose message says the check was skipped or failed; those count as Failed.
-    /// </summary>
-    private async Task<ProbeOutcome> ProbeAsync(Func<Task<ApiResponseDTO<bool>>>? probe, CancellationToken cancellationToken)
-    {
-        if (probe is null)
-            return ProbeOutcome.NotFound;
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        try
-        {
-            var probeTask = probe();
-            var delayTask = System.Threading.Tasks.Task.Delay(DiscoveryProbeTimeout, timeoutCts.Token);
-            if (await System.Threading.Tasks.Task.WhenAny(probeTask, delayTask) != probeTask)
-                return ProbeOutcome.Failed;
-
-            timeoutCts.Cancel();
-            var result = await probeTask;
-            if (!result.IsSuccess)
-                return ProbeOutcome.Failed;
-            if (result.Data)
-                return ProbeOutcome.Found;
-
-            var message = result.Message ?? string.Empty;
-            return message.Contains("skipped", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("error", StringComparison.OrdinalIgnoreCase)
-                    ? ProbeOutcome.Failed
-                    : ProbeOutcome.NotFound;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            _logger.LogWarning(ex, "System discovery check failed");
-            return ProbeOutcome.Failed;
-        }
     }
 
     private async Task<User?> FindUserByIdentifier(string identifier)

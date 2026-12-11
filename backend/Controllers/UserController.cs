@@ -237,9 +237,9 @@ public class UserController : ControllerBase
 
     [HttpGet("next-employee-number")]
     [Authorize(Policy = AuthorizationPolicies.ManagerOnly)]
-    public async Task<IActionResult> GetNextEmployeeNumber([FromQuery] string? prefix = "EMP")
+    public async Task<IActionResult> GetNextEmployeeNumber()
     {
-        var result = await _userService.GenerateEmployeeNumberAsync(prefix);
-        return result.IsSuccess ? Ok(result) : BadRequest(result);
+        var result = await _userService.GenerateEmployeeNumberAsync();
+        return Ok(result);
     }
 }
