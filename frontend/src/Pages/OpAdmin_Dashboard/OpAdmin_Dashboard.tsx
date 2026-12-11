@@ -307,9 +307,40 @@ interface DuplicateWarningDTO {
     title: string;
     status: string;
     similarityPercentage: number;
+    // Display fields returned directly by POST /api/Duplicate/check (Defect #94)
+    taskNumber?: string | null;
+    description?: string | null;
+    deadline?: string | null;
+    priority?: string | null;
+    assigneeName?: string | null;
 }
 
-// Enriched match detail (fetched per-task from /api/Task/{id})
+// Invoice number of a "[FOMS Endorsement] Invoice <no> - <client>" task title ('' when not an endorsement)
+const parseEndorsementInvoiceNumber = (title?: string | null): string => {
+    const t = title || '';
+    if (!t.includes('[FOMS Endorsement]')) return '';
+    const invMatch = t.match(/\[FOMS Endorsement\]\s+Invoice\s+([A-Za-z0-9-]+)/i) || t.match(/Invoice\s+([A-Za-z0-9-]+)/i);
+    return invMatch ? invMatch[1] : '';
+};
+
+// Integration context for POST /api/Duplicate/check: DMS / FOMS record tasks are checked by
+// their external key, regular STARS tasks by text similarity (Defect #94).
+const buildDuplicateCheckContext = (data: { title?: string; deliveryDetails?: any }): Record<string, unknown> => {
+    const del = data.deliveryDetails;
+    if (del && (del.dmsWaybillNo || del.dmsOrderId)) {
+        const orderId = Number(del.dmsOrderId);
+        return {
+            integrationSource: 'dms_pre_delivery',
+            ...(del.dmsWaybillNo ? { externalReferenceKey: String(del.dmsWaybillNo) } : {}),
+            ...(Number.isInteger(orderId) && orderId > 0 ? { dmsOrderId: orderId } : {}),
+        };
+    }
+    const invoiceNumber = parseEndorsementInvoiceNumber(data.title);
+    if (invoiceNumber) return { integrationSource: 'foms_endorsement', externalReferenceKey: invoiceNumber };
+    return {};
+};
+
+// Enriched match detail (from the check response, or fetched from /api/Task/{id} as a fallback)
 interface DuplicateDetailDTO extends DuplicateWarningDTO {
     referenceNumber?: string;
     description?: string;
@@ -10968,7 +10999,11 @@ export default function OpsAdminDashboard() {
             // Check for duplicates before saving (requirement 1, 7)
             if (!skipDuplicateCheck) {
                 try {
-                    const checkRes = await api.post('/api/Duplicate/check', { title: data.title, description: data.description });
+                    const checkRes = await api.post('/api/Duplicate/check', {
+                        title: data.title,
+                        description: data.description,
+                        ...buildDuplicateCheckContext(data as any),
+                    });
                     const checkJson = checkRes.data;
                     if (checkJson?.isSuccess && checkJson?.data?.hasDuplicates && checkJson.data.matches?.length > 0) {
                         setDuplicateWarnings(checkJson.data.matches);
@@ -11011,8 +11046,7 @@ export default function OpsAdminDashboard() {
             // Link FOMS invoice endorsement if task was created from endorsement
             if (taskId && (data.title || '').includes('[FOMS Endorsement]')) {
                 try {
-                    const invMatch = (data.title || '').match(/\[FOMS Endorsement\]\s+Invoice\s+([A-Za-z0-9-]+)/i) || (data.title || '').match(/Invoice\s+([A-Za-z0-9-]+)/i);
-                    const invoiceNumber = invMatch ? invMatch[1] : '';
+                    const invoiceNumber = parseEndorsementInvoiceNumber(data.title);
                     const titleParts = (data.title || '').split(/\s+-\s+/);
                     const parsedClient = titleParts.length > 1 ? titleParts.slice(1).join(' - ').trim() : undefined;
                     if (invoiceNumber) {
@@ -11095,22 +11129,46 @@ export default function OpsAdminDashboard() {
         }
     };
 
-    // -- Enrich duplicate matches with per-task detail (parallel fetch) --
+    // -- Enrich duplicate matches: use the fields POST /api/Duplicate/check already returns and
+    //    fall back to GET /api/Task/{id} only for matches that lack them (Defect #94) --
     const fetchDuplicateDetails = async (matches: DuplicateWarningDTO[]) => {
         if (!matches.length) return;
-        setDuplicateDetails(matches.map(m => ({ ...m, loading: true })));
-        const PRIORITY_LABELS: Record<number, string> = { 0: 'Low', 1: 'Medium', 2: 'High', 3: 'Urgent' };
+        const isEnriched = (m: DuplicateWarningDTO) => m.description != null && m.priority != null;
+        const core = (m: DuplicateWarningDTO) => ({
+            taskId: m.taskId,
+            title: m.title,
+            status: m.status,
+            similarityPercentage: m.similarityPercentage,
+        });
+        const fromCheck = (m: DuplicateWarningDTO): DuplicateDetailDTO => ({
+            ...core(m),
+            referenceNumber: m.taskNumber ?? '',
+            description: m.description ?? '',
+            deadline: m.deadline ?? null,
+            priority: normalizeCoordinatorPriority(m.priority),
+            assignee: m.assigneeName ?? '',
+            loading: false,
+            error: false,
+        });
+        if (matches.every(isEnriched)) {
+            setDuplicateDetails(matches.map(fromCheck));
+            return;
+        }
+        setDuplicateDetails(matches.map(m => (isEnriched(m) ? fromCheck(m) : { ...core(m), loading: true })));
         const results = await Promise.allSettled(
-            matches.map(m => api.get(`/api/Task/${m.taskId}`).then(res => res?.data?.data ?? res?.data))
+            matches.map(m => (isEnriched(m)
+                ? Promise.resolve(null)
+                : api.get(`/api/Task/${m.taskId}`).then(res => res?.data?.data ?? res?.data)))
         );
         setDuplicateDetails(matches.map((m, i) => {
+            if (isEnriched(m)) return fromCheck(m);
             const r = results[i];
             if (r.status !== 'fulfilled' || !r.value) {
-                return { ...m, loading: false, error: true };
+                return { ...core(m), loading: false, error: true };
             }
             const dto: any = r.value;
             return {
-                ...m,
+                ...core(m),
                 referenceNumber: dto.taskNumber ?? dto.taskReferenceNumber ?? dto.referenceNumber ?? '',
                 description: dto.description ?? '',
                 deadline: dto.deadline ?? null,

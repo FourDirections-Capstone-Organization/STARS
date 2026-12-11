@@ -123,9 +123,24 @@ public class FomsIntegrationController : ControllerBase
         }
         else
         {
+            var oldTaskId = detail.TaskId;
             detail.TaskId = dto.TaskId;
             detail.EndorsementStatus = "PendingEndorsement";
             detail.UpdatedAt = DateTime.UtcNow;
+
+            // Remove the webhook's unassigned staging placeholder once the real task takes over,
+            // so it does not linger in Tasks (mirrors LinkTaskToLiquidation, Defect #94).
+            if (oldTaskId != Guid.Empty && oldTaskId != dto.TaskId)
+            {
+                var oldTask = await _db.Tasks.FindAsync(oldTaskId);
+                if (oldTask != null && oldTask.Status == Models.Enums.TaskStatus.NotStarted)
+                {
+                    var hasComments = await _db.TaskComments.AnyAsync(c => c.TaskId == oldTaskId);
+                    var hasAssignments = await _db.TaskAssignments.AnyAsync(a => a.TaskId == oldTaskId);
+                    if (!hasComments && !hasAssignments)
+                        _db.Tasks.Remove(oldTask);
+                }
+            }
         }
 
         await _db.SaveChangesAsync();
