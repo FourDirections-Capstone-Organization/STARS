@@ -1822,6 +1822,12 @@ input.input-sla-locked {
     scrollbar-width: thin;
 }
 
+@media (max-width: 768px) {
+    .reports-subtab-nav {
+        overflow: visible;
+    }
+}
+
 .report-subtabs {
     display: flex;
     gap: 8px;
