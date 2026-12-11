@@ -11,6 +11,11 @@ public interface IAuthService
     Task<ApiResponseDTO<AuthResponseDTO>> LoginAsync(
         LoginDTO dto, string? ipAddress = null, string? userAgent = null, string? trustedDeviceToken = null,
         string? secChUa = null, string? secChUaPlatform = null);
+    /// <summary>
+    /// Identifier-first login (home realm discovery): which of STARS, DMS and FOMS hold an account for the identifier,
+    /// and which system checks its password. Returns no PII. Cached briefly; a degraded result is not cached.
+    /// </summary>
+    Task<ApiResponseDTO<DiscoverSystemsResponseDTO>> DiscoverSystemsAsync(string identifier, CancellationToken cancellationToken = default);
     Task<ApiResponseDTO<bool>> ForgotPasswordAsync(ForgotPasswordDTO dto, string resetUrl);
     Task<ApiResponseDTO<bool>> ResetPasswordAsync(ResetPasswordDTO dto);
     Task<ApiResponseDTO<bool>> ChangePasswordAsync(Guid userId, ChangePasswordDTO dto);
