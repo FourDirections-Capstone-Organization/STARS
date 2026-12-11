@@ -40,9 +40,9 @@ const typeLabel = (t: ViolationType): string =>
     ({ sla_breach: 'SLA Breach', workload_overload: 'Workload Overload', biomarker_flag: 'Biomarker Flag' }[t]);
 
 const typeIcon = (t: ViolationType) => {
-    if (t === 'sla_breach') return <Clock size={14} />;
-    if (t === 'workload_overload') return <Users size={14} />;
-    return <Activity size={14} />;
+    if (t === 'sla_breach') return <Clock size={11} />;
+    if (t === 'workload_overload') return <Users size={11} />;
+    return <Activity size={11} />;
 };
 
 const formatTime = (iso: string) => {
@@ -62,11 +62,12 @@ const getTimeAgo = (iso: string): string => {
 };
 
 function ViolationBadge({ type }: { type: ViolationType }) {
-    const cls = type === 'sla_breach' ? 'badge badge-red' :
-        type === 'workload_overload' ? 'badge badge-amber' : 'badge badge-purple';
+    const cls = type === 'sla_breach' ? 'bd-type-badge bd-type-badge--red' :
+        type === 'workload_overload' ? 'bd-type-badge bd-type-badge--amber' : 'bd-type-badge bd-type-badge--purple';
     return (
-        <span className={cls} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem' }}>
-            {typeIcon(type)}{typeLabel(type)}
+        <span className={cls}>
+            {typeIcon(type)}
+            <span>{typeLabel(type)}</span>
         </span>
     );
 }
@@ -291,25 +292,25 @@ export default function BiomarkerDashboard() {
     // ── Columns ──
     const columns: DataTableColumn<BiomarkerViolation>[] = useMemo(() => [
         {
-            header: '',
-            accessor: v => <span className={`sev-dot ${severityClass(v.severity)}`} title={v.severity} />,
-            width: '24px',
-        },
-        {
             header: 'Violation & Employee',
             accessor: v => (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, textAlign: 'left', width: '100%' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 6, flexWrap: 'wrap', width: '100%' }}>
-                        <ViolationBadge type={v.type} />
-                        <span className="bd-dept-badge">{v.department}</span>
+                <div className="bd-violation-emp-cell">
+                    <div className="bd-employee-row">
+                        <span className={`sev-dot ${severityClass(v.severity)}`} title={`Severity: ${v.severity}`} />
+                        <span className="bd-employee-name" title={v.employeeName}>{v.employeeName}</span>
+                        {v.employeeNumber && (
+                            <span className="bd-employee-num">{v.employeeNumber}</span>
+                        )}
                     </div>
-                    <span className="bd-employee-cell" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', gap: 2, textAlign: 'left', width: '100%' }}>
-                        <span className="bd-employee-name">{v.employeeName}</span>
-                        <span className="bd-employee-num">{v.employeeNumber}</span>
-                    </span>
+                    <div className="bd-violation-meta-row">
+                        <ViolationBadge type={v.type} />
+                        {v.department && (
+                            <span className="bd-dept-badge" title={v.department}>{v.department}</span>
+                        )}
+                    </div>
                 </div>
             ),
-            width: '215px',
+            width: '260px',
         },
         {
             header: 'Description',
@@ -318,12 +319,12 @@ export default function BiomarkerDashboard() {
         {
             header: 'Reference ID',
             accessor: v => <code className="bd-ref">{v.referenceId}</code>,
-            width: '96px',
+            width: '108px',
         },
         {
             header: 'Detected',
             accessor: v => <span className="bd-time-cell">{getTimeAgo(v.detectedAt)}</span>,
-            width: '72px',
+            width: '84px',
         },
         {
             header: 'Status',
@@ -335,7 +336,7 @@ export default function BiomarkerDashboard() {
                     {v.status}
                 </span>
             ),
-            width: '80px',
+            width: '100px',
         },
     ], []);
 
