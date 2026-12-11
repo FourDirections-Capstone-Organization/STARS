@@ -37,6 +37,7 @@
     top: calc(100% + 6px);
     right: 0;
     width: 250px;
+    max-width: calc(100vw - 24px);
     background: #ffffff;
     border-radius: 10px;
     border: 1px solid var(--border, #e2e8f0);
@@ -44,6 +45,17 @@
     padding: 6px;
     z-index: 120;
     animation: stars-export-menu-in 0.15s ease-out;
+}
+
+.stars-export-dropdown--left {
+    left: 0;
+    right: auto;
+}
+
+@media (max-width: 640px) {
+    .stars-export-dropdown {
+        width: min(250px, calc(100vw - 24px));
+    }
 }
 
 @keyframes stars-export-menu-in {

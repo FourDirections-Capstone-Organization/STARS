@@ -51,7 +51,21 @@ export const ExportDropdown: React.FC<ExportDropdownProps> = ({
     csvTestId,
 }) => {
     const [open, setOpen] = useState(false);
+    const [alignLeft, setAlignLeft] = useState(false);
     const wrapperRef = useRef<HTMLDivElement>(null);
+
+    const handleToggle = () => {
+        setOpen(prev => {
+            const next = !prev;
+            if (next && wrapperRef.current && typeof window !== 'undefined') {
+                const rect = wrapperRef.current.getBoundingClientRect();
+                const menuWidth = 260;
+                // If aligning right (right: 0) would overflow the left viewport edge, align to left edge instead
+                setAlignLeft(rect.right < menuWidth && window.innerWidth - rect.left >= rect.right);
+            }
+            return next;
+        });
+    };
 
     useEffect(() => {
         if (!open) return;
@@ -69,7 +83,7 @@ export const ExportDropdown: React.FC<ExportDropdownProps> = ({
             <button
                 type="button"
                 className="stars-export-btn"
-                onClick={() => setOpen(v => !v)}
+                onClick={handleToggle}
                 disabled={disabled || isExporting}
                 data-testid={triggerTestId}
                 aria-expanded={open}
@@ -87,7 +101,7 @@ export const ExportDropdown: React.FC<ExportDropdownProps> = ({
             </button>
 
             {open && (
-                <div className="stars-export-dropdown" role="menu">
+                <div className={`stars-export-dropdown${alignLeft ? ' stars-export-dropdown--left' : ''}`} role="menu">
                     {onExportPdf && (
                         <button
                             type="button"
