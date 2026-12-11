@@ -241,7 +241,7 @@ export default function Login() {
         setTabAuthItem('role', normalizedRole);
         const signedInEmployeeId = d.employeeNumber ?? employeeId.trim();
         setTabAuthItem('employeeId', signedInEmployeeId);
-        emitLoginSignal({
+        emitLoginSignal?.({
             employeeId: signedInEmployeeId,
             userId: d.id ? String(d.id) : (d.userId ? String(d.userId) : undefined),
         });
