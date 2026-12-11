@@ -68,7 +68,23 @@ interface DuplicateMatchDTO {
     title: string;
     status: string;
     similarityPercentage: number;
+    createdAt?: string;
+    taskNumber?: string | null;
+    description?: string | null;
+    deadline?: string | null;
+    priority?: string | null;
+    assigneeName?: string | null;
 }
+
+// Optional integration context sent to POST /api/Duplicate/check (Defect #94)
+interface DuplicateCheckContext {
+    integrationSource?: 'dms_pre_delivery' | 'foms_endorsement' | 'foms_liquidation' | 'foms_collection' | 'foms_client';
+    externalReferenceKey?: string;
+    dmsOrderId?: number;
+    excludeTaskId?: string;
+}
+
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface TeamInfo {
     teamId: string;
@@ -483,42 +499,6 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
             return;
         }
 
-        if (initialIntegration.source === 'foms_collection') {
-            const item = initialIntegration.item;
-            const amountStr = item.amountDue
-                ? `₱${Number(item.amountDue).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                : '₱0.00';
-            const dueDateOnly = item.dueDate
-                ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
-                : 'N/A';
-            const effectiveDue = formatDateForInput(new Date(Date.now() + 3 * 86400000));
-            const isUrgent = Number(item.daysOverdue || 0) >= 30 || item.priorityLevel === 'Urgent';
-
-            setForm({
-                taskTitle: `[Collection Follow-up] Invoice ${item.invoiceNumber} - ${item.clientName}`,
-                taskDescription: [
-                    `Manual collection follow-up review from FOMS overdue invoice.`,
-                    `Invoice: ${item.invoiceNumber}`,
-                    `Amount Due: ${amountStr}`,
-                    `Aging: ${item.agingStatus || '1-30'} (${item.daysOverdue ?? 0} days overdue)`,
-                    `Due Date: ${dueDateOnly}`,
-                    `Client Account: ${item.clientAccountId} (${item.clientName})`,
-                    `Contact: ${item.clientContactPerson || 'N/A'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}`,
-                    `Email: ${item.clientEmail || 'N/A'}`,
-                    `Address: ${item.clientAddress || 'N/A'}`,
-                    `Remarks: ${item.remarks || 'Overdue invoice follow-up'}`,
-                ].join('\n'),
-                dueAt: effectiveDue,
-                priority: isUrgent ? 'Urgent' : 'High',
-                classification: 1,
-                category: 'Financial Operations',
-                isConfidential: false,
-            });
-            setIncludeEndorsementDetails(false);
-            setLiquidationMeta(null);
-            return;
-        }
-
         // All FOMS integrations keep DMS delivery disabled so DMS & FOMS stay strictly separate
         setEnableDelivery(false);
         setDmsMeta(null);
@@ -565,42 +545,6 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                 documentUrl: item.invoiceDocumentUrl || 'Attached in FOMS',
                 remarks: item.deliveryRemarks || '',
             });
-            setLiquidationMeta(null);
-            return;
-        }
-
-        if (initialIntegration.source === 'foms_collection') {
-            const item = initialIntegration.item;
-            const amountStr = item.amountDue
-                ? `₱${Number(item.amountDue).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                : '₱0.00';
-            const dueDateOnly = item.dueDate
-                ? (item.dueDate.includes('T') ? item.dueDate.split('T')[0] : item.dueDate.substring(0, 10))
-                : 'N/A';
-            const effectiveDue = formatDateForInput(new Date(Date.now() + 3 * 86400000));
-            const isUrgent = Number(item.daysOverdue || 0) >= 30 || item.priorityLevel === 'Urgent';
-
-            setForm({
-                taskTitle: `[Collection Follow-up] Invoice ${item.invoiceNumber} - ${item.clientName}`,
-                taskDescription: [
-                    `Manual collection follow-up review from FOMS overdue invoice.`,
-                    `Invoice: ${item.invoiceNumber}`,
-                    `Amount Due: ${amountStr}`,
-                    `Aging: ${item.agingStatus || '1-30'} (${item.daysOverdue ?? 0} days overdue)`,
-                    `Due Date: ${dueDateOnly}`,
-                    `Client Account: ${item.clientAccountId} (${item.clientName})`,
-                    `Contact: ${item.clientContactPerson || 'N/A'}${item.clientContactNumber ? ` (${item.clientContactNumber})` : ''}`,
-                    `Email: ${item.clientEmail || 'N/A'}`,
-                    `Address: ${item.clientAddress || 'N/A'}`,
-                    `Remarks: ${item.remarks || 'Overdue invoice follow-up'}`,
-                ].join('\n'),
-                dueAt: effectiveDue,
-                priority: isUrgent ? 'Urgent' : 'High',
-                classification: 1,
-                category: 'Financial Operations',
-                isConfidential: false,
-            });
-            setIncludeEndorsementDetails(false);
             setLiquidationMeta(null);
             return;
         }
@@ -1500,6 +1444,44 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
 
         setSubmitting(true);
 
+        // Integration context for /api/Duplicate/check (Defect #94): DMS/FOMS record tasks are
+        // checked by their external key only, regular STARS tasks by text similarity.
+        const buildDuplicateCheckContext = (): DuplicateCheckContext => {
+            const asGuid = (id?: string | null) => (id && GUID_PATTERN.test(id) ? { excludeTaskId: id } : {});
+            if (enableDelivery && dmsMeta && (dmsMeta.dmsWaybillNo || dmsMeta.dmsOrderId)) {
+                const orderId = Number(dmsMeta.dmsOrderId);
+                return {
+                    integrationSource: 'dms_pre_delivery',
+                    ...(dmsMeta.dmsWaybillNo ? { externalReferenceKey: String(dmsMeta.dmsWaybillNo) } : {}),
+                    ...(Number.isInteger(orderId) && orderId > 0 ? { dmsOrderId: orderId } : {}),
+                };
+            }
+            switch (initialIntegration?.source) {
+                case 'foms_endorsement':
+                    return {
+                        integrationSource: 'foms_endorsement',
+                        externalReferenceKey: initialIntegration.item.invoiceNumber,
+                        ...asGuid(initialIntegration.item.taskId),
+                    };
+                case 'foms_liquidation':
+                    return {
+                        integrationSource: 'foms_liquidation',
+                        externalReferenceKey: initialIntegration.item.requestId,
+                        ...asGuid(initialIntegration.item.taskId),
+                    };
+                case 'foms_collection':
+                    return {
+                        integrationSource: 'foms_collection',
+                        externalReferenceKey: initialIntegration.item.invoiceNumber,
+                        ...asGuid(initialIntegration.item.starsTaskId),
+                    };
+                case 'foms_client':
+                    return { integrationSource: 'foms_client' };
+                default:
+                    return {};
+            }
+        };
+
         const scopeNum = scope === 'SingleEmployee' ? 0 : scope === 'Team' ? 1 : 2;
 
         let finalDescription = form.taskDescription.trim();
@@ -1538,7 +1520,11 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
         };
 
         try {
-            const checkRes = await api.post('/api/Duplicate/check', { title: payload.title, description: payload.description });
+            const checkRes = await api.post('/api/Duplicate/check', {
+                title: payload.title,
+                description: payload.description,
+                ...buildDuplicateCheckContext(),
+            });
             const checkJson = checkRes.data;
             if (checkJson?.isSuccess && checkJson?.data?.hasDuplicates && checkJson.data.matches?.length > 0) {
                 setDuplicateWarnings(checkJson.data.matches);

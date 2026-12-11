@@ -6,5 +6,10 @@ namespace Backend.Modules.Utilities;
 public interface IDuplicateDetectionService
 {
     Task<ApiResponseDTO<DuplicateCheckResultDTO>> CheckForDuplicatesAsync(
-        string title, string description, Guid? excludeTaskId = null);
+        string title,
+        string? description,
+        Guid? excludeTaskId = null,
+        string? integrationSource = null,
+        string? externalReferenceKey = null,
+        int? dmsOrderId = null);
 }
