@@ -414,9 +414,9 @@ describe('TaskView & DmsDeliveryTab - Defect 58 Specification Tests', () => {
                 expect(screen.getByText('Juan Dela Cruz')).toBeInTheDocument();
             });
 
-            // Switch to Delivered tab filter
-            const deliveredFilterBtn = screen.getByRole('button', { name: /Delivered/i });
-            fireEvent.click(deliveredFilterBtn);
+            // Switch to Delivered status filter dropdown
+            const statusSelect = screen.getByTestId('dms-status-filter-select');
+            fireEvent.change(statusSelect, { target: { value: 'delivered' } });
 
             // Assert the delivered shipment is still visible in the table
             expect(screen.getByText('WB-2026-1001')).toBeInTheDocument();
