@@ -307,6 +307,30 @@ export async function unlockEmployeeAccount(emp: Pick<RecentEmployee, 'id' | 'em
     }
 }
 
+/** Moves tasks to the Bin via PATCH /api/Task/{id}/cancel (backend bin/cancelled status). */
+export async function archiveManagerTasks(ids: string[]): Promise<{ archivedIds: string[]; errors: string[] }> {
+    const archivedIds: string[] = [];
+    const errors: string[] = [];
+
+    for (const id of ids) {
+        try {
+            const res = await api.patch(`/api/Task/${id}/cancel`, {
+                cancellationReason: 'Archived by manager',
+                isConfirmed: true,
+            });
+            if (res?.data?.isSuccess === false) {
+                errors.push(res.data.message || 'Failed to archive task.');
+            } else {
+                archivedIds.push(id);
+            }
+        } catch (err: any) {
+            errors.push(err?.response?.data?.message || err?.message || 'Failed to archive task.');
+        }
+    }
+
+    return { archivedIds, errors };
+}
+
 function TemporaryLockBadge({ secondsLeft }: { secondsLeft: number }) {
     const minutesLeft = Math.max(1, Math.ceil(secondsLeft / 60));
     return (
@@ -4679,13 +4703,25 @@ export default function Dashboard() {
     useEffect(() => { if (tmEditingTask) { fetchAssignableEmployees(setEditEligibleEmployees, setEditTaskRecommendation); } }, [tmEditingTask]);
 
     const handleManagerTaskArchive = async (ids: string[]) => {
-        for (const id of ids) {
-            try {
-                await api.patch(`/api/Task/${id}/archive`);
-            } catch { /* ignore individual failures */ }
+        if (ids.length === 0) return;
+        const { archivedIds, errors: archiveErrors } = await archiveManagerTasks(ids);
+
+        if (archivedIds.length > 0) {
+            const archivedSet = new Set(archivedIds);
+            setTmTasks(prev => prev.map(t =>
+                archivedSet.has(t.id) ? { ...t, status: 'Cancelled', isDeleted: true } : t
+            ));
+            success(`${archivedIds.length} task${archivedIds.length !== 1 ? 's' : ''} archived.`);
+            await fetchManagerTasks(true);
         }
-        success(`${ids.length} task${ids.length !== 1 ? 's' : ''} archived.`);
-        fetchManagerTasks();
+
+        if (archiveErrors.length > 0) {
+            error(
+                archiveErrors.length === 1
+                    ? archiveErrors[0]
+                    : `Failed to archive ${archiveErrors.length} task${archiveErrors.length !== 1 ? 's' : ''}: ${archiveErrors[0]}`
+            );
+        }
     };
 
     const handleManagerTaskRestore = async (ids: string[]) => {
