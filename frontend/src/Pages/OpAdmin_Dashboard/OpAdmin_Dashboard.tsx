@@ -7388,106 +7388,105 @@ export const ReportsTab: React.FC<{
                             </div>
                         )}
 
+                    </div>
+                    <div className="report-two-col-right">
                         {opReport && (
-                            <>
+                            <div className="report-summary-grid">
+                                <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="TOTAL TASKS" value={String(opReport.totalTasks)} subtext="All tasks" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(opReport.completedTasks)} subtext="Tasks finished" />
+                                <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="PENDING" value={String(opReport.pendingTasks)} subtext="Not yet completed" />
+                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(opReport.overdueTasks)} subtext="Past deadline" />
+                                <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${opReport.taskCompletionRate.toFixed(1)}%`} subtext="Overall rate" />
+                                <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${(opReport.overallOnTimeRate ?? 0).toFixed(1)}%`} subtext="On-time delivery" />
+                                <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="SLA BREACH RATE" value={`${(opReport.overallSlaBreachRate ?? 0).toFixed(1)}%`} subtext="Missed SLA" />
+                            </div>
+                        )}
+                    </div>
 
-                                {/* Visual Charts for Operational Report */}
-                                <div className="report-charts-grid">
-                                    <div className="card">
-                                        <div className="card-header-layout">
-                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Department Task Volume &amp; SLA Breaches</h4>
-                                            <span className="report-pill teal">By Department</span>
-                                        </div>
-                                        <div className="report-chart-box">
+                    {opReport && (
+                        <>
+                            {/* Visual Charts side-by-side */}
+                            <div className="report-charts-grid report-full-width-span">
+                                <div className="card">
+                                    <div className="card-header-layout">
+                                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Department Task Volume &amp; SLA Breaches</h4>
+                                        <span className="report-pill teal">By Department</span>
+                                    </div>
+                                    <div className="report-chart-box">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <BarChart data={opReport.departmentSummaries?.slice(0, 6).map(d => ({
+                                                name: (d.departmentName || 'Dept').split(' ')[0],
+                                                Total: d.totalTasks,
+                                                Completed: d.completedTasks,
+                                                'SLA Breached': d.slaBreachedTasks,
+                                            })) || []} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                                                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                                                <YAxis tick={{ fontSize: 11 }} />
+                                                <Tooltip />
+                                                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+                                                <Bar dataKey="Total" fill="#0284c7" radius={[4, 4, 0, 0]} />
+                                                <Bar dataKey="Completed" fill="#05cd99" radius={[4, 4, 0, 0]} />
+                                                <Bar dataKey="SLA Breached" fill="#ee5d50" radius={[4, 4, 0, 0]} />
+                                            </BarChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                </div>
+
+                                <div className="card">
+                                    <div className="card-header-layout">
+                                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Workload by Priority</h4>
+                                        <span className="report-pill blue">Distribution</span>
+                                    </div>
+                                    <div className="report-chart-box">
+                                        {opReport.workloadByPriority && opReport.workloadByPriority.length > 0 ? (
                                             <ResponsiveContainer width="100%" height="100%">
-                                                <BarChart data={opReport.departmentSummaries?.slice(0, 6).map(d => ({
-                                                    name: (d.departmentName || 'Dept').split(' ')[0],
-                                                    Total: d.totalTasks,
-                                                    Completed: d.completedTasks,
-                                                    'SLA Breached': d.slaBreachedTasks,
-                                                })) || []} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                                                <BarChart data={opReport.workloadByPriority.map(w => ({
+                                                    name: w.categoryName,
+                                                    Tasks: w.taskCount,
+                                                }))} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
                                                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                                                     <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                                                     <YAxis tick={{ fontSize: 11 }} />
                                                     <Tooltip />
-                                                    <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-                                                    <Bar dataKey="Total" fill="#0284c7" radius={[4, 4, 0, 0]} />
-                                                    <Bar dataKey="Completed" fill="#05cd99" radius={[4, 4, 0, 0]} />
-                                                    <Bar dataKey="SLA Breached" fill="#ee5d50" radius={[4, 4, 0, 0]} />
+                                                    <Bar dataKey="Tasks" fill="#4318ff" radius={[4, 4, 0, 0]} />
                                                 </BarChart>
                                             </ResponsiveContainer>
-                                        </div>
-                                    </div>
-
-                                    <div className="card">
-                                        <div className="card-header-layout">
-                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Workload by Priority</h4>
-                                            <span className="report-pill blue">Distribution</span>
-                                        </div>
-                                        <div className="report-chart-box">
-                                            {opReport.workloadByPriority && opReport.workloadByPriority.length > 0 ? (
-                                                <ResponsiveContainer width="100%" height="100%">
-                                                    <BarChart data={opReport.workloadByPriority.map(w => ({
-                                                        name: w.categoryName,
-                                                        Tasks: w.taskCount,
-                                                    }))} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                                                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                                        <YAxis tick={{ fontSize: 11 }} />
-                                                        <Tooltip />
-                                                        <Bar dataKey="Tasks" fill="#4318ff" radius={[4, 4, 0, 0]} />
-                                                    </BarChart>
-                                                </ResponsiveContainer>
-                                            ) : (
-                                                <div className="report-empty-state"><p>No priority breakdown data.</p></div>
-                                            )}
-                                        </div>
+                                        ) : (
+                                            <div className="report-empty-state"><p>No priority breakdown data.</p></div>
+                                        )}
                                     </div>
                                 </div>
+                            </div>
 
-                                {/* Department SLA Breach & Workload Balance Table */}
-                            </>
-                        )}
-                    </div>
-                    <div className="report-two-col-right">
-                        {opReport && (
-                            <>
-                                <div className="report-summary-grid">
-                                    <StatusCard icon={<ClipboardList size={20} strokeWidth={2.3} />} variant='teal' label="TOTAL TASKS" value={String(opReport.totalTasks)} subtext="All tasks" />
-                                    <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETED" value={String(opReport.completedTasks)} subtext="Tasks finished" />
-                                    <StatusCard icon={<Loader2 size={20} strokeWidth={2.3} />} variant="warning" label="PENDING" value={String(opReport.pendingTasks)} subtext="Not yet completed" />
-                                    <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="OVERDUE" value={String(opReport.overdueTasks)} subtext="Past deadline" />
-                                    <StatusCard icon={<BarChart3 size={20} strokeWidth={2.3} />} variant="success" label="COMPLETION RATE" value={`${opReport.taskCompletionRate.toFixed(1)}%`} subtext="Overall rate" />
-                                    <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${(opReport.overallOnTimeRate ?? 0).toFixed(1)}%`} subtext="On-time delivery" />
-                                    <StatusCard icon={<AlertCircle size={20} strokeWidth={2.3} />} variant="danger" label="SLA BREACH RATE" value={`${(opReport.overallSlaBreachRate ?? 0).toFixed(1)}%`} subtext="Missed SLA" />
-                                </div>
-                                {opReport.departmentSummaries && opReport.departmentSummaries.length > 0 && (
-                                    <div className="card" style={{ marginTop: 16 }}>
-                                        <div className="card-header-layout">
-                                            <div>
-                                                <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Department / Team Workload &amp; SLA Breach Risk</h4>
-                                                <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
-                                                    Monitor department SLA hits, team capacity, and active bottlenecks.
-                                                </p>
-                                            </div>
-                                            <span className="report-pill blue">{opReport.departmentSummaries.length} Teams</span>
+                            {/* Tables full-width below both charts */}
+                            {opReport.departmentSummaries && opReport.departmentSummaries.length > 0 && (
+                                <div className="card report-full-width-span">
+                                    <div className="card-header-layout">
+                                        <div>
+                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Department / Team Workload &amp; SLA Breach Risk</h4>
+                                            <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                                                Monitor department SLA hits, team capacity, and active bottlenecks.
+                                            </p>
                                         </div>
-                                        <div className="report-table-scroll-wrapper">
-                                            <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
-                                                <thead>
-                                                    <tr>
-                                                        <th>Department / Team</th>
-                                                        <th style={{ textAlign: 'center' }}>Task Volume</th>
-                                                        <th style={{ textAlign: 'center' }}>SLA &amp; Timeliness</th>
-                                                        <th style={{ textAlign: 'center' }}>Load / Member</th>
-                                                        <th style={{ textAlign: 'center' }}>Capacity Status</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {pagedOpDept.map((dept) => {
-                                                        const status = dept.workloadBalanceStatus || 'Balanced';
-                                                        const isBalanced = status === 'Balanced';
-                                                        const isModerate = status === 'Moderate';
+                                        <span className="report-pill blue">{opReport.departmentSummaries.length} Teams</span>
+                                    </div>
+                                    <div className="report-table-scroll-wrapper">
+                                        <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
+                                            <thead>
+                                                <tr>
+                                                    <th>Department / Team</th>
+                                                    <th style={{ textAlign: 'center' }}>Task Volume</th>
+                                                    <th style={{ textAlign: 'center' }}>SLA &amp; Timeliness</th>
+                                                    <th style={{ textAlign: 'center' }}>Load / Member</th>
+                                                    <th style={{ textAlign: 'center' }}>Capacity Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {pagedOpDept.map((dept) => {
+                                                    const status = dept.workloadBalanceStatus || 'Balanced';
+                                                    const isBalanced = status === 'Balanced';
+                                                    const isModerate = status === 'Moderate';
                                                         const hasBreach = (dept.slaBreachedTasks || 0) > 0;
                                                         const isHighBreach = (dept.slaBreachRate || 0) >= 15;
                                                         return (
@@ -7542,7 +7541,7 @@ export const ReportsTab: React.FC<{
                                 )}
 
                                 {/* Employee Workload & Overload Watchlist */}
-                                <div className="card" style={{ marginTop: 16 }}>
+                                <div className="card report-full-width-span">
                                     <div className="card-header-layout">
                                         <div>
                                             <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Workload &amp; Overload Watchlist</h4>
@@ -7589,9 +7588,8 @@ export const ReportsTab: React.FC<{
                                         })}
                                     </DataTable>
                                 </div>
-                            </>
-                        )}
-                    </div>
+                        </>
+                    )}
                 </div>
             )}
 
@@ -7832,115 +7830,115 @@ export const ReportsTab: React.FC<{
                                             </div>
                                         </div>
                                     </div>
-                            ) : (
-                                <>
-
-                                    {/* Visual Charts for Performance Report */}
-                                    <div className="report-charts-grid">
-                                        <div className="card">
-                                            <div className="card-header-layout">
-                                                <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Core 5 KPIs Summary (%)</h4>
-                                                <span className="report-pill teal">KPI Index</span>
-                                            </div>
-                                            <div className="report-chart-box">
-                                                <ResponsiveContainer width="100%" height="100%">
-                                                    <BarChart data={[
-                                                        { name: 'Completion', rate: prData.overallCompletionRate ?? prData.overallOnTimeRate ?? 0, fill: '#05cd99' },
-                                                        { name: 'On-Time', rate: prData.overallOnTimeRate ?? 0, fill: '#0284c7' },
-                                                        { name: 'SLA Breach', rate: prData.overallSlaBreachRate ?? 0, fill: '#ee5d50' },
-                                                        { name: 'Rework', rate: prData.overallReworkRate ?? 0, fill: '#ffb547' },
-                                                    ]} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                                                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                                        <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
-                                                        <Tooltip formatter={(val: any) => [`${val}%`, 'Rate']} />
-                                                        <Bar dataKey="rate" radius={[4, 4, 0, 0]}>
-                                                            {[
-                                                                <Cell key="c0" fill="#05cd99" />,
-                                                                <Cell key="c1" fill="#0284c7" />,
-                                                                <Cell key="c2" fill="#ee5d50" />,
-                                                                <Cell key="c3" fill="#ffb547" />
-                                                            ]}
-                                                        </Bar>
-                                                    </BarChart>
-                                                </ResponsiveContainer>
-                                            </div>
-                                        </div>
-
-                                        <div className="card">
-                                            <div className="card-header-layout">
-                                                <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Performance Comparison</h4>
-                                                <span className="report-pill blue">On-Time vs Completion</span>
-                                            </div>
-                                            <div className="report-chart-box">
-                                                <ResponsiveContainer width="100%" height="100%">
-                                                    <BarChart data={prData.employeeBreakdown?.slice(0, 6).map((e: any) => ({
-                                                        name: (e.employeeName || 'Employee').split(' ')[0],
-                                                        'Completion %': e.completionRate || 0,
-                                                        'On-Time %': e.onTimeRate || 0,
-                                                    })) || []} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                                                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                                        <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
-                                                        <Tooltip formatter={(val: any) => [`${val}%`, 'Rate']} />
-                                                        <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-                                                        <Bar dataKey="Completion %" fill="#05cd99" radius={[4, 4, 0, 0]} />
-                                                        <Bar dataKey="On-Time %" fill="#4318ff" radius={[4, 4, 0, 0]} />
-                                                    </BarChart>
-                                                </ResponsiveContainer>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </>
-                            )}
+                            ) : null}
 
                         </>
                     )}
                     </div>
                     <div className="report-two-col-right">
+                    {prData && !prError && !prNoRecords && !selectedPrEmp && (
+                        <div className="stats-row stats-row-5">
+                            <StatusCard
+                                icon={<BarChart3 size={18} />}
+                                variant="teal"
+                                label="1. COMPLETION RATE"
+                                value={`${prData.overallCompletionRate ?? prData.overallOnTimeRate ?? 0}%`}
+                                subtext="Completed vs assigned"
+                            />
+                            <StatusCard
+                                icon={<CheckCircle2 size={18} />}
+                                variant="success"
+                                label="2. ON-TIME RATE"
+                                value={`${prData.overallOnTimeRate ?? 0}%`}
+                                subtext="Delivered by deadline"
+                            />
+                            <StatusCard
+                                icon={<AlertCircle size={18} />}
+                                variant="danger"
+                                label="3. SLA BREACH RATE"
+                                value={`${prData.overallSlaBreachRate ?? 0}%`}
+                                subtext="Missed SLA window"
+                            />
+                            <StatusCard
+                                icon={<RotateCcw size={18} />}
+                                variant="warning"
+                                label="4. REWORK RATE"
+                                value={`${prData.overallReworkRate ?? 0}%`}
+                                subtext="Push-back / revised"
+                            />
+                            <StatusCard
+                                icon={<ClipboardList size={18} />}
+                                variant="teal"
+                                label="5. TOTAL COMPLETED"
+                                value={prData.totalCompletedTasks}
+                                subtext="Finished output"
+                            />
+                        </div>
+                    )}
+                    </div>
+
                     {prData && !prError && !prNoRecords && (
                         <>
                             {!selectedPrEmp && (
-                                    <div className="stats-row stats-row-5" style={{ marginTop: 16 }}>
-                                        <StatusCard
-                                            icon={<BarChart3 size={18} />}
-                                            variant="teal"
-                                            label="1. COMPLETION RATE"
-                                            value={`${prData.overallCompletionRate ?? prData.overallOnTimeRate ?? 0}%`}
-                                            subtext="Completed vs assigned"
-                                        />
-                                        <StatusCard
-                                            icon={<CheckCircle2 size={18} />}
-                                            variant="success"
-                                            label="2. ON-TIME RATE"
-                                            value={`${prData.overallOnTimeRate ?? 0}%`}
-                                            subtext="Delivered by deadline"
-                                        />
-                                        <StatusCard
-                                            icon={<AlertCircle size={18} />}
-                                            variant="danger"
-                                            label="3. SLA BREACH RATE"
-                                            value={`${prData.overallSlaBreachRate ?? 0}%`}
-                                            subtext="Missed SLA window"
-                                        />
-                                        <StatusCard
-                                            icon={<RotateCcw size={18} />}
-                                            variant="warning"
-                                            label="4. REWORK RATE"
-                                            value={`${prData.overallReworkRate ?? 0}%`}
-                                            subtext="Push-back / revised"
-                                        />
-                                        <StatusCard
-                                            icon={<ClipboardList size={18} />}
-                                            variant="teal"
-                                            label="5. TOTAL COMPLETED"
-                                            value={prData.totalCompletedTasks}
-                                            subtext="Finished output"
-                                        />
+                                <div className="report-charts-grid report-full-width-span">
+                                    <div className="card">
+                                        <div className="card-header-layout">
+                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Core 5 KPIs Summary (%)</h4>
+                                            <span className="report-pill teal">KPI Index</span>
+                                        </div>
+                                        <div className="report-chart-box">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart data={[
+                                                    { name: 'Completion', rate: prData.overallCompletionRate ?? prData.overallOnTimeRate ?? 0, fill: '#05cd99' },
+                                                    { name: 'On-Time', rate: prData.overallOnTimeRate ?? 0, fill: '#0284c7' },
+                                                    { name: 'SLA Breach', rate: prData.overallSlaBreachRate ?? 0, fill: '#ee5d50' },
+                                                    { name: 'Rework', rate: prData.overallReworkRate ?? 0, fill: '#ffb547' },
+                                                ]} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                                                    <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+                                                    <Tooltip formatter={(val: any) => [`${val}%`, 'Rate']} />
+                                                    <Bar dataKey="rate" radius={[4, 4, 0, 0]}>
+                                                        {[
+                                                            <Cell key="c0" fill="#05cd99" />,
+                                                            <Cell key="c1" fill="#0284c7" />,
+                                                            <Cell key="c2" fill="#ee5d50" />,
+                                                            <Cell key="c3" fill="#ffb547" />
+                                                        ]}
+                                                    </Bar>
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
                                     </div>
+
+                                    <div className="card">
+                                        <div className="card-header-layout">
+                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Performance Comparison</h4>
+                                            <span className="report-pill blue">On-Time vs Completion</span>
+                                        </div>
+                                        <div className="report-chart-box">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart data={prData.employeeBreakdown?.slice(0, 6).map((e: any) => ({
+                                                    name: (e.employeeName || 'Employee').split(' ')[0],
+                                                    'Completion %': e.completionRate || 0,
+                                                    'On-Time %': e.onTimeRate || 0,
+                                                })) || []} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                                                    <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+                                                    <Tooltip formatter={(val: any) => [`${val}%`, 'Rate']} />
+                                                    <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+                                                    <Bar dataKey="Completion %" fill="#05cd99" radius={[4, 4, 0, 0]} />
+                                                    <Bar dataKey="On-Time %" fill="#4318ff" radius={[4, 4, 0, 0]} />
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
+                                    </div>
+                                </div>
                             )}
-                            {/* All Employees Breakdown Table */}
-                            <div className="card" style={{ marginTop: 16 }}>
+
+                            {/* All Employees Breakdown Table (full-width below charts) */}
+                            <div className="card report-full-width-span">
                                 <div className="card-header-layout">
                                     <div>
                                         <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Breakdown &amp; 5 KPIs ({prData.period})</h4>
@@ -8058,7 +8056,6 @@ export const ReportsTab: React.FC<{
                             </div>
                         </>
                     )}
-                    </div>
                 </div>
             )}
 

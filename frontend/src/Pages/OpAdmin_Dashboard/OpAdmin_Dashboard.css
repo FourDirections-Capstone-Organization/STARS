@@ -3026,6 +3026,10 @@ input.emp-picker-checkbox {
     min-width: 0;
 }
 
+.report-two-col-grid>.report-charts-grid.report-full-width-span {
+    padding: 0;
+}
+
 @media (max-width: 640px) {
 
     .report-two-col-left .stats-row,
