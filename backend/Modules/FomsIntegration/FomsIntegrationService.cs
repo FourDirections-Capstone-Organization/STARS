@@ -958,104 +958,48 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
         }
 
-        // Determine priority based on aging status and overdue duration
-        var priority = (dto.DaysOverdue >= 30 || dto.AgingStatus.Contains("60") || dto.AgingStatus.Contains("90"))
-            ? PriorityLevel.Urgent
-            : PriorityLevel.High;
-
-        var defaultCreatorId = await _db.Users
-            .Where(u => u.Role == UserRole.Manager || u.Role == UserRole.Coordinator)
-            .Select(u => u.Id)
-            .FirstOrDefaultAsync();
-
-        if (defaultCreatorId == Guid.Empty)
-            defaultCreatorId = await _db.Users.Select(u => u.Id).FirstOrDefaultAsync();
-
-        var taskNumber = TaskNumberGenerator.Generate(8);
+        // Stage overdue alert in FomsClientFinancialStatuses for manual review instead of auto-creating a STARS task
         var now = DateTime.UtcNow;
+        var cleanInv = dto.InvoiceNumber.Trim();
+        var cleanAccountId = string.IsNullOrWhiteSpace(dto.ClientAccountId) ? "CLI-FOMS" : dto.ClientAccountId.Trim();
+        var cleanClientName = string.IsNullOrWhiteSpace(dto.ClientName) ? "Client" : dto.ClientName.Trim();
+        var cleanAging = string.IsNullOrWhiteSpace(dto.AgingStatus) ? "1-30" : dto.AgingStatus.Trim();
+        var effectiveDueDate = ToUtc(dto.DueDate) ?? (dto.DaysOverdue > 0 ? now.AddDays(-dto.DaysOverdue) : now);
 
-        var task = new Models.Task
+        var existingStatus = await _db.FomsClientFinancialStatuses
+            .FirstOrDefaultAsync(s => s.InvoiceNumber.ToUpper() == cleanInv.ToUpper());
+
+        if (existingStatus == null)
         {
-            Id = Guid.NewGuid(),
-            TaskNumber = taskNumber,
-            Title = $"[Collection Follow-up] Invoice {dto.InvoiceNumber.Trim()} - {dto.ClientName.Trim()}",
-            Description = $"Automated collection follow-up routed from FOMS.\n" +
-                          $"Invoice: {dto.InvoiceNumber.Trim()}\n" +
-                          $"Amount Due: ₱{dto.AmountDue:N2}\n" +
-                          $"Aging: {dto.AgingStatus.Trim()} ({dto.DaysOverdue} days overdue)\n" +
-                          $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "N/A")}\n" +
-                          $"Client Account: {dto.ClientAccountId.Trim()} ({dto.ClientName.Trim()})\n" +
-                          $"Contact: {dto.ClientContactPerson ?? "N/A"} ({dto.ClientContactNumber ?? "N/A"})\n" +
-                          $"Email: {dto.ClientEmail ?? "N/A"}\n" +
-                          $"Address: {dto.ClientAddress ?? "N/A"}\n" +
-                          $"Remarks: {dto.Remarks ?? "Overdue invoice follow-up requested by FOMS finance"}",
-            PriorityLevel = priority,
-            Status = Models.Enums.TaskStatus.NotStarted,
-            Classification = TaskClassification.SpecialTask,
-            Deadline = now.AddDays(3),
-            CreatedById = defaultCreatorId,
-            CreatedAt = now,
-            UpdatedAt = now
-        };
-
-        _db.Tasks.Add(task);
-
-        var collectionDetail = new TaskFomsCollectionDetail
+            existingStatus = new FomsClientFinancialStatus
+            {
+                Id = Guid.NewGuid(),
+                ClientAccountId = cleanAccountId,
+                ClientName = cleanClientName,
+                InvoiceNumber = cleanInv,
+                CurrentStatus = "Overdue",
+                InvoiceStatus = "Overdue",
+                PaymentStatus = "Unpaid",
+                AgingBucket = cleanAging,
+                DueStatus = "Overdue",
+                TotalAmount = dto.AmountDue,
+                AmountPaid = 0m,
+                OutstandingBalance = dto.AmountDue,
+                NextDueDate = effectiveDueDate,
+                LastUpdatedFromFoms = now
+            };
+            _db.FomsClientFinancialStatuses.Add(existingStatus);
+        }
+        else
         {
-            TaskId = task.Id,
-            InvoiceNumber = dto.InvoiceNumber.Trim(),
-            ClientAccountId = dto.ClientAccountId.Trim(),
-            ClientName = dto.ClientName.Trim(),
-            AmountDue = dto.AmountDue,
-            DaysOverdue = dto.DaysOverdue,
-            AgingStatus = dto.AgingStatus.Trim(),
-            DueDate = ToUtc(dto.DueDate),
-            ClientContactPerson = dto.ClientContactPerson?.Trim(),
-            ClientContactNumber = dto.ClientContactNumber?.Trim(),
-            ClientAddress = dto.ClientAddress?.Trim(),
-            RoutedAt = now
-        };
-
-        _db.TaskFomsCollectionDetails.Add(collectionDetail);
-
-        // Optimal Coordinator Assignment via Graph Routing / Workload Evaluator
-        var optimalCoordinator = await _db.Users
-            .Where(u => u.Role == UserRole.Coordinator &&
-                        (u.EmploymentStatus == "Active" || u.EmploymentStatus == null) &&
-                        u.IsActive &&
-                        !u.IsDeactivated)
-            .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
-            .FirstOrDefaultAsync()
-            ?? await _db.Users
-                .Where(u => u.Role == UserRole.Coordinator)
-                .OrderBy(u => _db.TaskAssignments.Count(a => a.AssignedUserId == u.Id && a.Task!.Status != Models.Enums.TaskStatus.Completed && a.Task!.Status != Models.Enums.TaskStatus.Cancelled))
-                .FirstOrDefaultAsync();
-
-        string? assignedName = null;
-        if (optimalCoordinator != null)
-        {
-            _db.TaskAssignments.Add(new TaskAssignment
-            {
-                TaskId = task.Id,
-                AssignedUserId = optimalCoordinator.Id,
-                AssignedAt = now
-            });
-            task.Status = Models.Enums.TaskStatus.InProgress;
-            assignedName = $"{optimalCoordinator.FirstName} {optimalCoordinator.LastName}".Trim();
-
-            try
-            {
-                await _notificationService.SendNotificationAsync(
-                    optimalCoordinator.Id,
-                    NotificationType.TaskAssigned,
-                    "URGENT: Overdue Collection Task Assigned",
-                    $"Collection follow-up for {dto.ClientName} (Invoice {dto.InvoiceNumber}, ₱{dto.AmountDue:N2}) has been routed to you.",
-                    task.Id);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to send notification for collection task {TaskId}", task.Id);
-            }
+            existingStatus.ClientAccountId = cleanAccountId;
+            existingStatus.ClientName = cleanClientName;
+            existingStatus.CurrentStatus = "Overdue";
+            existingStatus.AgingBucket = cleanAging;
+            existingStatus.DueStatus = "Overdue";
+            existingStatus.OutstandingBalance = dto.AmountDue > 0 ? dto.AmountDue : existingStatus.OutstandingBalance;
+            existingStatus.NextDueDate = effectiveDueDate;
+            existingStatus.LastUpdatedFromFoms = now;
         }
 
         await _db.SaveChangesAsync();
@@ -1063,12 +1007,12 @@ public class FomsIntegrationService : IFomsIntegrationService
         return ApiResponseDTO<FomsEndorsementResponseDTO>.Success(new FomsEndorsementResponseDTO
         {
             IsSuccess = true,
-            StarsTaskId = task.Id,
-            StarsTaskNumber = task.TaskNumber,
-            InvoiceNumber = collectionDetail.InvoiceNumber,
-            Status = task.Status.ToString(),
-            AssignedTo = assignedName ?? "Unassigned",
-            Message = "Collection follow-up task created and routed successfully."
+            StarsTaskId = Guid.Empty,
+            StarsTaskNumber = string.Empty,
+            InvoiceNumber = cleanInv,
+            Status = "Awaiting Manual Review",
+            AssignedTo = "Pending Manual Review",
+            Message = "Overdue alert staged in STARS for manual review."
         });
     }
 

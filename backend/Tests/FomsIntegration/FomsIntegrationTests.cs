@@ -428,15 +428,17 @@ public class FomsIntegrationTests : IDisposable
         var res = await service.ProcessOverdueAlertWebhookAsync(alert);
         Assert.True(res.IsSuccess);
         Assert.NotNull(res.Data);
+        Assert.Equal("Awaiting Manual Review", res.Data.Status);
+        Assert.Equal(Guid.Empty, res.Data.StarsTaskId);
 
-        var task = await _db.Tasks.FindAsync(res.Data.StarsTaskId);
-        Assert.NotNull(task);
-        Assert.Equal(PriorityLevel.Urgent, task.PriorityLevel);
-        Assert.Contains("Collection Follow-up", task.Title);
+        // Must stage for manual review without auto-creating a STARS task
+        Assert.Null(await _db.Tasks.FirstOrDefaultAsync(t => t.Title.Contains("INV-OVERDUE-01")));
+        Assert.Null(await _db.TaskFomsCollectionDetails.FirstOrDefaultAsync(c => c.InvoiceNumber == "INV-OVERDUE-01"));
 
-        var detail = await _db.TaskFomsCollectionDetails.FirstOrDefaultAsync(c => c.TaskId == task.Id);
-        Assert.NotNull(detail);
-        Assert.Equal(120000m, detail.AmountDue);
+        var staged = await _db.FomsClientFinancialStatuses.FirstOrDefaultAsync(s => s.InvoiceNumber == "INV-OVERDUE-01");
+        Assert.NotNull(staged);
+        Assert.Equal("Overdue", staged.CurrentStatus);
+        Assert.Equal(120000m, staged.OutstandingBalance);
     }
 
     [Fact]
@@ -767,11 +769,34 @@ public class FomsIntegrationTests : IDisposable
             AgingStatus = "1-30"
         };
 
-        // First alert creates the collection task
-        var firstResult = await service.ProcessOverdueAlertWebhookAsync(alertDto);
-        Assert.True(firstResult.IsSuccess);
-        Assert.NotNull(firstResult.Data);
-        var initialTaskId = firstResult.Data.StarsTaskId;
+        // Seed an existing active collection task (simulating manual review task creation)
+        var existingTask = new Backend.Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = "TK-DUP-01",
+            Title = "[Collection Follow-up] Invoice INV-2026-COLLECT-DUP-01 - Duplicate Test Logistics Corp",
+            Description = "Manual review collection follow-up",
+            Status = Backend.Models.Enums.TaskStatus.InProgress,
+            PriorityLevel = PriorityLevel.High,
+            Deadline = DateTime.UtcNow.AddDays(3),
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        _db.Tasks.Add(existingTask);
+        _db.TaskFomsCollectionDetails.Add(new TaskFomsCollectionDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = existingTask.Id,
+            InvoiceNumber = alertDto.InvoiceNumber,
+            ClientAccountId = alertDto.ClientAccountId,
+            ClientName = alertDto.ClientName,
+            AmountDue = alertDto.AmountDue,
+            DaysOverdue = alertDto.DaysOverdue,
+            AgingStatus = alertDto.AgingStatus,
+            RoutedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+        var initialTaskId = existingTask.Id;
 
         var commentCountBefore = await _db.TaskComments.CountAsync(c => c.TaskId == initialTaskId);
         Assert.Equal(0, commentCountBefore);
@@ -1920,9 +1945,12 @@ public class FomsIntegrationTests : IDisposable
 
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Data);
-        var assignment = await _db.TaskAssignments.FirstOrDefaultAsync(a => a.TaskId == result.Data.StarsTaskId);
-        Assert.NotNull(assignment);
-        Assert.Equal(coord.Id, assignment.AssignedUserId);
+        Assert.Equal("Awaiting Manual Review", result.Data.Status);
+        Assert.Equal(Guid.Empty, result.Data.StarsTaskId);
+        var assignment = await _db.TaskAssignments.FirstOrDefaultAsync();
+        Assert.Null(assignment);
+        var staged = await _db.FomsClientFinancialStatuses.FirstOrDefaultAsync(s => s.InvoiceNumber == "INV-OVERDUE-NULL-001");
+        Assert.NotNull(staged);
     }
 
     [Fact]
