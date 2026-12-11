@@ -525,6 +525,16 @@
     text-transform: var(--th-text-transform, uppercase);
   }
 
+  .data-table th:first-child,
+  .data-table td:first-child {
+    padding-left: 20px;
+  }
+
+  .data-table th:last-child,
+  .data-table td:last-child {
+    padding-right: 20px;
+  }
+
   /* ── Standardized Form & Modal Button Radius ── */
   .modal-btn,
   .modal-actions button,

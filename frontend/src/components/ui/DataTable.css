@@ -665,12 +665,12 @@
 
 .dt-th:first-child,
 .dt-td:first-child {
-  padding-left: 16px;
+  padding-left: 20px;
 }
 
 .dt-th:last-child,
 .dt-td:last-child {
-  padding-right: 16px;
+  padding-right: 20px;
 }
 
 .dt-td--check { width: 40px; }
@@ -1182,6 +1182,16 @@
 
 .table-card-data-table th:last-child {
     border-radius: 0 var(--r-sm, 8px) var(--r-sm, 8px) 0;
+}
+
+.table-card-data-table th:first-child,
+.table-card-data-table td:first-child {
+    padding-left: 20px;
+}
+
+.table-card-data-table th:last-child,
+.table-card-data-table td:last-child {
+    padding-right: 20px;
 }
 
 .table-card-data-table td {
