@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import SubTabNav from '../components/ui/SubTabNav';
 
@@ -9,7 +9,44 @@ describe('SubTabNav responsive mobile dropdown', () => {
         { key: 'financial-report', label: 'Financial Report' },
     ];
 
-    it('renders mobile dropdown trigger with active tab label and switches tabs on selection', () => {
+    const originalMatchMedia = window.matchMedia;
+
+    afterEach(() => {
+        window.matchMedia = originalMatchMedia;
+    });
+
+    it('renders desktop pill bar without duplicating labels on wide viewports', () => {
+        window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+            matches: false,
+            media: query,
+            onchange: null,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+        }));
+
+        const onTabChange = vi.fn();
+        render(<SubTabNav tabs={tabs} activeTab="kpi-tracking" onTabChange={onTabChange} />);
+
+        expect(screen.getAllByText('KPI Tracking')).toHaveLength(1);
+        fireEvent.click(screen.getByText('Task Completion'));
+        expect(onTabChange).toHaveBeenCalledWith('task-completion');
+    });
+
+    it('renders mobile dropdown trigger on <= 768px viewports and switches tabs on selection', () => {
+        window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+            matches: query.includes('768px'),
+            media: query,
+            onchange: null,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+        }));
+
         const onTabChange = vi.fn();
         render(<SubTabNav tabs={tabs} activeTab="kpi-tracking" onTabChange={onTabChange} />);
 
