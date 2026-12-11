@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { redactIpAddress } from '../../utils/ipRedaction';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import {
     LayoutDashboard,
@@ -3960,7 +3961,7 @@ export default function EmployeeDashboard() {
                                             )}
                                         </td>
                                         <td style={{ fontSize: 12, fontFamily: 'monospace', color: log.ipAddress ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                                            {log.ipAddress || '—'}
+                                            {redactIpAddress(log.ipAddress)}
                                         </td>
                                     </tr>
                                 );

@@ -56,6 +56,7 @@ import './SystemAdmin_Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../../components/Toast/Toast';
 import { filterHierarchyDepartments } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
+import { redactIpAddress } from '../../utils/ipRedaction';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
 import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
@@ -6186,7 +6187,7 @@ export default function Dashboard() {
 
                                         {/* ── IP Address ── */}
                                         <td style={{ fontSize: 12, fontFamily: 'monospace', color: log.ipAddress ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                                            {log.ipAddress || '—'}
+                                            {redactIpAddress(log.ipAddress)}
                                         </td>
 
                                     </tr>

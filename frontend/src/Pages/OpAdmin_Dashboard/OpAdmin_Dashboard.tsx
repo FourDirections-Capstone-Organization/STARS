@@ -103,6 +103,7 @@ import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBa
 import TaskTemplatesTab from './TaskTemplates/TaskTemplatesTab';
 import { KpiDrillDownView } from './KpiDrillDown';
 import { filterHierarchyDepartments } from '../../components/SystemAccessConfigCard/SystemAccessConfigCard';
+import { redactIpAddress } from '../../utils/ipRedaction';
 import OrgStructureTab from '../SystemAdmin_Dashboard/OrgStructureTab/OrgStructureTab';
 import { EvaluationTemplateTab, PerformanceReviewTab } from './PerformanceEvaluation';
 import DmsDeliveryTab from '../../components/DmsDeliveryTab/DmsDeliveryTab';
@@ -12015,7 +12016,7 @@ export default function OpsAdminDashboard() {
                                             )}
                                         </td>
                                         <td style={{ fontSize: 12, fontFamily: 'monospace', color: log.ipAddress ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                                            {log.ipAddress || '—'}
+                                            {redactIpAddress(log.ipAddress)}
                                         </td>
                                     </tr>
                                 );
