@@ -6770,12 +6770,40 @@ export const ReportsTab: React.FC<{
     }, [tcReport?.tasks, tcLogsPage]);
     const totalTcLogPages = Math.ceil((tcReport?.tasks?.length || 0) / REPORT_PAGE_SIZE);
 
+    const resolvedTcEmployeeSummary = useMemo(() => {
+        if (tcReport?.employeePerformanceSummary && tcReport.employeePerformanceSummary.length > 0) {
+            return tcReport.employeePerformanceSummary;
+        }
+        if (!tcReport?.tasks || tcReport.tasks.length === 0) return [];
+        const byEmp = new Map<string, { assigned: number; completed: number; totalHours: number }>();
+        for (const t of tcReport.tasks) {
+            const name = (t.assignedEmployee || '').trim();
+            if (!name || name.toLowerCase() === 'unassigned') continue;
+            const entry = byEmp.get(name) ?? { assigned: 0, completed: 0, totalHours: 0 };
+            entry.assigned += 1;
+            if (t.status === 'Completed') {
+                entry.completed += 1;
+                entry.totalHours += Number(t.durationHours || 0);
+            }
+            byEmp.set(name, entry);
+        }
+        return Array.from(byEmp.entries())
+            .map(([employeeName, stats]) => ({
+                employeeName,
+                totalAssigned: stats.assigned,
+                totalCompleted: stats.completed,
+                completionRate: stats.assigned > 0 ? Math.round((stats.completed / stats.assigned) * 1000) / 10 : 0,
+                averageCompletionTimeHours: stats.completed > 0 ? Math.round((stats.totalHours / stats.completed) * 10) / 10 : 0,
+            }))
+            .sort((a, b) => b.completionRate - a.completionRate);
+    }, [tcReport?.employeePerformanceSummary, tcReport?.tasks]);
+
     const pagedTcEmp = useMemo(() => {
-        if (!tcReport?.employeePerformanceSummary) return [];
+        if (resolvedTcEmployeeSummary.length === 0) return [];
         const start = (tcEmpPage - 1) * REPORT_PAGE_SIZE;
-        return tcReport.employeePerformanceSummary.slice(start, start + REPORT_PAGE_SIZE);
-    }, [tcReport?.employeePerformanceSummary, tcEmpPage]);
-    const totalTcEmpPages = Math.ceil((tcReport?.employeePerformanceSummary?.length || 0) / REPORT_PAGE_SIZE);
+        return resolvedTcEmployeeSummary.slice(start, start + REPORT_PAGE_SIZE);
+    }, [resolvedTcEmployeeSummary, tcEmpPage]);
+    const totalTcEmpPages = Math.ceil(resolvedTcEmployeeSummary.length / REPORT_PAGE_SIZE);
 
     const pagedOpDept = useMemo(() => {
         if (!opReport?.departmentSummaries) return [];
@@ -7105,58 +7133,51 @@ export const ReportsTab: React.FC<{
                                     <StatusCard icon={<CheckCircle2 size={20} strokeWidth={2.3} />} variant="success" label="ON-TIME RATE" value={`${tcReport.overallOnTimeRate ?? 0}%`} subtext="On-time delivery" />
                                     <StatusCard icon={<Calendar size={20} strokeWidth={2.3} />} variant="warning" label="AVG TIME" value={`${(tcReport.averageTaskCompletionTimeHours ?? 0).toFixed(1)}h`} subtext="Per task avg" />
                                 </div>
-                                <div className="card" style={{ marginTop: 16 }}>
-                                    <div className="card-header-layout">
-                                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Performance Summary ({tcReport.employeePerformanceSummary?.length || 0} employees)</h4>
-                                    </div>
-                                    {tcReport.employeePerformanceSummary && tcReport.employeePerformanceSummary.length > 0 ? (
-                                        <>
-                                            <div className="report-table-scroll-wrapper">
-                                                <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
-                                                    <thead>
-                                                        <tr>
-                                                            <th>Employee</th>
-                                                            <th style={{ textAlign: 'center' }}>Assigned</th>
-                                                            <th style={{ textAlign: 'center' }}>Completed</th>
-                                                            <th style={{ textAlign: 'center' }}>Rate</th>
-                                                            <th style={{ textAlign: 'center' }}>Avg Time (h)</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {pagedTcEmp.map(ep => (
-                                                            <tr key={ep.employeeName} style={{ borderBottom: '1px solid var(--border)' }}>
-                                                                <td style={{ padding: '8px 10px', fontWeight: 600 }}>{ep.employeeName}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalAssigned}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalCompleted}</td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                                                    <span className={`report-pill ${ep.completionRate >= 80 ? 'success' : ep.completionRate >= 50 ? 'warning' : 'danger'}`}>
-                                                                        {ep.completionRate}%
-                                                                    </span>
-                                                                </td>
-                                                                <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-secondary)' }}>{(ep.averageCompletionTimeHours ?? 0).toFixed(1)}h</td>
-                                                            </tr>
-                                                        ))}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
-                                                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                                    Showing {Math.min((tcEmpPage - 1) * REPORT_PAGE_SIZE + 1, tcReport.employeePerformanceSummary.length)}–{Math.min(tcEmpPage * REPORT_PAGE_SIZE, tcReport.employeePerformanceSummary.length)} of {tcReport.employeePerformanceSummary.length} records
-                                                </span>
-                                                <Pagination
-                                                    currentPage={tcEmpPage}
-                                                    totalPages={totalTcEmpPages}
-                                                    onPageChange={setTcEmpPage}
-                                                />
-                                            </div>
-                                        </>
-                                    ) : (
-                                        <div className="empty-state" style={{ padding: '32px 0' }}>
-                                            <CheckCircle2 size={22} />
-                                            <p>No employee data for selected criteria.</p>
+                                {resolvedTcEmployeeSummary.length > 0 && (
+                                    <div className="card" style={{ marginTop: 16 }}>
+                                        <div className="card-header-layout">
+                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Employee Performance Summary ({resolvedTcEmployeeSummary.length} employees)</h4>
                                         </div>
-                                    )}
-                                </div>
+                                        <div className="report-table-scroll-wrapper">
+                                            <table className="table-card-data-table report-data-table" style={{ width: '100%' }}>
+                                                <thead>
+                                                    <tr>
+                                                        <th>Employee</th>
+                                                        <th style={{ textAlign: 'center' }}>Assigned</th>
+                                                        <th style={{ textAlign: 'center' }}>Completed</th>
+                                                        <th style={{ textAlign: 'center' }}>Rate</th>
+                                                        <th style={{ textAlign: 'center' }}>Avg Time (h)</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {pagedTcEmp.map(ep => (
+                                                        <tr key={ep.employeeName} style={{ borderBottom: '1px solid var(--border)' }}>
+                                                            <td style={{ padding: '8px 10px', fontWeight: 600 }}>{ep.employeeName}</td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalAssigned}</td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>{ep.totalCompleted}</td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                                                                <span className={`report-pill ${ep.completionRate >= 80 ? 'success' : ep.completionRate >= 50 ? 'warning' : 'danger'}`}>
+                                                                    {ep.completionRate}%
+                                                                </span>
+                                                            </td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-secondary)' }}>{(ep.averageCompletionTimeHours ?? 0).toFixed(1)}h</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
+                                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                                Showing {Math.min((tcEmpPage - 1) * REPORT_PAGE_SIZE + 1, resolvedTcEmployeeSummary.length)}–{Math.min(tcEmpPage * REPORT_PAGE_SIZE, resolvedTcEmployeeSummary.length)} of {resolvedTcEmployeeSummary.length} records
+                                            </span>
+                                            <Pagination
+                                                currentPage={tcEmpPage}
+                                                totalPages={totalTcEmpPages}
+                                                onPageChange={setTcEmpPage}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
                             </>
                         )}
                     </div>
