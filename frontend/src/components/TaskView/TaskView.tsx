@@ -1675,15 +1675,17 @@ const TaskView: React.FC<TaskViewProps> = ({
 
                 let resolvedFailureReason = data.dmsFailureReason || matchedPending?.cancellationReason || matchedPending?.failureReason || matchedPending?.dmsFailureReason || matchedPending?.reason;
                 const combinedStatus = `${data.dmsStatus || ''} ${data.dmsRawStatus || ''}`.toLowerCase();
-                if (!resolvedFailureReason && (combinedStatus.includes('cancel') || combinedStatus.includes('fail') || (task.taskTitle || '').toLowerCase().includes('cancel'))) {
+                if (!resolvedFailureReason && (combinedStatus.includes('cancel') || combinedStatus.includes('fail') || (task.taskTitle || '').toLowerCase().includes('cancel') || task.taskStatus === 'Cancelled')) {
                     try {
                         const cRes = await api.get<any>(`/api/tasks/${task.taskId}/comments`);
-                        const cList = cRes?.data?.data ?? cRes?.data;
+                        const cList = cRes?.data?.data?.items ?? cRes?.data?.data ?? cRes?.data;
                         if (Array.isArray(cList)) {
-                            const cancelComment = cList.find((c: any) =>
-                                typeof c?.content === 'string' && c.content.includes('[Order Cancelled in DMS]')
-                            );
-                            const match = cancelComment?.content?.match(/Reason:\s*([^|]+)/i);
+                            const cancelComment = cList.find((c: any) => {
+                                const text = c?.content ?? c?.message ?? '';
+                                return typeof text === 'string' && (text.includes('[Order Cancelled in DMS]') || text.includes('Cancelled in DMS'));
+                            });
+                            const cancelText = cancelComment?.content ?? cancelComment?.message ?? '';
+                            const match = cancelText.match(/Reason:\s*([^|\n]+)/i);
                             if (match?.[1]?.trim()) {
                                 resolvedFailureReason = match[1].trim();
                             }
@@ -2508,7 +2510,8 @@ const TaskView: React.FC<TaskViewProps> = ({
                                     )}
                                 </div>
 
-                                {effectiveStatus === 'Cancelled' && (localCancellationReason || task.cancellationReason) && (
+                                {(effectiveStatus === 'Cancelled' || (deliveryDetail?.dmsStatus || '').toLowerCase() === 'cancelled') &&
+                                    (localCancellationReason || task.cancellationReason || deliveryDetail?.dmsFailureReason) && (
                                     <div
                                         className="tv-dms-error-box tv-dms-cancelled-box"
                                         style={{ margin: '10px 0 4px' }}
@@ -2517,7 +2520,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         <XCircle size={14} className="tv-dms-error-icon" />
                                         <div style={{ flex: 1 }}>
                                             <div className="tv-dms-error-title">Cancellation Reason</div>
-                                            <div className="tv-dms-error-msg">{localCancellationReason || task.cancellationReason}</div>
+                                            <div className="tv-dms-error-msg">{localCancellationReason || task.cancellationReason || deliveryDetail?.dmsFailureReason}</div>
                                         </div>
                                     </div>
                                 )}
@@ -4209,6 +4212,24 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         </div>
                                     ) : (
                                         <div className="tv-dms-card tv-dms-card-inactive">
+                                            {deliveryDetail?.dmsFailureReason && !['delivered', 'completed'].includes((deliveryDetail?.dmsStatus || '').toLowerCase()) && (
+                                                <div
+                                                    className={`tv-dms-error-box ${deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled' ? 'tv-dms-cancelled-box' : ''}`}
+                                                    style={{ margin: '4px 0' }}
+                                                    data-testid="tv-dms-failure-box"
+                                                >
+                                                    <AlertCircle size={14} className="tv-dms-error-icon" />
+                                                    <div style={{ flex: 1 }}>
+                                                        <div className="tv-dms-error-title">
+                                                            {deliveryDetail.dmsStatus?.toLowerCase() === 'cancelled'
+                                                                ? 'Delivery Order Cancelled in DMS'
+                                                                : 'Delivery Issue Reported'}
+                                                        </div>
+                                                        <div className="tv-dms-error-msg" data-testid="tv-dms-failure-reason">{deliveryDetail.dmsFailureReason}</div>
+                                                    </div>
+                                                </div>
+                                            )}
+
                                             {deliveryDetail?.syncStatus === 'Failed' && !['delivered', 'completed'].includes((deliveryDetail?.dmsStatus || '').toLowerCase()) && (
                                                 <div className="tv-dms-error-box">
                                                     <AlertCircle size={14} className="tv-dms-error-icon" />
