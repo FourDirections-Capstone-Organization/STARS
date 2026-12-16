@@ -75,6 +75,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                 c.contactPerson?.toLowerCase().includes(q) ||
                 c.email?.toLowerCase().includes(q) ||
                 c.address?.toLowerCase().includes(q) ||
+                c.tinId?.toLowerCase().includes(q) ||
                 c.assignedCoordinatorName?.toLowerCase().includes(q)
             );
         }

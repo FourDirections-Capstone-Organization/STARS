@@ -10,6 +10,7 @@ import {
 import TaskComments from '../TaskComments/TaskComments';
 import TaskRecommendations from '../TaskRecommendations/TaskRecommendations';
 import StatusBadge from '../ui/StatusBadge';
+import InvoicePdfCard from '../FomsFinancialMetrics/InvoicePdfCard';
 import { formatStatus, formatDeliveryStatus } from '../../utils/statusUtils';
 import ConfirmationModal from '../ConfirmationModal/ConfirmationModal';
 import { useToast } from '../Toast/Toast';
@@ -3357,15 +3358,11 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                         {copiedFomsKey === 'foms-end-inv' ? <Check size={11} color="#00A99D" /> : <Copy size={11} />}
                                                     </button>
                                                     {(endorsementDetail?.invoiceDocumentUrl || fomsEndorsement.documentUrl) && (
-                                                        <a
-                                                            href={endorsementDetail?.invoiceDocumentUrl || fomsEndorsement.documentUrl}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            className="tv-btn tv-btn-outline-sm tv-foms-copy-btn"
-                                                            title="View Finalized Invoice Document"
-                                                        >
-                                                            <ExternalLink size={11} color="#4F46E5" />
-                                                        </a>
+                                                        <InvoicePdfCard
+                                                            compact
+                                                            invoiceNumber={endorsementDetail?.invoiceNumber || fomsEndorsement.invoiceNumber}
+                                                            documentUrl={endorsementDetail?.invoiceDocumentUrl || fomsEndorsement.documentUrl}
+                                                        />
                                                     )}
                                                 </div>
                                             </div>

@@ -527,6 +527,31 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
         });
     });
 
+    describe('8b. TIN ID display and search (Defect 92)', () => {
+        const tinClients = [
+            { ...mockClients[0], clientAccountId: 'CLI-TIN-01', clientName: 'Tin Alpha Corp', tinId: '123-456-789-000' },
+            { ...mockClients[1], clientAccountId: 'CLI-TIN-02', clientName: 'Tin Beta Corp', tinId: null },
+        ];
+
+        it('renders the TIN ID in the list and shows a dash when it is missing', () => {
+            render(<ClientAccountsList clients={tinClients} userRole="Manager" />);
+            expect(screen.getByTestId('client-row-CLI-TIN-01')).toHaveTextContent('123-456-789-000');
+            expect(screen.getByTestId('client-row-CLI-TIN-02')).toHaveTextContent('—');
+        });
+
+        it('filters clients by TIN ID in the search box', () => {
+            render(<ClientAccountsList clients={tinClients} userRole="Manager" />);
+            fireEvent.change(screen.getByTestId('client-search-input'), { target: { value: '456-789' } });
+            expect(screen.getByTestId('client-row-CLI-TIN-01')).toBeInTheDocument();
+            expect(screen.queryByTestId('client-row-CLI-TIN-02')).not.toBeInTheDocument();
+        });
+
+        it('renders the TIN ID in the client detail modal', () => {
+            render(<ClientDetailModal isOpen={true} client={tinClients[0]} userRole="Manager" onClose={vi.fn()} />);
+            expect(screen.getByText('123-456-789-000')).toBeInTheDocument();
+        });
+    });
+
     describe('9. Sync Refresh Live Pull from FOMS (Defect 92 / STARS-004)', () => {
         it('passes forceSync=true, renders the exact synced clients instead of fallback data, and reports the count', async () => {
             const fallbackClients = [{ ...mockClients[0], clientAccountId: 'CLI-FALLBACK-99', clientName: 'Stale Fallback Client' }];

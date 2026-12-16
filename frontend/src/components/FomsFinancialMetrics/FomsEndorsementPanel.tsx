@@ -35,6 +35,7 @@ import {
     Users,
 } from 'lucide-react';
 import api from '../../api';
+import InvoicePdfCard from './InvoicePdfCard';
 import { aiService, SuitabilityResponseDTO } from '../../services/aiService';
 import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabilityCache';
 import { useToast } from '../Toast/Toast';
@@ -1018,15 +1019,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                 {formatCurrency(item.invoiceAmount)}
                                             </div>
                                             {item.invoiceDocumentUrl && (
-                                                <a
-                                                    href={item.invoiceDocumentUrl}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="foms-doc-link"
-                                                    title="View Finalized Invoice Document"
-                                                >
-                                                    <FileText size={11} /> Invoice PDF
-                                                </a>
+                                                <InvoicePdfCard compact invoiceNumber={item.invoiceNumber} documentUrl={item.invoiceDocumentUrl} />
                                             )}
                                         </td>
                                         <td>
@@ -1161,15 +1154,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                     {formatCurrency(item.invoiceAmount)}
                                                 </div>
                                                 {item.invoiceDocumentUrl && (
-                                                    <a
-                                                        href={item.invoiceDocumentUrl}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="foms-doc-link"
-                                                        title="View Finalized Invoice Document"
-                                                    >
-                                                        <FileText size={11} /> Invoice PDF
-                                                    </a>
+                                                    <InvoicePdfCard compact invoiceNumber={item.invoiceNumber} documentUrl={item.invoiceDocumentUrl} />
                                                 )}
                                             </td>
 
@@ -1657,13 +1642,20 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                             </div>
                                             <div className="fm-field" style={{ margin: 0 }}>
                                                 <label className="fm-label" style={{ fontSize: 11 }}>Invoice Document</label>
-                                                <input
-                                                    className="fm-input"
-                                                    value={endorsementDetails.documentUrl}
-                                                    onChange={(e) => setEndorsementDetails(prev => ({ ...prev, documentUrl: e.target.value }))}
-                                                    placeholder="Attached in FOMS"
-                                                    style={{ fontSize: 12, background: '#fff' }}
-                                                />
+                                                {taskModalItem.invoiceNumber ? (
+                                                    <InvoicePdfCard
+                                                        invoiceNumber={taskModalItem.invoiceNumber}
+                                                        documentUrl={endorsementDetails.documentUrl}
+                                                    />
+                                                ) : (
+                                                    <input
+                                                        className="fm-input"
+                                                        value="Attached in FOMS"
+                                                        readOnly
+                                                        tabIndex={-1}
+                                                        style={{ fontSize: 12, background: '#f1f5f9' }}
+                                                    />
+                                                )}
                                             </div>
                                         </div>
 
