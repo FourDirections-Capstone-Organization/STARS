@@ -21,6 +21,12 @@ public interface IFomsIntegrationService
         Guid taskId, Guid? reviewerId = null, SubmitSignedEndorsementDTO? explicitSubmission = null);
 
     /// <summary>
+    /// Integration 1 / Defect #95: fetches the real invoice PDF from FOMS (X-Api-Key, 5-minute cache).
+    /// Returns null when FOMS is unreachable, the invoice is unknown or the payload is not a PDF.
+    /// </summary>
+    Task<byte[]?> GetEndorsementInvoicePdfAsync(string invoiceNumber);
+
+    /// <summary>
     /// Integration 2 (FOMS → STARS): Real-time payment / invoice workflow status update pushed from FOMS.
     /// </summary>
     Task<ApiResponseDTO<bool>> ProcessPaymentStatusWebhookAsync(FomsPaymentStatusDTO dto);

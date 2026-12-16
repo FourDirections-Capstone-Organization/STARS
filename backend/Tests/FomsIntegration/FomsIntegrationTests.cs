@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -50,7 +51,7 @@ public class FomsIntegrationTests : IDisposable
         _db.Dispose();
     }
 
-    private FomsIntegrationService CreateService(HttpClient? customClient = null)
+    private FomsIntegrationService CreateService(HttpClient? customClient = null, IMemoryCache? cache = null)
     {
         var mockHttpFactory = new Mock<IHttpClientFactory>();
         var client = customClient ?? new HttpClient();
@@ -63,7 +64,227 @@ public class FomsIntegrationTests : IDisposable
             Options.Create(_settings),
             _mockNotification.Object,
             _mockAudit.Object,
-            _mockLogger.Object);
+            _mockLogger.Object,
+            cache);
+    }
+
+    private static Mock<HttpMessageHandler> MockHandler(Func<HttpRequestMessage, HttpResponseMessage> respond, List<HttpRequestMessage>? captured = null)
+    {
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync((HttpRequestMessage req, CancellationToken _) =>
+            {
+                captured?.Add(req);
+                return respond(req);
+            });
+        return handler;
+    }
+
+    private static HttpResponseMessage PdfResponse(string body = "%PDF-1.4\n%%EOF") =>
+        new(HttpStatusCode.OK) { Content = new ByteArrayContent(System.Text.Encoding.ASCII.GetBytes(body)) };
+
+    // ── Integ 1 / Defect #95: authenticated invoice PDF proxy ──
+
+    [Fact]
+    public async Task GetEndorsementInvoicePdfAsync_FetchesFromFomsWithApiKey_AndCachesSecondCall()
+    {
+        var captured = new List<HttpRequestMessage>();
+        var handler = MockHandler(_ => PdfResponse(), captured);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var service = CreateService(new HttpClient(handler.Object), cache);
+
+        var first = await service.GetEndorsementInvoicePdfAsync("INV-2 A");
+        var second = await service.GetEndorsementInvoicePdfAsync("inv-2 a");
+
+        Assert.NotNull(first);
+        Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(first!));
+        Assert.Equal(first, second);
+        var request = Assert.Single(captured);
+        Assert.Equal("https://foms.test.local/api/integration/stars/invoices/INV-2%20A/document.pdf", request.RequestUri!.AbsoluteUri);
+        Assert.Equal("test-outbound-foms-key", request.Headers.GetValues(FomsIntegrationService.ApiKeyHeaderName).Single());
+    }
+
+    [Fact]
+    public async Task GetEndorsementInvoicePdfAsync_ReturnsNull_ForNotFoundOrNonPdfPayload_AndDoesNotCache()
+    {
+        var calls = 0;
+        var handler = MockHandler(_ =>
+        {
+            calls++;
+            return calls == 1
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<Error>ResourceNotFound</Error>") };
+        });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+
+        // The factory hands out a fresh HttpClient per call in production, so use one per service here too.
+        Assert.Null(await CreateService(new HttpClient(handler.Object), cache).GetEndorsementInvoicePdfAsync("INV-MISSING"));
+        Assert.Null(await CreateService(new HttpClient(handler.Object), cache).GetEndorsementInvoicePdfAsync("INV-MISSING"));
+        Assert.Equal(2, calls); // neither the 404 nor the non-PDF body was cached
+        Assert.Null(await CreateService(cache: cache).GetEndorsementInvoicePdfAsync(" "));
+    }
+
+    [Fact]
+    public async Task GetEndorsementInvoicePdfAsync_ReturnsNull_WhenFomsIsUnreachable()
+    {
+        var handler = MockHandler(_ => throw new HttpRequestException("down"));
+        var service = CreateService(new HttpClient(handler.Object));
+
+        Assert.Null(await service.GetEndorsementInvoicePdfAsync("INV-DOWN"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("https://foms.blob.core.windows.net/invoices/INV-PROXY-1")]
+    [InlineData("https://fomsintegration.azurewebsites.net/api/integration/stars/invoices/INV-PROXY-1/document.pdf")]
+    public async Task CreateEndorsementTaskAsync_StoresStarsProxyUrl_ForEmptyDeadBlobOrApiKeyProtectedUrl(string? incomingUrl)
+    {
+        var service = CreateService();
+
+        var result = await service.CreateEndorsementTaskAsync(new FomsEndorsementRequestDTO
+        {
+            InvoiceNumber = "INV-PROXY-1",
+            ClientName = "Proxy Client",
+            InvoiceAmount = 1000m,
+            InvoiceDocumentUrl = incomingUrl
+        });
+
+        Assert.True(result.IsSuccess);
+        var detail = await _db.TaskFomsInvoiceDetails.Include(d => d.Task).SingleAsync(d => d.InvoiceNumber == "INV-PROXY-1");
+        Assert.Equal("/api/foms-integration/endorsements/INV-PROXY-1/document.pdf", detail.InvoiceDocumentUrl);
+        Assert.Contains("Document: /api/foms-integration/endorsements/INV-PROXY-1/document.pdf", detail.Task!.Description);
+    }
+
+    // ── Integ 2: pending-validation payments are never stored ──
+
+    [Theory]
+    [InlineData("Pending Validation", null)]
+    [InlineData("pending for validation", null)]
+    [InlineData("Pending Finance Validation", null)]
+    [InlineData("Unvalidated", null)]
+    [InlineData(null, "Pending Validation")]
+    public async Task ProcessPaymentStatusWebhookAsync_RejectsPendingValidationPayments_WithoutWriting(string? paymentStatus, string? currentStatus)
+    {
+        var service = CreateService();
+
+        var res = await service.ProcessPaymentStatusWebhookAsync(new FomsPaymentStatusDTO
+        {
+            ClientAccountId = "CLI-PEND",
+            ClientName = "Pending Client",
+            InvoiceNumber = "INV-PEND-01",
+            PaymentStatus = paymentStatus,
+            CurrentStatus = currentStatus,
+            TotalAmount = 1000m,
+            OutstandingBalance = 1000m
+        });
+
+        Assert.False(res.IsSuccess);
+        Assert.Contains("pending validation", res.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await _db.FomsClientFinancialStatuses.ToListAsync());
+    }
+
+    [Fact]
+    public async Task ProcessPaymentStatusWebhookAsync_AcceptsPayment_OnceValidated()
+    {
+        var service = CreateService();
+        var dto = new FomsPaymentStatusDTO
+        {
+            ClientAccountId = "CLI-PEND",
+            ClientName = "Pending Client",
+            InvoiceNumber = "INV-PEND-02",
+            PaymentStatus = "Paid",
+            TotalAmount = 1000m,
+            AmountPaid = 1000m,
+            OutstandingBalance = 0m
+        };
+
+        var res = await service.ProcessPaymentStatusWebhookAsync(dto);
+
+        Assert.True(res.IsSuccess);
+        Assert.Equal("Paid", (await _db.FomsClientFinancialStatuses.SingleAsync()).PaymentStatus);
+    }
+
+    // ── Integ 4 / Defect #92: TIN ID + cooldown invalidation ──
+
+    [Fact]
+    public async Task ProcessClientBatchSyncWebhookAsync_PersistsTinId_OnNewClients_AndInvalidatesCooldown()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        cache.Set("foms_clients_sync_cooldown", true);
+        var service = CreateService(cache: cache);
+
+        var result = await service.ProcessClientBatchSyncWebhookAsync(new FomsClientBatchSyncDTO
+        {
+            Clients = new List<FomsClientSyncDTO>
+            {
+                new() { ClientAccountId = "cli-tin-1", ClientName = "Tin Client", TinId = " 123-456-789-000 " }
+            }
+        });
+
+        Assert.True(result.IsSuccess);
+        var stored = await _db.FomsClientAccounts.SingleAsync();
+        Assert.Equal("CLI-TIN-1", stored.ClientAccountId);
+        Assert.Equal("123-456-789-000", stored.TinId);
+        Assert.False(cache.TryGetValue("foms_clients_sync_cooldown", out _));
+    }
+
+    [Fact]
+    public async Task ProcessClientSyncWebhookAsync_InvalidatesClientPullCooldown()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        cache.Set("foms_clients_sync_cooldown", true);
+        var service = CreateService(cache: cache);
+
+        var result = await service.ProcessClientSyncWebhookAsync(new FomsClientSyncDTO
+        {
+            ClientAccountId = "CLI-NEW-1",
+            ClientName = "Brand New Client",
+            TinId = "999-888-777-000"
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("999-888-777-000", result.Data!.TinId);
+        Assert.False(cache.TryGetValue("foms_clients_sync_cooldown", out _));
+    }
+
+    [Fact]
+    public async Task GetClientAccountsAsync_LivePull_AddsNewClientWithTinId_AndPreservesCoordinatorAssignment()
+    {
+        var coordinatorId = Guid.NewGuid();
+        _db.FomsClientAccounts.Add(new FomsClientAccount
+        {
+            Id = Guid.NewGuid(),
+            ClientAccountId = "CLI-EXIST",
+            ClientName = "Existing Client",
+            Status = "Active",
+            AssignedCoordinatorId = coordinatorId,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new object[]
+        {
+            new { clientAccountId = "CLI-EXIST", clientName = "Existing Client", tinId = "111-111-111-000", status = "Active" },
+            new { clientAccountId = "CLI-FRESH", clientName = "Fresh FOMS Client", tinId = "222-222-222-000", status = "Active" }
+        });
+        var handler = MockHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+        });
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var result = await service.GetClientAccountsAsync(UserRole.Manager, null, forceSync: true);
+
+        Assert.True(result.IsSuccess);
+        var existing = result.Data!.Single(c => c.ClientAccountId == "CLI-EXIST");
+        Assert.Equal("111-111-111-000", existing.TinId);
+        Assert.Equal(coordinatorId, existing.AssignedCoordinatorId);
+        var fresh = result.Data!.Single(c => c.ClientAccountId == "CLI-FRESH");
+        Assert.Equal("222-222-222-000", fresh.TinId);
+        Assert.Null(fresh.AssignedCoordinatorId);
     }
 
     [Fact]

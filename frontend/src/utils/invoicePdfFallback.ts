@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import api from '../api';
 
 export interface EndorsementInvoiceDetails {
     invoiceNumber: string;
@@ -125,19 +126,47 @@ export function buildFallbackInvoicePdfBlob(details: EndorsementInvoiceDetails):
     return doc.output('blob');
 }
 
+/** STARS authenticated proxy path that streams the real FOMS invoice PDF (Defect #95). */
+export const buildInvoicePdfProxyPath = (invoiceNumber: string): string =>
+    `/api/foms-integration/endorsements/${encodeURIComponent(invoiceNumber.trim())}/document.pdf`;
+
+export type InvoicePdfProxyFetcher = (path: string) => Promise<Blob>;
+
+const defaultProxyFetcher: InvoicePdfProxyFetcher = async (path) => {
+    const res = await api.get<Blob>(path, undefined, { responseType: 'blob' });
+    return res.data;
+};
+
+const isPdfBlob = (blob: Blob | null | undefined): blob is Blob =>
+    !!blob && blob.size > 0 && (blob.type || '').toLowerCase().includes('pdf');
+
 /**
- * Resolves the FOMS invoice PDF: tries fetching the synced remote URL first, and if it returns
- * a non-OK status (e.g. Azure Blob 404 ResourceNotFound), non-PDF content (e.g. XML error),
- * or fails due to network/CORS, falls back to a client-generated summary PDF with a clean notice.
+ * Resolves the FOMS invoice PDF. Order: (1) the STARS authenticated proxy (real FOMS PDF, API key held
+ * server-side), (2) a directly reachable absolute document URL, (3) a client-generated summary PDF with a
+ * clean notice only when FOMS is unreachable or returns non-PDF content.
  */
 export async function resolveEndorsementInvoicePdf(
     details: EndorsementInvoiceDetails,
-    fetchImpl: typeof fetch = fetch
+    fetchImpl: typeof fetch = fetch,
+    proxyFetcher: InvoicePdfProxyFetcher = defaultProxyFetcher
 ): Promise<ResolvedInvoicePdf> {
-    const filename = `${(details.invoiceNumber || 'Invoice').trim() || 'Invoice'}.pdf`;
+    const invoiceNumber = (details.invoiceNumber || '').trim();
+    const filename = `${invoiceNumber || 'Invoice'}.pdf`;
     const url = (details.documentUrl || '').trim();
 
-    if (/^https?:\/\//i.test(url) || url.startsWith('/')) {
+    if (invoiceNumber) {
+        try {
+            const blob = await proxyFetcher(buildInvoicePdfProxyPath(invoiceNumber));
+            if (isPdfBlob(blob)) {
+                return { source: 'remote', blobUrl: URL.createObjectURL(blob), filename };
+            }
+        } catch {
+            // FOMS unreachable or invoice unknown — try the direct URL, then the generated summary
+        }
+    }
+
+    // The proxy path needs the JWT, so a plain fetch of it would only 401: only try other absolute URLs.
+    if (/^https?:\/\//i.test(url)) {
         try {
             const response = await fetchImpl(url);
             const contentType = (response.headers?.get('content-type') || '').toLowerCase();

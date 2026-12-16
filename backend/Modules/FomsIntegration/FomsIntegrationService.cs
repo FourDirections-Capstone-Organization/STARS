@@ -31,7 +31,18 @@ public class FomsIntegrationService : IFomsIntegrationService
     private const string FomsArSyncCooldownKey = "foms_ar_sync_cooldown";
     private const string FomsClientsSyncCooldownKey = "foms_clients_sync_cooldown";
     private static readonly TimeSpan FomsSyncCooldown = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan FomsSyncFailureCooldown = TimeSpan.FromSeconds(15);
+    // Short failure cooldown (Defect #92): a transient FOMS error must not hide newly created clients for long.
+    private static readonly TimeSpan FomsSyncFailureCooldown = TimeSpan.FromSeconds(10);
+    private const string InvoicePdfCachePrefix = "foms_invoice_pdf:";
+    private static readonly TimeSpan InvoicePdfCacheTtl = TimeSpan.FromMinutes(5);
+
+    private static readonly string[] PendingPaymentValidationStatuses =
+        { "Pending Validation", "Pending for Validation", "Pending Finance Validation", "Unvalidated" };
+
+    /// <summary>Integration 2: true when FOMS has not yet completed payment validation for this status.</summary>
+    internal static bool IsPendingPaymentValidation(string? status) =>
+        !string.IsNullOrWhiteSpace(status)
+        && PendingPaymentValidationStatuses.Contains(status.Trim(), StringComparer.OrdinalIgnoreCase);
 
     public FomsIntegrationService(
         AppDbContext db,
@@ -84,6 +95,66 @@ public class FomsIntegrationService : IFomsIntegrationService
     private static bool IsPlaceholderBlobUrl(string? url) =>
         !string.IsNullOrWhiteSpace(url)
         && url.Contains("stars.blob.core.windows.net", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>STARS-hosted authenticated proxy path for an endorsement's invoice PDF.</summary>
+    internal static string BuildInvoicePdfProxyPath(string invoiceNumber) =>
+        $"/api/foms-integration/endorsements/{Uri.EscapeDataString(invoiceNumber.Trim())}/document.pdf";
+
+    /// <summary>
+    /// Defect #95: an empty URL, the dead FOMS blob placeholder, or FOMS's API-key-protected PDF endpoint
+    /// are all replaced with the STARS proxy path so the browser never hits a 404/401 directly.
+    /// </summary>
+    internal static string? NormalizeInvoiceDocumentUrl(string? url, string invoiceNumber)
+    {
+        var trimmed = url?.Trim();
+        if (string.IsNullOrEmpty(trimmed)
+            || trimmed.Contains("foms.blob.core.windows.net", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("/api/integration/stars/invoices/", StringComparison.OrdinalIgnoreCase))
+            return BuildInvoicePdfProxyPath(invoiceNumber);
+        return trimmed;
+    }
+
+    public async Task<byte[]?> GetEndorsementInvoicePdfAsync(string invoiceNumber)
+    {
+        if (string.IsNullOrWhiteSpace(invoiceNumber) || !IsConfigured) return null;
+
+        var clean = invoiceNumber.Trim();
+        var cacheKey = InvoicePdfCachePrefix + clean.ToUpperInvariant();
+        if (_cache != null && _cache.TryGetValue(cacheKey, out byte[]? cached) && cached != null)
+            return cached;
+
+        try
+        {
+            var httpClient = _http.CreateClient(HttpClientName);
+            httpClient.Timeout = TimeSpan.FromSeconds(10);
+            var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/invoices/{Uri.EscapeDataString(clean)}/document.pdf";
+            using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
+            req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+            using var res = await httpClient.SendAsync(req);
+            if (!res.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("FOMS invoice PDF fetch for {InvoiceNumber} returned {StatusCode}", clean, (int)res.StatusCode);
+                return null;
+            }
+
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            // Reject anything that is not a real PDF (e.g. an XML/HTML error body served with 200).
+            if (bytes.Length < 5 || bytes[0] != 0x25 || bytes[1] != 0x50 || bytes[2] != 0x44 || bytes[3] != 0x46 || bytes[4] != 0x2D)
+            {
+                _logger.LogWarning("FOMS invoice PDF for {InvoiceNumber} was not a valid PDF payload", clean);
+                return null;
+            }
+
+            _cache?.Set(cacheKey, bytes, InvoicePdfCacheTtl);
+            return bytes;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to fetch invoice PDF {InvoiceNumber} from FOMS", clean);
+            return null;
+        }
+    }
 
     private static string ComputeAttachmentSignature(Guid attachmentId, string secret)
     {
@@ -292,6 +363,7 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         var taskNumber = TaskNumberGenerator.Generate(8);
         var now = DateTime.UtcNow;
+        var documentUrl = NormalizeInvoiceDocumentUrl(dto.InvoiceDocumentUrl, dto.InvoiceNumber);
 
         var task = new Models.Task
         {
@@ -303,7 +375,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                           $"Due Date: {(dto.DueDate.HasValue ? dto.DueDate.Value.ToString("yyyy-MM-dd") : "30 days upon receipt")}\n" +
                           $"Address: {dto.ClientAddress ?? "N/A"}\n" +
                           $"Contact: {dto.ClientContactPerson ?? "N/A"} ({dto.ClientContactNumber ?? "N/A"})\n" +
-                          $"Document: {dto.InvoiceDocumentUrl ?? "Attached in FOMS"}\n" +
+                          $"Document: {documentUrl ?? "Attached in FOMS"}\n" +
                           $"Remarks: {dto.Remarks ?? "Finalized invoice endorsement requested"}",
             PriorityLevel = PriorityLevel.Medium,
             Status = Models.Enums.TaskStatus.NotStarted,
@@ -328,7 +400,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             InvoiceAmount = dto.InvoiceAmount,
             BillingDate = ToUtc(dto.BillingDate ?? dto.SentDate),
             DueDate = ToUtc(dto.DueDate),
-            InvoiceDocumentUrl = dto.InvoiceDocumentUrl?.Trim(),
+            InvoiceDocumentUrl = documentUrl,
             EndorsementStatus = "PendingEndorsement",
             FomsSyncStatus = "Synced",
             LastSyncedAt = now,
@@ -655,6 +727,13 @@ public class FomsIntegrationService : IFomsIntegrationService
         var cleanInvoiceNumber = dto.InvoiceNumber.Trim();
         if (string.IsNullOrWhiteSpace(dto.ClientAccountId))
             return ApiResponseDTO<bool>.Failure("ClientAccountId is required");
+
+        // Integration 2 defense-in-depth: payments still awaiting FOMS validation must never be stored.
+        if (IsPendingPaymentValidation(dto.PaymentStatus) || IsPendingPaymentValidation(dto.CurrentStatus))
+        {
+            _logger.LogInformation("Rejected FOMS payment status for invoice {InvoiceNumber}: payment is pending validation", cleanInvoiceNumber);
+            return ApiResponseDTO<bool>.Failure("Payment is pending validation in FOMS and cannot be synchronized until validated.");
+        }
 
         var clientAccountId = NormalizeClientAccountId(dto.ClientAccountId);
         var clientName = string.IsNullOrWhiteSpace(dto.ClientName) ? clientAccountId : dto.ClientName.Trim();
@@ -2237,6 +2316,9 @@ public class FomsIntegrationService : IFomsIntegrationService
             await _db.SaveChangesAsync();
         }
 
+        // Defect #92: the next client list load must re-pull FOMS instead of waiting out a stale cooldown.
+        _cache?.Remove(FomsClientsSyncCooldownKey);
+
         // FR-046: Audit log record
         try
         {
@@ -2345,6 +2427,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                     ContactNumber = clientDto.ContactNumber?.Trim(),
                     Email = clientDto.Email?.Trim(),
                     Address = clientDto.Address?.Trim(),
+                    TinId = clientDto.TinId?.Trim(),
                     AccountHandlerEmployeeNumber = empNo,
                     AccountHandlerUserId = matchedUserId,
                     Status = status,
@@ -2365,6 +2448,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         }
 
         await _db.SaveChangesAsync();
+        _cache?.Remove(FomsClientsSyncCooldownKey);
 
         try
         {

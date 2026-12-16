@@ -148,6 +148,24 @@ public class FomsIntegrationController : ControllerBase
     }
 
     /// <summary>
+    /// Integration 1 / Defect #95: authenticated proxy that streams the real FOMS invoice PDF to the STARS UI
+    /// (FOMS requires an X-Api-Key the browser must never hold).
+    /// </summary>
+    [HttpGet("api/foms-integration/endorsements/{invoiceNumber}/document.pdf")]
+    [Authorize]
+    public async Task<IActionResult> GetEndorsementInvoicePdf(string invoiceNumber)
+    {
+        var pdfBytes = await _fomsService.GetEndorsementInvoicePdfAsync(invoiceNumber);
+        if (pdfBytes == null)
+            return NotFound(ApiResponseDTO<object>.Failure("Invoice PDF is not available from FOMS."));
+
+        var safeName = Path.GetFileName(invoiceNumber.Trim()).Replace("\"", string.Empty);
+        Response.Headers.ContentDisposition = $"inline; filename=\"{safeName}.pdf\"";
+        Response.Headers.CacheControl = "private, max-age=300";
+        return File(pdfBytes, "application/pdf");
+    }
+
+    /// <summary>
     /// Retrieve all invoice endorsement records linked to tasks.
     /// </summary>
     [HttpGet("api/foms-integration/endorsements")]
