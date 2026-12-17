@@ -2197,9 +2197,8 @@ public class DmsIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessFailureFollowUpAsync_CreatesNewFollowUpTask_WhenNoExistingFollowUpExists()
+    public async Task ProcessFailureFollowUpAsync_UpdatesExistingPreDeliveryTaskInPlace_WhenTaskExists()
     {
-        // Arrange
         var coord = new User
         {
             Id = Guid.NewGuid(),
@@ -2212,79 +2211,119 @@ public class DmsIntegrationTests : IDisposable
             IsActive = true
         };
         _db.Users.Add(coord);
-
-        var originalTask = new Models.Task
-        {
-            Id = Guid.NewGuid(),
-            Title = "Delivery Task Original",
-            Description = "Original delivery task",
-            Status = Backend.Models.Enums.TaskStatus.Completed,
-            CreatedById = coord.Id
-        };
-        _db.Tasks.Add(originalTask);
-
-        var deliveryDetail = new TaskDeliveryDetail
-        {
-            Id = Guid.NewGuid(),
-            TaskId = originalTask.Id,
-            RecipientName = "Juan Dela Cruz",
-            RecipientContact = "09171234567",
-            DeliveryAddress = "123 Main St, Makati",
-            Area = "Makati",
-            PackageDescription = "Important docs",
-            DmsWaybillNo = "WB-FAIL-001",
-            DmsStatus = "Delivered"
-        };
-        _db.TaskDeliveryDetails.Add(deliveryDetail);
-        await _db.SaveChangesAsync();
-
+        var (originalId, _) = await SeedPreDeliveryTaskAsync("WB-FAIL-001", coord.Id,
+            Backend.Models.Enums.TaskStatus.Completed, "Delivered");
+        var taskCountBefore = await _db.Tasks.CountAsync();
+        var detailCountBefore = await _db.TaskDeliveryDetails.CountAsync();
         var service = CreateService();
 
-        var dto = new DmsFailureFollowUpDTO
+        var result = await service.ProcessFailureFollowUpAsync(new DmsFailureFollowUpDTO
         {
             WaybillNo = "WB-FAIL-001",
-            StarsTaskId = originalTask.Id,
+            StarsTaskId = originalId,
             FailureType = "Failed Delivery",
             FailureReason = "Customer Unreachable",
             AttemptCount = 1,
             DriverId = "DRV-100",
             DriverName = "Pedro Driver"
-        };
+        });
 
-        // Act
-        var result = await service.ProcessFailureFollowUpAsync(dto);
-
-        // Assert
         Assert.True(result.IsSuccess);
-        Assert.NotNull(result.Data);
-        Assert.Equal("CreatedTask", result.Data.ActionTaken);
+        Assert.Equal("UpdatedExistingTask", result.Data!.ActionTaken);
+        Assert.Equal(originalId, result.Data.FollowUpTaskId);
         Assert.Equal(coord.Id, result.Data.AssignedCoordinatorId);
-        Assert.Equal("WB-FAIL-001", result.Data.WaybillNo);
 
-        // Verify new task created
-        var followUpTask = await _db.Tasks.FindAsync(result.Data.FollowUpTaskId);
-        Assert.NotNull(followUpTask);
-        Assert.StartsWith("Delivery Follow-up - WB-FAIL-001", followUpTask.Title);
-        Assert.Equal(Backend.Models.Enums.TaskStatus.NotStarted, followUpTask.Status);
-        Assert.Equal(TaskClassification.SpecialTask, followUpTask.Classification);
-        Assert.Equal(PriorityLevel.High, followUpTask.PriorityLevel);
+        // No duplicate task / delivery detail
+        Assert.Equal(taskCountBefore, await _db.Tasks.CountAsync());
+        Assert.Equal(detailCountBefore, await _db.TaskDeliveryDetails.CountAsync());
+        Assert.False(await _db.Tasks.AnyAsync(t => t.Title.StartsWith("Delivery Follow-up - ")));
 
-        // Verify original task preserved as Completed
-        var reloadedOriginal = await _db.Tasks.FindAsync(originalTask.Id);
-        Assert.NotNull(reloadedOriginal);
-        Assert.Equal(Backend.Models.Enums.TaskStatus.Completed, reloadedOriginal.Status);
+        var task = await _db.Tasks.AsNoTracking().SingleAsync(t => t.Id == originalId);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.InProgress, task.Status);
+        Assert.Equal(PriorityLevel.High, task.PriorityLevel);
+        Assert.NotNull(task.RevisedDeadline);
+        Assert.True(task.RevisedDeadline >= DateTime.UtcNow.AddDays(2).AddMinutes(-1));
 
-        // Verify assignment
-        var assignment = await _db.TaskAssignments.FirstOrDefaultAsync(a => a.TaskId == followUpTask.Id);
-        Assert.NotNull(assignment);
-        Assert.Equal(coord.Id, assignment.AssignedUserId);
+        var detail = await _db.TaskDeliveryDetails.AsNoTracking().SingleAsync(d => d.TaskId == originalId);
+        Assert.Equal("Failed", detail.DmsStatus);
+        Assert.Equal("Customer Unreachable", detail.DmsFailureReason);
+        Assert.Equal("DRV-100", detail.CourierEmployeeId);
 
-        // Verify comment
-        var comment = await _db.TaskComments.FirstOrDefaultAsync(c => c.TaskId == followUpTask.Id);
-        Assert.NotNull(comment);
+        var comment = await _db.TaskComments.SingleAsync(c => c.TaskId == originalId);
+        Assert.StartsWith("[Failure Follow-up Logged]", comment.Content);
         Assert.Contains("Customer Unreachable", comment.Content);
 
-        // Verify notification sent to coordinator
+        // Existing assignee is notified; no extra assignment is created
+        Assert.Equal(1, await _db.TaskAssignments.CountAsync(a => a.TaskId == originalId));
+        _mockNotification.Verify(n => n.SendNotificationAsync(
+            coord.Id,
+            It.IsAny<NotificationType>(),
+            It.IsAny<string>(),
+            It.IsAny<string>(),
+            originalId), Times.Once);
+    }
+
+    [Fact]
+    public async Task ProcessFailureFollowUpAsync_MatchesExistingTaskByWaybill_WhenStarsTaskIdIsUnknown()
+    {
+        var coordId = Guid.NewGuid();
+        var (originalId, _) = await SeedPreDeliveryTaskAsync("WB-FAIL-BYWB", coordId);
+        var service = CreateService();
+
+        var result = await service.ProcessFailureFollowUpAsync(new DmsFailureFollowUpDTO
+        {
+            WaybillNo = "WB-FAIL-BYWB",
+            StarsTaskId = Guid.NewGuid(),
+            FailureReason = "House closed",
+            AttemptCount = 1
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(originalId, result.Data!.FollowUpTaskId);
+        Assert.Equal(1, await _db.Tasks.CountAsync());
+    }
+
+    [Fact]
+    public async Task ProcessFailureFollowUpAsync_CreatesAutonomousTask_WhenNoStarsTaskExistsForWaybill()
+    {
+        var coord = new User
+        {
+            Id = Guid.NewGuid(),
+            EmployeeNumber = "COORD-ORPHAN",
+            Email = "coord-orphan@test.com",
+            FirstName = "Maria",
+            LastName = "Santos",
+            Role = UserRole.Coordinator,
+            AvailabilityStatus = AvailabilityStatus.Active,
+            IsActive = true
+        };
+        _db.Users.Add(coord);
+        await _db.SaveChangesAsync();
+        var service = CreateService();
+
+        var result = await service.ProcessFailureFollowUpAsync(new DmsFailureFollowUpDTO
+        {
+            WaybillNo = "WB-ORPHAN-001",
+            StarsTaskId = Guid.NewGuid(),
+            FailureType = "Failed Delivery",
+            FailureReason = "Customer Unreachable",
+            AttemptCount = 1,
+            DriverId = "DRV-100",
+            DriverName = "Pedro Driver"
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("CreatedTask", result.Data!.ActionTaken);
+        Assert.Equal(coord.Id, result.Data.AssignedCoordinatorId);
+
+        var followUpTask = await _db.Tasks.FindAsync(result.Data.FollowUpTaskId);
+        Assert.NotNull(followUpTask);
+        Assert.StartsWith("Delivery Follow-up - WB-ORPHAN-001", followUpTask.Title);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.NotStarted, followUpTask.Status);
+        Assert.Equal(PriorityLevel.High, followUpTask.PriorityLevel);
+        Assert.Equal(1, await _db.TaskDeliveryDetails.CountAsync(d => d.TaskId == followUpTask.Id && d.DmsWaybillNo == "WB-ORPHAN-001"));
+        Assert.Contains("Customer Unreachable", (await _db.TaskComments.SingleAsync(c => c.TaskId == followUpTask.Id)).Content);
+
         _mockNotification.Verify(n => n.SendNotificationAsync(
             coord.Id,
             NotificationType.TaskAssigned,
@@ -4187,6 +4226,239 @@ public class DmsIntegrationTests : IDisposable
         Assert.True(second.IsSuccess, second.Message);
         Assert.Equal(2, await _db.TaskComments.CountAsync(c => c.TaskId == taskId && c.Content.StartsWith("[Coordinator Decision:")));
         handler.Protected().Verify("SendAsync", Times.Exactly(2),
+            ItExpr.Is<HttpRequestMessage>(r => r.RequestUri!.ToString().Contains("/redelivery-decision")), ItExpr.IsAny<CancellationToken>());
+    }
+
+    // ─── Integration 4: single-task lifecycle on the reused Pre-Delivery task ──────────
+
+    private async Task<(Guid TaskId, Mock<HttpMessageHandler> Handler)> SeedPreDeliveryTaskAsync(
+        string waybill,
+        Guid assigneeId,
+        Backend.Models.Enums.TaskStatus status = Backend.Models.Enums.TaskStatus.InProgress,
+        string dmsStatus = "In Transit",
+        DateTime? deadline = null)
+    {
+        var taskId = Guid.NewGuid();
+        _db.Tasks.Add(new Backend.Models.Task
+        {
+            Id = taskId,
+            TaskNumber = $"TSK-{waybill}",
+            Title = $"[Pre-Delivery] {waybill}",
+            Status = status,
+            CreatedById = assigneeId,
+            Deadline = deadline ?? DateTime.UtcNow.AddHours(4),
+            CreatedAt = DateTime.UtcNow.AddHours(-5)
+        });
+        _db.TaskAssignments.Add(new TaskAssignment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            AssignedUserId = assigneeId,
+            AssignedAt = DateTime.UtcNow.AddHours(-5)
+        });
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = taskId,
+            RecipientName = "Recipient",
+            RecipientContact = "09170000000",
+            DeliveryAddress = "Pasig",
+            DmsWaybillNo = waybill,
+            DmsStatus = dmsStatus,
+            SyncStatus = "Synced",
+            CreatedAt = DateTime.UtcNow.AddHours(-5)
+        });
+        await _db.SaveChangesAsync();
+
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Post && r.RequestUri!.ToString().Contains("/redelivery-decision")),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = JsonContent.Create(new { result = "APPLIED" })
+            });
+        return (taskId, handler);
+    }
+
+    private static DmsFailureFollowUpDTO FailureDto(string waybill, Guid taskId, int attempt) => new()
+    {
+        WaybillNo = waybill,
+        StarsTaskId = taskId,
+        FailureType = "Failed Delivery",
+        FailureReason = $"Recipient unavailable #{attempt}",
+        AttemptCount = attempt
+    };
+
+    [Fact]
+    public async Task Integ4_FullLifecycle_StaysOnSinglePreDeliveryTask()
+    {
+        const string waybill = "WB-LIFE-001";
+        var coordId = Guid.NewGuid();
+        var (taskId, handler) = await SeedPreDeliveryTaskAsync(waybill, coordId);
+        var service = CreateService(new HttpClient(handler.Object));
+
+        // Failure #1 -> reused in place
+        var failure = await service.ProcessFailureFollowUpAsync(FailureDto(waybill, taskId, 1));
+        Assert.Equal(taskId, failure.Data!.FollowUpTaskId);
+
+        // Recipient request -> logged on the same task
+        var request = await service.ProcessRecipientRedeliveryRequestAsync(new StarsRedeliveryRequestDTO
+        {
+            WaybillNo = waybill,
+            RequestedDate = DateTime.UtcNow.AddDays(3)
+        });
+        Assert.Equal(taskId, request.Data!.FollowUpTaskId);
+
+        // Coordinator approves with a future date (explicit task id)
+        var redeliveryDate = DateTime.UtcNow.AddDays(5);
+        var decision = await service.ProcessCoordinatorDecisionAsync(new StarsRedeliveryDecisionDTO
+        {
+            WaybillNo = waybill,
+            TaskId = taskId,
+            Decision = "Approved",
+            RedeliveryDate = redeliveryDate,
+            Approver = "Coordinator QA"
+        });
+        Assert.True(decision.IsSuccess, decision.Message);
+        Assert.Equal(taskId, decision.Data!.TaskId);
+        Assert.Equal("Pending", decision.Data.UpdatedDmsStatus);
+        Assert.NotNull(decision.Data.RevisedDeadline);
+
+        var afterApproval = await _db.Tasks.AsNoTracking().SingleAsync(t => t.Id == taskId);
+        var detail = await _db.TaskDeliveryDetails.AsNoTracking().SingleAsync(d => d.TaskId == taskId);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.InProgress, afterApproval.Status);
+        Assert.Equal("Pending", detail.DmsStatus);
+        Assert.Null(detail.DmsFailureReason);
+        Assert.True(afterApproval.RevisedDeadline!.Value.Date >= redeliveryDate.Date);
+
+        // DMS pushes In Transit -> Delivered on the SAME task
+        await service.ProcessStatusUpdateAsync(new DmsStatusWebhookDTO
+        {
+            WaybillNo = waybill, StarsTaskId = taskId, DmsStatus = "In Transit", Status = "In Transit", Timestamp = DateTime.UtcNow
+        });
+        await service.ProcessStatusUpdateAsync(new DmsStatusWebhookDTO
+        {
+            WaybillNo = waybill, StarsTaskId = taskId, DmsStatus = "Delivered", Status = "Delivered", Timestamp = DateTime.UtcNow
+        });
+
+        var delivered = await _db.Tasks.AsNoTracking().SingleAsync(t => t.Id == taskId);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.Completed, delivered.Status);
+        Assert.Equal(1, await _db.Tasks.CountAsync());
+        Assert.Equal(1, await _db.TaskDeliveryDetails.CountAsync());
+    }
+
+    [Fact]
+    public async Task Integ4_SecondFailure_AppendsUpdate_EscalatesPriority_AndKeepsSingleTask()
+    {
+        const string waybill = "WB-LIFE-002";
+        var (taskId, handler) = await SeedPreDeliveryTaskAsync(waybill, Guid.NewGuid());
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var first = await service.ProcessFailureFollowUpAsync(FailureDto(waybill, taskId, 1));
+        var second = await service.ProcessFailureFollowUpAsync(FailureDto(waybill, taskId, 2));
+
+        Assert.Equal("UpdatedExistingTask", first.Data!.ActionTaken);
+        Assert.Equal("AddedRemark", second.Data!.ActionTaken);
+        Assert.Equal(1, await _db.Tasks.CountAsync());
+        Assert.Equal(PriorityLevel.Urgent, (await _db.Tasks.AsNoTracking().SingleAsync()).PriorityLevel);
+        var comments = await _db.TaskComments.Where(c => c.TaskId == taskId).ToListAsync();
+        Assert.Single(comments, c => c.Content.StartsWith("[Failure Follow-up Logged]"));
+        Assert.Single(comments, c => c.Content.StartsWith("[Failure Follow-up Update]") && c.Content.Contains("Attempt #2"));
+    }
+
+    [Fact]
+    public async Task Integ4_ThirdFailure_ReturnsToSender_OnSamePreDeliveryTask()
+    {
+        const string waybill = "WB-LIFE-003";
+        var (taskId, handler) = await SeedPreDeliveryTaskAsync(waybill, Guid.NewGuid());
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var result = await service.ProcessFailureFollowUpAsync(FailureDto(waybill, taskId, 3));
+
+        Assert.Equal("ReturnToSender", result.Data!.ActionTaken);
+        Assert.Equal(taskId, result.Data.FollowUpTaskId);
+        Assert.Equal(1, await _db.Tasks.CountAsync());
+        Assert.Equal(Backend.Models.Enums.TaskStatus.Completed, (await _db.Tasks.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal("Returned", (await _db.TaskDeliveryDetails.AsNoTracking().SingleAsync()).DmsStatus);
+        Assert.Contains(await _db.TaskComments.ToListAsync(), c => c.Content.StartsWith("[Return to Sender]"));
+        handler.Protected().Verify("SendAsync", Times.Once(),
+            ItExpr.Is<HttpRequestMessage>(r => r.RequestUri!.ToString().Contains("/redelivery-decision")), ItExpr.IsAny<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Integ4_RedeliveryRequest_ReopensCompletedFailedPreDeliveryTask()
+    {
+        const string waybill = "WB-LIFE-004";
+        var (taskId, handler) = await SeedPreDeliveryTaskAsync(waybill, Guid.NewGuid(),
+            Backend.Models.Enums.TaskStatus.Completed, "Failed");
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var result = await service.ProcessRecipientRedeliveryRequestAsync(new StarsRedeliveryRequestDTO { WaybillNo = waybill });
+
+        Assert.Equal("AppendedRequestToTask", result.Data!.ActionTaken);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.InProgress, (await _db.Tasks.AsNoTracking().SingleAsync(t => t.Id == taskId)).Status);
+    }
+
+    [Fact]
+    public async Task Integ4_RedeliveryRequest_IgnoredForCompletedDeliveredTask()
+    {
+        const string waybill = "WB-LIFE-005";
+        await SeedPreDeliveryTaskAsync(waybill, Guid.NewGuid(), Backend.Models.Enums.TaskStatus.Completed, "Delivered");
+        var service = CreateService();
+
+        var result = await service.ProcessRecipientRedeliveryRequestAsync(new StarsRedeliveryRequestDTO { WaybillNo = waybill });
+
+        Assert.Equal("NoActiveFollowUp", result.Data!.ActionTaken);
+        Assert.Empty(await _db.TaskComments.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Integ4_FailureOnLegacyOpenFollowUp_StillAppendsToLegacyTask()
+    {
+        const string waybill = "WB-LEGACY-001";
+        var (legacyId, handler) = await SeedFollowUpAsync(waybill, comments:
+            ("[Failure Follow-up Logged] Type: Failed Delivery | Attempt #1", DateTime.UtcNow.AddMinutes(-30)));
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var result = await service.ProcessFailureFollowUpAsync(FailureDto(waybill, Guid.NewGuid(), 2));
+
+        Assert.Equal(legacyId, result.Data!.FollowUpTaskId);
+        Assert.Equal("AddedRemark", result.Data.ActionTaken);
+        Assert.Equal(1, await _db.Tasks.CountAsync());
+    }
+
+    [Fact]
+    public async Task Integ4_ExpiredWindow_ReturnsReusedPreDeliveryTask_ButProtectsRequestedOne()
+    {
+        var coordId = Guid.NewGuid();
+        var (expiredId, handler) = await SeedPreDeliveryTaskAsync("WB-EXP-001", coordId, dmsStatus: "Failed");
+        var (protectedId, _) = await SeedPreDeliveryTaskAsync("WB-EXP-002", coordId, dmsStatus: "Failed");
+        var (freshId, _) = await SeedPreDeliveryTaskAsync("WB-EXP-003", coordId, dmsStatus: "Failed");
+
+        void Comment(Guid id, string text, DateTime at) => _db.TaskComments.Add(new TaskComment
+        {
+            Id = Guid.NewGuid(), TaskId = id, AuthorId = coordId, Content = text, CreatedAt = at
+        });
+        var old = DateTime.UtcNow.AddDays(-3);
+        Comment(expiredId, "[Failure Follow-up Logged] Type: Failed Delivery | Attempt #1", old);
+        Comment(protectedId, "[Failure Follow-up Logged] Type: Failed Delivery | Attempt #1", old);
+        Comment(protectedId, "[Recipient Redelivery Request Received]", old.AddHours(1));
+        Comment(freshId, "[Failure Follow-up Logged] Type: Failed Delivery | Attempt #1", DateTime.UtcNow.AddHours(-1));
+        await _db.SaveChangesAsync();
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var result = await service.CheckExpiredRedeliveryWindowsAsync();
+
+        Assert.Equal(1, result.Data);
+        var expired = await _db.Tasks.AsNoTracking().SingleAsync(t => t.Id == expiredId);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.Completed, expired.Status);
+        Assert.Equal("Returned", (await _db.TaskDeliveryDetails.AsNoTracking().SingleAsync(d => d.TaskId == expiredId)).DmsStatus);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.InProgress, (await _db.Tasks.AsNoTracking().SingleAsync(t => t.Id == protectedId)).Status);
+        Assert.Equal(Backend.Models.Enums.TaskStatus.InProgress, (await _db.Tasks.AsNoTracking().SingleAsync(t => t.Id == freshId)).Status);
+        handler.Protected().Verify("SendAsync", Times.Once(),
             ItExpr.Is<HttpRequestMessage>(r => r.RequestUri!.ToString().Contains("/redelivery-decision")), ItExpr.IsAny<CancellationToken>());
     }
 
