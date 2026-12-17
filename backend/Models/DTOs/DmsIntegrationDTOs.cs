@@ -552,7 +552,7 @@ public class DmsFailureFollowUpDTO
 public class DmsFailureFollowUpResponseDTO
 {
     public Guid FollowUpTaskId { get; set; }
-    public string ActionTaken { get; set; } = string.Empty; // "CreatedTask" or "AddedRemark"
+    public string ActionTaken { get; set; } = string.Empty; // "UpdatedExistingTask", "AddedRemark", "ReturnToSender" or "CreatedTask" (orphan DMS order only)
     public Guid? AssignedCoordinatorId { get; set; }
     public string? WaybillNo { get; set; }
     public string? Message { get; set; }
@@ -595,6 +595,9 @@ public class StarsRedeliveryDecisionDTO
     public string? Approver { get; set; }
 
     public string? Remarks { get; set; }
+
+    /// <summary>Optional STARS task the decision applies to (the task the coordinator is viewing).</summary>
+    public Guid? TaskId { get; set; }
 }
 
 public class StarsRedeliveryDecisionResponseDTO
@@ -605,6 +608,9 @@ public class StarsRedeliveryDecisionResponseDTO
     public string Approver { get; set; } = string.Empty;
     public bool DmsNotified { get; set; }
     public string Message { get; set; } = string.Empty;
+    public Guid? TaskId { get; set; }
+    public string? UpdatedDmsStatus { get; set; }
+    public DateTime? RevisedDeadline { get; set; }
 }
 
 public class StarsRedeliveryRequestDTO
