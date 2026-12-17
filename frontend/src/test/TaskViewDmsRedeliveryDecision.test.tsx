@@ -244,6 +244,7 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
                 expect(api.post).toHaveBeenCalledWith(
                     '/api/integration/dms/redelivery-decision',
                     {
+                        taskId: 'task-followup-wb-001',
                         waybillNo: 'WB-2026-000001',
                         decision: 'Approved',
                         redeliveryDate: '2099-11-27',
@@ -298,6 +299,7 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
                 expect(api.post).toHaveBeenCalledWith(
                     '/api/integration/dms/redelivery-decision',
                     {
+                        taskId: 'task-followup-wb-001',
                         waybillNo: 'WB-2026-000001',
                         decision: 'Rejected',
                         approver: 'Coordinator Juan Cruz',
@@ -347,6 +349,7 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
                 expect(api.post).toHaveBeenCalledWith(
                     '/api/integration/dms/redelivery-decision',
                     {
+                        taskId: 'task-followup-wb-001',
                         waybillNo: 'WB-2026-000001',
                         decision: 'Return to Sender',
                         approver: 'Coordinator Juan Cruz',
@@ -618,6 +621,119 @@ describe('STARS ↔ DMS Integration 4: Redelivery Decision Action & Failure Time
             expect(screen.getByText('Date: 2026-11-27')).toBeInTheDocument();
             expect(screen.getByText('Client confirmed available Friday afternoon')).toBeInTheDocument();
             expect(screen.getByText('Coordinator Juan Cruz')).toBeInTheDocument();
+        });
+    });
+
+    describe('5. Reused [Pre-Delivery] task carries the Integration 4 follow-up in place', () => {
+        const preDeliveryDetail = {
+            taskId: 'task-predelivery-001',
+            recipientName: 'Maria Santos',
+            recipientContact: '0917-555-0199',
+            deliveryAddress: 'Unit 402, Emerald Tower, Pasig City',
+            dmsWaybillNo: 'WB-PRE-0001',
+            dmsStatus: 'Failed',
+            dmsRawStatus: 'Failed Delivery',
+            dmsFailureReason: 'Customer Unreachable',
+            syncStatus: 'Synced',
+        };
+        const preDeliveryTask = (detail: Record<string, unknown> = preDeliveryDetail): TaskViewTask => ({
+            taskId: 'task-predelivery-001',
+            taskTitle: '[Pre-Delivery] Rush Document Dispatch',
+            taskDescription: 'Recipient: Maria Santos\nTask Type: Standard Delivery\nAddress: Unit 402, Emerald Tower, Pasig City',
+            priority: 'High',
+            dueAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+            taskStatus: 'In Progress',
+            assignedEmployee: 'Coordinator Juan Cruz',
+            createdByEmployee: 'Operations',
+            assignedTo: 'coord-user-001',
+            createdAt: new Date().toISOString(),
+            assignees: [{ fullName: 'Coordinator Juan Cruz', completionPercentage: 0 }],
+            deliveryDetails: detail,
+        } as unknown as TaskViewTask);
+
+        const commentsRequests = () =>
+            (api.get as any).mock.calls.filter((c: any[]) => String(c[0]).endsWith('/task-predelivery-001/comments'));
+
+        it('shows the follow-up section and timeline for a Failed Pre-Delivery task and hides Resolve Follow-up until a request arrives', async () => {
+            mockFollowUpComments([FAILURE_LOGGED]);
+            render(<TaskView task={preDeliveryTask()} />);
+
+            expect(await screen.findByTestId('tv-dms-followup-section')).toBeInTheDocument();
+            expect(screen.getByTestId('tv-dms-timeline')).toBeInTheDocument();
+            expect(screen.getByText('Initial Failure Follow-up Logged')).toBeInTheDocument();
+            expect(screen.getByTestId('tv-dms-resolve-awaiting-request')).toHaveAttribute('data-state', 'awaiting-request');
+            expect(screen.queryByTestId('tv-dms-resolve-card')).not.toBeInTheDocument();
+        });
+
+        it('shows Resolve Follow-up once the recipient request arrives and sends taskId + waybillNo, then updates the same task in place', async () => {
+            mockFollowUpComments([FAILURE_LOGGED, REDELIVERY_REQUEST]);
+            const revisedDeadline = new Date(Date.now() + 5 * 86400000).toISOString();
+            (api.post as any).mockResolvedValueOnce({
+                data: {
+                    isSuccess: true,
+                    data: { waybillNo: 'WB-PRE-0001', decision: 'Approved', taskId: 'task-predelivery-001', updatedDmsStatus: 'Pending', revisedDeadline },
+                },
+            });
+            const onUpdate = vi.fn();
+            render(<TaskView task={preDeliveryTask()} onUpdate={onUpdate} />);
+
+            fireEvent.click(await screen.findByTestId('decision-option-approve'));
+            fireEvent.change(screen.getByTestId('redelivery-date-picker'), { target: { value: '2099-11-27' } });
+            fireEvent.click(screen.getByTestId('submit-decision-btn'));
+
+            await waitFor(() => {
+                expect(api.post).toHaveBeenCalledWith('/api/integration/dms/redelivery-decision', {
+                    taskId: 'task-predelivery-001',
+                    waybillNo: 'WB-PRE-0001',
+                    decision: 'Approved',
+                    redeliveryDate: '2099-11-27',
+                    approver: 'Coordinator Juan Cruz',
+                    remarks: undefined,
+                });
+            });
+            await waitFor(() => expect(screen.queryByTestId('tv-dms-resolve-card')).not.toBeInTheDocument());
+            expect(screen.getByTestId('tv-dms-resolve-awaiting-request')).toHaveAttribute('data-state', 'decided');
+            expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+                taskId: 'task-predelivery-001',
+                taskStatus: 'In Progress',
+                dueAt: revisedDeadline,
+            }));
+        });
+
+        it('keeps the failure history (from the logged comment) after the delivery recovers to Pending', async () => {
+            mockFollowUpComments([FAILURE_LOGGED, REDELIVERY_REQUEST, '[Coordinator Decision: Approved] Recorded by Coordinator Juan Cruz.']);
+            render(<TaskView task={preDeliveryTask({ ...preDeliveryDetail, dmsStatus: 'Pending', dmsRawStatus: 'Pending', dmsFailureReason: undefined })} />);
+
+            expect(await screen.findByTestId('tv-dms-followup-section')).toBeInTheDocument();
+            await screen.findAllByText('Coordinator Decision: Approved');
+            expect(screen.getAllByText(/Customer Unreachable/).length).toBeGreaterThanOrEqual(1);
+            expect(screen.getAllByText(/Juan Dela Cruz \(DRV-001\)/).length).toBeGreaterThanOrEqual(1);
+            expect(screen.queryByTestId('tv-dms-resolve-card')).not.toBeInTheDocument();
+        });
+
+        it('does not show the follow-up section on a normal In Transit Pre-Delivery task without failure comments', async () => {
+            mockFollowUpComments([]);
+            render(<TaskView task={preDeliveryTask({ ...preDeliveryDetail, dmsStatus: 'In Transit', dmsRawStatus: 'In Transit', dmsFailureReason: undefined })} />);
+
+            await waitFor(() => expect(commentsRequests().length).toBeGreaterThanOrEqual(1));
+            expect(screen.queryByTestId('tv-dms-followup-section')).not.toBeInTheDocument();
+        });
+
+        it('opens a failed delivery task with a single comments request', async () => {
+            const { dmsFailureReason: _omit, ...noReason } = preDeliveryDetail;
+            const items = [{ id: 'c1', content: FAILURE_LOGGED, createdAt: new Date().toISOString() }];
+            (api.get as any).mockImplementation((url: string) => {
+                if (url.endsWith('/comments')) return Promise.resolve({ data: { isSuccess: true, data: { items } } });
+                if (url.includes('/delivery-details')) return Promise.resolve({ data: { data: noReason } });
+                return Promise.resolve(undefined);
+            });
+            render(<TaskView task={preDeliveryTask(noReason)} />);
+
+            await screen.findByTestId('tv-dms-followup-section');
+            await screen.findByText('Initial Failure Follow-up Logged');
+            await waitFor(() => expect((api.get as any).mock.calls.some((c: any[]) => String(c[0]).includes('/delivery-details'))).toBe(true));
+            await new Promise(r => setTimeout(r, 50));
+            expect(commentsRequests()).toHaveLength(1);
         });
     });
 });
