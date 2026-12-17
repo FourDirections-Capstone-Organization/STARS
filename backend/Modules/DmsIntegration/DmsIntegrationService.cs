@@ -1074,9 +1074,14 @@ public class DmsIntegrationService : IDmsIntegrationService
             ? dto.CourierFullName.Trim()
             : (!string.IsNullOrWhiteSpace(dto.DriverName) ? dto.DriverName.Trim() : null);
 
-        var detail = await _db.TaskDeliveryDetails
+        // Indexed PK/FK lookup by the linked STARS task first, then fall back to the waybill.
+        var detail = dto.StarsTaskId != Guid.Empty
+            ? await _db.TaskDeliveryDetails.Include(d => d.Task).FirstOrDefaultAsync(d => d.TaskId == dto.StarsTaskId)
+            : null;
+        detail ??= await _db.TaskDeliveryDetails
             .Include(d => d.Task)
-            .FirstOrDefaultAsync(d => d.TaskId == dto.StarsTaskId || d.DmsWaybillNo == dto.WaybillNo);
+            .OrderByDescending(d => d.CreatedAt)
+            .FirstOrDefaultAsync(d => d.DmsWaybillNo == dto.WaybillNo);
 
         if (detail == null)
         {
@@ -2931,200 +2936,83 @@ public class DmsIntegrationService : IDmsIntegrationService
             "Processing Integration 4 failure follow-up: Waybill {WaybillNo}, StarsTaskId {StarsTaskId}, Type {FailureType}, Reason {Reason}, Attempt #{Attempt}",
             dto.WaybillNo, dto.StarsTaskId, dto.FailureType, dto.FailureReason, dto.AttemptCount);
 
-        // 1. Task Matching: Match StarsTaskId and WaybillNo against TaskDeliveryDetails and Tasks
-        Models.Task? originalTask = null;
-        if (dto.StarsTaskId != Guid.Empty)
+        // 1. Task matching: reuse the existing STARS task (Pre-Delivery / delivery task) so the whole
+        // failure -> redelivery request -> decision -> delivered lifecycle stays on ONE task.
+        var targetTask = await ResolveDeliveryTaskAsync(dto.StarsTaskId, dto.WaybillNo, explicitTaskIdWins: false);
+
+        if (targetTask != null)
+            return await ApplyFailureToExistingTaskAsync(targetTask, dto);
+
+        // 2. Orphan DMS order (no STARS task at all): keep the autonomous single-task creation fallback.
+        _logger.LogWarning(
+            "Failure follow-up received for unmatched StarsTaskId {StarsTaskId} or Waybill {WaybillNo}. Proceeding with autonomous task creation.",
+            dto.StarsTaskId, dto.WaybillNo);
+        return await CreateOrphanFailureFollowUpAsync(dto);
+    }
+
+    private const string LegacyFollowUpTitlePrefix = "Delivery Follow-up - ";
+    private const string FailureLoggedMarker = "[Failure Follow-up Logged]";
+    private const string FailureUpdateMarker = "[Failure Follow-up Update]";
+
+    private static bool IsLegacyFollowUpTitle(string? title) =>
+        title != null && title.StartsWith(LegacyFollowUpTitlePrefix, StringComparison.Ordinal);
+
+    private static bool IsOpenTaskStatus(Backend.Models.Enums.TaskStatus status) =>
+        status != Backend.Models.Enums.TaskStatus.Completed && status != Backend.Models.Enums.TaskStatus.Cancelled;
+
+    /// <summary>
+    /// Resolves the single STARS task that tracks a DMS waybill. Precedence:
+    /// (optionally) the explicitly supplied task id; an open legacy "Delivery Follow-up - {waybill}" task
+    /// (backwards compatibility); the supplied task id (DMS link); then the best task linked to the waybill
+    /// (open first, then Completed, then Cancelled; Pre-Delivery before legacy follow-up; newest first).
+    /// </summary>
+    private async Task<Backend.Models.Task?> ResolveDeliveryTaskAsync(Guid? preferredTaskId, string waybillNo, bool explicitTaskIdWins)
+    {
+        Backend.Models.Task? preferred = null;
+        if (preferredTaskId.HasValue && preferredTaskId.Value != Guid.Empty)
         {
-            originalTask = await _db.Tasks
-                .Include(t => t.Assignments)
-                .FirstOrDefaultAsync(t => t.Id == dto.StarsTaskId);
+            var id = preferredTaskId.Value;
+            preferred = await _db.Tasks.Include(t => t.Assignments).FirstOrDefaultAsync(t => t.Id == id);
+            if (preferred != null && explicitTaskIdWins)
+                return preferred;
         }
 
-        var originalDetail = await _db.TaskDeliveryDetails
-            .FirstOrDefaultAsync(d => (dto.StarsTaskId != Guid.Empty && d.TaskId == dto.StarsTaskId) || d.DmsWaybillNo == dto.WaybillNo);
-
-        if (originalTask == null && originalDetail != null)
-        {
-            originalTask = await _db.Tasks
-                .Include(t => t.Assignments)
-                .FirstOrDefaultAsync(t => t.Id == originalDetail.TaskId);
-        }
-
-        if (originalTask == null)
-        {
-            _logger.LogWarning(
-                "Failure follow-up received for unmatched StarsTaskId {StarsTaskId} or Waybill {WaybillNo}. Proceeding with autonomous task creation.",
-                dto.StarsTaskId, dto.WaybillNo);
-        }
-
-        // 2. Check if an open follow-up task already exists for this waybill
-        var openFollowUpTask = await _db.Tasks
+        var legacyTitle = LegacyFollowUpTitlePrefix + waybillNo;
+        var waybillTasks = await _db.Tasks
             .Include(t => t.Assignments)
-            .Where(t => t.Status != Backend.Models.Enums.TaskStatus.Completed && t.Status != Backend.Models.Enums.TaskStatus.Cancelled)
-            .Where(t => t.Title.StartsWith("Delivery Follow-up - " + dto.WaybillNo)
-                     || _db.TaskDeliveryDetails.Any(d => d.TaskId == t.Id && d.DmsWaybillNo == dto.WaybillNo && (dto.StarsTaskId == Guid.Empty || t.Id != dto.StarsTaskId)))
+            .Where(t => t.Title.StartsWith(legacyTitle)
+                     || _db.TaskDeliveryDetails.Any(d => d.TaskId == t.Id && d.DmsWaybillNo == waybillNo))
+            .ToListAsync();
+
+        var openLegacy = waybillTasks
+            .Where(t => IsLegacyFollowUpTitle(t.Title) && IsOpenTaskStatus(t.Status))
             .OrderByDescending(t => t.CreatedAt)
-            .FirstOrDefaultAsync();
+            .FirstOrDefault();
+        if (openLegacy != null) return openLegacy;
+        if (preferred != null) return preferred;
 
-        // 3. Step 4 of LOGISTICS-1.pdf: STARS checks attempt count
-        // 3 failed attempts: redelivery is not allowed. STARS sets the result to Return to Sender and sends it to DMS (go to step 9).
-        if (dto.AttemptCount >= 3)
-        {
-            _logger.LogInformation("Waybill {WaybillNo} reached maximum attempts ({AttemptCount}). Prohibiting redelivery and triggering Return to Sender.", dto.WaybillNo, dto.AttemptCount);
+        return waybillTasks
+            .OrderBy(t => t.Status == Backend.Models.Enums.TaskStatus.Cancelled ? 2 : (t.Status == Backend.Models.Enums.TaskStatus.Completed ? 1 : 0))
+            .ThenBy(t => IsLegacyFollowUpTitle(t.Title))
+            .ThenByDescending(t => t.CreatedAt)
+            .FirstOrDefault();
+    }
 
-            Guid targetTaskId;
-            Guid? assignedCoordId = null;
+    private async Task<Guid> ResolveCommentAuthorIdAsync(Backend.Models.Task task) =>
+        task.CreatedById != Guid.Empty
+            ? task.CreatedById
+            : await _db.Users.Where(u => u.IsActive && !u.IsDeactivated).Select(u => u.Id).FirstOrDefaultAsync();
 
-            if (openFollowUpTask != null)
-            {
-                targetTaskId = openFollowUpTask.Id;
-                assignedCoordId = openFollowUpTask.Assignments.FirstOrDefault()?.AssignedUserId;
-                openFollowUpTask.PriorityLevel = PriorityLevel.Urgent;
-                openFollowUpTask.Status = Backend.Models.Enums.TaskStatus.Completed;
-                openFollowUpTask.UpdatedAt = DateTime.UtcNow;
+    private static string FormatDriverDisplay(DmsFailureFollowUpDTO dto) =>
+        !string.IsNullOrWhiteSpace(dto.DriverId)
+            ? (!string.IsNullOrWhiteSpace(dto.DriverName) ? $"{dto.DriverName} ({dto.DriverId})" : dto.DriverId)
+            : (!string.IsNullOrWhiteSpace(dto.DriverName) ? dto.DriverName : "N/A");
 
-                var rtsComment = new TaskComment
-                {
-                    Id = Guid.NewGuid(),
-                    TaskId = openFollowUpTask.Id,
-                    AuthorId = openFollowUpTask.CreatedById != Guid.Empty ? openFollowUpTask.CreatedById : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync()),
-                    Content = $"[Return to Sender] Attempt #{dto.AttemptCount} reached maximum failure limit. Reason: {dto.FailureReason}. Redelivery prohibited. Result set to Return to Sender in DMS.",
-                    CreatedAt = DateTime.UtcNow
-                };
-                _db.TaskComments.Add(rtsComment);
-
-                var followUpDetail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == openFollowUpTask.Id);
-                if (followUpDetail != null)
-                {
-                    followUpDetail.DmsStatus = "Returned";
-                    followUpDetail.DmsFailureReason = dto.FailureReason;
-                    followUpDetail.UpdatedAt = DateTime.UtcNow;
-                }
-            }
-            else
-            {
-                var defaultUser = await _db.Users.FirstOrDefaultAsync(u => u.IsActive && !u.IsDeactivated && u.Role == UserRole.Coordinator)
-                               ?? await _db.Users.FirstOrDefaultAsync(u => u.IsActive && !u.IsDeactivated);
-                var rtsTask = new Backend.Models.Task
-                {
-                    Id = Guid.NewGuid(),
-                    TaskNumber = TaskNumberGenerator.Generate(8),
-                    Title = $"Return to Sender - {dto.WaybillNo}",
-                    Description = $"Maximum failed attempts ({dto.AttemptCount}) reached for Waybill {dto.WaybillNo}.\nReason: {dto.FailureReason}.\nRedelivery is not allowed. Parcel set to Return to Sender.",
-                    PriorityLevel = PriorityLevel.Urgent,
-                    Classification = TaskClassification.SpecialTask,
-                    Status = Backend.Models.Enums.TaskStatus.Completed,
-                    Deadline = DateTime.UtcNow,
-                    CreatedById = defaultUser?.Id ?? Guid.Empty,
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                };
-                _db.Tasks.Add(rtsTask);
-                targetTaskId = rtsTask.Id;
-                assignedCoordId = defaultUser?.Id;
-
-                if (defaultUser != null)
-                {
-                    _db.TaskAssignments.Add(new TaskAssignment
-                    {
-                        Id = Guid.NewGuid(),
-                        TaskId = rtsTask.Id,
-                        AssignedUserId = defaultUser.Id,
-                        CompletionPercentage = 100,
-                        AssignedAt = DateTime.UtcNow
-                    });
-                }
-            }
-
-            await _db.SaveChangesAsync();
-            _cache?.Remove(DmsPendingOrdersCacheKey);
-
-            // Transmit "Return to Sender" to DMS
-            await SendRedeliveryDecisionToDmsAsync(
-                dto.WaybillNo,
-                "Return to Sender",
-                null,
-                "System (Auto - Max Attempts Reached)",
-                $"Max attempts ({dto.AttemptCount}) reached. Reason: {dto.FailureReason}",
-                followupTaskId: targetTaskId.ToString());
-
-            return ApiResponseDTO<DmsFailureFollowUpResponseDTO>.Success(new DmsFailureFollowUpResponseDTO
-            {
-                FollowUpTaskId = targetTaskId,
-                ActionTaken = "ReturnToSender",
-                AssignedCoordinatorId = assignedCoordId,
-                WaybillNo = dto.WaybillNo,
-                Message = $"Maximum failed attempts ({dto.AttemptCount}) reached. Redelivery prohibited. Parcel set to Return to Sender."
-            }, "Maximum attempts reached. Parcel set to Return to Sender.");
-        }
-
-        // 4. Existing Open Follow-up Branch: Deduplicate & append remark
-        if (openFollowUpTask != null)
-        {
-            var commentAuthorId = openFollowUpTask.CreatedById != Guid.Empty
-                ? openFollowUpTask.CreatedById
-                : (await _db.Users.Where(u => u.IsActive && !u.IsDeactivated).Select(u => u.Id).FirstOrDefaultAsync());
-
-            var driverDisplay = !string.IsNullOrWhiteSpace(dto.DriverId)
-                ? (!string.IsNullOrWhiteSpace(dto.DriverName) ? $"{dto.DriverName} ({dto.DriverId})" : dto.DriverId)
-                : (!string.IsNullOrWhiteSpace(dto.DriverName) ? dto.DriverName : "N/A");
-
-            var commentContent = $"[Failure Follow-up Update] Type: {dto.FailureType} | Attempt #{dto.AttemptCount} | Reason: {dto.FailureReason} | Driver: {driverDisplay} | Recorded: {dto.Timestamp:yyyy-MM-dd HH:mm:ss} UTC";
-
-            var comment = new TaskComment
-            {
-                Id = Guid.NewGuid(),
-                TaskId = openFollowUpTask.Id,
-                AuthorId = commentAuthorId,
-                Content = commentContent,
-                CreatedAt = DateTime.UtcNow
-            };
-            _db.TaskComments.Add(comment);
-
-            // Update delivery detail failure info if linked
-            var followUpDetail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == openFollowUpTask.Id);
-            if (followUpDetail != null)
-            {
-                followUpDetail.DmsStatus = "Failed";
-                followUpDetail.DmsRawStatus = dto.FailureType;
-                followUpDetail.DmsFailureReason = dto.FailureReason;
-                followUpDetail.DmsLastSyncedAt = dto.Timestamp;
-                followUpDetail.UpdatedAt = DateTime.UtcNow;
-            }
-
-            // Escalate priority on multiple failed attempts
-            if (dto.AttemptCount > 1 && openFollowUpTask.PriorityLevel != PriorityLevel.Urgent)
-            {
-                openFollowUpTask.PriorityLevel = PriorityLevel.Urgent;
-            }
-            openFollowUpTask.UpdatedAt = DateTime.UtcNow;
-
-            await _db.SaveChangesAsync();
-            _cache?.Remove(DmsPendingOrdersCacheKey);
-
-            await _auditLogService.LogAsync(
-                null,
-                AuditActionType.Update,
-                "Task",
-                openFollowUpTask.Id,
-                null,
-                $"Added failure follow-up remark for Waybill {dto.WaybillNo} (Attempt #{dto.AttemptCount}): {dto.FailureReason}",
-                "DmsIntegration");
-
-            var assignedCoordId = openFollowUpTask.Assignments.FirstOrDefault()?.AssignedUserId;
-
-            return ApiResponseDTO<DmsFailureFollowUpResponseDTO>.Success(new DmsFailureFollowUpResponseDTO
-            {
-                FollowUpTaskId = openFollowUpTask.Id,
-                ActionTaken = "AddedRemark",
-                AssignedCoordinatorId = assignedCoordId,
-                WaybillNo = dto.WaybillNo,
-                Message = $"Logged failure update remark on existing follow-up task '{openFollowUpTask.Title}'."
-            }, "Existing follow-up task updated with failure remark.");
-        }
-
-        // 4. New Follow-up Task Creation Branch
-        // Graph Workload Coordinator Routing: Query active coordinators and evaluate lowest active workload
+    /// <summary>
+    /// Graph workload coordinator routing: lowest-workload active Coordinator, then Manager, then any active user.
+    /// </summary>
+    private async Task<User?> SelectFollowUpAssigneeAsync()
+    {
         var candidateCoordinators = await _db.Users
             .Where(u => u.IsActive && !u.IsDeactivated && u.Role == UserRole.Coordinator && u.AvailabilityStatus == AvailabilityStatus.Active)
             .ToListAsync();
@@ -3136,8 +3024,6 @@ public class DmsIntegrationService : IDmsIntegrationService
                 .ToListAsync();
         }
 
-        User? selectedAssignee = null;
-
         if (candidateCoordinators.Any())
         {
             var candidateIds = candidateCoordinators.Select(u => u.Id).ToList();
@@ -3148,33 +3034,269 @@ public class DmsIntegrationService : IDmsIntegrationService
                 .Select(g => new { UserId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.UserId, x => x.Count);
 
-            selectedAssignee = candidateCoordinators
+            return candidateCoordinators
                 .OrderBy(u => workloadCounts.GetValueOrDefault(u.Id, 0))
                 .ThenBy(u => u.CreatedAt)
                 .First();
         }
-        else
+
+        // Fallback to Manager or any active user
+        return await _db.Users
+            .Where(u => u.IsActive && !u.IsDeactivated && u.Role == UserRole.Manager)
+            .OrderBy(u => u.CreatedAt)
+            .FirstOrDefaultAsync()
+            ?? await _db.Users.Where(u => u.IsActive && !u.IsDeactivated).FirstOrDefaultAsync();
+    }
+
+    /// <summary>
+    /// Integration 4: applies a DMS delivery failure to the EXISTING STARS task in place (no duplicate task / delivery detail).
+    /// </summary>
+    private async Task<ApiResponseDTO<DmsFailureFollowUpResponseDTO>> ApplyFailureToExistingTaskAsync(
+        Backend.Models.Task task, DmsFailureFollowUpDTO dto)
+    {
+        var now = DateTime.UtcNow;
+
+        var detail = await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == task.Id);
+        if (detail == null)
         {
-            // Fallback to Manager or any active user
-            selectedAssignee = await _db.Users
-                .Where(u => u.IsActive && !u.IsDeactivated && u.Role == UserRole.Manager)
-                .OrderBy(u => u.CreatedAt)
-                .FirstOrDefaultAsync()
-                ?? await _db.Users.Where(u => u.IsActive && !u.IsDeactivated).FirstOrDefaultAsync();
+            detail = new TaskDeliveryDetail
+            {
+                Id = Guid.NewGuid(),
+                TaskId = task.Id,
+                RecipientName = $"Client - {dto.WaybillNo}",
+                RecipientContact = "N/A",
+                DeliveryAddress = $"Delivery Address for Waybill {dto.WaybillNo}",
+                Area = string.Empty,
+                PackageDescription = $"Package for Waybill {dto.WaybillNo}",
+                TaskType = dto.FailureType,
+                DmsWaybillNo = dto.WaybillNo,
+                SyncStatus = "Synced",
+                CreatedAt = now
+            };
+            _db.TaskDeliveryDetails.Add(detail);
+        }
+        else if (string.IsNullOrWhiteSpace(detail.DmsWaybillNo))
+        {
+            detail.DmsWaybillNo = dto.WaybillNo;
         }
 
-        var creatorId = originalTask?.CreatedById != null && originalTask.CreatedById != Guid.Empty
-            ? originalTask.CreatedById
-            : (selectedAssignee?.Id ?? (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync()));
+        var authorId = await ResolveCommentAuthorIdAsync(task);
+        var driverDisplay = FormatDriverDisplay(dto);
 
+        // 3 failed attempts: redelivery is not allowed. STARS sets the result to Return to Sender and sends it to DMS.
+        if (dto.AttemptCount >= 3)
+        {
+            _logger.LogInformation("Waybill {WaybillNo} reached maximum attempts ({AttemptCount}). Prohibiting redelivery and triggering Return to Sender.", dto.WaybillNo, dto.AttemptCount);
+
+            task.PriorityLevel = PriorityLevel.Urgent;
+            if (task.Status != Backend.Models.Enums.TaskStatus.Cancelled)
+                task.Status = Backend.Models.Enums.TaskStatus.Completed;
+            task.UpdatedAt = now;
+
+            detail.DmsStatus = "Returned";
+            detail.DmsRawStatus = "Returned";
+            detail.DmsFailureReason = dto.FailureReason;
+            detail.DmsLastSyncedAt = dto.Timestamp;
+            detail.UpdatedAt = now;
+
+            _db.TaskComments.Add(new TaskComment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = task.Id,
+                AuthorId = authorId,
+                Content = $"[Return to Sender] Attempt #{dto.AttemptCount} reached maximum failure limit. Reason: {dto.FailureReason}. Redelivery prohibited. Result set to Return to Sender in DMS.",
+                CreatedAt = now
+            });
+
+            await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
+
+            await SendRedeliveryDecisionToDmsAsync(
+                dto.WaybillNo,
+                "Return to Sender",
+                null,
+                "System (Auto - Max Attempts Reached)",
+                $"Max attempts ({dto.AttemptCount}) reached. Reason: {dto.FailureReason}",
+                followupTaskId: task.Id.ToString(),
+                followupTaskRef: task.TaskNumber);
+
+            return ApiResponseDTO<DmsFailureFollowUpResponseDTO>.Success(new DmsFailureFollowUpResponseDTO
+            {
+                FollowUpTaskId = task.Id,
+                ActionTaken = "ReturnToSender",
+                AssignedCoordinatorId = task.Assignments.FirstOrDefault()?.AssignedUserId,
+                WaybillNo = dto.WaybillNo,
+                Message = $"Maximum failed attempts ({dto.AttemptCount}) reached. Redelivery prohibited. Parcel set to Return to Sender."
+            }, "Maximum attempts reached. Parcel set to Return to Sender.");
+        }
+
+        // Update the delivery detail failure info
+        detail.DmsStatus = "Failed";
+        detail.DmsRawStatus = dto.FailureType;
+        detail.DmsFailureReason = dto.FailureReason;
+        detail.DmsLastSyncedAt = dto.Timestamp;
+        detail.SyncStatus = "Synced";
+        detail.UpdatedAt = now;
+        if (!string.IsNullOrWhiteSpace(dto.DriverId))
+            detail.CourierEmployeeId = dto.DriverId.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.DriverName))
+            detail.CourierFullName = dto.DriverName.Trim();
+
+        // Keep the same task alive through the redelivery window; never resurrect a Cancelled task.
+        if (task.Status == Backend.Models.Enums.TaskStatus.Completed || task.Status == Backend.Models.Enums.TaskStatus.NotStarted)
+            task.Status = Backend.Models.Enums.TaskStatus.InProgress;
+
+        var wantedPriority = dto.AttemptCount > 1 ? PriorityLevel.Urgent : PriorityLevel.High;
+        if (task.PriorityLevel < wantedPriority)
+            task.PriorityLevel = wantedPriority;
+
+        // Extend the deadline over the 2-day redelivery window so the task is not falsely Late.
+        var windowEnd = now.AddDays(2);
+        if ((task.RevisedDeadline ?? task.Deadline) < windowEnd)
+            task.RevisedDeadline = windowEnd;
+        task.UpdatedAt = now;
+
+        // Keep existing assignees; only route via Coordinator workload when nobody is assigned.
+        Guid? routedAssigneeId = null;
+        if (!task.Assignments.Any())
+        {
+            var selectedAssignee = await SelectFollowUpAssigneeAsync();
+            if (selectedAssignee != null)
+            {
+                routedAssigneeId = selectedAssignee.Id;
+                _db.TaskAssignments.Add(new TaskAssignment
+                {
+                    Id = Guid.NewGuid(),
+                    TaskId = task.Id,
+                    AssignedUserId = selectedAssignee.Id,
+                    CompletionPercentage = 0,
+                    AssignedAt = now
+                });
+            }
+        }
+
+        var hasPriorFailure = await _db.TaskComments.AnyAsync(c => c.TaskId == task.Id
+            && (c.Content.StartsWith(FailureLoggedMarker) || c.Content.StartsWith(FailureUpdateMarker)));
+        var marker = hasPriorFailure ? FailureUpdateMarker : FailureLoggedMarker;
+
+        _db.TaskComments.Add(new TaskComment
+        {
+            Id = Guid.NewGuid(),
+            TaskId = task.Id,
+            AuthorId = authorId,
+            Content = $"{marker} Type: {dto.FailureType} | Attempt #{dto.AttemptCount} | Reason: {dto.FailureReason} | Driver: {driverDisplay} | Recorded: {dto.Timestamp:yyyy-MM-dd HH:mm:ss} UTC",
+            CreatedAt = now
+        });
+
+        await _db.SaveChangesAsync();
+        _cache?.Remove(DmsPendingOrdersCacheKey);
+
+        var recipientIds = task.Assignments.Select(a => a.AssignedUserId).ToList();
+        if (routedAssigneeId.HasValue) recipientIds.Add(routedAssigneeId.Value);
+        if (task.CreatedById != Guid.Empty) recipientIds.Add(task.CreatedById);
+        foreach (var recipientId in recipientIds.Distinct())
+        {
+            try
+            {
+                await _notificationService.SendNotificationAsync(
+                    recipientId,
+                    NotificationType.TaskUpdated,
+                    "Delivery Failed - Follow-up Required",
+                    $"Delivery for Waybill {dto.WaybillNo} failed (Attempt #{dto.AttemptCount}): {dto.FailureReason}.",
+                    task.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to dispatch failure follow-up notification to user {UserId}", recipientId);
+            }
+        }
+
+        await _auditLogService.LogAsync(
+            null,
+            AuditActionType.Update,
+            "Task",
+            task.Id,
+            null,
+            $"Logged delivery failure for Waybill {dto.WaybillNo} on existing task (Attempt #{dto.AttemptCount}): {dto.FailureReason}",
+            "DmsIntegration");
+
+        return ApiResponseDTO<DmsFailureFollowUpResponseDTO>.Success(new DmsFailureFollowUpResponseDTO
+        {
+            FollowUpTaskId = task.Id,
+            ActionTaken = hasPriorFailure ? "AddedRemark" : "UpdatedExistingTask",
+            AssignedCoordinatorId = routedAssigneeId ?? task.Assignments.FirstOrDefault()?.AssignedUserId,
+            WaybillNo = dto.WaybillNo,
+            Message = $"Logged failure on existing task '{task.Title}'."
+        }, "Existing task updated with failure follow-up.");
+    }
+
+    /// <summary>
+    /// Integration 4 fallback: DMS reported a failure for a waybill that has no STARS task at all.
+    /// </summary>
+    private async Task<ApiResponseDTO<DmsFailureFollowUpResponseDTO>> CreateOrphanFailureFollowUpAsync(DmsFailureFollowUpDTO dto)
+    {
         var now = DateTime.UtcNow;
-        var taskNumber = TaskNumberGenerator.Generate(8);
-        var driverDisplayString = !string.IsNullOrWhiteSpace(dto.DriverId)
-            ? (!string.IsNullOrWhiteSpace(dto.DriverName) ? $"{dto.DriverName} ({dto.DriverId})" : dto.DriverId)
-            : (!string.IsNullOrWhiteSpace(dto.DriverName) ? dto.DriverName : "N/A");
+
+        if (dto.AttemptCount >= 3)
+        {
+            _logger.LogInformation("Waybill {WaybillNo} reached maximum attempts ({AttemptCount}). Prohibiting redelivery and triggering Return to Sender.", dto.WaybillNo, dto.AttemptCount);
+
+            var defaultUser = await _db.Users.FirstOrDefaultAsync(u => u.IsActive && !u.IsDeactivated && u.Role == UserRole.Coordinator)
+                           ?? await _db.Users.FirstOrDefaultAsync(u => u.IsActive && !u.IsDeactivated);
+            var rtsTask = new Backend.Models.Task
+            {
+                Id = Guid.NewGuid(),
+                TaskNumber = TaskNumberGenerator.Generate(8),
+                Title = $"Return to Sender - {dto.WaybillNo}",
+                Description = $"Maximum failed attempts ({dto.AttemptCount}) reached for Waybill {dto.WaybillNo}.\nReason: {dto.FailureReason}.\nRedelivery is not allowed. Parcel set to Return to Sender.",
+                PriorityLevel = PriorityLevel.Urgent,
+                Classification = TaskClassification.SpecialTask,
+                Status = Backend.Models.Enums.TaskStatus.Completed,
+                Deadline = now,
+                CreatedById = defaultUser?.Id ?? Guid.Empty,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            _db.Tasks.Add(rtsTask);
+
+            if (defaultUser != null)
+            {
+                _db.TaskAssignments.Add(new TaskAssignment
+                {
+                    Id = Guid.NewGuid(),
+                    TaskId = rtsTask.Id,
+                    AssignedUserId = defaultUser.Id,
+                    CompletionPercentage = 100,
+                    AssignedAt = now
+                });
+            }
+
+            await _db.SaveChangesAsync();
+            _cache?.Remove(DmsPendingOrdersCacheKey);
+
+            await SendRedeliveryDecisionToDmsAsync(
+                dto.WaybillNo,
+                "Return to Sender",
+                null,
+                "System (Auto - Max Attempts Reached)",
+                $"Max attempts ({dto.AttemptCount}) reached. Reason: {dto.FailureReason}",
+                followupTaskId: rtsTask.Id.ToString());
+
+            return ApiResponseDTO<DmsFailureFollowUpResponseDTO>.Success(new DmsFailureFollowUpResponseDTO
+            {
+                FollowUpTaskId = rtsTask.Id,
+                ActionTaken = "ReturnToSender",
+                AssignedCoordinatorId = defaultUser?.Id,
+                WaybillNo = dto.WaybillNo,
+                Message = $"Maximum failed attempts ({dto.AttemptCount}) reached. Redelivery prohibited. Parcel set to Return to Sender."
+            }, "Maximum attempts reached. Parcel set to Return to Sender.");
+        }
+
+        var selectedAssignee = await SelectFollowUpAssigneeAsync();
+        var creatorId = selectedAssignee?.Id ?? (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync());
+        var driverDisplayString = FormatDriverDisplay(dto);
 
         var description = $"Follow-up required for {dto.FailureType} on Waybill {dto.WaybillNo}.\n"
-            + (originalTask != null ? $"Original Task: {originalTask.Title} ({originalTask.Id})\n" : "")
             + $"Failure Reason: {dto.FailureReason}\n"
             + $"Attempt Count: {dto.AttemptCount}\n"
             + $"Driver: {driverDisplayString}\n\n"
@@ -3183,53 +3305,44 @@ public class DmsIntegrationService : IDmsIntegrationService
         var newTask = new Backend.Models.Task
         {
             Id = Guid.NewGuid(),
-            TaskNumber = taskNumber,
-            Title = $"Delivery Follow-up - {dto.WaybillNo}",
+            TaskNumber = TaskNumberGenerator.Generate(8),
+            Title = $"{LegacyFollowUpTitlePrefix}{dto.WaybillNo}",
             Description = description,
             PriorityLevel = dto.AttemptCount > 1 ? PriorityLevel.Urgent : PriorityLevel.High,
             Classification = TaskClassification.SpecialTask,
             Status = Backend.Models.Enums.TaskStatus.NotStarted,
             AssignmentScope = AssignmentScope.SingleEmployee,
             Deadline = now.AddDays(2),
-            AssignedDepartmentId = originalTask?.AssignedDepartmentId,
             CreatedById = creatorId,
             CreatedAt = now,
             UpdatedAt = now
         };
-
         _db.Tasks.Add(newTask);
 
         if (selectedAssignee != null)
         {
-            var assignment = new TaskAssignment
+            _db.TaskAssignments.Add(new TaskAssignment
             {
                 Id = Guid.NewGuid(),
                 TaskId = newTask.Id,
                 AssignedUserId = selectedAssignee.Id,
                 CompletionPercentage = 0,
                 AssignedAt = now
-            };
-            _db.TaskAssignments.Add(assignment);
+            });
         }
 
-        var newDetail = new TaskDeliveryDetail
+        _db.TaskDeliveryDetails.Add(new TaskDeliveryDetail
         {
             Id = Guid.NewGuid(),
             TaskId = newTask.Id,
-            RecipientName = originalDetail?.RecipientName ?? (!string.IsNullOrWhiteSpace(dto.WaybillNo) ? $"Client - {dto.WaybillNo}" : "Recipient"),
-            RecipientContact = originalDetail?.RecipientContact ?? "N/A",
-            DeliveryAddress = originalDetail?.DeliveryAddress ?? $"Delivery Address for Waybill {dto.WaybillNo}",
-            Area = originalDetail?.Area ?? string.Empty,
-            PackageDescription = originalDetail?.PackageDescription ?? $"Package for Waybill {dto.WaybillNo}",
-            SenderAddress = originalDetail?.SenderAddress,
-            SpecialInstructions = originalDetail?.SpecialInstructions,
-            TaskType = originalDetail?.TaskType ?? dto.FailureType,
-            PackageType = originalDetail?.PackageType,
-            Weight = originalDetail?.Weight,
-            ItemCount = originalDetail?.ItemCount,
-            CourierEmployeeId = dto.DriverId ?? originalDetail?.CourierEmployeeId,
-            CourierFullName = dto.DriverName ?? originalDetail?.CourierFullName,
-            DmsOrderId = originalDetail?.DmsOrderId,
+            RecipientName = $"Client - {dto.WaybillNo}",
+            RecipientContact = "N/A",
+            DeliveryAddress = $"Delivery Address for Waybill {dto.WaybillNo}",
+            Area = string.Empty,
+            PackageDescription = $"Package for Waybill {dto.WaybillNo}",
+            TaskType = dto.FailureType,
+            CourierEmployeeId = dto.DriverId,
+            CourierFullName = dto.DriverName,
             DmsWaybillNo = dto.WaybillNo,
             DmsStatus = "Failed",
             DmsRawStatus = dto.FailureType,
@@ -3238,28 +3351,20 @@ public class DmsIntegrationService : IDmsIntegrationService
             SyncStatus = "Synced",
             CreatedAt = now,
             UpdatedAt = now
-        };
-        _db.TaskDeliveryDetails.Add(newDetail);
+        });
 
-        var initialComment = new TaskComment
+        _db.TaskComments.Add(new TaskComment
         {
             Id = Guid.NewGuid(),
             TaskId = newTask.Id,
             AuthorId = creatorId,
-            Content = $"[Failure Follow-up Logged] Type: {dto.FailureType} | Attempt #{dto.AttemptCount} | Reason: {dto.FailureReason} | Driver: {driverDisplayString} | Recorded: {dto.Timestamp:yyyy-MM-dd HH:mm:ss} UTC",
+            Content = $"{FailureLoggedMarker} Type: {dto.FailureType} | Attempt #{dto.AttemptCount} | Reason: {dto.FailureReason} | Driver: {driverDisplayString} | Recorded: {dto.Timestamp:yyyy-MM-dd HH:mm:ss} UTC",
             CreatedAt = now
-        };
-        _db.TaskComments.Add(initialComment);
-
-        // Preserve Original Task: original task status must remain untouched/Completed
-        if (originalTask != null && originalTask.Status == Backend.Models.Enums.TaskStatus.Completed)
-        {
-            originalTask.Status = Backend.Models.Enums.TaskStatus.Completed;
-        }
+        });
 
         await _db.SaveChangesAsync();
+        _cache?.Remove(DmsPendingOrdersCacheKey);
 
-        // Notify Coordinator
         if (selectedAssignee != null)
         {
             try
@@ -3277,7 +3382,6 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
         }
 
-        // Audit Log
         await _auditLogService.LogAsync(
             creatorId,
             AuditActionType.Create,
@@ -3310,24 +3414,29 @@ public class DmsIntegrationService : IDmsIntegrationService
 
         dto.WaybillNo = dto.WaybillNo.Trim();
 
-        var openFollowUpTask = await _db.Tasks
-            .Include(t => t.Assignments)
-            .Where(t => t.Status != Backend.Models.Enums.TaskStatus.Completed && t.Status != Backend.Models.Enums.TaskStatus.Cancelled)
-            .Where(t => t.Title.StartsWith("Delivery Follow-up - " + dto.WaybillNo)
-                     || _db.TaskDeliveryDetails.Any(d => d.TaskId == t.Id && d.DmsWaybillNo == dto.WaybillNo))
-            .OrderByDescending(t => t.CreatedAt)
-            .FirstOrDefaultAsync();
+        var task = await ResolveDeliveryTaskAsync(null, dto.WaybillNo, explicitTaskIdWins: false);
+        var detail = task != null
+            ? await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == task.Id)
+            : null;
 
-        if (openFollowUpTask != null)
+        // Accept on an open task, or on a Completed one whose delivery is still Failed in DMS (reopen it).
+        var reopen = task != null
+            && task.Status == Backend.Models.Enums.TaskStatus.Completed
+            && string.Equals(detail?.DmsStatus, "Failed", StringComparison.OrdinalIgnoreCase);
+
+        if (task != null && (IsOpenTaskStatus(task.Status) || reopen))
         {
-            var authorId = openFollowUpTask.CreatedById != Guid.Empty
-                ? openFollowUpTask.CreatedById
+            if (reopen)
+                task.Status = Backend.Models.Enums.TaskStatus.InProgress;
+
+            var authorId = task.CreatedById != Guid.Empty
+                ? task.CreatedById
                 : (await _db.Users.Where(u => u.IsActive && !u.IsDeactivated).Select(u => u.Id).FirstOrDefaultAsync());
 
             var comment = new TaskComment
             {
                 Id = Guid.NewGuid(),
-                TaskId = openFollowUpTask.Id,
+                TaskId = task.Id,
                 AuthorId = authorId,
                 Content = $"[Recipient Redelivery Request Received]"
                     + (dto.RequestedDate.HasValue ? $" Requested Date: {dto.RequestedDate.Value:yyyy-MM-dd}." : "")
@@ -3336,16 +3445,16 @@ public class DmsIntegrationService : IDmsIntegrationService
                 CreatedAt = DateTime.UtcNow
             };
             _db.TaskComments.Add(comment);
-            openFollowUpTask.UpdatedAt = DateTime.UtcNow;
+            task.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
             _cache?.Remove(DmsPendingOrdersCacheKey);
 
             return ApiResponseDTO<StarsRedeliveryRequestResponseDTO>.Success(new StarsRedeliveryRequestResponseDTO
             {
                 WaybillNo = dto.WaybillNo,
-                FollowUpTaskId = openFollowUpTask.Id,
+                FollowUpTaskId = task.Id,
                 ActionTaken = "AppendedRequestToTask",
-                Message = $"Appended recipient request to existing follow-up task '{openFollowUpTask.Title}'."
+                Message = $"Appended recipient request to existing task '{task.Title}'."
             }, "Recipient redelivery request logged on existing task.");
         }
 
@@ -3401,19 +3510,11 @@ public class DmsIntegrationService : IDmsIntegrationService
             }
         }
 
-        // Match follow-up task via indexed DmsWaybillNo first, falling back to title prefix
-        var detail = await _db.TaskDeliveryDetails
-            .Where(d => d.DmsWaybillNo == dto.WaybillNo)
-            .OrderByDescending(d => d.CreatedAt)
-            .FirstOrDefaultAsync();
-
-        var task = detail != null
-            ? await _db.Tasks.Include(t => t.Assignments).FirstOrDefaultAsync(t => t.Id == detail.TaskId)
-            : await _db.Tasks
-                .Include(t => t.Assignments)
-                .Where(t => t.Title.StartsWith("Delivery Follow-up - " + dto.WaybillNo))
-                .OrderByDescending(t => t.CreatedAt)
-                .FirstOrDefaultAsync();
+        // Match the task: explicit TaskId (indexed PK) first, then the best task linked to the waybill
+        var task = await ResolveDeliveryTaskAsync(dto.TaskId, dto.WaybillNo, explicitTaskIdWins: true);
+        var detail = task != null
+            ? await _db.TaskDeliveryDetails.FirstOrDefaultAsync(d => d.TaskId == task.Id)
+            : null;
 
         // Server-side state-machine guard (OWASP API6): never trust UI visibility alone.
         var blockReason = await GetRedeliveryDecisionBlockReasonAsync(task, detail);
@@ -3439,7 +3540,22 @@ public class DmsIntegrationService : IDmsIntegrationService
                 detail.DmsStatus = string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase)
                     ? "Pending"
                     : (string.Equals(dto.Decision, "Return to Sender", StringComparison.OrdinalIgnoreCase) ? "Returned" : "Rejected");
+                if (string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase))
+                {
+                    detail.DmsRawStatus = "Pending";
+                    detail.DmsFailureReason = null;
+                }
                 detail.UpdatedAt = DateTime.UtcNow;
+            }
+
+            if (string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase))
+            {
+                task.Status = Backend.Models.Enums.TaskStatus.InProgress;
+                // Extend the deadline to the scheduled redelivery date so the task is not falsely Late.
+                if (dto.RedeliveryDate.HasValue && (task.RevisedDeadline ?? task.Deadline).Date < dto.RedeliveryDate.Value.Date)
+                {
+                    task.RevisedDeadline = DateTime.SpecifyKind(dto.RedeliveryDate.Value.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
+                }
             }
 
             if (string.Equals(dto.Decision, "Return to Sender", StringComparison.OrdinalIgnoreCase)
@@ -3469,6 +3585,9 @@ public class DmsIntegrationService : IDmsIntegrationService
             RedeliveryDate = dto.RedeliveryDate,
             Approver = approver,
             DmsNotified = notified,
+            TaskId = task?.Id,
+            UpdatedDmsStatus = detail?.DmsStatus,
+            RevisedDeadline = task?.RevisedDeadline,
             Message = $"Decision '{dto.Decision}' processed and dispatched to DMS (Success: {notified})."
         }, $"Decision '{dto.Decision}' processed successfully.");
     }
@@ -3534,37 +3653,86 @@ public class DmsIntegrationService : IDmsIntegrationService
     }
 
     /// <summary>
-    /// Integration 4: Evaluates open follow-up tasks past the 2-day window and marks parcels eligible for Return to Sender in DMS.
+    /// Integration 4: Evaluates failed deliveries past the 2-day redelivery window and marks parcels Return to Sender in DMS.
+    /// Covers reused Pre-Delivery tasks (latest failure comment older than the window, no later request/approval)
+    /// and legacy "Delivery Follow-up - {waybill}" tasks.
     /// </summary>
     public async Task<ApiResponseDTO<int>> CheckExpiredRedeliveryWindowsAsync()
     {
         var cutoff = DateTime.UtcNow.AddDays(-2);
-        var expiredTasks = await _db.Tasks
+
+        // Legacy follow-up tasks: unchanged rule (older than the window and never requested/approved).
+        var legacyTasks = await _db.Tasks
             .Where(t => t.Status != Backend.Models.Enums.TaskStatus.Completed && t.Status != Backend.Models.Enums.TaskStatus.Cancelled)
-            .Where(t => t.Title.StartsWith("Delivery Follow-up - ") && t.CreatedAt <= cutoff)
+            .Where(t => t.Title.StartsWith(LegacyFollowUpTitlePrefix) && t.CreatedAt <= cutoff)
             .ToListAsync();
 
-        if (expiredTasks.Count == 0)
+        var legacyIds = legacyTasks.Select(t => t.Id).ToList();
+        var protectedTaskIds = legacyIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await _db.TaskComments
+                .AsNoTracking()
+                .Where(c => legacyIds.Contains(c.TaskId)
+                         && (c.Content.Contains("[Coordinator Decision: Approved]")
+                          || c.Content.Contains("[Recipient Redelivery Request Received]")))
+                .Select(c => c.TaskId)
+                .Distinct()
+                .ToListAsync())
+                .ToHashSet();
+
+        var tasksToExpire = legacyTasks.Where(t => !protectedTaskIds.Contains(t.Id)).ToList();
+
+        // Reused Pre-Delivery / delivery tasks that are Failed in DMS.
+        var failedTaskIds = await _db.TaskDeliveryDetails
+            .Where(d => d.DmsStatus == "Failed" && d.Task != null
+                     && d.Task.Status != Backend.Models.Enums.TaskStatus.Completed
+                     && d.Task.Status != Backend.Models.Enums.TaskStatus.Cancelled
+                     && !d.Task.Title.StartsWith(LegacyFollowUpTitlePrefix))
+            .Select(d => d.TaskId)
+            .ToListAsync();
+
+        if (failedTaskIds.Count > 0)
         {
-            return ApiResponseDTO<int>.Success(0, "Processed 0 expired redelivery windows.");
+            var markers = await _db.TaskComments
+                .AsNoTracking()
+                .Where(c => failedTaskIds.Contains(c.TaskId)
+                         && (c.Content.StartsWith(FailureLoggedMarker)
+                          || c.Content.StartsWith(FailureUpdateMarker)
+                          || c.Content.StartsWith(RedeliveryRequestMarker)
+                          || c.Content.StartsWith("[Coordinator Decision: Approved]")))
+                .Select(c => new { c.TaskId, c.Content, c.CreatedAt })
+                .ToListAsync();
+
+            var expiredIds = markers
+                .GroupBy(m => m.TaskId)
+                .Where(g =>
+                {
+                    var failures = g.Where(m => m.Content.StartsWith(FailureLoggedMarker) || m.Content.StartsWith(FailureUpdateMarker)).ToList();
+                    if (failures.Count == 0) return false;
+                    var lastFailureAt = failures.Max(m => m.CreatedAt);
+                    return lastFailureAt <= cutoff
+                        && !g.Any(m => !failures.Contains(m) && m.CreatedAt >= lastFailureAt);
+                })
+                .Select(g => g.Key)
+                .ToList();
+
+            if (expiredIds.Count > 0)
+            {
+                tasksToExpire.AddRange(await _db.Tasks.Where(t => expiredIds.Contains(t.Id)).ToListAsync());
+            }
         }
 
-        var expiredTaskIds = expiredTasks.Select(t => t.Id).ToList();
-        var protectedTaskIds = (await _db.TaskComments
-            .AsNoTracking()
-            .Where(c => expiredTaskIds.Contains(c.TaskId)
-                     && (c.Content.Contains("[Coordinator Decision: Approved]")
-                      || c.Content.Contains("[Recipient Redelivery Request Received]")))
-            .Select(c => c.TaskId)
-            .Distinct()
-            .ToListAsync())
-            .ToHashSet();
-
-        var tasksToExpire = expiredTasks.Where(t => !protectedTaskIds.Contains(t.Id)).ToList();
         if (tasksToExpire.Count == 0)
         {
             return ApiResponseDTO<int>.Success(0, "Processed 0 expired redelivery windows.");
         }
+
+        var expireIds = tasksToExpire.Select(t => t.Id).ToList();
+        var detailsByTask = (await _db.TaskDeliveryDetails
+            .Where(d => expireIds.Contains(d.TaskId))
+            .ToListAsync())
+            .GroupBy(d => d.TaskId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         using var throttle = new SemaphoreSlim(4, 4);
         await System.Threading.Tasks.Task.WhenAll(tasksToExpire.Select(async task =>
@@ -3572,7 +3740,9 @@ public class DmsIntegrationService : IDmsIntegrationService
             await throttle.WaitAsync();
             try
             {
-                var waybillNo = task.Title.Replace("Delivery Follow-up - ", "").Trim();
+                var waybillNo = detailsByTask.TryGetValue(task.Id, out var d) && !string.IsNullOrWhiteSpace(d.DmsWaybillNo)
+                    ? d.DmsWaybillNo.Trim()
+                    : task.Title.Replace(LegacyFollowUpTitlePrefix, "").Trim();
                 await SendRedeliveryDecisionToDmsAsync(
                     waybillNo,
                     "Return to Sender",
@@ -3601,9 +3771,16 @@ public class DmsIntegrationService : IDmsIntegrationService
             });
             task.Status = Backend.Models.Enums.TaskStatus.Completed;
             task.UpdatedAt = now;
+
+            if (detailsByTask.TryGetValue(task.Id, out var detail))
+            {
+                detail.DmsStatus = "Returned";
+                detail.UpdatedAt = now;
+            }
         }
 
         await _db.SaveChangesAsync();
+        _cache?.Remove(DmsPendingOrdersCacheKey);
 
         return ApiResponseDTO<int>.Success(tasksToExpire.Count, $"Processed {tasksToExpire.Count} expired redelivery windows.");
     }

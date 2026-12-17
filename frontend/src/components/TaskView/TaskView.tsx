@@ -342,20 +342,39 @@ export interface ParsedDmsFollowUpInfo {
     actionRequired?: string;
 }
 
+// Integration 4 comment markers written by STARS on the delivery task (the original Pre-Delivery task
+// is reused in place for failure follow-up, so these markers are what identify its failure history).
+const FOLLOW_UP_COMMENT_MARKERS = [
+    '[Failure Follow-up Logged]',
+    '[Failure Follow-up Update]',
+    '[Recipient Redelivery Request Received]',
+    '[Coordinator Decision:',
+    '[Return to Sender]',
+];
+
+const commentText = (c: any): string => String(c?.content ?? c?.message ?? '');
+
 export const parseDmsFollowUp = (
     title?: string,
     desc?: string,
-    deliveryDetail?: TaskDeliveryDetailData | null
+    deliveryDetail?: TaskDeliveryDetailData | null,
+    comments?: any[]
 ): ParsedDmsFollowUpInfo | null => {
     const rawTitle = title || '';
     const rawDesc = desc || '';
-    const isFollowUp = rawTitle.startsWith('Delivery Follow-up - ')
+    const isLegacyFollowUp = rawTitle.startsWith('Delivery Follow-up - ')
         || rawTitle.includes('[Delivery Follow-up]')
         || rawDesc.includes('Follow-up required for Failed Delivery')
         || rawDesc.includes('Follow-up required for Failed Pickup')
         || (deliveryDetail?.dmsStatus === 'Failed' && rawTitle.toLowerCase().includes('follow-up'));
 
-    if (!isFollowUp) return null;
+    const commentTexts = (comments || []).map(commentText);
+    const loggedComment = commentTexts.find(t => t.startsWith('[Failure Follow-up Logged]'));
+    const hasFailureHistory = commentTexts.some(t => FOLLOW_UP_COMMENT_MARKERS.some(m => t.includes(m)));
+    const isFailedDelivery = String(deliveryDetail?.dmsStatus || '').trim().toLowerCase() === 'failed';
+
+    // A reused Pre-Delivery task is a follow-up while DMS reports Failed, or once it carries failure history.
+    if (!isLegacyFollowUp && !isFailedDelivery && !hasFailureHistory) return null;
 
     let waybillNo = '';
     const waybillTitleMatch = rawTitle.match(/Delivery Follow-up\s*-\s*\[?([A-Za-z0-9-_]+)\]?/i);
@@ -370,21 +389,33 @@ export const parseDmsFollowUp = (
         waybillNo = 'N/A';
     }
 
+    // Pre-Delivery descriptions carry no failure details: read them from the first logged failure
+    // (they stay accurate after dmsStatus recovers from Failed to Pending / In Transit / Delivered).
+    const logged = !isLegacyFollowUp && loggedComment ? loggedComment : '';
+    const loggedType = logged.match(/Type:\s*([^|\n]+)/i)?.[1]?.trim();
+    const loggedReason = logged.match(/Reason:\s*([^|\n]+)/i)?.[1]?.trim();
+    const loggedDriver = logged.match(/Driver:\s*([^|\n]+)/i)?.[1]?.trim();
+
     let failureType = 'Failed Delivery';
-    const typeMatch = rawDesc.match(/Follow-up required for (Failed Delivery|Failed Pickup)/i)
-        || rawDesc.match(/Type:\s*([^|\n]+)/i);
+    const typeMatch = isLegacyFollowUp
+        ? (rawDesc.match(/Follow-up required for (Failed Delivery|Failed Pickup)/i) || rawDesc.match(/Type:\s*([^|\n]+)/i))
+        : null;
     if (typeMatch) {
         failureType = typeMatch[1].trim();
-    } else if (deliveryDetail?.dmsRawStatus) {
+    } else if (loggedType) {
+        failureType = loggedType;
+    } else if (deliveryDetail?.dmsRawStatus && (isLegacyFollowUp || isFailedDelivery)) {
         failureType = deliveryDetail.dmsRawStatus;
-    } else if (rawDesc.toLowerCase().includes('pickup')) {
+    } else if (isLegacyFollowUp && rawDesc.toLowerCase().includes('pickup')) {
         failureType = 'Failed Pickup';
     }
 
     let failureReason = '';
-    const reasonMatch = rawDesc.match(/Failure Reason:\s*([^\n]+)/i);
+    const reasonMatch = isLegacyFollowUp ? rawDesc.match(/Failure Reason:\s*([^\n]+)/i) : null;
     if (reasonMatch) {
         failureReason = reasonMatch[1].trim();
+    } else if (loggedReason) {
+        failureReason = loggedReason;
     } else if (deliveryDetail?.dmsFailureReason) {
         failureReason = deliveryDetail.dmsFailureReason;
     } else {
@@ -392,9 +423,9 @@ export const parseDmsFollowUp = (
     }
 
     let attemptCount = 1;
-    const attemptMatch = rawDesc.match(/Attempt Count:\s*(\d+)/i)
+    const attemptMatch = !isLegacyFollowUp ? null : (rawDesc.match(/Attempt Count:\s*(\d+)/i)
         || rawDesc.match(/Attempt\s*#?(\d+)/i)
-        || rawTitle.match(/Attempt\s*#?(\d+)/i);
+        || rawTitle.match(/Attempt\s*#?(\d+)/i));
     if (attemptMatch) {
         attemptCount = parseInt(attemptMatch[1], 10) || 1;
     }
@@ -403,9 +434,11 @@ export const parseDmsFollowUp = (
     }
 
     let driverDisplay = '';
-    const driverMatch = rawDesc.match(/Driver:\s*([^\n]+)/i);
+    const driverMatch = isLegacyFollowUp ? rawDesc.match(/Driver:\s*([^\n]+)/i) : null;
     if (driverMatch) {
         driverDisplay = driverMatch[1].trim();
+    } else if (loggedDriver && loggedDriver.toUpperCase() !== 'N/A') {
+        driverDisplay = loggedDriver;
     } else if (deliveryDetail?.courierFullName || deliveryDetail?.courierEmployeeId) {
         driverDisplay = deliveryDetail.courierFullName
             ? `${deliveryDetail.courierFullName} (${deliveryDetail.courierEmployeeId || ''})`.trim()
@@ -747,9 +780,10 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [showPodModal, setShowPodModal] = useState(false);
 
     // ─── DMS Delivery Follow-up (Integration 4) ──────────────────────────────────
+    const [followUpComments, setFollowUpComments] = useState<any[]>([]);
     const dmsFollowUp = useMemo(
-        () => parseDmsFollowUp(task.taskTitle, task.taskDescription, deliveryDetail),
-        [task.taskTitle, task.taskDescription, deliveryDetail]
+        () => parseDmsFollowUp(task.taskTitle, task.taskDescription, deliveryDetail, followUpComments),
+        [task.taskTitle, task.taskDescription, deliveryDetail, followUpComments]
     );
 
     const handleNavigateToDmsTracker = useCallback(() => {
@@ -775,32 +809,49 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [submittingDecision, setSubmittingDecision] = useState<boolean>(false);
     const [decisionError, setDecisionError] = useState<string | null>(null);
     const [decisionSuccess, setDecisionSuccess] = useState<string | null>(null);
-    const [followUpComments, setFollowUpComments] = useState<any[]>([]);
     const [loadingFollowUpComments, setLoadingFollowUpComments] = useState<boolean>(false);
 
-    const fetchFollowUpComments = useCallback(async () => {
-        if (!task.taskId) return;
-        try {
-            setLoadingFollowUpComments(true);
-            const res = await api.get(`/api/tasks/${task.taskId}/comments`);
-            const items = res.data?.isSuccess && Array.isArray(res.data?.data?.items)
-                ? res.data.data.items
-                : Array.isArray(res.data?.data)
-                    ? res.data.data
-                    : [];
-            setFollowUpComments(items);
-        } catch {
-            // fallback gracefully
-        } finally {
-            setLoadingFollowUpComments(false);
+    // One comments request feeds both the follow-up timeline and the cancellation-reason fallback in
+    // fetchDeliveryDetail: concurrent callers share the in-flight request and a result younger than
+    // COMMENTS_REUSE_MS is reused. `force` (after a decision) always refetches.
+    const commentsRequestRef = useRef<{ taskId: string; at: number; promise: Promise<any[]> } | null>(null);
+    const loadTaskComments = useCallback((force: boolean = false): Promise<any[]> => {
+        if (!task.taskId) return Promise.resolve([]);
+        const cached = commentsRequestRef.current;
+        if (!force && cached && cached.taskId === task.taskId && Date.now() - cached.at < 5000) {
+            return cached.promise;
         }
+        const promise = (async () => {
+            try {
+                setLoadingFollowUpComments(true);
+                const res = await api.get(`/api/tasks/${task.taskId}/comments`);
+                const items = res.data?.isSuccess && Array.isArray(res.data?.data?.items)
+                    ? res.data.data.items
+                    : Array.isArray(res.data?.data)
+                        ? res.data.data
+                        : [];
+                setFollowUpComments(items);
+                return items as any[];
+            } catch {
+                return [] as any[];
+            } finally {
+                setLoadingFollowUpComments(false);
+            }
+        })();
+        commentsRequestRef.current = { taskId: task.taskId, at: Date.now(), promise };
+        return promise;
     }, [task.taskId]);
+    const fetchFollowUpComments = useCallback(() => loadTaskComments(true), [loadTaskComments]);
 
+    // Comments are needed for any DMS delivery task (a reused Pre-Delivery task is only recognised as a
+    // follow-up through its failure comments) and for legacy "Delivery Follow-up" tasks; other tasks make no call.
+    const needsDmsComments = Boolean(deliveryDetail?.dmsWaybillNo)
+        || Boolean(parseDmsFollowUp(task.taskTitle, task.taskDescription, deliveryDetail));
     useEffect(() => {
-        if (dmsFollowUp) {
-            fetchFollowUpComments();
+        if (needsDmsComments) {
+            loadTaskComments();
         }
-    }, [dmsFollowUp, fetchFollowUpComments]);
+    }, [needsDmsComments, deliveryDetail, loadTaskComments]);
 
     const effectiveAttemptCount = useMemo(() => {
         let count = dmsFollowUp?.attemptCount || 1;
@@ -850,12 +901,14 @@ const TaskView: React.FC<TaskViewProps> = ({
             || 'Coordinator Juan Cruz';
 
         const payload: {
+            taskId: string;
             waybillNo: string;
             decision: string;
             redeliveryDate?: string;
             approver: string;
             remarks?: string;
         } = {
+            taskId: task.taskId,
             waybillNo: dmsFollowUp.waybillNo,
             decision: decisionOption,
             approver: approverName,
@@ -881,6 +934,22 @@ const TaskView: React.FC<TaskViewProps> = ({
                             taskStatus: 'Completed',
                         });
                     }
+                } else if (decisionOption === 'Approved') {
+                    // The same task goes back to Pending with an extended deadline: apply the response
+                    // locally so no extra delivery-details fetch is needed.
+                    const result = res.data?.data;
+                    setDeliveryDetail(prev => prev ? {
+                        ...prev,
+                        dmsStatus: result?.updatedDmsStatus || 'Pending',
+                        dmsRawStatus: 'Pending',
+                        dmsFailureReason: undefined,
+                    } : prev);
+                    setLocalStatus('In Progress');
+                    onUpdate?.({
+                        ...task,
+                        taskStatus: 'In Progress',
+                        dueAt: result?.revisedDeadline || task.dueAt,
+                    });
                 }
                 fetchFollowUpComments();
             } else {
@@ -1678,8 +1747,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                 const combinedStatus = `${data.dmsStatus || ''} ${data.dmsRawStatus || ''}`.toLowerCase();
                 if (!resolvedFailureReason && (combinedStatus.includes('cancel') || combinedStatus.includes('fail') || (task.taskTitle || '').toLowerCase().includes('cancel') || task.taskStatus === 'Cancelled')) {
                     try {
-                        const cRes = await api.get<any>(`/api/tasks/${task.taskId}/comments`);
-                        const cList = cRes?.data?.data?.items ?? cRes?.data?.data ?? cRes?.data;
+                        const cList = await loadTaskComments();
                         if (Array.isArray(cList)) {
                             const cancelComment = cList.find((c: any) => {
                                 const text = c?.content ?? c?.message ?? '';
@@ -1752,7 +1820,7 @@ const TaskView: React.FC<TaskViewProps> = ({
         } finally {
             if (!silent) setDeliveryLoading(false);
         }
-    }, [task.taskId, task.assignees, task.assignedEmployee, (task as any).deliveryDetails]);
+    }, [task.taskId, task.assignees, task.assignedEmployee, (task as any).deliveryDetails, loadTaskComments]);
 
     useEffect(() => {
         fetchDeliveryDetail(false);
