@@ -725,6 +725,7 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [showHold, setShowHold] = useState(false);
     const [holdReason, setHoldReason] = useState('');
     const [holding, setHolding] = useState(false);
+    const [holdError, setHoldError] = useState('');
     const [showResume, setShowResume] = useState(false);
     const [revisedDeadline, setRevisedDeadline] = useState('');
     const [resuming, setResuming] = useState(false);
@@ -2193,7 +2194,7 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [isChatPanelOpen, setIsChatPanelOpen] = useState(false);
 
     const currentUser = getTabAuthItem('employeeName') ?? 'Admin';
-    const userRole = getTabAuthItem('userRole') ?? '';
+    const userRole = getTabAuthItem('userRole') || getTabAuthItem('role') || '';
     const isCoordOrManager = userRole === 'Coordinator' || userRole === 'Manager';
     const isCoordinator = userRole === 'Coordinator';
     const isEmployee = ['Dispatcher', 'Encoder', 'Courier', 'Accountant'].includes(userRole);
@@ -2460,8 +2461,8 @@ const TaskView: React.FC<TaskViewProps> = ({
                                 <Pencil size={13} /> Edit
                             </button>
                         )}
-                        {isCoordOrManager && effectiveStatus !== 'Completed' && effectiveStatus !== 'Cancelled' && effectiveStatus !== 'On Hold' && (
-                            <button className="tv-btn tv-btn-outline" onClick={() => setShowHold(true)}>
+                        {isCoordOrManager && (localStatus === 'Not Started' || localStatus === 'In Progress') && (
+                            <button className="tv-btn tv-btn-outline" onClick={() => { setHoldError(''); setShowHold(true); }}>
                                 <Clock size={13} /> Hold
                             </button>
                         )}
@@ -4602,7 +4603,7 @@ const TaskView: React.FC<TaskViewProps> = ({
             )}
 
             {showHold && (
-                <div className="tv-modal-overlay" onClick={() => !holding && setShowHold(false)}>
+                <div className="tv-modal-overlay" onClick={() => { if (!holding) { setShowHold(false); setHoldError(''); } }}>
                     <div className="tv-modal" onClick={e => e.stopPropagation()}>
                         <div className="tv-modal-header">
                             <div className="tv-modal-icon tv-modal-icon-warning">
@@ -4617,26 +4618,36 @@ const TaskView: React.FC<TaskViewProps> = ({
                             className="tv-modal-textarea"
                             placeholder="Reason for holding this task (required)..."
                             value={holdReason}
-                            onChange={e => setHoldReason(e.target.value)}
+                            onChange={e => { setHoldReason(e.target.value); if (holdError) setHoldError(''); }}
+                            maxLength={500}
                             rows={3}
                             autoFocus
                         />
+                        {holdError && (
+                            <div role="alert" style={{ margin: '0 24px 12px', padding: '8px 12px', borderRadius: 6, background: '#fef2f2', color: '#dc2626', fontSize: 12.5, border: '1px solid #fecaca' }}>
+                                {holdError}
+                            </div>
+                        )}
                         <div className="tv-modal-actions">
-                            <button className="tv-btn tv-btn-outline" onClick={() => { setShowHold(false); setHoldReason(''); }} disabled={holding}>Cancel</button>
+                            <button className="tv-btn tv-btn-outline" onClick={() => { setShowHold(false); setHoldReason(''); setHoldError(''); }} disabled={holding}>Cancel</button>
                             <button className="tv-btn tv-btn-warning"
                                 onClick={async () => {
                                     if (!holdReason.trim()) return;
+                                    setHoldError('');
                                     setHolding(true);
                                     try {
                                         await api.patch(`/api/Task/${task.taskId}/hold`, { holdReason: holdReason.trim() });
                                         setLocalStatus('On Hold');
                                         setShowHold(false);
                                         setHoldReason('');
+                                        toastSuccess('Task placed on hold.');
                                         // Propagate to the parent so the task list
                                         // reflects On Hold right away.
                                         onUpdate?.({ ...task, taskStatus: 'On Hold' });
                                     } catch (err: any) {
-                                        console.error(err);
+                                        const msg = err?.response?.data?.message || err?.response?.data?.Message || err?.response?.data?.title || err?.message || 'Failed to place task on hold.';
+                                        setHoldError(msg);
+                                        toastError(msg);
                                     } finally { setHolding(false); }
                                 }}
                                 disabled={!holdReason.trim() || holding}>
