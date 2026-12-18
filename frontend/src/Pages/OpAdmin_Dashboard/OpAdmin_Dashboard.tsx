@@ -7685,155 +7685,88 @@ export const ReportsTab: React.FC<{
                             </div>
                         )}
 
-                        {prData && !prError && !prNoRecords && (
-                            <>
-                                {/* Part 2: The 5 KPIs Row or Single Employee Focus */}
-                                {selectedPrEmp ? (
-                                    <div className="card" style={{ marginTop: 16, borderLeft: '4px solid #4318ff' }}>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                                                <button
-                                                    className="btn btn-secondary btn-sm"
-                                                    onClick={() => setSelectedPrEmpId('')}
-                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                                                >
-                                                    <ArrowLeft size={14} /> All Employees Overview
-                                                </button>
-                                                <div>
-                                                    {selectedPrEmp.completionRate >= 90 && selectedPrEmp.onTimeRate >= 90 ? (
-                                                        <span className="report-pill success" style={{ padding: '4px 10px', fontSize: 11.5 }}>
-                                                            🌟 Top Performer (Exceeding SLA)
-                                                        </span>
-                                                    ) : selectedPrEmp.slaBreachRate > 15 ? (
-                                                        <span className="report-pill danger" style={{ padding: '4px 10px', fontSize: 11.5 }}>
-                                                            ⚠️ High SLA Breach Risk (Needs Coaching)
-                                                        </span>
-                                                    ) : (
-                                                        <span className="report-pill blue" style={{ padding: '4px 10px', fontSize: 11.5 }}>
-                                                            👍 Reliable &amp; Consistent Output
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <div>
-                                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                                                    <span>👤 {selectedPrEmp.employeeName}</span>
-                                                    <span className="report-pill teal">{selectedPrEmp.role || 'Member'}</span>
-                                                    <span className="report-pill blue">{selectedPrEmp.department}</span>
-                                                </h3>
-                                                <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginTop: 3 }}>
-                                                    Single Employee Performance History over {prData.period} Period ({prData.dateRangeStart?.split('T')[0]} to {prData.dateRangeEnd?.split('T')[0]})
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                        {/* Individual 5 KPIs */}
-                                        <div className="stats-row stats-row-5">
-                                            <StatusCard
-                                                icon={<BarChart3 size={18} />}
-                                                variant="teal"
-                                                label="1. COMPLETION RATE"
-                                                value={`${selectedPrEmp.completionRate ?? 0}%`}
-                                                subtext={`${selectedPrEmp.totalCompleted} of ${selectedPrEmp.totalAssigned} assigned`}
-                                            />
-                                            <StatusCard
-                                                icon={<CheckCircle2 size={18} />}
-                                                variant="success"
-                                                label="2. ON-TIME RATE"
-                                                value={`${selectedPrEmp.onTimeRate ?? 0}%`}
-                                                subtext="Delivered within SLA"
-                                            />
-                                            <StatusCard
-                                                icon={<AlertCircle size={18} />}
-                                                variant="danger"
-                                                label="3. SLA BREACH RATE"
-                                                value={`${selectedPrEmp.slaBreachRate ?? 0}%`}
-                                                subtext="Tasks missed deadline"
-                                            />
-                                            <StatusCard
-                                                icon={<RotateCcw size={18} />}
-                                                variant="warning"
-                                                label="4. REWORK RATE"
-                                                value={`${selectedPrEmp.reworkRate ?? 0}%`}
-                                                subtext="Tasks revised"
-                                            />
-                                            <StatusCard
-                                                icon={<ClipboardList size={18} />}
-                                                variant="teal"
-                                                label="5. TOTAL OUTPUT"
-                                                value={selectedPrEmp.totalCompleted}
-                                                subtext="Completed tasks"
-                                            />
-                                        </div>
-
-                                        {/* Visual Chart for this Employee */}
-                                        <div className="report-charts-grid" style={{ marginTop: 16 }}>
-                                            <div className="card" style={{ background: 'var(--bg-secondary, #fafbfc)' }}>
-                                                <div className="card-header-layout">
-                                                    <h4 style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>Individual Quality &amp; Efficiency Breakdown</h4>
-                                                    <span className="report-pill teal">5 Core KPI Benchmark</span>
-                                                </div>
-                                                <div className="report-chart-box" style={{ height: 210, minHeight: 210 }}>
-                                                    <ResponsiveContainer width="100%" height="100%">
-                                                        <BarChart data={[
-                                                            { name: 'Completion', rate: selectedPrEmp.completionRate || 0, fill: '#05cd99' },
-                                                            { name: 'On-Time', rate: selectedPrEmp.onTimeRate || 0, fill: '#0284c7' },
-                                                            { name: 'SLA Breach', rate: selectedPrEmp.slaBreachRate || 0, fill: '#ee5d50' },
-                                                            { name: 'Rework', rate: selectedPrEmp.reworkRate || 0, fill: '#ffb547' },
-                                                        ]} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                                                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                                            <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                                            <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
-                                                            <Tooltip formatter={(val: any) => [`${val}%`, 'Score']} />
-                                                            <Bar dataKey="rate" radius={[4, 4, 0, 0]}>
-                                                                {[
-                                                                    <Cell key="ic0" fill="#05cd99" />,
-                                                                    <Cell key="ic1" fill="#0284c7" />,
-                                                                    <Cell key="ic2" fill="#ee5d50" />,
-                                                                    <Cell key="ic3" fill="#ffb547" />
-                                                                ]}
-                                                            </Bar>
-                                                        </BarChart>
-                                                    </ResponsiveContainer>
-                                                </div>
-                                            </div>
-
-                                            <div className="card" style={{ background: 'var(--bg-secondary, #fafbfc)' }}>
-                                                <div className="card-header-layout">
-                                                    <h4 style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>Workload &amp; Delivery Ratio</h4>
-                                                    <span className="report-pill blue">Volume Breakdown</span>
-                                                </div>
-                                                <div className="report-chart-box" style={{ height: 210, minHeight: 210 }}>
-                                                    <ResponsiveContainer width="100%" height="100%">
-                                                        <BarChart data={[
-                                                            { name: 'Assigned', count: selectedPrEmp.totalAssigned || 0, fill: '#4318ff' },
-                                                            { name: 'Completed', count: selectedPrEmp.totalCompleted || 0, fill: '#05cd99' },
-                                                            { name: 'Remaining / Active', count: Math.max(0, (selectedPrEmp.totalAssigned || 0) - (selectedPrEmp.totalCompleted || 0)), fill: '#ffb547' },
-                                                        ]} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                                                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                                            <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                                            <YAxis tick={{ fontSize: 11 }} />
-                                                            <Tooltip formatter={(val: any) => [`${val} tasks`, 'Count']} />
-                                                            <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                                                                {[
-                                                                    <Cell key="wb0" fill="#4318ff" />,
-                                                                    <Cell key="wb1" fill="#05cd99" />,
-                                                                    <Cell key="wb2" fill="#ffb547" />
-                                                                ]}
-                                                            </Bar>
-                                                        </BarChart>
-                                                    </ResponsiveContainer>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                            ) : null}
-
-                        </>
-                    )}
                     </div>
                     <div className="report-two-col-right">
-                    {prData && !prError && !prNoRecords && !selectedPrEmp && (
+                    {prData && !prError && !prNoRecords && (
+                        selectedPrEmp ? (
+                            <div className="card" style={{ borderLeft: '4px solid #4318ff' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                        <button
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => setSelectedPrEmpId('')}
+                                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                        >
+                                            <ArrowLeft size={14} /> All Employees Overview
+                                        </button>
+                                        <div>
+                                            {selectedPrEmp.completionRate >= 90 && selectedPrEmp.onTimeRate >= 90 ? (
+                                                <span className="report-pill success" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                                                    🌟 Top Performer (Exceeding SLA)
+                                                </span>
+                                            ) : selectedPrEmp.slaBreachRate > 15 ? (
+                                                <span className="report-pill danger" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                                                    ⚠️ High SLA Breach Risk (Needs Coaching)
+                                                </span>
+                                            ) : (
+                                                <span className="report-pill blue" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                                                    👍 Reliable &amp; Consistent Output
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                            <span>👤 {selectedPrEmp.employeeName}</span>
+                                            <span className="report-pill teal">{selectedPrEmp.role || 'Member'}</span>
+                                            <span className="report-pill blue">{selectedPrEmp.department}</span>
+                                        </h3>
+                                        <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginTop: 3 }}>
+                                            Single Employee Performance History over {prData.period} Period ({prData.dateRangeStart?.split('T')[0]} to {prData.dateRangeEnd?.split('T')[0]})
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {/* Individual 5 KPIs */}
+                                <div className="stats-row stats-row-5">
+                                    <StatusCard
+                                        icon={<BarChart3 size={18} />}
+                                        variant="teal"
+                                        label="1. COMPLETION RATE"
+                                        value={`${selectedPrEmp.completionRate ?? 0}%`}
+                                        subtext={`${selectedPrEmp.totalCompleted} of ${selectedPrEmp.totalAssigned} assigned`}
+                                    />
+                                    <StatusCard
+                                        icon={<CheckCircle2 size={18} />}
+                                        variant="success"
+                                        label="2. ON-TIME RATE"
+                                        value={`${selectedPrEmp.onTimeRate ?? 0}%`}
+                                        subtext="Delivered within SLA"
+                                    />
+                                    <StatusCard
+                                        icon={<AlertCircle size={18} />}
+                                        variant="danger"
+                                        label="3. SLA BREACH RATE"
+                                        value={`${selectedPrEmp.slaBreachRate ?? 0}%`}
+                                        subtext="Tasks missed deadline"
+                                    />
+                                    <StatusCard
+                                        icon={<RotateCcw size={18} />}
+                                        variant="warning"
+                                        label="4. REWORK RATE"
+                                        value={`${selectedPrEmp.reworkRate ?? 0}%`}
+                                        subtext="Tasks revised"
+                                    />
+                                    <StatusCard
+                                        icon={<ClipboardList size={18} />}
+                                        variant="teal"
+                                        label="5. TOTAL OUTPUT"
+                                        value={selectedPrEmp.totalCompleted}
+                                        subtext="Completed tasks"
+                                    />
+                                </div>
+                            </div>
+                        ) : (
                         <div className="stats-row stats-row-5">
                             <StatusCard
                                 icon={<BarChart3 size={18} />}
@@ -7871,11 +7804,73 @@ export const ReportsTab: React.FC<{
                                 subtext="Finished output"
                             />
                         </div>
+                        )
                     )}
                     </div>
 
                     {prData && !prError && !prNoRecords && (
                         <>
+                            {selectedPrEmp && (
+                                <div className="report-charts-grid report-full-width-span">
+                                    <div className="card" style={{ background: 'var(--bg-secondary, #fafbfc)' }}>
+                                        <div className="card-header-layout">
+                                            <h4 style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>Individual Quality &amp; Efficiency Breakdown</h4>
+                                            <span className="report-pill teal">5 Core KPI Benchmark</span>
+                                        </div>
+                                        <div className="report-chart-box" style={{ height: 210, minHeight: 210 }}>
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart data={[
+                                                    { name: 'Completion', rate: selectedPrEmp.completionRate || 0, fill: '#05cd99' },
+                                                    { name: 'On-Time', rate: selectedPrEmp.onTimeRate || 0, fill: '#0284c7' },
+                                                    { name: 'SLA Breach', rate: selectedPrEmp.slaBreachRate || 0, fill: '#ee5d50' },
+                                                    { name: 'Rework', rate: selectedPrEmp.reworkRate || 0, fill: '#ffb547' },
+                                                ]} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                                                    <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+                                                    <Tooltip formatter={(val: any) => [`${val}%`, 'Score']} />
+                                                    <Bar dataKey="rate" radius={[4, 4, 0, 0]}>
+                                                        {[
+                                                            <Cell key="ic0" fill="#05cd99" />,
+                                                            <Cell key="ic1" fill="#0284c7" />,
+                                                            <Cell key="ic2" fill="#ee5d50" />,
+                                                            <Cell key="ic3" fill="#ffb547" />
+                                                        ]}
+                                                    </Bar>
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
+                                    </div>
+
+                                    <div className="card" style={{ background: 'var(--bg-secondary, #fafbfc)' }}>
+                                        <div className="card-header-layout">
+                                            <h4 style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>Workload &amp; Delivery Ratio</h4>
+                                            <span className="report-pill blue">Volume Breakdown</span>
+                                        </div>
+                                        <div className="report-chart-box" style={{ height: 210, minHeight: 210 }}>
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart data={[
+                                                    { name: 'Assigned', count: selectedPrEmp.totalAssigned || 0, fill: '#4318ff' },
+                                                    { name: 'Completed', count: selectedPrEmp.totalCompleted || 0, fill: '#05cd99' },
+                                                    { name: 'Remaining / Active', count: Math.max(0, (selectedPrEmp.totalAssigned || 0) - (selectedPrEmp.totalCompleted || 0)), fill: '#ffb547' },
+                                                ]} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                                                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                                                    <YAxis tick={{ fontSize: 11 }} />
+                                                    <Tooltip formatter={(val: any) => [`${val} tasks`, 'Count']} />
+                                                    <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                                                        {[
+                                                            <Cell key="wb0" fill="#4318ff" />,
+                                                            <Cell key="wb1" fill="#05cd99" />,
+                                                            <Cell key="wb2" fill="#ffb547" />
+                                                        ]}
+                                                    </Bar>
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                             {!selectedPrEmp && (
                                 <div className="report-charts-grid report-full-width-span">
                                     <div className="card">
