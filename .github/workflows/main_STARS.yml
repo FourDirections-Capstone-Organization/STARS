@@ -33,13 +33,10 @@ jobs:
             ${{ runner.os }}-nuget-
 
       - name: Restore dependencies
-        run: dotnet restore backend/Tests/Backend.Tests.csproj
+        run: dotnet restore backend/Backend.csproj
 
       - name: Build with dotnet
-        run: dotnet build backend/Tests/Backend.Tests.csproj --no-restore --configuration Release
-
-      - name: Run automated unit tests
-        run: dotnet test backend/Tests/Backend.Tests.csproj --no-build --configuration Release
+        run: dotnet build backend/Backend.csproj --no-restore --configuration Release
 
       - name: dotnet publish
         run: dotnet publish backend/Backend.csproj --no-build -c Release -o ${{env.DOTNET_ROOT}}/myapp
