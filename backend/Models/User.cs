@@ -88,6 +88,8 @@ public class User
     public bool IsArchived { get; set; } = false;
     public DateTime? ArchivedAt { get; set; }
     public bool IsEmailVerified { get; set; } = false;
+    public bool EmailNotificationsEnabled { get; set; } = false;
+    public bool EmailNotificationsPrompted { get; set; } = false;
     public bool IsPasswordChanged { get; set; } = false;
     /// <summary>
     /// When the current temporary password stops working (NIST SP 800-63B-4 / OWASP ASVS 2.3). Set when

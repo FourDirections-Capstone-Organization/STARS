@@ -983,6 +983,8 @@ public class AuthService : IAuthService
             IsActive = user.IsActive,
             IsDeactivated = user.IsDeactivated,
             IsEmailVerified = user.IsEmailVerified,
+            EmailNotificationsEnabled = user.EmailNotificationsEnabled,
+            EmailNotificationsPrompted = user.EmailNotificationsPrompted,
             PendingEmail = user.PendingEmail,
             PendingEmailRequestedAt = user.PendingEmailRequestedAt,
             IsPasswordChanged = user.IsPasswordChanged,

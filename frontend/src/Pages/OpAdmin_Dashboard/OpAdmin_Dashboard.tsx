@@ -66,6 +66,7 @@ import { formatDriverDisplay as formatDriverDisplayShared } from '../../utils/dr
 import { useToast } from '../../components/Toast/Toast';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
 import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
+import { EmailNotificationOptInModal, EmailNotificationPreferenceCard } from '../../components/EmailNotificationPreference/EmailNotificationPreference';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
 import {
     useAiTextSuggestion,
@@ -8257,8 +8258,6 @@ export const ReportsTab: React.FC<{
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     {dmsDriverFilter && (
                                         <button
-                                            type="button"
-                                            className="btn btn-sm btn-secondary"
                                             onClick={() => { setDmsDriverFilter(''); setDmsPerfPage(1); }}
                                             style={{ fontSize: 11, padding: '3px 8px', height: 26 }}
                                         >
@@ -9604,6 +9603,7 @@ function ProfileTab() {
                     )}
                     <AuthenticatorSetupCard />
                     <TrustedDevicesCard />
+                    <EmailNotificationPreferenceCard />
                     </div>
 
                     {/* -- Account Overview ------------------------------------------- */}
@@ -12315,6 +12315,7 @@ export default function OpsAdminDashboard() {
                 onConfirm={confirmModal.onConfirm}
                 onCancel={() => setConfirmModal(CONFIRM_CLOSED)}
             />
+            <EmailNotificationOptInModal />
         </div>
     );
 }

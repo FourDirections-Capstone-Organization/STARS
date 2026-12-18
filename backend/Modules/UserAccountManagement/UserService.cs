@@ -1571,4 +1571,41 @@ public class UserService : IUserService
         await Backend.Modules.AuthenticationAndCredentials.TrustedDeviceRevocation.RevokeAllActiveAsync(
             _db, _trustedDeviceCache, userId, TrustedDeviceRevokedReasons.AccountDeactivated, now);
     }
+
+    public async Task<ApiResponseDTO<EmailNotificationPreferenceResponseDTO>> UpdateEmailNotificationPreferenceAsync(
+        Guid userId, bool enabled)
+    {
+        var user = await _db.Users.FindAsync(userId);
+        if (user is null)
+            return ApiResponseDTO<EmailNotificationPreferenceResponseDTO>.Failure("User not found");
+
+        if (user.IsDeactivated || user.IsArchived)
+            return ApiResponseDTO<EmailNotificationPreferenceResponseDTO>.Failure("Account is not active");
+
+        var oldVal = user.EmailNotificationsEnabled;
+        user.EmailNotificationsEnabled = enabled;
+        user.EmailNotificationsPrompted = true;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync();
+
+        await _auditLogService.LogAsync(
+            userId,
+            AuditActionType.Update,
+            "User",
+            userId,
+            null,
+            $"Email notifications {(enabled ? "enabled" : "disabled")} by user",
+            "UserAccountManagement",
+            oldValue: oldVal.ToString(),
+            newValue: enabled.ToString());
+
+        return ApiResponseDTO<EmailNotificationPreferenceResponseDTO>.Success(
+            new EmailNotificationPreferenceResponseDTO
+            {
+                EmailNotificationsEnabled = user.EmailNotificationsEnabled,
+                EmailNotificationsPrompted = user.EmailNotificationsPrompted
+            },
+            enabled ? "Email notifications enabled." : "Email notifications turned off.");
+    }
 }

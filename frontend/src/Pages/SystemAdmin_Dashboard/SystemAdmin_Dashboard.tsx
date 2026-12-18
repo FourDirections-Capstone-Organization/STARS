@@ -59,6 +59,7 @@ import { filterHierarchyDepartments } from '../../components/SystemAccessConfigC
 import { redactIpAddress } from '../../utils/ipRedaction';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
 import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
+import { EmailNotificationOptInModal, EmailNotificationPreferenceCard } from '../../components/EmailNotificationPreference/EmailNotificationPreference';
 import { resolveIncrementalTitlePreview } from '../../services/taskTitleUtils';
 import {
     useAiTextSuggestion,
@@ -3884,6 +3885,7 @@ function ProfileTab({ onProfileUpdate }: { onProfileUpdate?: (fullName: string) 
                         )}
                         <AuthenticatorSetupCard />
                         <TrustedDevicesCard />
+                        <EmailNotificationPreferenceCard />
                     </div>
                 </div>
             </div>
@@ -7671,6 +7673,7 @@ export default function Dashboard() {
                     </div>
                 </FormModal>
             )}
+            <EmailNotificationOptInModal />
         </div>
     );
 }

@@ -16,6 +16,7 @@ public interface IUserService
     Task<ApiResponseDTO<UserResponseDTO>> UpdateAsync(Guid id, UpdateUserDTO dto, Guid? requestUserId = null, string? frontendBaseUrl = null);
     /// <summary>Clears a pending email change and invalidates its link. Allowed for a Manager or the account owner.</summary>
     Task<ApiResponseDTO<bool>> CancelPendingEmailAsync(Guid id, Guid? requestUserId);
+    Task<ApiResponseDTO<EmailNotificationPreferenceResponseDTO>> UpdateEmailNotificationPreferenceAsync(Guid userId, bool enabled);
     Task<ApiResponseDTO<bool>> DeactivateAsync(Guid id, Guid? requestUserId = null);
     Task<ApiResponseDTO<bool>> ActivateAsync(Guid id, Guid? requestUserId = null);
     /// <summary>Manager early unlock: clears a temporary login lockout and any MFA lockout.</summary>

@@ -113,7 +113,7 @@ public class OverdueCheckService : BackgroundService
             // active mailboxes (in-app notifications above still reach everyone)
             var recipients = await db.Users
                 .AsNoTracking()
-                .Where(u => recipientIds.Contains(u.Id) && u.IsEmailVerified && !u.IsDeactivated && !u.IsArchived)
+                .Where(u => recipientIds.Contains(u.Id) && u.IsEmailVerified && !u.IsDeactivated && !u.IsArchived && u.EmailNotificationsEnabled)
                 .Select(u => new { u.Email, u.FirstName, u.LastName })
                 .ToListAsync(stoppingToken);
 

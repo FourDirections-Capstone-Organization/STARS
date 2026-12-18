@@ -66,9 +66,9 @@ public class NotificationService : INotificationService
         return notification;
     }
 
-    /// <summary>Operational email goes only to a verified address of an account that is neither deactivated nor archived.</summary>
-    internal static bool CanReceiveEmail(bool isEmailVerified, bool isDeactivated, bool isArchived) =>
-        isEmailVerified && !isDeactivated && !isArchived;
+    /// <summary>Operational email goes only to a verified, opted-in address of an account that is neither deactivated nor archived.</summary>
+    internal static bool CanReceiveEmail(bool isEmailVerified, bool isDeactivated, bool isArchived, bool emailNotificationsEnabled) =>
+        isEmailVerified && !isDeactivated && !isArchived && emailNotificationsEnabled;
 
     private async Task DispatchEmailAsync(string toEmail, string toName, string title, string message)
     {
@@ -97,7 +97,7 @@ public class NotificationService : INotificationService
         var recipient = await _db.Users
             .AsNoTracking()
             .Where(u => u.Id == recipientId)
-            .Select(u => new { u.Email, u.FirstName, u.LastName, u.IsEmailVerified, u.IsDeactivated, u.IsArchived })
+            .Select(u => new { u.Email, u.FirstName, u.LastName, u.IsEmailVerified, u.IsDeactivated, u.IsArchived, u.EmailNotificationsEnabled })
             .FirstOrDefaultAsync();
 
         var recipientName = recipient is not null
@@ -123,7 +123,7 @@ public class NotificationService : INotificationService
 
         // In-app notification above always lands; email only reaches a verified, active mailbox (CWE-200).
         // A pending email change is never emailed: Email is still the verified address.
-        if (recipient is not null && CanReceiveEmail(recipient.IsEmailVerified, recipient.IsDeactivated, recipient.IsArchived))
+        if (recipient is not null && CanReceiveEmail(recipient.IsEmailVerified, recipient.IsDeactivated, recipient.IsArchived, recipient.EmailNotificationsEnabled))
         {
             await DispatchEmailAsync(recipient.Email, recipientName, title, message);
         }
@@ -139,7 +139,7 @@ public class NotificationService : INotificationService
         var recipients = await _db.Users
             .AsNoTracking()
             .Where(u => distinctIds.Contains(u.Id))
-            .Select(u => new { u.Id, u.Email, u.FirstName, u.LastName, u.IsEmailVerified, u.IsDeactivated, u.IsArchived })
+            .Select(u => new { u.Id, u.Email, u.FirstName, u.LastName, u.IsEmailVerified, u.IsDeactivated, u.IsArchived, u.EmailNotificationsEnabled })
             .ToDictionaryAsync(u => u.Id);
 
         var now = DateTime.UtcNow;
@@ -184,7 +184,7 @@ public class NotificationService : INotificationService
 
         foreach (var recipientId in distinctIds)
         {
-            if (recipients.TryGetValue(recipientId, out var r) && CanReceiveEmail(r.IsEmailVerified, r.IsDeactivated, r.IsArchived))
+            if (recipients.TryGetValue(recipientId, out var r) && CanReceiveEmail(r.IsEmailVerified, r.IsDeactivated, r.IsArchived, r.EmailNotificationsEnabled))
             {
                 var fullName = $"{r.FirstName} {r.LastName}".Trim();
                 await DispatchEmailAsync(r.Email, fullName, title, message);

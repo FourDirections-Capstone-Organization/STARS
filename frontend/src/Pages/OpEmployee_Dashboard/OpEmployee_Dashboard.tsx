@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { redactIpAddress } from '../../utils/ipRedaction';
 import SpeedexLogo from '../../assets/SpeedexLogo.jpg';
 import {
     LayoutDashboard,
@@ -55,6 +54,7 @@ import { usePreventBackNav } from '../../components/Auth/usePreventBackNav';
 import { useToast } from '../../components/Toast/Toast';
 import AuthenticatorSetupCard from '../../components/AuthenticatorSetupCard/AuthenticatorSetupCard';
 import TrustedDevicesCard from '../../components/TrustedDevicesCard/TrustedDevicesCard';
+import { EmailNotificationOptInModal, EmailNotificationPreferenceCard } from '../../components/EmailNotificationPreference/EmailNotificationPreference';
 import GlobalHeader, { NotificationItem } from '../../components/GlobalHeader/GlobalHeader';
 import Sidebar from '../../components/Sidebar/Sidebar';
 import StatusCard from '../../components/StatusCard/StatusCard';
@@ -67,8 +67,6 @@ import TaskComments from '../../components/TaskComments/TaskComments';
 import TaskRecommendations from '../../components/TaskRecommendations/TaskRecommendations';
 import api from '../../api';
 import { performLogout, getTabAuthItem, setTabAuthItem } from '../../components/Auth/authRedirect';
-import { emailChangeNotice, storeEmailState } from '../../utils/pendingEmail';
-import PendingEmailNotice from '../../components/PendingEmailNotice/PendingEmailNotice';
 import axios from 'axios';
 import AnnouncementsTab from '../../components/AnnouncementsTab/AnnouncementsTab';
 import AnnouncementBanner from '../../components/AnnouncementsTab/AnnouncementBanner';
@@ -2132,27 +2130,6 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
     });
     const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
     const [profileSaving, setProfileSaving] = useState(false);
-    // Requested email awaiting verification; the verified email stays active until then
-    const [pendingEmail, setPendingEmail] = useState(getTabAuthItem('pendingEmail') ?? '');
-    const [accountUserId, setAccountUserId] = useState(getTabAuthItem('userId') ?? '');
-
-    // A cached pending change may have been verified or cancelled elsewhere since, so it is re-read.
-    // With nothing pending no request is made.
-    useEffect(() => {
-        if (!getTabAuthItem('pendingEmail')) return;
-        let active = true;
-        api.get('/api/Auth/me')
-            .then((res: any) => {
-                const data = res.data?.isSuccess ? res.data.data : null;
-                if (!active || !data) return;
-                storeEmailState({ email: data.email, pendingEmail: data.pendingEmail });
-                setPendingEmail(data.pendingEmail ?? '');
-                if (data.id) setAccountUserId(String(data.id));
-                if (data.email) setForm(prev => ({ ...prev, email: data.email }));
-            })
-            .catch(() => { });
-        return () => { active = false; };
-    }, []);
 
     const [pwd, setPwd] = useState({ current: '', next: '', confirm: '' });
     const [showPwd, setShowPwd] = useState({ current: false, next: false, confirm: false });
@@ -2222,23 +2199,16 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
             formData.append('contactNumber', form.contactNumber.trim());
             formData.append('email', form.email.trim());
 
-            const saveRes = await api.uploadPut(`/api/Profile/update-profile?employeeNumber=${encodeURIComponent(employeeId)}`, formData);
-            // Server is the source of truth: email stays on the verified address while a change is pending
-            const saved = saveRes?.data?.data;
-            const savedEmail = saved?.email ?? form.email.trim();
-            const emailNotice = emailChangeNotice(saved, { email: getTabAuthItem('email') ?? '', pendingEmail });
+            await api.uploadPut(`/api/Profile/update-profile?employeeNumber=${encodeURIComponent(employeeId)}`, formData);
             const newFullName = [firstName, middleName, lastName].filter(Boolean).join(' ');
             setTabAuthItem('employeeName', newFullName);
             setTabAuthItem('firstName', firstName);
             setTabAuthItem('middleName', middleName);
             setTabAuthItem('lastName', lastName);
             setTabAuthItem('contactNumber', form.contactNumber.trim());
-            storeEmailState({ email: savedEmail, pendingEmail: saved ? saved.pendingEmail : pendingEmail });
-            if (saved) setPendingEmail(saved.pendingEmail ?? '');
-            if (saved?.id) setAccountUserId(String(saved.id));
-            setForm(prev => ({ ...prev, email: savedEmail }));
-            onUpdateUser({ ...user, fullName: newFullName, phone: form.contactNumber.trim(), email: savedEmail });
-            success(emailNotice ?? 'Profile updated successfully.');
+            setTabAuthItem('email', form.email.trim());
+            onUpdateUser({ ...user, fullName: newFullName, phone: form.contactNumber.trim() });
+            success('Profile updated successfully.');
             setEditMode(false);
         } catch (err: any) {
             error(err?.response?.data?.message ?? 'Something went wrong.');
@@ -2388,107 +2358,96 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                 <div className="profile-col-stack">
                     {/* Basic Information */}
                     <div className="card">
-                    <div className="card-header-layout">
-                        <h3>Basic Information</h3>
-                        {editMode && (
-                            <button className="btn btn-primary" onClick={requestSave} disabled={profileSaving}>
-                                {profileSaving
-                                    ? <><Loader2 size={13} className="spin" /> Saving…</>
-                                    : <><Save size={13} /> Save</>
-                                }
-                            </button>
-                        )}
-                    </div>
-                    <div className="info-fields">
-                        <div className="info-field">
-                            <label>Employee ID</label>
-                            <div className="if-value">
-                                <span className="if-icon"><Hash size={15} /></span>
-                                <span className="read-only-val">{user.employeeId || '—'}</span>
-                            </div>
+                        <div className="card-header-layout">
+                            <h3>Basic Information</h3>
+                            {editMode && (
+                                <button className="btn btn-primary" onClick={requestSave} disabled={profileSaving}>
+                                    {profileSaving
+                                        ? <><Loader2 size={13} className="spin" /> Saving…</>
+                                        : <><Save size={13} /> Save</>
+                                    }
+                                </button>
+                            )}
                         </div>
-                        {editMode ? (
-                            <>
-                                <div className="info-field">
-                                    <label>Given Name <span style={{ color: 'var(--danger)' }}>*</span></label>
-                                    <div className="if-input-wrap" style={validationErrors['firstName'] ? { borderColor: 'var(--danger)' } : {}}>
-                                        <span className="if-icon"><User size={15} /></span>
-                                        <input type="text" value={form.firstName} onChange={setF('firstName')} placeholder="Given Name" maxLength={50} />
-                                    </div>
-                                    {validationErrors['firstName'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['firstName']}</span>}
-                                </div>
-                                <div className="info-field">
-                                    <label>Middle Initial <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>(optional)</span></label>
-                                    <div className="if-input-wrap" style={validationErrors['middleName'] ? { borderColor: 'var(--danger)' } : {}}>
-                                        <span className="if-icon"><User size={15} /></span>
-                                        <input type="text" value={form.middleName} onChange={setF('middleName')} placeholder="e.g. S" maxLength={50} />
-                                    </div>
-                                    {validationErrors['middleName'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['middleName']}</span>}
-                                </div>
-                                <div className="info-field">
-                                    <label>Last Name <span style={{ color: 'var(--danger)' }}>*</span></label>
-                                    <div className="if-input-wrap" style={validationErrors['lastName'] ? { borderColor: 'var(--danger)' } : {}}>
-                                        <span className="if-icon"><User size={15} /></span>
-                                        <input type="text" value={form.lastName} onChange={setF('lastName')} placeholder="Last Name" maxLength={50} />
-                                    </div>
-                                    {validationErrors['lastName'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['lastName']}</span>}
-                                </div>
-                            </>
-                        ) : (
+                        <div className="info-fields">
                             <div className="info-field">
-                                <label>Full Name</label>
+                                <label>Employee ID</label>
                                 <div className="if-value">
-                                    <span className="if-icon"><User size={15} /></span>
-                                    <span>{user.fullName || '—'}</span>
+                                    <span className="if-icon"><Hash size={15} /></span>
+                                    <span className="read-only-val">{user.employeeId || '—'}</span>
                                 </div>
                             </div>
-                        )}
-                        <div className="info-field">
-                            <label>Email Address <span style={{ color: 'var(--danger)' }}>*</span></label>
                             {editMode ? (
                                 <>
-                                    <div className="if-input-wrap" style={validationErrors['email'] ? { borderColor: 'var(--danger)' } : {}}>
+                                    <div className="info-field">
+                                        <label>Given Name <span style={{ color: 'var(--danger)' }}>*</span></label>
+                                        <div className="if-input-wrap" style={validationErrors['firstName'] ? { borderColor: 'var(--danger)' } : {}}>
+                                            <span className="if-icon"><User size={15} /></span>
+                                            <input type="text" value={form.firstName} onChange={setF('firstName')} placeholder="Given Name" maxLength={50} />
+                                        </div>
+                                        {validationErrors['firstName'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['firstName']}</span>}
+                                    </div>
+                                    <div className="info-field">
+                                        <label>Middle Initial <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>(optional)</span></label>
+                                        <div className="if-input-wrap" style={validationErrors['middleName'] ? { borderColor: 'var(--danger)' } : {}}>
+                                            <span className="if-icon"><User size={15} /></span>
+                                            <input type="text" value={form.middleName} onChange={setF('middleName')} placeholder="e.g. S" maxLength={50} />
+                                        </div>
+                                        {validationErrors['middleName'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['middleName']}</span>}
+                                    </div>
+                                    <div className="info-field">
+                                        <label>Last Name <span style={{ color: 'var(--danger)' }}>*</span></label>
+                                        <div className="if-input-wrap" style={validationErrors['lastName'] ? { borderColor: 'var(--danger)' } : {}}>
+                                            <span className="if-icon"><User size={15} /></span>
+                                            <input type="text" value={form.lastName} onChange={setF('lastName')} placeholder="Last Name" maxLength={50} />
+                                        </div>
+                                        {validationErrors['lastName'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['lastName']}</span>}
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="info-field">
+                                    <label>Full Name</label>
+                                    <div className="if-value">
+                                        <span className="if-icon"><User size={15} /></span>
+                                        <span>{user.fullName || '—'}</span>
+                                    </div>
+                                </div>
+                            )}
+                            <div className="info-field">
+                                <label>Email Address <span style={{ color: 'var(--danger)' }}>*</span></label>
+                                {editMode ? (
+                                    <>
+                                        <div className="if-input-wrap" style={validationErrors['email'] ? { borderColor: 'var(--danger)' } : {}}>
+                                            <span className="if-icon"><Mail size={15} /></span>
+                                            <input type="email" value={form.email} onChange={setF('email')} placeholder="e.g. name@company.com" />
+                                        </div>
+                                        {validationErrors['email'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['email']}</span>}
+                                    </>
+                                ) : (
+                                    <div className="if-value">
                                         <span className="if-icon"><Mail size={15} /></span>
-                                        <input type="email" value={form.email} onChange={setF('email')} placeholder="e.g. name@company.com" />
+                                        <span>{form.email || '—'}</span>
                                     </div>
-                                    {validationErrors['email'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['email']}</span>}
-                                </>
-                            ) : (
-                                <div className="if-value">
-                                    <span className="if-icon"><Mail size={15} /></span>
-                                    <span>{form.email || '—'}</span>
-                                </div>
-                            )}
-                            {pendingEmail && (
-                                <PendingEmailNotice
-                                    userId={accountUserId}
-                                    pendingEmail={pendingEmail}
-                                    currentEmail={getTabAuthItem('email')}
-                                    onCancelled={() => {
-                                        setPendingEmail('');
-                                        storeEmailState({ pendingEmail: null });
-                                    }}
-                                />
-                            )}
-                        </div>
-                        <div className="info-field">
-                            <label>Contact Number</label>
-                            {editMode ? (
-                                <>
-                                    <div className="if-input-wrap" style={validationErrors['contactNumber'] ? { borderColor: 'var(--danger)' } : {}}>
+                                )}
+                            </div>
+                            <div className="info-field">
+                                <label>Contact Number</label>
+                                {editMode ? (
+                                    <>
+                                        <div className="if-input-wrap" style={validationErrors['contactNumber'] ? { borderColor: 'var(--danger)' } : {}}>
+                                            <span className="if-icon"><Phone size={15} /></span>
+                                            <input type="tel" value={form.contactNumber} onChange={setF('contactNumber')} placeholder="e.g. 09170000000" />
+                                        </div>
+                                        {validationErrors['contactNumber'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['contactNumber']}</span>}
+                                    </>
+                                ) : (
+                                    <div className="if-value">
                                         <span className="if-icon"><Phone size={15} /></span>
-                                        <input type="tel" value={form.contactNumber} onChange={setF('contactNumber')} placeholder="e.g. 09170000000" />
+                                        <span>{user.phone || '—'}</span>
                                     </div>
-                                    {validationErrors['contactNumber'] && <span style={{ color: 'var(--danger)', fontSize: 11, marginTop: 4 }}>{validationErrors['contactNumber']}</span>}
-                                </>
-                            ) : (
-                                <div className="if-value">
-                                    <span className="if-icon"><Phone size={15} /></span>
-                                    <span>{user.phone || '—'}</span>
-                                </div>
-                            )}
+                                )}
+                            </div>
                         </div>
-                    </div>
                     </div>
 
                     {/* Recommendation History — archived recommendations from the assignee's tasks */}
@@ -2498,107 +2457,108 @@ const ProfileTab: React.FC<ProfileTabProps> = ({ user, onUpdateUser }) => {
                 {/* Right Column: Account & Security */}
                 <div className="profile-col-stack">
                     <div className="card">
-                    <div className="card-header-layout"><h3>Account & Security</h3></div>
-                    <div className="account-info">
-                        <div className="info-field">
-                            <label>Role</label>
-                            <div className="if-value">
-                                <span className="if-icon"><Shield size={15} /></span>
-                                <span className="read-only-val">{toDisplayRole(user.role) || '—'}</span>
+                        <div className="card-header-layout"><h3>Account & Security</h3></div>
+                        <div className="account-info">
+                            <div className="info-field">
+                                <label>Role</label>
+                                <div className="if-value">
+                                    <span className="if-icon"><Shield size={15} /></span>
+                                    <span className="read-only-val">{toDisplayRole(user.role) || '—'}</span>
+                                </div>
+                            </div>
+                            <div className="info-field">
+                                <label>Account Status</label>
+                                <div className="if-value">
+                                    <span className={`status-badge ${(user.accountStatus ?? 'active').toLowerCase()}`}>
+                                        {user.accountStatus ?? 'Active'}
+                                    </span>
+                                </div>
                             </div>
                         </div>
-                        <div className="info-field">
-                            <label>Account Status</label>
-                            <div className="if-value">
-                                <span className={`status-badge ${(user.accountStatus ?? 'active').toLowerCase()}`}>
-                                    {user.accountStatus ?? 'Active'}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-                    <div className="pwd-section">
-                        <div className="pwd-header">
-                            <div className="pwd-title"><Lock size={15} /><span>Change Password</span></div>
-                            <button
-                                className={`btn ${pwdMode ? '' : 'btn-primary'} btn-sm`}
-                                onClick={() => { setPwdMode(m => !m); setPwdError(''); setEditMode(false); }}
-                            >
-                                {pwdMode ? 'Cancel' : 'Change'}
-                            </button>
-                        </div>
-                        {pwdMode && (
-                            <div className="pwd-form">
-                                {pwdError && (
-                                    <div className="form-api-error" style={{ marginBottom: 8 }}>
-                                        <AlertCircle size={14} /><span>{pwdError}</span>
-                                    </div>
-                                )}
-                                {(['current', 'next', 'confirm'] as const).map((k, i) => (
-                                    <div className="field" key={k}>
-                                        <label>
-                                            {i === 0 ? 'Current Password' : i === 1 ? 'New Password' : 'Confirm New Password'}
-                                        </label>
-                                        <div className="pwd-input-wrap">
-                                            <input
-                                                type={showPwd[k] ? 'text' : 'password'}
-                                                value={pwd[k]}
-                                                onChange={e => setPwd(p => ({ ...p, [k]: e.target.value }))}
-                                                placeholder={
-                                                    i === 0 ? 'Enter current password'
-                                                        : i === 1 ? 'At least 15 characters'
-                                                            : 'Re-enter new password'
-                                                }
-                                            />
-                                            <button className="pwd-toggle" onClick={() => toggleShow(k)} tabIndex={-1}>
-                                                {showPwd[k] ? <EyeOff size={14} /> : <Eye size={14} />}
-                                            </button>
-                                        </div>
-                                        {k === 'next' && pwd.next.length > 0 && (
-                                            <div style={{ marginTop: 6 }}>
-                                                <div style={{ display: 'flex', gap: 4 }}>
-                                                    {[1, 2, 3].map(lv => (
-                                                        <div key={lv} style={{
-                                                            flex: 1, height: 4, borderRadius: 2,
-                                                            background: pwd.next.length >= lv * 4
-                                                                ? lv === 1 ? '#ee5d50' : lv === 2 ? '#ffb547' : '#05cd99'
-                                                                : '#e9edf7',
-                                                            transition: 'background 0.2s',
-                                                        }} />
-                                                    ))}
-                                                </div>
-                                                <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 3, display: 'block' }}>
-                                                    {pwd.next.length < 4 ? 'Weak' : pwd.next.length < 8 ? 'Fair' : 'Strong'}
-                                                </span>
-                                            </div>
-                                        )}
-                                        {k === 'confirm' && pwd.confirm.length > 0 && (
-                                            <span style={{
-                                                fontSize: 11,
-                                                color: pwd.next === pwd.confirm ? '#05cd99' : 'var(--danger)',
-                                                marginTop: 3, display: 'block',
-                                            }}>
-                                                {pwd.next === pwd.confirm ? '? Passwords match' : 'Passwords do not match'}
-                                            </span>
-                                        )}
-                                    </div>
-                                ))}
+                        <div className="pwd-section">
+                            <div className="pwd-header">
+                                <div className="pwd-title"><Lock size={15} /><span>Change Password</span></div>
                                 <button
-                                    className="btn btn-primary"
-                                    style={{ width: '100%', justifyContent: 'center' }}
-                                    onClick={handleChangePwd}
-                                    disabled={pwdSaving}
+                                    className={`btn ${pwdMode ? '' : 'btn-primary'} btn-sm`}
+                                    onClick={() => { setPwdMode(m => !m); setPwdError(''); setEditMode(false); }}
                                 >
-                                    {pwdSaving
-                                        ? <><Loader2 size={13} className="spin" /> Saving…</>
-                                        : <><Lock size={13} /> Update Password</>
-                                    }
+                                    {pwdMode ? 'Cancel' : 'Change'}
                                 </button>
                             </div>
-                        )}
+                            {pwdMode && (
+                                <div className="pwd-form">
+                                    {pwdError && (
+                                        <div className="form-api-error" style={{ marginBottom: 8 }}>
+                                            <AlertCircle size={14} /><span>{pwdError}</span>
+                                        </div>
+                                    )}
+                                    {(['current', 'next', 'confirm'] as const).map((k, i) => (
+                                        <div className="field" key={k}>
+                                            <label>
+                                                {i === 0 ? 'Current Password' : i === 1 ? 'New Password' : 'Confirm New Password'}
+                                            </label>
+                                            <div className="pwd-input-wrap">
+                                                <input
+                                                    type={showPwd[k] ? 'text' : 'password'}
+                                                    value={pwd[k]}
+                                                    onChange={e => setPwd(p => ({ ...p, [k]: e.target.value }))}
+                                                    placeholder={
+                                                        i === 0 ? 'Enter current password'
+                                                            : i === 1 ? 'At least 15 characters'
+                                                                : 'Re-enter new password'
+                                                    }
+                                                />
+                                                <button className="pwd-toggle" onClick={() => toggleShow(k)} tabIndex={-1}>
+                                                    {showPwd[k] ? <EyeOff size={14} /> : <Eye size={14} />}
+                                                </button>
+                                            </div>
+                                            {k === 'next' && pwd.next.length > 0 && (
+                                                <div style={{ marginTop: 6 }}>
+                                                    <div style={{ display: 'flex', gap: 4 }}>
+                                                        {[1, 2, 3].map(lv => (
+                                                            <div key={lv} style={{
+                                                                flex: 1, height: 4, borderRadius: 2,
+                                                                background: pwd.next.length >= lv * 4
+                                                                    ? lv === 1 ? '#ee5d50' : lv === 2 ? '#ffb547' : '#05cd99'
+                                                                    : '#e9edf7',
+                                                                transition: 'background 0.2s',
+                                                            }} />
+                                                        ))}
+                                                    </div>
+                                                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 3, display: 'block' }}>
+                                                        {pwd.next.length < 4 ? 'Weak' : pwd.next.length < 8 ? 'Fair' : 'Strong'}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {k === 'confirm' && pwd.confirm.length > 0 && (
+                                                <span style={{
+                                                    fontSize: 11,
+                                                    color: pwd.next === pwd.confirm ? '#05cd99' : 'var(--danger)',
+                                                    marginTop: 3, display: 'block',
+                                                }}>
+                                                    {pwd.next === pwd.confirm ? '? Passwords match' : 'Passwords do not match'}
+                                                </span>
+                                            )}
+                                        </div>
+                                    ))}
+                                    <button
+                                        className="btn btn-primary"
+                                        style={{ width: '100%', justifyContent: 'center' }}
+                                        onClick={handleChangePwd}
+                                        disabled={pwdSaving}
+                                    >
+                                        {pwdSaving
+                                            ? <><Loader2 size={13} className="spin" /> Saving…</>
+                                            : <><Lock size={13} /> Update Password</>
+                                        }
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                        <AuthenticatorSetupCard />
+                        <TrustedDevicesCard />
                     </div>
-                    <AuthenticatorSetupCard />
-                    <TrustedDevicesCard />
-                </div>
+                    <EmailNotificationPreferenceCard />
                 </div>
             </div>
         </div>
@@ -3511,7 +3471,7 @@ export default function EmployeeDashboard() {
                     setUser(fetched);
                     setTabAuthItem('employeeName', fetched.fullName);
                     setTabAuthItem('contactNumber', fetched.phone);
-                    storeEmailState({ email: fetched.email, pendingEmail: data.pendingEmail });
+                    setTabAuthItem('email', fetched.email);
                     setTabAuthItem('role', fetched.role);
 
                     setTabAuthItem('firstName', data.firstName ?? '');
@@ -3891,7 +3851,9 @@ export default function EmployeeDashboard() {
                             {filteredActivityLogs.map((log: any) => {
                                 const badge = getAuditBadgeStyle(log.actionType ?? '');
                                 const displayName = log.actorName || [log.firstName, log.lastName].filter(Boolean).join(' ') || 'System';
+                                const shortId = log.userId ? `${String(log.userId).slice(0, 8)}…` : '—';
                                 const createdAt = log.timestamp || log.createdAt;
+                                const affectedId = log.targetEntityId ? `${String(log.targetEntityId).slice(0, 8)}…` : null;
 
                                 return (
                                     <tr key={log.id || log.activityLogId || `${createdAt}-${log.actionType}`}>
@@ -3904,18 +3866,17 @@ export default function EmployeeDashboard() {
                                                     </span>
                                                 )}
                                             </div>
+                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
+                                                {shortId}
+                                            </div>
                                         </td>
-                                        <td style={{ whiteSpace: 'nowrap' }}>
-                                            <span
-                                                className="status-badge"
-                                                style={{
-                                                    display: 'inline-flex', alignItems: 'center', gap: 4,
-                                                    padding: '3px 10px', borderRadius: 999,
-                                                    fontSize: '0.72rem', fontWeight: 700,
-                                                    whiteSpace: 'nowrap',
-                                                    background: badge.background, color: badge.color,
-                                                }}
-                                            >
+                                        <td>
+                                            <span style={{
+                                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                                padding: '3px 10px', borderRadius: 999,
+                                                fontSize: '0.72rem', fontWeight: 700,
+                                                background: badge.background, color: badge.color,
+                                            }}>
                                                 {formatActionType(log.actionType)}
                                             </span>
                                         </td>
@@ -3953,15 +3914,22 @@ export default function EmployeeDashboard() {
                                         </td>
                                         <td style={{ fontSize: 13 }}>
                                             {log.targetEntity ? (
-                                                <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                                                    {log.targetEntity}
-                                                </div>
+                                                <>
+                                                    <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                                        {log.targetEntity}
+                                                    </div>
+                                                    {affectedId && (
+                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
+                                                            ID: {affectedId}
+                                                        </div>
+                                                    )}
+                                                </>
                                             ) : (
                                                 <span style={{ color: 'var(--text-muted)' }}>—</span>
                                             )}
                                         </td>
                                         <td style={{ fontSize: 12, fontFamily: 'monospace', color: log.ipAddress ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                                            {redactIpAddress(log.ipAddress)}
+                                            {log.ipAddress || '—'}
                                         </td>
                                     </tr>
                                 );
@@ -4122,6 +4090,7 @@ export default function EmployeeDashboard() {
                     onClose={() => setUpdatingId(null)}
                 />
             )}
+            <EmailNotificationOptInModal />
         </div>
     );
 }

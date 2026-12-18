@@ -49,4 +49,20 @@ public class ProfileController : ControllerBase
 
         return Ok(result);
     }
+
+    [HttpPatch("email-notifications")]
+    public async Task<IActionResult> UpdateEmailNotifications([FromBody] UpdateEmailNotificationPreferenceDTO dto)
+    {
+        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+            return Unauthorized();
+
+        var result = await _userService.UpdateEmailNotificationPreferenceAsync(userId, dto.EmailNotificationsEnabled);
+        if (!result.IsSuccess)
+            return result.Message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? NotFound(result)
+                : BadRequest(result);
+
+        return Ok(result);
+    }
 }

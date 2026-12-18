@@ -31,6 +31,8 @@ public class UserResponseDTO
     public DateTime? ArchivedAt { get; set; }
     public string AccountStatus { get; set; } = string.Empty;
     public bool IsEmailVerified { get; set; }
+    public bool EmailNotificationsEnabled { get; set; }
+    public bool EmailNotificationsPrompted { get; set; }
     /// <summary>New address awaiting verification; Email stays the active, verified address until then.</summary>
     public string? PendingEmail { get; set; }
     public DateTime? PendingEmailRequestedAt { get; set; }
