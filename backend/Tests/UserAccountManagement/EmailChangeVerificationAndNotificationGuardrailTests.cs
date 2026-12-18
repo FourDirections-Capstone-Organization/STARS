@@ -80,6 +80,7 @@ public class EmailChangeVerificationAndNotificationGuardrailTests
             Role = role,
             PasswordHash = OriginalHash,
             IsEmailVerified = verified,
+            EmailNotificationsEnabled = true, // operational email is opt-in
             IsPasswordChanged = true,
             IsActive = !deactivated,
             IsDeactivated = deactivated,

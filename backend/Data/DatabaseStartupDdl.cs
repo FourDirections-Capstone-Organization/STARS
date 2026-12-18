@@ -523,6 +523,11 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""PendingEmailRequestedAt"" timestamp with time zone NULL;
         CREATE INDEX IF NOT EXISTS ""IX_Users_PendingEmail"" ON ""Users"" (LOWER(""PendingEmail"")) WHERE ""PendingEmail"" IS NOT NULL;
 
+        -- Email notification opt-in (20261218101839_AddUserEmailNotificationPreferences). Every User query
+        -- selects these columns, so if they are missing every login returns HTTP 500.
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""EmailNotificationsEnabled"" boolean NOT NULL DEFAULT FALSE;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""EmailNotificationsPrompted"" boolean NOT NULL DEFAULT FALSE;
+
         -- MFA trusted devices (20261207120000_AddTrustedDevices): split-token ""Remember this device""
         CREATE TABLE IF NOT EXISTS ""TrustedDevices"" (
             ""Id"" uuid NOT NULL CONSTRAINT ""PK_TrustedDevices"" PRIMARY KEY,
