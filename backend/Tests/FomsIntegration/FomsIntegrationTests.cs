@@ -1430,7 +1430,7 @@ public class FomsIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task GetClientAccountsAsync_CoordinatorRole_ScopesToAssignedClientsOnly_FR011()
+    public async Task GetClientAccountsAsync_CoordinatorRole_SeesAllSynchronizedClients_Defect100()
     {
         var service = CreateService();
 
@@ -1468,8 +1468,8 @@ public class FomsIntegrationTests : IDisposable
         var result = await service.GetClientAccountsAsync(UserRole.Coordinator, coord1);
 
         Assert.True(result.IsSuccess);
-        Assert.Single(result.Data!);
-        Assert.Equal("CLI-SCOPE-1", result.Data![0].ClientAccountId);
+        // Defect #100: synchronized FOMS clients are no longer hidden behind AssignedCoordinatorId.
+        Assert.Equal(3, result.Data!.Count);
     }
 
     [Fact]
@@ -2179,7 +2179,7 @@ public class FomsIntegrationTests : IDisposable
     {
         var service = CreateService();
         var controller = new Backend.Controllers.FomsIntegrationController(
-            service, _db, Options.Create(_settings));
+            service, _db, Options.Create(_settings), new Mock<IAttachmentService>().Object);
 
         // 1. No auth -> 401
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
@@ -2221,7 +2221,7 @@ public class FomsIntegrationTests : IDisposable
     {
         var service = CreateService();
         var controller = new Backend.Controllers.FomsIntegrationController(
-            service, _db, Options.Create(_settings));
+            service, _db, Options.Create(_settings), new Mock<IAttachmentService>().Object);
 
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
         {

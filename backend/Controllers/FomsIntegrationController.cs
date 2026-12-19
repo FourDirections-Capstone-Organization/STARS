@@ -9,6 +9,7 @@ using Backend.Models.DTOs;
 using Backend.Models.Enums;
 using Backend.Modules.FomsIntegration;
 using Backend.Modules.RoleBasedAccessControl;
+using Backend.Modules.TaskManagement;
 
 namespace Backend.Controllers;
 
@@ -18,15 +19,23 @@ public class FomsIntegrationController : ControllerBase
     private readonly IFomsIntegrationService _fomsService;
     private readonly AppDbContext _db;
     private readonly FomsIntegrationSettings _settings;
+    private readonly IAttachmentService _attachmentService;
+
+    // Defects #97 / #101: proof documents accepted by upload-proof.
+    private static readonly HashSet<string> ProofFileExtensions =
+        new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".png", ".jpg", ".jpeg", ".webp" };
+    private const long ProofMaxBytes = 10L * 1024 * 1024;
 
     public FomsIntegrationController(
         IFomsIntegrationService fomsService,
         AppDbContext db,
-        IOptions<FomsIntegrationSettings> settings)
+        IOptions<FomsIntegrationSettings> settings,
+        IAttachmentService attachmentService)
     {
         _fomsService = fomsService;
         _db = db;
         _settings = settings.Value;
+        _attachmentService = attachmentService;
     }
 
     private Guid? GetUserId()
@@ -71,6 +80,60 @@ public class FomsIntegrationController : ControllerBase
 
         var result = await _fomsService.SubmitSignedEndorsementAsync(taskId, dto, userId.Value);
         return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Defects #97 / #101: lets the assignee (not only Coordinators) upload the signed receiving copy or the
+    /// corrected receipt as a real file. Returns a signed URL that the sign-endorsement / submit-correction
+    /// calls store and forward to FOMS.
+    /// </summary>
+    [HttpPost("api/foms-integration/tasks/{taskId:guid}/upload-proof")]
+    [Authorize]
+    public async Task<IActionResult> UploadProof(Guid taskId, IFormFile? file)
+    {
+        var userId = GetUserId();
+        if (!userId.HasValue) return Unauthorized(ApiResponseDTO<object>.Failure("Invalid user token"));
+
+        if (file == null || file.Length == 0)
+            return BadRequest(ApiResponseDTO<object>.Failure("No file provided."));
+
+        var extension = Path.GetExtension(file.FileName ?? string.Empty);
+        if (string.IsNullOrEmpty(extension) || !ProofFileExtensions.Contains(extension))
+            return BadRequest(ApiResponseDTO<object>.Failure("Unsupported file format. Allowed: PDF, PNG, JPG, JPEG, WEBP."));
+        if (file.Length > ProofMaxBytes)
+            return BadRequest(ApiResponseDTO<object>.Failure("File exceeds the maximum allowed size (10MB)."));
+
+        var caller = await _db.Users.AsNoTracking()
+            .Where(u => u.Id == userId.Value)
+            .Select(u => new { u.Role, u.IsActive, u.IsDeactivated })
+            .FirstOrDefaultAsync();
+        if (caller == null || !caller.IsActive || caller.IsDeactivated)
+            return StatusCode(403, ApiResponseDTO<object>.Failure("Your account is not active."));
+
+        var task = await _db.Tasks.AsNoTracking()
+            .Where(t => t.Id == taskId)
+            .Select(t => new
+            {
+                t.CreatedById,
+                IsAssignee = t.Assignments.Any(a => a.AssignedUserId == userId.Value)
+            })
+            .FirstOrDefaultAsync();
+        if (task == null)
+            return NotFound(ApiResponseDTO<object>.Failure("Task not found."));
+
+        var isPrivileged = caller.Role == UserRole.Manager || caller.Role == UserRole.Coordinator;
+        if (!isPrivileged && task.CreatedById != userId.Value && !task.IsAssignee)
+            return StatusCode(403, ApiResponseDTO<object>.Failure("You do not have access to upload proof for this task."));
+
+        var result = await _attachmentService.UploadAsync(
+            taskId, file, "FOMS proof document", userId.Value, HttpContext.Connection.RemoteIpAddress?.ToString());
+        if (!result.IsSuccess || result.Data == null)
+            return BadRequest(ApiResponseDTO<object>.Failure(result.Message ?? "Upload failed."));
+
+        var signedUrl = _fomsService.BuildSignedAttachmentUrl(result.Data.Id, result.Data.FileName);
+        return Ok(ApiResponseDTO<object>.Success(
+            new { attachmentId = result.Data.Id, fileName = result.Data.FileName, signedUrl },
+            "Proof uploaded successfully."));
     }
 
     /// <summary>
@@ -298,6 +361,29 @@ public class FomsIntegrationController : ControllerBase
         return Ok(ApiResponseDTO<object>.Success(result));
     }
 
+    private sealed record CollectionOutcomeInfo(
+        string? Outcome, string? ActionTaken, DateTime? PromisedPaymentDate, string? Notes, DateTime RecordedAt);
+
+    private static readonly System.Text.RegularExpressions.Regex CollectionOutcomeRegex = new(
+        @"^\[Collection Outcome\] Recorded outcome: (?<o>.*?)\. Action: (?<a>.*?)\.(?: Promised settlement date: (?<d>\d{4}-\d{2}-\d{2})\.)?(?: Notes: (?<n>.*))?$",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>Parses the comment written by <c>SendCollectionOutcomeAsync</c>; null when the shape is unexpected.</summary>
+    private static CollectionOutcomeInfo? ParseCollectionOutcome(string content, DateTime createdAt)
+    {
+        var m = CollectionOutcomeRegex.Match(content ?? string.Empty);
+        if (!m.Success) return null;
+        DateTime? promised = m.Groups["d"].Success
+            && DateTime.TryParseExact(m.Groups["d"].Value, "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var d)
+            ? d
+            : null;
+        var notes = m.Groups["n"].Success ? m.Groups["n"].Value.Trim() : null;
+        return new CollectionOutcomeInfo(
+            m.Groups["o"].Value.Trim(), m.Groups["a"].Value.Trim(), promised,
+            string.IsNullOrWhiteSpace(notes) ? null : notes, createdAt);
+    }
+
     /// <summary>
     /// Retrieve all collection follow-up alert records.
     /// </summary>
@@ -307,6 +393,23 @@ public class FomsIntegrationController : ControllerBase
     {
         var hasValidApiKey = FomsIntegrationService.ValidateApiKey(Request.Headers["X-Api-Key"].FirstOrDefault(), _settings.InboundApiKey);
         var showTest = includeTestData || hasValidApiKey;
+
+        // Defect #99: the recorded outcome lives in the "[Collection Outcome]" task comment written by
+        // SendCollectionOutcomeAsync. One batched read (newest first, first per task wins) feeds the
+        // Completed Collection Routes tab without any schema change.
+        var outcomeComments = await _db.TaskComments
+            .AsNoTracking()
+            .Where(c => c.Content.StartsWith("[Collection Outcome]"))
+            .OrderByDescending(c => c.CreatedAt)
+            .Select(c => new { c.TaskId, c.Content, c.CreatedAt })
+            .ToListAsync();
+        var outcomeByTask = new Dictionary<Guid, CollectionOutcomeInfo>();
+        foreach (var oc in outcomeComments)
+        {
+            if (outcomeByTask.ContainsKey(oc.TaskId)) continue;
+            var parsed = ParseCollectionOutcome(oc.Content, oc.CreatedAt);
+            if (parsed != null) outcomeByTask[oc.TaskId] = parsed;
+        }
 
         var rawItems = await _db.TaskFomsCollectionDetails
             .AsNoTracking()
@@ -338,6 +441,7 @@ public class FomsIntegrationController : ControllerBase
                         .FirstOrDefault() ?? "Optimal Coordinator"
                     : "Optimal Coordinator",
                 taskStatus = c.Task != null ? c.Task.Status.ToString() : "NotStarted",
+                taskUpdatedAt = c.Task != null ? c.Task.UpdatedAt : (DateTime?)null,
                 priorityLevel = c.Task != null ? c.Task.PriorityLevel.ToString() : "Urgent",
                 workloadAtRouting = 2,
                 routingStatus = "Routed & Assigned"
@@ -348,7 +452,39 @@ public class FomsIntegrationController : ControllerBase
             ? rawItems
             : rawItems.Where(c => !FomsIntegrationService.IsTestMockFomsRecord(c.clientAccountId, c.clientName, c.invoiceNumber)).ToList();
 
-        var result = items.Cast<object>().ToList();
+        var result = items.Select(c =>
+        {
+            outcomeByTask.TryGetValue(c.starsTaskId, out var oc);
+            var completed = c.taskStatus == nameof(Models.Enums.TaskStatus.Completed);
+            return (object)new
+            {
+                c.id,
+                c.invoiceNumber,
+                c.clientAccountId,
+                c.clientName,
+                c.clientContactPerson,
+                c.clientContactNumber,
+                c.clientAddress,
+                c.amountDue,
+                c.dueDate,
+                c.daysOverdue,
+                c.agingStatus,
+                c.alertTimestamp,
+                c.remarks,
+                c.starsTaskId,
+                c.starsTaskNumber,
+                c.assignedCoordinatorName,
+                c.taskStatus,
+                c.priorityLevel,
+                c.workloadAtRouting,
+                c.routingStatus,
+                outcome = oc?.Outcome,
+                actionTaken = oc?.ActionTaken,
+                promisedPaymentDate = oc?.PromisedPaymentDate,
+                outcomeNotes = oc?.Notes,
+                completedAt = completed ? (oc?.RecordedAt ?? c.taskUpdatedAt) : (DateTime?)null
+            };
+        }).ToList();
 
         // Also include any tasks with Collection Follow-up in title that don't yet have a TaskFomsCollectionDetail
         var existingCollectionTaskIds = rawItems.Select(i => i.starsTaskId).ToHashSet();
@@ -371,6 +507,7 @@ public class FomsIntegrationController : ControllerBase
                 t.CreatedAt,
                 t.Status,
                 t.PriorityLevel,
+                t.UpdatedAt,
                 AssignedCoordinatorName = t.Assignments
                     .Where(a => a.AssignedUser != null)
                     .Select(a => (a.AssignedUser!.FirstName + " " + a.AssignedUser!.LastName).Trim())
@@ -380,6 +517,7 @@ public class FomsIntegrationController : ControllerBase
 
         foreach (var t in extraCollectionTasks)
         {
+            outcomeByTask.TryGetValue(t.Id, out var extraOutcome);
             var desc = t.Description ?? "";
             var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
             var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(t.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
@@ -421,7 +559,14 @@ public class FomsIntegrationController : ControllerBase
                 taskStatus = t.Status.ToString(),
                 priorityLevel = t.PriorityLevel.ToString(),
                 workloadAtRouting = 2,
-                routingStatus = "Routed & Assigned"
+                routingStatus = "Routed & Assigned",
+                outcome = extraOutcome?.Outcome,
+                actionTaken = extraOutcome?.ActionTaken,
+                promisedPaymentDate = extraOutcome?.PromisedPaymentDate,
+                outcomeNotes = extraOutcome?.Notes,
+                completedAt = t.Status == Models.Enums.TaskStatus.Completed
+                    ? (extraOutcome?.RecordedAt ?? t.UpdatedAt)
+                    : (DateTime?)null
             });
         }
 

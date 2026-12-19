@@ -592,5 +592,6 @@ public class DuplicateDetectionServiceTests
     private static FomsIntegrationController CreateFomsController(AppDbContext db) => new(
         new Mock<IFomsIntegrationService>().Object,
         db,
-        Options.Create(new FomsIntegrationSettings()));
+        Options.Create(new FomsIntegrationSettings()),
+        new Mock<Backend.Modules.TaskManagement.IAttachmentService>().Object);
 }
