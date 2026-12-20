@@ -804,6 +804,8 @@ public class FomsIntegrationService : IFomsIntegrationService
         }
 
         await _db.SaveChangesAsync();
+        // Defect #98: the next dashboard/payments read must reflect this update, so drop the AR pull cooldown.
+        _cache?.Remove(FomsArSyncCooldownKey);
         _logger.LogInformation("Recorded FOMS financial status update for invoice {InvoiceNumber}: Status={Status}, PaymentStatus={PaymentStatus}, Balance={Balance}",
             record.InvoiceNumber, record.CurrentStatus, record.PaymentStatus, record.OutstandingBalance);
 
@@ -1268,6 +1270,175 @@ public class FomsIntegrationService : IFomsIntegrationService
     }
 
     /// <summary>
+    /// Integration 2 / FR-038: pulls live AR from FOMS into <c>FomsClientFinancialStatuses</c> (cooldown-guarded by the
+    /// callers). <paramref name="records"/> must be the tracked rows; new rows are appended to it. Failures are logged and
+    /// swallowed so STARS keeps serving its cached records; the cooldown is always (re)armed.
+    /// </summary>
+    private async System.Threading.Tasks.Task SyncLiveAccountsReceivableAsync(List<FomsClientFinancialStatus> records)
+    {
+        var syncSucceeded = false;
+        try
+        {
+            var client = _http.CreateClient(HttpClientName);
+            client.Timeout = TimeSpan.FromSeconds(8);
+            var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/accounts-receivable";
+            using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
+            req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
+
+            var res = await client.SendAsync(req);
+            if (res.IsSuccessStatusCode)
+            {
+                syncSucceeded = true;
+                var content = await res.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(content);
+                JsonElement arrayEl = default;
+                bool hasArray = false;
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    arrayEl = doc.RootElement;
+                    hasArray = true;
+                }
+                else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var propName in new[] { "data", "items", "records", "result", "invoices" })
+                    {
+                        if (doc.RootElement.TryGetProperty(propName, out var inner) && inner.ValueKind == JsonValueKind.Array)
+                        {
+                            arrayEl = inner;
+                            hasArray = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (hasArray)
+                {
+                    var nowUtc = DateTime.UtcNow;
+                    var recordByInvoice = records
+                        .Where(r => !string.IsNullOrWhiteSpace(r.InvoiceNumber))
+                        .GroupBy(r => r.InvoiceNumber, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                    var hasChanges = false;
+
+                    foreach (var el in arrayEl.EnumerateArray())
+                    {
+                        var invNo = el.TryGetProperty("invoiceNumber", out var pInvNo) ? pInvNo.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(invNo)) continue;
+
+                        var clientCode = el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString()
+                            : (el.TryGetProperty("clientAccountId", out var pAccId) ? pAccId.GetString() : null);
+                        clientCode = string.IsNullOrWhiteSpace(clientCode) ? "CLI-001" : clientCode;
+                        var clientName = el.TryGetProperty("clientName", out var pName) ? pName.GetString() ?? "Client" : "Client";
+                        var invAmount = el.TryGetProperty("invoiceAmount", out var pAmt) ? pAmt.GetDecimal()
+                            : (el.TryGetProperty("totalAmount", out var pTotAmt) ? pTotAmt.GetDecimal() : 0m);
+                        var paidAmt = el.TryGetProperty("paidAmount", out var pPaid) ? pPaid.GetDecimal()
+                            : (el.TryGetProperty("amountPaid", out var pAmtPaid) ? pAmtPaid.GetDecimal() : 0m);
+                        var outBal = el.TryGetProperty("outstandingBalance", out var pBal) ? pBal.GetDecimal() : (invAmount - paidAmt);
+                        var status = el.TryGetProperty("status", out var pStat) ? pStat.GetString()
+                            : (el.TryGetProperty("currentStatus", out var pCurStat) ? pCurStat.GetString() : null);
+                        status = string.IsNullOrWhiteSpace(status) ? "Pending" : status;
+                        var paymentStatus = el.TryGetProperty("paymentStatus", out var pPayStat) ? pPayStat.GetString() : null;
+                        var dueStatus = el.TryGetProperty("dueStatus", out var pDueStat) ? pDueStat.GetString() : null;
+                        var agingBucket = el.TryGetProperty("agingBucket", out var pAging) ? pAging.GetString() : null;
+
+                        if (string.IsNullOrWhiteSpace(paymentStatus))
+                        {
+                            paymentStatus = outBal <= 0m || string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase)
+                                ? "Paid"
+                                : (paidAmt > 0m ? "PartiallyPaid" : "Unpaid");
+                        }
+
+                        DateTime? due = null;
+                        var hasDue = el.TryGetProperty("dueDate", out var pDue) || el.TryGetProperty("nextDueDate", out pDue);
+                        if (hasDue && pDue.ValueKind == JsonValueKind.String)
+                        {
+                            if (DateTime.TryParse(pDue.GetString(), out var parsedDue)) due = DateTime.SpecifyKind(parsedDue, DateTimeKind.Utc);
+                        }
+
+                        if (!recordByInvoice.TryGetValue(invNo, out var existing))
+                        {
+                            existing = new FomsClientFinancialStatus
+                            {
+                                Id = Guid.NewGuid(),
+                                ClientAccountId = clientCode,
+                                ClientName = clientName,
+                                InvoiceNumber = invNo,
+                                CurrentStatus = status,
+                                PaymentStatus = paymentStatus,
+                                DueStatus = dueStatus ?? (string.Equals(status, "Overdue", StringComparison.OrdinalIgnoreCase) ? "Overdue" : "Current"),
+                                AgingBucket = agingBucket ?? string.Empty,
+                                TotalAmount = invAmount,
+                                AmountPaid = paidAmt,
+                                OutstandingBalance = outBal,
+                                NextDueDate = due,
+                                LastUpdatedFromFoms = nowUtc
+                            };
+                            _db.FomsClientFinancialStatuses.Add(existing);
+                            records.Add(existing);
+                            recordByInvoice[invNo] = existing;
+                            hasChanges = true;
+                        }
+                        else
+                        {
+                            // Do not regress a fresher Paid webhook record back to Unpaid/Open
+                            var alreadyPaid = string.Equals(existing.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                              string.Equals(existing.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase);
+                            var incomingPaid = string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                               string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                                               outBal <= 0m;
+                            if (alreadyPaid && !incomingPaid)
+                            {
+                                continue;
+                            }
+
+                            var resolvedDueStatus = dueStatus ?? existing.DueStatus;
+                            var resolvedAgingBucket = agingBucket ?? existing.AgingBucket;
+
+                            if (!string.Equals(existing.ClientAccountId, clientCode, StringComparison.Ordinal) ||
+                                !string.Equals(existing.ClientName, clientName, StringComparison.Ordinal) ||
+                                !string.Equals(existing.CurrentStatus, status, StringComparison.Ordinal) ||
+                                !string.Equals(existing.PaymentStatus, paymentStatus, StringComparison.Ordinal) ||
+                                !string.Equals(existing.DueStatus, resolvedDueStatus, StringComparison.Ordinal) ||
+                                !string.Equals(existing.AgingBucket, resolvedAgingBucket, StringComparison.Ordinal) ||
+                                existing.TotalAmount != invAmount ||
+                                existing.AmountPaid != paidAmt ||
+                                existing.OutstandingBalance != outBal ||
+                                existing.NextDueDate != due)
+                            {
+                                existing.ClientAccountId = clientCode;
+                                existing.ClientName = clientName;
+                                existing.CurrentStatus = status;
+                                existing.PaymentStatus = paymentStatus;
+                                existing.DueStatus = resolvedDueStatus;
+                                existing.AgingBucket = resolvedAgingBucket;
+                                existing.TotalAmount = invAmount;
+                                existing.AmountPaid = paidAmt;
+                                existing.OutstandingBalance = outBal;
+                                existing.NextDueDate = due;
+                                existing.LastUpdatedFromFoms = nowUtc;
+                                hasChanges = true;
+                            }
+                        }
+                    }
+
+                    if (hasChanges)
+                    {
+                        await _db.SaveChangesAsync();
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to fetch live accounts-receivable from FOMS; using local cached records.");
+        }
+        finally
+        {
+            _cache?.Set(FomsArSyncCooldownKey, true, syncSucceeded ? FomsSyncCooldown : FomsSyncFailureCooldown);
+        }
+    }
+
+    /// <summary>
     /// Aggregated client balances and invoice metrics for the STARS dashboard (FR-038).
     /// Supports role-based scoping (Coordinators see managed accounts, Managers/API see company-wide).
     /// </summary>
@@ -1279,170 +1450,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             ? await _db.FomsClientFinancialStatuses.ToListAsync()
             : await _db.FomsClientFinancialStatuses.AsNoTracking().ToListAsync();
 
-        // If configured and not in cooldown, fetch live AR records from FOMS to synchronize STARS dashboard (Integration 2 / FR-038)
-        if (shouldSyncFoms)
-        {
-            var syncSucceeded = false;
-            try
-            {
-                var client = _http.CreateClient(HttpClientName);
-                client.Timeout = TimeSpan.FromSeconds(8);
-                var endpoint = $"{_settings.BaseUrl.TrimEnd('/')}/api/integration/stars/accounts-receivable";
-                using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
-                req.Headers.Add(ApiKeyHeaderName, _settings.OutboundApiKey);
-
-                var res = await client.SendAsync(req);
-                if (res.IsSuccessStatusCode)
-                {
-                    syncSucceeded = true;
-                    var content = await res.Content.ReadAsStringAsync();
-                    using var doc = JsonDocument.Parse(content);
-                    JsonElement arrayEl = default;
-                    bool hasArray = false;
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                    {
-                        arrayEl = doc.RootElement;
-                        hasArray = true;
-                    }
-                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                    {
-                        foreach (var propName in new[] { "data", "items", "records", "result", "invoices" })
-                        {
-                            if (doc.RootElement.TryGetProperty(propName, out var inner) && inner.ValueKind == JsonValueKind.Array)
-                            {
-                                arrayEl = inner;
-                                hasArray = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (hasArray)
-                    {
-                        var nowUtc = DateTime.UtcNow;
-                        var recordByInvoice = records
-                            .Where(r => !string.IsNullOrWhiteSpace(r.InvoiceNumber))
-                            .GroupBy(r => r.InvoiceNumber, StringComparer.OrdinalIgnoreCase)
-                            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-                        var hasChanges = false;
-
-                        foreach (var el in arrayEl.EnumerateArray())
-                        {
-                            var invNo = el.TryGetProperty("invoiceNumber", out var pInvNo) ? pInvNo.GetString() : null;
-                            if (string.IsNullOrWhiteSpace(invNo)) continue;
-
-                            var clientCode = el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString()
-                                : (el.TryGetProperty("clientAccountId", out var pAccId) ? pAccId.GetString() : null);
-                            clientCode = string.IsNullOrWhiteSpace(clientCode) ? "CLI-001" : clientCode;
-                            var clientName = el.TryGetProperty("clientName", out var pName) ? pName.GetString() ?? "Client" : "Client";
-                            var invAmount = el.TryGetProperty("invoiceAmount", out var pAmt) ? pAmt.GetDecimal()
-                                : (el.TryGetProperty("totalAmount", out var pTotAmt) ? pTotAmt.GetDecimal() : 0m);
-                            var paidAmt = el.TryGetProperty("paidAmount", out var pPaid) ? pPaid.GetDecimal()
-                                : (el.TryGetProperty("amountPaid", out var pAmtPaid) ? pAmtPaid.GetDecimal() : 0m);
-                            var outBal = el.TryGetProperty("outstandingBalance", out var pBal) ? pBal.GetDecimal() : (invAmount - paidAmt);
-                            var status = el.TryGetProperty("status", out var pStat) ? pStat.GetString()
-                                : (el.TryGetProperty("currentStatus", out var pCurStat) ? pCurStat.GetString() : null);
-                            status = string.IsNullOrWhiteSpace(status) ? "Pending" : status;
-                            var paymentStatus = el.TryGetProperty("paymentStatus", out var pPayStat) ? pPayStat.GetString() : null;
-                            var dueStatus = el.TryGetProperty("dueStatus", out var pDueStat) ? pDueStat.GetString() : null;
-                            var agingBucket = el.TryGetProperty("agingBucket", out var pAging) ? pAging.GetString() : null;
-
-                            if (string.IsNullOrWhiteSpace(paymentStatus))
-                            {
-                                paymentStatus = outBal <= 0m || string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase)
-                                    ? "Paid"
-                                    : (paidAmt > 0m ? "PartiallyPaid" : "Unpaid");
-                            }
-
-                            DateTime? due = null;
-                            var hasDue = el.TryGetProperty("dueDate", out var pDue) || el.TryGetProperty("nextDueDate", out pDue);
-                            if (hasDue && pDue.ValueKind == JsonValueKind.String)
-                            {
-                                if (DateTime.TryParse(pDue.GetString(), out var parsedDue)) due = DateTime.SpecifyKind(parsedDue, DateTimeKind.Utc);
-                            }
-
-                            if (!recordByInvoice.TryGetValue(invNo, out var existing))
-                            {
-                                existing = new FomsClientFinancialStatus
-                                {
-                                    Id = Guid.NewGuid(),
-                                    ClientAccountId = clientCode,
-                                    ClientName = clientName,
-                                    InvoiceNumber = invNo,
-                                    CurrentStatus = status,
-                                    PaymentStatus = paymentStatus,
-                                    DueStatus = dueStatus ?? (string.Equals(status, "Overdue", StringComparison.OrdinalIgnoreCase) ? "Overdue" : "Current"),
-                                    AgingBucket = agingBucket ?? string.Empty,
-                                    TotalAmount = invAmount,
-                                    AmountPaid = paidAmt,
-                                    OutstandingBalance = outBal,
-                                    NextDueDate = due,
-                                    LastUpdatedFromFoms = nowUtc
-                                };
-                                _db.FomsClientFinancialStatuses.Add(existing);
-                                records.Add(existing);
-                                recordByInvoice[invNo] = existing;
-                                hasChanges = true;
-                            }
-                            else
-                            {
-                                // Do not regress a fresher Paid webhook record back to Unpaid/Open
-                                var alreadyPaid = string.Equals(existing.CurrentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
-                                                  string.Equals(existing.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase);
-                                var incomingPaid = string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase) ||
-                                                   string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
-                                                   outBal <= 0m;
-                                if (alreadyPaid && !incomingPaid)
-                                {
-                                    continue;
-                                }
-
-                                var resolvedDueStatus = dueStatus ?? existing.DueStatus;
-                                var resolvedAgingBucket = agingBucket ?? existing.AgingBucket;
-
-                                if (!string.Equals(existing.ClientAccountId, clientCode, StringComparison.Ordinal) ||
-                                    !string.Equals(existing.ClientName, clientName, StringComparison.Ordinal) ||
-                                    !string.Equals(existing.CurrentStatus, status, StringComparison.Ordinal) ||
-                                    !string.Equals(existing.PaymentStatus, paymentStatus, StringComparison.Ordinal) ||
-                                    !string.Equals(existing.DueStatus, resolvedDueStatus, StringComparison.Ordinal) ||
-                                    !string.Equals(existing.AgingBucket, resolvedAgingBucket, StringComparison.Ordinal) ||
-                                    existing.TotalAmount != invAmount ||
-                                    existing.AmountPaid != paidAmt ||
-                                    existing.OutstandingBalance != outBal ||
-                                    existing.NextDueDate != due)
-                                {
-                                    existing.ClientAccountId = clientCode;
-                                    existing.ClientName = clientName;
-                                    existing.CurrentStatus = status;
-                                    existing.PaymentStatus = paymentStatus;
-                                    existing.DueStatus = resolvedDueStatus;
-                                    existing.AgingBucket = resolvedAgingBucket;
-                                    existing.TotalAmount = invAmount;
-                                    existing.AmountPaid = paidAmt;
-                                    existing.OutstandingBalance = outBal;
-                                    existing.NextDueDate = due;
-                                    existing.LastUpdatedFromFoms = nowUtc;
-                                    hasChanges = true;
-                                }
-                            }
-                        }
-
-                        if (hasChanges)
-                        {
-                            await _db.SaveChangesAsync();
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to fetch live accounts-receivable from FOMS; using local cached records.");
-            }
-            finally
-            {
-                _cache?.Set(FomsArSyncCooldownKey, true, syncSucceeded ? FomsSyncCooldown : FomsSyncFailureCooldown);
-            }
-        }
+        if (shouldSyncFoms) await SyncLiveAccountsReceivableAsync(records);
         var taskInvoices = await _db.TaskFomsInvoiceDetails.AsNoTracking().ToListAsync();
         var overdueCollections = await _db.TaskFomsCollectionDetails.AsNoTracking().ToListAsync();
         var generalFomsTasks = await _db.Tasks
@@ -1876,13 +1884,21 @@ public class FomsIntegrationService : IFomsIntegrationService
 
     /// <summary>
     /// Paged list of individual FOMS invoice payment records (Integration 2) for the STARS Payments table.
-    /// Coordinators only see payments for the clients assigned to them.
+    /// Coordinators see synced FOMS payments except for clients explicitly assigned to a different Coordinator
+    /// (legacy data), matching the dashboard summary.
     /// </summary>
     public async Task<ApiResponseDTO<FomsPaymentListResultDTO>> GetPaymentsAsync(
         Guid? requestingUserId, UserRole? role, int page, int pageSize, string? status, string? search, bool includeTestData = false)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
+
+        // Defect #98: same cooldown-guarded live pull as the dashboard, so a cold cache never serves stale payments.
+        if (IsConfigured && (_cache == null || !_cache.TryGetValue(FomsArSyncCooldownKey, out _)))
+        {
+            var trackedRecords = await _db.FomsClientFinancialStatuses.ToListAsync();
+            await SyncLiveAccountsReceivableAsync(trackedRecords);
+        }
 
         var query = _db.FomsClientFinancialStatuses.AsNoTracking().AsQueryable();
 
@@ -1895,11 +1911,12 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         if (role == UserRole.Coordinator && requestingUserId.HasValue)
         {
-            var assigned = await _db.FomsClientAccounts.AsNoTracking()
-                .Where(c => c.AssignedCoordinatorId == requestingUserId.Value)
+            var assignedElsewhere = await _db.FomsClientAccounts.AsNoTracking()
+                .Where(c => c.AssignedCoordinatorId != null && c.AssignedCoordinatorId != requestingUserId.Value)
                 .Select(c => c.ClientAccountId.ToUpper())
                 .ToListAsync();
-            query = query.Where(r => assigned.Contains(r.ClientAccountId.ToUpper()));
+            if (assignedElsewhere.Count > 0)
+                query = query.Where(r => !assignedElsewhere.Contains(r.ClientAccountId.ToUpper()));
         }
 
         if (!string.IsNullOrWhiteSpace(status))
@@ -2343,6 +2360,28 @@ public class FomsIntegrationService : IFomsIntegrationService
     /// <summary>Canonical form of a client account id (trimmed, upper-case) so case variants map to one row.</summary>
     private static string NormalizeClientAccountId(string id) => id.Trim().ToUpperInvariant();
 
+    /// <summary>
+    /// Defect #100: after a full FOMS client list, drops non-test STARS client rows that FOMS no longer returns
+    /// (superseded ids, archived zero-balance clients) plus case-duplicates, so STARS counts match FOMS 1:1.
+    /// <paramref name="kept"/> maps each normalized id to the row that stays.
+    /// </summary>
+    private int RemoveStaleClientAccounts(
+        List<FomsClientAccount> existing, IReadOnlyDictionary<string, FomsClientAccount> kept, HashSet<string> authoritativeIds)
+    {
+        var stale = existing.Where(c =>
+        {
+            if (string.IsNullOrWhiteSpace(c.ClientAccountId)) return false;
+            if (IsTestMockFomsRecord(c.ClientAccountId, c.ClientName, null)) return false;
+            var key = NormalizeClientAccountId(c.ClientAccountId);
+            if (!authoritativeIds.Contains(key)) return true;
+            return kept.TryGetValue(key, out var keeper) && !ReferenceEquals(keeper, c);
+        }).ToList();
+
+        if (stale.Count > 0)
+            _db.FomsClientAccounts.RemoveRange(stale);
+        return stale.Count;
+    }
+
     /// <summary>Applies a FOMS sync payload to an existing client; blank optional fields never erase stored values.</summary>
     private void ApplyClientSyncUpdate(FomsClientAccount client, FomsClientSyncDTO dto, string? empNo, Guid? matchedUserId,
         string status, DateTime syncTimestamp, DateTime now)
@@ -2387,9 +2426,12 @@ public class FomsIntegrationService : IFomsIntegrationService
             .Distinct()
             .ToList();
 
-        var existingAccounts = await _db.FomsClientAccounts
-            .Where(c => accountIds.Contains(c.ClientAccountId.ToUpper()))
-            .ToDictionaryAsync(c => c.ClientAccountId, StringComparer.OrdinalIgnoreCase);
+        // Defect #100: load every stored client so rows missing from this authoritative batch can be reconciled.
+        var allExisting = await _db.FomsClientAccounts.ToListAsync();
+        var existingAccounts = allExisting
+            .Where(c => !string.IsNullOrWhiteSpace(c.ClientAccountId))
+            .GroupBy(c => NormalizeClientAccountId(c.ClientAccountId), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         var empNumbers = validClients
             .Where(c => !string.IsNullOrWhiteSpace(c.AccountHandler))
@@ -2447,8 +2489,12 @@ public class FomsIntegrationService : IFomsIntegrationService
             syncedCount++;
         }
 
+        var removedStale = RemoveStaleClientAccounts(allExisting, existingAccounts, new HashSet<string>(accountIds, StringComparer.OrdinalIgnoreCase));
+
         await _db.SaveChangesAsync();
         _cache?.Remove(FomsClientsSyncCooldownKey);
+        if (removedStale > 0)
+            _logger.LogInformation("FOMS batch client sync removed {Count} stale client account(s) absent from FOMS.", removedStale);
 
         try
         {
@@ -2603,6 +2649,8 @@ public class FomsIntegrationService : IFomsIntegrationService
 
                         var nowUtc = DateTime.UtcNow;
                         var hasChanges = false;
+                        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var skippedRows = 0;
 
                         // Defect 92: FOMS GET /api/integration/stars/clients returns FomsClientSyncDto rows (camelCase);
                         // read values defensively so one malformed row cannot abort the whole pull.
@@ -2614,15 +2662,22 @@ public class FomsIntegrationService : IFomsIntegrationService
                         foreach (var el in arrayEl.EnumerateArray())
                         {
                             if (el.ValueKind != JsonValueKind.Object)
+                            {
+                                skippedRows++;
                                 continue;
+                            }
 
                             var rawAccId = Str(el, "clientAccountId") ?? Str(el, "clientCode") ?? Str(el, "id");
                             var rawName = Str(el, "clientName") ?? Str(el, "name");
 
                             if (string.IsNullOrWhiteSpace(rawAccId) || string.IsNullOrWhiteSpace(rawName))
+                            {
+                                skippedRows++;
                                 continue;
+                            }
 
                             var cleanId = NormalizeClientAccountId(rawAccId);
+                            seenIds.Add(cleanId);
                             var contactPerson = el.TryGetProperty("contactPerson", out var pCp) && pCp.ValueKind == JsonValueKind.String ? pCp.GetString() : null;
                             var contactNumber = el.TryGetProperty("contactNumber", out var pCn) && pCn.ValueKind == JsonValueKind.String ? pCn.GetString() : null;
                             var email = el.TryGetProperty("email", out var pEm) && pEm.ValueKind == JsonValueKind.String ? pEm.GetString() : null;
@@ -2690,31 +2745,18 @@ public class FomsIntegrationService : IFomsIntegrationService
                             }
                         }
 
-                        // Also backfill any distinct clients present in FomsClientFinancialStatuses that are missing from FomsClientAccounts
-                        var arClients = await _db.FomsClientFinancialStatuses
-                            .AsNoTracking()
-                            .Where(s => !string.IsNullOrWhiteSpace(s.ClientAccountId) && !string.IsNullOrWhiteSpace(s.ClientName))
-                            .Select(s => new { s.ClientAccountId, s.ClientName, s.LastUpdatedFromFoms })
-                            .ToListAsync();
-
-                        foreach (var ar in arClients)
+                        // Defect #100: FOMS is the only source of client accounts. The old backfill from
+                        // FomsClientFinancialStatuses invented "Active" clients (169 -> 187); it is gone. When FOMS returned
+                        // its complete list (declared count matches, no malformed rows), drop rows FOMS no longer has.
+                        var listComplete = skippedRows == 0
+                            && !(doc.RootElement.ValueKind == JsonValueKind.Object
+                                 && doc.RootElement.TryGetProperty("count", out var pCount)
+                                 && pCount.ValueKind == JsonValueKind.Number
+                                 && pCount.TryGetInt32(out var declaredCount)
+                                 && declaredCount != arrayEl.GetArrayLength());
+                        if (listComplete && seenIds.Count > 0
+                            && RemoveStaleClientAccounts(existingClients, existingByAccountId, seenIds) > 0)
                         {
-                            var arKey = NormalizeClientAccountId(ar.ClientAccountId);
-                            if (existingByAccountId.ContainsKey(arKey)) continue;
-                            if (IsTestMockFomsRecord(ar.ClientAccountId, ar.ClientName, null)) continue;
-
-                            var seeded = new FomsClientAccount
-                            {
-                                Id = Guid.NewGuid(),
-                                ClientAccountId = arKey,
-                                ClientName = ar.ClientName.Trim(),
-                                Status = "Active",
-                                LastSyncedAt = ar.LastUpdatedFromFoms,
-                                CreatedAt = nowUtc,
-                                UpdatedAt = nowUtc
-                            };
-                            _db.FomsClientAccounts.Add(seeded);
-                            existingByAccountId[arKey] = seeded;
                             hasChanges = true;
                         }
 
@@ -2748,12 +2790,8 @@ public class FomsIntegrationService : IFomsIntegrationService
                 !c.ClientAccountId.Contains("[INTEGRATION-TEST]"));
         }
 
-        // FR-011, FR-010: Coordinators see only their assigned clients
-        if (role == UserRole.Coordinator && userId.HasValue && userId.Value != Guid.Empty)
-        {
-            query = query.Where(c => c.AssignedCoordinatorId == userId.Value);
-        }
-        // FR-012: Managers (and Directors/Admins/SuperAdmins) see all clients
+        // Defect #100: client accounts are synchronized FOMS reference data (the Account Handler comes from FOMS),
+        // so every role that can open Client Management sees the full synchronized list.
 
         var resultList = await query
             .OrderBy(c => c.ClientName)
@@ -2769,11 +2807,12 @@ public class FomsIntegrationService : IFomsIntegrationService
                 TinId = c.TinId,
                 AccountHandlerEmployeeNumber = c.AccountHandlerEmployeeNumber,
                 AccountHandlerUserId = c.AccountHandlerUserId,
+                // No STARS user match -> show the raw FOMS handler value instead of nothing.
                 AccountHandlerName = c.AccountHandlerUser != null
                     ? ((!string.IsNullOrWhiteSpace(c.AccountHandlerUser.FirstName) || !string.IsNullOrWhiteSpace(c.AccountHandlerUser.LastName))
                         ? (c.AccountHandlerUser.FirstName + " " + c.AccountHandlerUser.LastName).Trim()
                         : c.AccountHandlerUser.Username)
-                    : null,
+                    : c.AccountHandlerEmployeeNumber,
                 Status = c.Status,
                 AssignedCoordinatorId = c.AssignedCoordinatorId,
                 AssignedCoordinatorName = c.AssignedCoordinator != null
@@ -2806,15 +2845,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (client == null)
             return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure($"Client account '{clientAccountId}' not found.");
 
-        // Scoping check for Coordinator (FR-011)
-        if (role == UserRole.Coordinator && userId.HasValue && userId.Value != Guid.Empty)
-        {
-            if (client.AssignedCoordinatorId != userId.Value)
-            {
-                return ApiResponseDTO<FomsClientAccountResponseDTO>.Failure("Access denied. This client is not assigned to you.");
-            }
-        }
-
+        // Defect #100: synchronized FOMS clients are visible to Coordinators (no AssignedCoordinatorId gate).
         var result = await MapClientAccountResponseAsync(client);
         return ApiResponseDTO<FomsClientAccountResponseDTO>.Success(result);
     }
@@ -2895,7 +2926,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             TinId = client.TinId,
             AccountHandlerEmployeeNumber = client.AccountHandlerEmployeeNumber,
             AccountHandlerUserId = client.AccountHandlerUserId,
-            AccountHandlerName = handlerName,
+            AccountHandlerName = handlerName ?? client.AccountHandlerEmployeeNumber,
             Status = client.Status,
             AssignedCoordinatorId = client.AssignedCoordinatorId,
             AssignedCoordinatorName = coordinatorName,
@@ -3112,9 +3143,10 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (detail == null)
             return ApiResponseDTO<TaskFomsLiquidationDetail>.Failure("Liquidation correction detail not found for this task");
 
+        var submittedRemarks = dto.EffectiveRemarks;
         detail.CorrectedReceiptsUrl = correctedUrl;
-        if (!string.IsNullOrWhiteSpace(dto.Remarks))
-            detail.ResolutionRemarks = dto.Remarks.Trim();
+        if (!string.IsNullOrWhiteSpace(submittedRemarks))
+            detail.ResolutionRemarks = submittedRemarks;
 
         detail.CorrectionStatus = "Corrected";
         detail.UpdatedAt = DateTime.UtcNow;
@@ -3132,7 +3164,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             TaskId = taskId,
             AuthorId = coordinatorUserId != Guid.Empty ? coordinatorUserId : (detail.Task?.CreatedById ?? Guid.Empty),
             Content = $"[Liquidation Correction Submitted] Corrected receipts attached: {correctedUrl}." +
-                      (!string.IsNullOrWhiteSpace(dto.Remarks) ? $" Remarks: {dto.Remarks.Trim()}" : ""),
+                      (!string.IsNullOrWhiteSpace(submittedRemarks) ? $" Remarks: {submittedRemarks}" : ""),
             CreatedAt = DateTime.UtcNow
         });
 
@@ -3180,8 +3212,8 @@ public class FomsIntegrationService : IFomsIntegrationService
         {
             if (!string.IsNullOrWhiteSpace(explicitSubmission.CorrectedReceiptsUrl))
                 detail.CorrectedReceiptsUrl = explicitSubmission.CorrectedReceiptsUrl.Trim();
-            if (!string.IsNullOrWhiteSpace(explicitSubmission.Remarks))
-                detail.ResolutionRemarks = explicitSubmission.Remarks.Trim();
+            if (!string.IsNullOrWhiteSpace(explicitSubmission.EffectiveRemarks))
+                detail.ResolutionRemarks = explicitSubmission.EffectiveRemarks;
             detail.CorrectionStatus = "Corrected";
         }
 
@@ -3207,6 +3239,23 @@ public class FomsIntegrationService : IFomsIntegrationService
             ? $"{reviewer.FirstName} {reviewer.LastName}".Trim()
             : "Operations Coordinator";
 
+        // Defect #101: forward what the user actually wrote. Order: resolution remarks -> latest user-authored
+        // task comment (system comments all start with "[") -> generic fallback.
+        var callbackRemarks = detail.ResolutionRemarks;
+        if (string.IsNullOrWhiteSpace(callbackRemarks))
+        {
+            callbackRemarks = await _db.TaskComments
+                .AsNoTracking()
+                .Where(c => c.TaskId == taskId && !c.Content.StartsWith("["))
+                .OrderByDescending(c => c.CreatedAt)
+                .Select(c => c.Content)
+                .FirstOrDefaultAsync();
+        }
+        callbackRemarks = string.IsNullOrWhiteSpace(callbackRemarks)
+            ? $"Liquidation correction verified and completed in STARS by {completedByName}"
+            : callbackRemarks.Trim();
+        if (callbackRemarks.Length > 1000) callbackRemarks = callbackRemarks[..1000];
+
         var payload = new StarsLiquidationCorrectionCallbackDTO
         {
             RequestId = detail.RequestId,
@@ -3214,7 +3263,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             StarsTaskId = task.Id,
             StarsTaskNumber = task.TaskNumber ?? string.Empty,
             CorrectedReceiptsReference = detail.CorrectedReceiptsUrl,
-            Remarks = detail.ResolutionRemarks ?? $"Liquidation correction verified and completed in STARS by {completedByName}",
+            Remarks = callbackRemarks,
             CompletionDate = DateTime.UtcNow,
             CoordinatorId = reviewerId,
             Status = "Completed"

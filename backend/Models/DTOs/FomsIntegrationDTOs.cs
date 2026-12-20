@@ -595,6 +595,16 @@ public class SubmitLiquidationCorrectionDTO
 
     [MaxLength(1000)]
     public string? Remarks { get; set; }
+
+    /// <summary>Alias of <see cref="Remarks"/>: clients may send either name (Defect #101).</summary>
+    [MaxLength(1000)]
+    public string? ResolutionRemarks { get; set; }
+
+    /// <summary>Remarks to persist/forward: <see cref="ResolutionRemarks"/> wins, then <see cref="Remarks"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? EffectiveRemarks =>
+        !string.IsNullOrWhiteSpace(ResolutionRemarks) ? ResolutionRemarks.Trim()
+        : (!string.IsNullOrWhiteSpace(Remarks) ? Remarks.Trim() : null);
 }
 
 /// <summary>

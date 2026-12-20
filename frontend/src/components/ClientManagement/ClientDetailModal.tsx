@@ -12,30 +12,19 @@ import {
     CheckCircle2,
     Clock,
     PlusCircle,
-    UserPlus,
-    Loader2
 } from 'lucide-react';
 import api from '../../api';
-import { FomsClientAccount, ClientDetailModalProps } from './types';
-import { getTabAuthItem } from '../Auth/authRedirect';
+import { FomsClientAccount, ClientDetailModalProps, getAccountHandlerLabel } from './types';
 import './ClientManagement.css';
 
 export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     isOpen,
     client: initialClient,
-    userRole,
     onClose,
-    onAssignCoordinator,
     onCreateTask,
 }) => {
     const [client, setClient] = useState<FomsClientAccount | null>(initialClient);
     const [loading, setLoading] = useState<boolean>(false);
-
-    const currentUserRole = userRole || getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
-    const isManager = currentUserRole.toLowerCase() === 'manager' ||
-        currentUserRole.toLowerCase() === 'systemadmin' ||
-        currentUserRole.toLowerCase() === 'opadmin' ||
-        currentUserRole.toLowerCase() === 'director';
 
     useEffect(() => {
         setClient(initialClient);
@@ -61,7 +50,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     if (!isOpen || !client) return null;
 
     const isActive = String(client.status).toLowerCase() === 'active';
-    const isUnassigned = !client.assignedCoordinatorId || !client.assignedCoordinatorName || client.assignedCoordinatorName === 'Unassigned';
 
     return (
         <div className="drawer-backdrop" onClick={onClose} data-testid="client-detail-backdrop">
@@ -252,30 +240,13 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-                                    Assigned Coordinator (FR-011)
+                                    Account Handler (FOMS)
                                 </label>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: 4 }}>
-                                    {isUnassigned ? (
-                                        <span className="assignment-badge unassigned" data-testid="detail-unassigned-badge">
-                                            Unassigned
-                                        </span>
-                                    ) : (
-                                        <span className="assignment-badge assigned" data-testid="detail-assigned-badge">
-                                            <CheckCircle2 size={13} />
-                                            {client.assignedCoordinatorName}
-                                        </span>
-                                    )}
-
-                                    {isManager && onAssignCoordinator && (
-                                        <button
-                                            type="button"
-                                            className="btn-reassign"
-                                            onClick={() => onAssignCoordinator(client)}
-                                            data-testid="detail-assign-coordinator-btn"
-                                        >
-                                            {isUnassigned ? 'Assign Now' : 'Change'}
-                                        </button>
-                                    )}
+                                    <span className="assignment-badge assigned" data-testid="detail-account-handler">
+                                        <CheckCircle2 size={13} />
+                                        {getAccountHandlerLabel(client)}
+                                    </span>
                                 </div>
                             </div>
 
@@ -355,17 +326,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         >
                             Close
                         </button>
-
-                        {isManager && isUnassigned && onAssignCoordinator && (
-                            <button
-                                type="button"
-                                className="btn-assign-coordinator"
-                                onClick={() => onAssignCoordinator(client)}
-                            >
-                                <UserPlus size={14} />
-                                Assign Coordinator
-                            </button>
-                        )}
 
                         {onCreateTask && (
                             <button

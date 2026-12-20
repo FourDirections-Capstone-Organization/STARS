@@ -20,6 +20,8 @@ import { formatDeadlineWithRemaining, formatDateOnly } from '../../utils/dateUti
 import { formatDriverDisplay as formatDriverDisplayShared, FormatDriverOptions } from '../../utils/driverUtils';
 import { syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
 import SubmitCorrectionModal from '../LiquidationCorrections/SubmitCorrectionModal';
+import ProofFileInput from '../ProofFileInput/ProofFileInput';
+import { uploadFomsProof } from '../../services/fomsProofUpload';
 import { getTabAuthItem } from '../Auth/authRedirect';
 import '../LiquidationCorrections/LiquidationCorrections.css';
 import './TaskView.css';
@@ -1298,7 +1300,19 @@ const TaskView: React.FC<TaskViewProps> = ({
         deliveryRemarks: '',
     });
     const [submittingSign, setSubmittingSign] = useState(false);
+    // Defect #97: the signed receiving copy is uploaded as a file, not typed as a URL.
+    const [signFile, setSignFile] = useState<File | null>(null);
+    const [signFileError, setSignFileError] = useState<string | null>(null);
+    const [signUploadProgress, setSignUploadProgress] = useState<number | null>(null);
     const [resendingEndorsement, setResendingEndorsement] = useState(false);
+
+    useEffect(() => {
+        if (showSignModal) {
+            setSignFile(null);
+            setSignFileError(null);
+            setSignUploadProgress(null);
+        }
+    }, [showSignModal]);
 
     const fetchEndorsementDetail = useCallback(async () => {
         if (!task.taskId || !fomsEndorsement) return;
@@ -1360,9 +1374,15 @@ const TaskView: React.FC<TaskViewProps> = ({
         setSubmittingSign(true);
         const actualDate = new Date(signForm.actualReceivedDate);
         const calculatedDueDate = new Date(actualDate.getTime() + 30 * 86400000).toISOString();
-        const explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
+        let explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
 
         try {
+            if (signFile) {
+                setSignUploadProgress(0);
+                const uploaded = await uploadFomsProof(task.taskId, signFile, setSignUploadProgress);
+                explicitSignedUrl = uploaded.signedUrl;
+            }
+
             // Guarantee task is linked to endorsement in backend before submitting signed evidence
             await api.post('/api/foms-integration/tasks/link-endorsement', {
                 taskId: task.taskId,
@@ -1393,6 +1413,7 @@ const TaskView: React.FC<TaskViewProps> = ({
             toastError(err?.response?.data?.message || err?.message || 'Failed to record signed endorsement.');
         } finally {
             setSubmittingSign(false);
+            setSignUploadProgress(null);
         }
     };
 
@@ -5039,16 +5060,28 @@ const TaskView: React.FC<TaskViewProps> = ({
                                 </div>
 
                                 <div className="tv-form-group" style={{ marginTop: 12 }}>
-                                    <label className="tv-form-label">
-                                        Signed Receiving Copy URL (Storage Link / Scan)
+                                    <label className="tv-form-label" htmlFor="tv-signed-copy-file">
+                                        Signed Receiving Copy (Scan / Photo)
                                     </label>
-                                    <input
-                                        type="url"
-                                        className="tv-form-input"
-                                        placeholder="Leave blank to use uploaded task attachment, or paste https://..."
-                                        value={signForm.signedCopyUrl}
-                                        onChange={e => setSignForm(prev => ({ ...prev, signedCopyUrl: e.target.value }))}
+                                    <ProofFileInput
+                                        id="tv-signed-copy-file"
+                                        file={signFile}
+                                        onChange={setSignFile}
+                                        onError={setSignFileError}
+                                        progress={signUploadProgress}
+                                        disabled={submittingSign}
+                                        testId="tv-signed-copy-file-input"
                                     />
+                                    {signFileError && (
+                                        <span role="alert" style={{ fontSize: '11px', color: 'var(--status-failed)', marginTop: 3 }}>
+                                            {signFileError}
+                                        </span>
+                                    )}
+                                    {!signFile && signForm.signedCopyUrl && (
+                                        <a href={signForm.signedCopyUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: '11px', marginTop: 3 }}>
+                                            View current signed copy
+                                        </a>
+                                    )}
                                     <span style={{ fontSize: '10.5px', color: 'var(--text-secondary)', marginTop: 3 }}>
                                         Optional if you already uploaded the signed receiving copy as a task or comment attachment.
                                     </span>

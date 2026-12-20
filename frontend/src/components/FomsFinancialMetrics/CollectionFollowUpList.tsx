@@ -25,7 +25,7 @@ import {
     RefreshCw,
 } from 'lucide-react';
 import api from '../../api';
-import { FomsOverdueAlertItem, CollectionFollowUpListProps, SubmitCollectionOutcomePayload } from './types';
+import { FomsOverdueAlertItem, CollectionFollowUpListProps, SubmitCollectionOutcomePayload, isCollectionAlertCompleted } from './types';
 import FormModal from '../FormModal/FormModal';
 import { useToast } from '../Toast/Toast';
 import { ActionsDropdown } from '../ui/DataTable';
@@ -48,6 +48,8 @@ export const CollectionFollowUpList: React.FC<CollectionFollowUpListProps> = ({
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [agingFilter, setAgingFilter] = useState<string>('all');
     const [priorityFilter, setPriorityFilter] = useState<string>('all');
+    // Defect #99: separate open follow-ups from completed collection routes.
+    const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'active' | 'completed'>('all');
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
     // Pagination
@@ -114,6 +116,11 @@ export const CollectionFollowUpList: React.FC<CollectionFollowUpListProps> = ({
                 if (!matchInv && !matchClient && !matchAcc && !matchCoord && !matchTk) return false;
             }
 
+            if (taskStatusFilter !== 'all') {
+                const completed = isCollectionAlertCompleted(a);
+                if (taskStatusFilter === 'completed' ? !completed : completed) return false;
+            }
+
             if (priorityFilter !== 'all') {
                 const isUrgent = a.daysOverdue >= 30 || a.agingStatus.includes('60') || a.agingStatus.includes('90') || a.priorityLevel === 'Urgent';
                 if (priorityFilter === 'urgent' && !isUrgent) return false;
@@ -128,7 +135,9 @@ export const CollectionFollowUpList: React.FC<CollectionFollowUpListProps> = ({
             if (agingFilter === '90_plus') return a.agingStatus.includes('90+') || a.daysOverdue > 90;
             return true;
         });
-    }, [alerts, searchQuery, agingFilter, priorityFilter]);
+    }, [alerts, searchQuery, agingFilter, priorityFilter, taskStatusFilter]);
+
+    const completedCount = useMemo(() => alerts.filter(isCollectionAlertCompleted).length, [alerts]);
 
     // Pagination
     const totalPages = Math.max(1, Math.ceil(filteredAlerts.length / pageSize));
@@ -318,6 +327,25 @@ export const CollectionFollowUpList: React.FC<CollectionFollowUpListProps> = ({
                             <option value="all">All Priorities</option>
                             <option value="urgent">Urgent (&gt;= 30d)</option>
                             <option value="high">High Priority</option>
+                        </select>
+                        <ChevronDown size={14} className="foms-filter-chevron" />
+                    </div>
+
+                    {/* Task status filter: open follow-ups vs completed collection routes */}
+                    <div className="foms-filter-dropdown-wrap">
+                        <select
+                            className="foms-filter-dropdown-select"
+                            value={taskStatusFilter}
+                            onChange={e => {
+                                setTaskStatusFilter(e.target.value as 'all' | 'active' | 'completed');
+                                setCurrentPage(1);
+                            }}
+                            aria-label="Filter by Task Status"
+                            data-testid="collection-task-status-filter"
+                        >
+                            <option value="all">All Tasks ({alerts.length})</option>
+                            <option value="active">Active Follow-ups ({alerts.length - completedCount})</option>
+                            <option value="completed">Completed Collection Routes ({completedCount})</option>
                         </select>
                         <ChevronDown size={14} className="foms-filter-chevron" />
                     </div>
@@ -523,6 +551,18 @@ export const CollectionFollowUpList: React.FC<CollectionFollowUpListProps> = ({
                                                 {alert.taskStatus === 'Completed' ? <CheckCircle2 size={11} /> : <Clock size={11} />}
                                                 <span>{alert.taskStatus || 'In Progress'}</span>
                                             </span>
+                                            {isCollectionAlertCompleted(alert) && alert.outcome && (
+                                                <div
+                                                    data-testid={`collection-outcome-${alert.invoiceNumber}`}
+                                                    style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4, fontSize: '0.72rem', color: 'var(--tt, #6B7280)', maxWidth: 220 }}
+                                                >
+                                                    <span style={{ fontWeight: 600, color: 'var(--tp, #0F172A)' }}>{alert.outcome}</span>
+                                                    {alert.actionTaken && <span>Action: {alert.actionTaken}</span>}
+                                                    {alert.promisedPaymentDate && <span>Promised: {new Date(alert.promisedPaymentDate).toLocaleDateString()}</span>}
+                                                    {alert.outcomeNotes && <span style={{ whiteSpace: 'pre-wrap' }}>Notes: {alert.outcomeNotes}</span>}
+                                                    {alert.completedAt && <span>Completed {new Date(alert.completedAt).toLocaleString()}</span>}
+                                                </div>
+                                            )}
                                         </td>
 
                                         {/* Actions */}

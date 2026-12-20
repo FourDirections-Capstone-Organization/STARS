@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, FileText, AlertTriangle, Link as LinkIcon, Loader2, CheckCircle2 } from 'lucide-react';
+import { X, FileText, AlertTriangle, Loader2, CheckCircle2 } from 'lucide-react';
 import { SubmitCorrectionModalProps, SubmitLiquidationCorrectionPayload } from './types';
 import api from '../../api';
 import { useToast } from '../Toast/Toast';
+import ProofFileInput from '../ProofFileInput/ProofFileInput';
+import { uploadFomsProof } from '../../services/fomsProofUpload';
 import './LiquidationCorrections.css';
 
 export const SubmitCorrectionModal: React.FC<SubmitCorrectionModalProps> = ({
@@ -13,53 +15,52 @@ export const SubmitCorrectionModal: React.FC<SubmitCorrectionModalProps> = ({
 }) => {
     const { success: toastSuccess, error: toastError } = useToast();
 
-    const [receiptUrl, setReceiptUrl] = useState<string>('');
+    // Defect #101: corrected receipts are uploaded as a file; the signed URL is sent to FOMS.
+    const [receiptFile, setReceiptFile] = useState<File | null>(null);
+    const [uploadProgress, setUploadProgress] = useState<number | null>(null);
     const [remarks, setRemarks] = useState<string>('');
     const [submitting, setSubmitting] = useState<boolean>(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
     useEffect(() => {
-        if (isOpen && task) {
-            setReceiptUrl(task.correctedReceiptsUrl || '');
-            setRemarks(task.resolutionRemarks || '');
-            setErrorMsg(null);
-            setSubmitting(false);
-        } else {
-            setReceiptUrl('');
-            setRemarks('');
-            setErrorMsg(null);
-            setSubmitting(false);
-        }
+        setReceiptFile(null);
+        setUploadProgress(null);
+        setRemarks(isOpen && task ? task.resolutionRemarks || '' : '');
+        setErrorMsg(null);
+        setSubmitting(false);
     }, [isOpen, task]);
 
     if (!isOpen || !task) return null;
 
+    // A resubmission may keep the receipts already on file.
+    const existingReceiptUrl = (task.correctedReceiptsUrl || '').trim();
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
-        const trimmedUrl = receiptUrl.trim();
-        if (!trimmedUrl) {
-            setErrorMsg('Corrected receipts URL is required.');
-            return;
-        }
-
-        // Basic URL check
-        if (!trimmedUrl.startsWith('http://') && !trimmedUrl.startsWith('https://')) {
-            setErrorMsg('Receipt URL must start with http:// or https://');
+        if (!receiptFile && !existingReceiptUrl) {
+            setErrorMsg('Please upload the corrected receipts file.');
             return;
         }
 
         setSubmitting(true);
         setErrorMsg(null);
 
-        const payload: SubmitLiquidationCorrectionPayload = {
-            correctedReceiptsUrl: trimmedUrl,
-            resolutionRemarks: remarks.trim() || undefined,
-            remarks: remarks.trim() || undefined,
-        };
-
         try {
             const taskId = task.taskId || task.id;
+            let receiptUrl = existingReceiptUrl;
+            if (receiptFile) {
+                setUploadProgress(0);
+                const uploaded = await uploadFomsProof(taskId, receiptFile, setUploadProgress);
+                receiptUrl = uploaded.signedUrl;
+            }
+
+            const payload: SubmitLiquidationCorrectionPayload = {
+                correctedReceiptsUrl: receiptUrl,
+                resolutionRemarks: remarks.trim() || undefined,
+                remarks: remarks.trim() || undefined,
+            };
+
             const res = await api.post(`/api/foms-integration/liquidation-tasks/${taskId}/submit-correction`, payload);
             const responseData = res.data;
 
@@ -71,7 +72,7 @@ export const SubmitCorrectionModal: React.FC<SubmitCorrectionModalProps> = ({
 
             const updatedTask = {
                 ...task,
-                correctedReceiptsUrl: trimmedUrl,
+                correctedReceiptsUrl: receiptUrl,
                 resolutionRemarks: remarks.trim(),
                 correctionStatus: 'Corrected',
                 taskStatus: 'DonePendingReview',
@@ -87,6 +88,7 @@ export const SubmitCorrectionModal: React.FC<SubmitCorrectionModalProps> = ({
             toastError(message);
         } finally {
             setSubmitting(false);
+            setUploadProgress(null);
         }
     };
 
@@ -153,24 +155,32 @@ export const SubmitCorrectionModal: React.FC<SubmitCorrectionModalProps> = ({
                             </div>
                         </div>
 
-                        {/* Receipt URL Input */}
+                        {/* Corrected Receipts File Upload */}
                         <div className="liq-form-group">
-                            <label className="liq-form-label" htmlFor="correctedReceiptsUrl">
-                                <span>Corrected Receipts Reference / URL *</span>
-                                <span className="liq-form-label-sub">Blob Storage, Drive or Scanned PDF/Image URL</span>
+                            <label className="liq-form-label" htmlFor="correctedReceiptsFile">
+                                <span>Corrected Receipts File {existingReceiptUrl ? '' : '*'}</span>
+                                <span className="liq-form-label-sub">Scanned receipt or photo (PDF/image)</span>
                             </label>
-                            <div style={{ position: 'relative' }}>
-                                <input
-                                    id="correctedReceiptsUrl"
-                                    type="text"
-                                    className="liq-form-input"
-                                    placeholder="https://speedex.blob.core.windows.net/receipts/LIQ-receipt.pdf"
-                                    value={receiptUrl}
-                                    onChange={e => setReceiptUrl(e.target.value)}
-                                    data-testid="corrected-receipts-url-input"
-                                    required
-                                />
-                            </div>
+                            <ProofFileInput
+                                id="correctedReceiptsFile"
+                                file={receiptFile}
+                                onChange={setReceiptFile}
+                                onError={setErrorMsg}
+                                progress={uploadProgress}
+                                disabled={submitting}
+                                testId="corrected-receipts-file-input"
+                            />
+                            {!receiptFile && existingReceiptUrl && (
+                                <a
+                                    href={existingReceiptUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ fontSize: '0.75rem' }}
+                                    data-testid="existing-corrected-receipts-link"
+                                >
+                                    Keep current corrected receipts (view)
+                                </a>
+                            )}
                         </div>
 
                         {/* Resolution Remarks */}

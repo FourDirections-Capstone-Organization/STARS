@@ -150,6 +150,9 @@ public interface IFomsIntegrationService
     /// </summary>
     bool ValidateAttachmentSignature(Guid attachmentId, string? signature);
 
+    /// <summary>Builds the HMAC-signed download URL FOMS uses to fetch a STARS task attachment.</summary>
+    string BuildSignedAttachmentUrl(Guid attachmentId, string fileName);
+
     /// <summary>
     /// Updates linked FOMS endorsement/liquidation details with a signed attachment URL and re-dispatches callback if already completed.
     /// </summary>

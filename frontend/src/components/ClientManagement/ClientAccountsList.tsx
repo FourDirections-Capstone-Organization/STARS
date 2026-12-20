@@ -2,13 +2,11 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
     Search,
     RefreshCw,
-    UserPlus,
     UserCheck,
     Eye,
     PlusCircle,
     Building2,
     Lock,
-    Shield,
     X,
     ChevronLeft,
     ChevronRight,
@@ -18,53 +16,33 @@ import {
     Phone,
     MapPin,
 } from 'lucide-react';
-import { FomsClientAccount, ClientAccountsListProps } from './types';
+import { ClientAccountsListProps, getAccountHandlerLabel } from './types';
 import { ActionsDropdown, DropdownAction } from '../ui/DataTable';
-import { getTabAuthItem } from '../Auth/authRedirect';
 import '../ui/DataTable.css';
 import './ClientManagement.css';
 
 export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
     clients = [],
     loading = false,
-    userRole,
-    currentUserId,
     onRefresh,
     onViewClientDetails,
-    onAssignCoordinator,
     onCreateTask,
     showFilters = true,
 }) => {
     const [searchQuery, setSearchQuery] = useState('');
-    const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'unassigned'>('all');
+    const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
     const [viewMode, setViewMode] = useState<'table' | 'card'>('table');
     const [currentPage, setCurrentPage] = useState(1);
     const pageSize = 8;
 
-    const currentUserRole = userRole || getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
-    const isManager = currentUserRole.toLowerCase() === 'manager' ||
-        currentUserRole.toLowerCase() === 'systemadmin' ||
-        currentUserRole.toLowerCase() === 'opadmin' ||
-        currentUserRole.toLowerCase() === 'director';
-    const isCoordinator = currentUserRole.toLowerCase() === 'coordinator';
-
-    // Filter clients
+    // Filter clients. Defect #100: every role sees the synchronized FOMS list; no coordinator scoping.
     const filteredClients = useMemo(() => {
         let list = [...clients];
-
-        // Coordinator Scoping safety check (FR-011): if current user is Coordinator and coordinator ID provided,
-        // ensure client list is restricted to their assigned accounts if not already scoped by backend
-        if (isCoordinator && currentUserId) {
-            const normalizedUserId = currentUserId.trim().toLowerCase();
-            list = list.filter(c => (c.assignedCoordinatorId || '').trim().toLowerCase() === normalizedUserId);
-        }
 
         if (statusFilter === 'active') {
             list = list.filter(c => String(c.status).toLowerCase() === 'active');
         } else if (statusFilter === 'inactive') {
             list = list.filter(c => String(c.status).toLowerCase() === 'inactive');
-        } else if (statusFilter === 'unassigned') {
-            list = list.filter(c => !c.assignedCoordinatorId || !c.assignedCoordinatorName || c.assignedCoordinatorName === 'Unassigned');
         }
 
         if (searchQuery.trim()) {
@@ -76,12 +54,13 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                 c.email?.toLowerCase().includes(q) ||
                 c.address?.toLowerCase().includes(q) ||
                 c.tinId?.toLowerCase().includes(q) ||
-                c.assignedCoordinatorName?.toLowerCase().includes(q)
+                c.accountHandlerName?.toLowerCase().includes(q) ||
+                c.accountHandlerEmployeeNumber?.toLowerCase().includes(q)
             );
         }
 
         return list;
-    }, [clients, isCoordinator, currentUserId, statusFilter, searchQuery]);
+    }, [clients, statusFilter, searchQuery]);
 
     const totalPages = Math.max(1, Math.ceil(filteredClients.length / pageSize));
     const paginatedClients = useMemo(() => {
@@ -108,7 +87,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                         <span>Synchronized Client Accounts</span>
                     </h3>
                     <p style={{ fontSize: '0.78rem', color: 'var(--tt, #6B7280)', margin: '0.25rem 0 0' }}>
-                        Read-only FOMS master client accounts &amp; assigned STARS coordinators
+                        Read-only FOMS master client accounts &amp; account handlers
                     </p>
                 </div>
 
@@ -164,7 +143,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                 type="text"
                                 className="table-card-search-input"
                                 data-testid="client-search-input"
-                                placeholder="Search client ID, name, contact, or address..."
+                                placeholder="Search client ID, name, contact, address, or account handler..."
                                 value={searchQuery}
                                 onChange={e => setSearchQuery(e.target.value)}
                             />
@@ -216,17 +195,6 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                             <span>Inactive</span>
                             <span className="foms-filter-chip-count">{clients.filter(c => String(c.status).toLowerCase() === 'inactive').length}</span>
                         </button>
-                        {isManager && (
-                            <button
-                                type="button"
-                                className={`foms-filter-chip ${statusFilter === 'unassigned' ? 'active' : ''}`}
-                                onClick={() => setStatusFilter('unassigned')}
-                                data-testid="filter-unassigned"
-                            >
-                                <span>Unassigned</span>
-                                <span className="foms-filter-chip-count">{clients.filter(c => !c.assignedCoordinatorId || !c.assignedCoordinatorName || c.assignedCoordinatorName === 'Unassigned').length}</span>
-                            </button>
-                        )}
                     </div>
                 </div>
             )}
@@ -261,9 +229,6 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                         <div className="client-cards-grid">
                             {paginatedClients.map(client => {
                                 const isActive = String(client.status).toLowerCase() === 'active';
-                                const isUnassigned = !client.assignedCoordinatorId ||
-                                    !client.assignedCoordinatorName ||
-                                    client.assignedCoordinatorName === 'Unassigned';
 
                                 return (
                                     <div key={client.clientAccountId} className="client-account-card" data-testid={`client-card-${client.clientAccountId}`}>
@@ -319,39 +284,14 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                         </div>
 
                                         <div className="client-account-card-coordinator">
-                                            <span className="client-account-card-coord-label">Managing Coordinator</span>
-                                            {isUnassigned ? (
-                                                isManager && onAssignCoordinator ? (
-                                                    <button
-                                                        type="button"
-                                                        className="btn-assign-coordinator"
-                                                        onClick={() => onAssignCoordinator(client)}
-                                                        data-testid={`card-assign-coordinator-btn-${client.clientAccountId}`}
-                                                    >
-                                                        <UserPlus size={12} />
-                                                        Assign Coordinator
-                                                    </button>
-                                                ) : (
-                                                    <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>Unassigned</span>
-                                                )
-                                            ) : (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                                                    <span className="assignment-badge assigned">
-                                                        <UserCheck size={12} />
-                                                        {client.assignedCoordinatorName}
-                                                    </span>
-                                                    {isManager && onAssignCoordinator && (
-                                                        <button
-                                                            type="button"
-                                                            className="btn-reassign"
-                                                            onClick={() => onAssignCoordinator(client)}
-                                                            style={{ marginLeft: 0 }}
-                                                        >
-                                                            Reassign
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            )}
+                                            <span className="client-account-card-coord-label">Account Handler</span>
+                                            <span
+                                                className="assignment-badge assigned"
+                                                data-testid={`card-account-handler-${client.clientAccountId}`}
+                                            >
+                                                <UserCheck size={12} />
+                                                {getAccountHandlerLabel(client)}
+                                            </span>
                                         </div>
 
                                         <div className="client-account-card-actions">
@@ -392,7 +332,7 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                             <th>TIN ID</th>
                             <th>Contact Person</th>
                             <th>Status</th>
-                            <th>Managing Coordinator</th>
+                            <th>Account Handler</th>
                             <th style={{ width: 76, textAlign: 'center' }}>Actions</th>
                         </tr>
                     </thead>
@@ -414,9 +354,6 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                         ) : (
                             paginatedClients.map(client => {
                                 const isActive = String(client.status).toLowerCase() === 'active';
-                                const isUnassigned = !client.assignedCoordinatorId ||
-                                    !client.assignedCoordinatorName ||
-                                    client.assignedCoordinatorName === 'Unassigned';
 
                                 return (
                                     <tr key={client.clientAccountId} data-testid={`client-row-${client.clientAccountId}`}>
@@ -482,49 +419,16 @@ export const ClientAccountsList: React.FC<ClientAccountsListProps> = ({
                                             </span>
                                         </td>
 
-                                        {/* Managing Coordinator */}
+                                        {/* Account Handler (synced from FOMS) */}
                                         <td>
-                                            {isUnassigned ? (
-                                                isManager && onAssignCoordinator ? (
-                                                    <button
-                                                        type="button"
-                                                        className="btn-assign-coordinator"
-                                                        onClick={() => onAssignCoordinator(client)}
-                                                        data-testid="assign-coordinator-btn"
-                                                        title="Assign Managing Coordinator (FR-011)"
-                                                        style={{ whiteSpace: 'nowrap' }}
-                                                    >
-                                                        <UserPlus size={12} />
-                                                        Assign Coordinator
-                                                    </button>
-                                                ) : (
-                                                    <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>—</span>
-                                                )
-                                            ) : (
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
-                                                    <span
-                                                        className="assignment-badge assigned"
-                                                        data-testid={`assigned-badge-${client.clientAccountId}`}
-                                                        style={{ whiteSpace: 'nowrap' }}
-                                                    >
-                                                        <UserCheck size={12} />
-                                                        {client.assignedCoordinatorName}
-                                                    </span>
-
-                                                    {isManager && onAssignCoordinator && (
-                                                        <button
-                                                            type="button"
-                                                            className="btn-reassign"
-                                                            onClick={() => onAssignCoordinator(client)}
-                                                            data-testid="reassign-coordinator-btn"
-                                                            title="Reassign Coordinator"
-                                                            style={{ whiteSpace: 'nowrap' }}
-                                                        >
-                                                            Reassign
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            )}
+                                            <span
+                                                className="assignment-badge assigned"
+                                                data-testid={`account-handler-${client.clientAccountId}`}
+                                                style={{ whiteSpace: 'nowrap' }}
+                                            >
+                                                <UserCheck size={12} />
+                                                {getAccountHandlerLabel(client)}
+                                            </span>
                                         </td>
 
                                         {/* Actions */}

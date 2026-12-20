@@ -41,6 +41,8 @@ import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabi
 import { useToast } from '../Toast/Toast';
 import { FomsEndorsementItem, FomsEndorsementPanelProps, SubmitSignedEndorsementPayload } from './types';
 import FormModal from '../FormModal/FormModal';
+import ProofFileInput from '../ProofFileInput/ProofFileInput';
+import { uploadFomsProof } from '../../services/fomsProofUpload';
 import { ActionsDropdown } from '../ui/DataTable';
 import StatusCard from '../StatusCard/StatusCard';
 import '../ui/DataTable.css';
@@ -119,6 +121,16 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
         deliveryRemarks: 'Official invoice document received and endorsed with wet signature.',
     });
     const [submittingSign, setSubmittingSign] = useState(false);
+    // Defect #97: the signed receiving copy is uploaded as a file, not typed as a URL.
+    const [signFile, setSignFile] = useState<File | null>(null);
+    const [signFileError, setSignFileError] = useState<string | null>(null);
+    const [signUploadProgress, setSignUploadProgress] = useState<number | null>(null);
+
+    useEffect(() => {
+        setSignFile(null);
+        setSignFileError(null);
+        setSignUploadProgress(null);
+    }, [signingItem]);
 
     // Helper: Determine if an item has been created as an operational task in STARS
     const isItemCreatedAsTask = useCallback((item: FomsEndorsementItem): boolean => {
@@ -647,7 +659,25 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
 
         const actualDate = new Date(signForm.actualReceivedDate);
         const calculated30DayDue = new Date(actualDate.getTime() + 30 * 86400000).toISOString();
-        const explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
+        let explicitSignedUrl = signForm.signedCopyUrl.trim() || undefined;
+
+        if (signFile) {
+            if (!signingItem.taskId) {
+                toastError('Cannot upload the signed copy: Task ID is missing.');
+                setSubmittingSign(false);
+                return;
+            }
+            try {
+                setSignUploadProgress(0);
+                const uploaded = await uploadFomsProof(signingItem.taskId, signFile, setSignUploadProgress);
+                explicitSignedUrl = uploaded.signedUrl;
+            } catch (err: any) {
+                toastError(err?.response?.data?.message || err?.message || 'Failed to upload the signed receiving copy.');
+                setSubmittingSign(false);
+                setSignUploadProgress(null);
+                return;
+            }
+        }
 
         try {
             // Call STARS backend endpoint
@@ -686,6 +716,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
             setSigningItem(null);
         } finally {
             setSubmittingSign(false);
+            setSignUploadProgress(null);
         }
     };
 
@@ -1418,14 +1449,26 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             </div>
 
                             <div className="foms-form-group" style={{ gridColumn: 'span 2' }}>
-                                <label className="foms-label">Signed Receiving Copy Document URL (Optional if file uploaded)</label>
-                                <input
-                                    type="url"
-                                    className="foms-input"
-                                    placeholder="Leave blank to use uploaded task attachment, or paste https://..."
-                                    value={signForm.signedCopyUrl}
-                                    onChange={e => setSignForm({ ...signForm, signedCopyUrl: e.target.value })}
+                                <label className="foms-label" htmlFor="foms-signed-copy-file">
+                                    Signed Receiving Copy (Optional if already attached to the task)
+                                </label>
+                                <ProofFileInput
+                                    id="foms-signed-copy-file"
+                                    file={signFile}
+                                    onChange={setSignFile}
+                                    onError={setSignFileError}
+                                    progress={signUploadProgress}
+                                    disabled={submittingSign}
+                                    testId="foms-signed-copy-file-input"
                                 />
+                                {signFileError && (
+                                    <span role="alert" style={{ fontSize: '0.75rem', color: '#dc2626' }}>{signFileError}</span>
+                                )}
+                                {!signFile && signForm.signedCopyUrl && (
+                                    <a href={signForm.signedCopyUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: '0.75rem' }}>
+                                        View current signed copy
+                                    </a>
+                                )}
                             </div>
 
                             <div className="foms-form-group" style={{ gridColumn: 'span 2' }}>

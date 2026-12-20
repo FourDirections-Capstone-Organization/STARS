@@ -26,6 +26,7 @@ vi.mock('../api', () => ({
         put: vi.fn(),
         post: vi.fn(),
         patch: vi.fn(),
+        upload: vi.fn(),
     },
 }));
 
@@ -207,18 +208,13 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
             expect(statusBadges[1]).toHaveClass('liq-badge-rejected');
         });
 
-        it('renders red "Urgent" priority badge for Rejected or overdue liquidations', async () => {
+        it('shows no priority classification (Defect #101): no priority badge, filter or column', async () => {
             render(<LiquidationTasksList tasks={mockLiquidationTasks} />);
 
-            const priorityBadges = screen.getAllByTestId('priority-badge');
-            expect(priorityBadges.length).toBe(3);
-
-            // Row 1 is Rejected and overdue -> Urgent
-            expect(priorityBadges[1]).toHaveTextContent(/Urgent/i);
-            expect(priorityBadges[1]).toHaveClass('liq-badge-urgent');
-
-            // Row 0 is High
-            expect(priorityBadges[0]).toHaveTextContent(/High/i);
+            expect(screen.queryAllByTestId('priority-badge')).toHaveLength(0);
+            expect(screen.queryByTestId('priority-filter')).not.toBeInTheDocument();
+            expect(screen.getByRole('columnheader', { name: 'Request ID' })).toBeInTheDocument();
+            expect(screen.queryByText(/Request & Priority/i)).not.toBeInTheDocument();
         });
 
         it('displays Requester name, Employee ID, and Delivery Reference in table drawer cells', async () => {
@@ -275,7 +271,7 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
             expect(screen.getByText(/Attach Corrected Receipts/i)).toBeInTheDocument();
         });
 
-        it('submits corrected receipts URL and remarks via POST /api/foms-integration/liquidation-tasks/{taskId}/submit-correction', async () => {
+        it('uploads the corrected receipts file and submits its signed URL and remarks via POST /api/foms-integration/liquidation-tasks/{taskId}/submit-correction', async () => {
             const handleSuccess = vi.fn();
             const handleClose = vi.fn();
 
@@ -293,11 +289,15 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
             expect(screen.getByTestId('requester-metadata-drawer')).toHaveTextContent('EMP-012');
             expect(screen.getByTestId('correction-reason-callout')).toHaveTextContent('Toll fee ticket was unreadable / smudged');
 
-            // Fill URL and remarks
-            const urlInput = screen.getByTestId('corrected-receipts-url-input');
-            fireEvent.change(urlInput, {
-                target: { value: 'https://speedex.blob.core.windows.net/receipts/LIQ-2026-REJ-9922-rfid-statement.pdf' },
+            // Defect #101: a file is uploaded instead of typing a URL
+            expect(screen.queryByTestId('corrected-receipts-url-input')).not.toBeInTheDocument();
+            const signedUrl = 'https://stars.example/api/files/signed/att-9922?sig=abc';
+            (api.upload as any).mockResolvedValue({
+                data: { isSuccess: true, data: { attachmentId: 'att-9922', fileName: 'rfid-statement.pdf', signedUrl } },
             });
+            const file = new File(['%PDF-1.4'], 'rfid-statement.pdf', { type: 'application/pdf' });
+            fireEvent.change(screen.getByTestId('corrected-receipts-file-input'), { target: { files: [file] } });
+            expect(screen.getByTestId('corrected-receipts-file-input-selected')).toHaveTextContent('rfid-statement.pdf');
 
             const remarksInput = screen.getByTestId('resolution-remarks-input');
             fireEvent.change(remarksInput, {
@@ -309,10 +309,15 @@ describe('Integration 5: FOMS Late/Invalid Liquidation → STARS Liquidation Cor
             fireEvent.click(confirmBtn);
 
             await waitFor(() => {
+                expect(api.upload).toHaveBeenCalledWith(
+                    '/api/foms-integration/tasks/task-rejected-9922/upload-proof',
+                    expect.any(FormData),
+                    expect.anything()
+                );
                 expect(api.post).toHaveBeenCalledWith(
                     '/api/foms-integration/liquidation-tasks/task-rejected-9922/submit-correction',
                     expect.objectContaining({
-                        correctedReceiptsUrl: 'https://speedex.blob.core.windows.net/receipts/LIQ-2026-REJ-9922-rfid-statement.pdf',
+                        correctedReceiptsUrl: signedUrl,
                         resolutionRemarks: 'Generated verified RFID statement from Easytrip portal covering trip dates.',
                     })
                 );

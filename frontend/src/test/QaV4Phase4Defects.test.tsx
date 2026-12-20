@@ -2,7 +2,6 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import ClientManagementView from '../components/ClientManagement/ClientManagementView';
-import ManagerCoordinatorAssignmentDrawer from '../components/ClientManagement/ManagerCoordinatorAssignmentDrawer';
 import FomsFinancialMetricsView from '../components/FomsFinancialMetrics/FomsFinancialMetricsView';
 import api from '../api';
 
@@ -50,44 +49,6 @@ describe('QA V4 Phase 4 — STARS frontend defects (#80, #82)', () => {
         });
         const secondArg = (api.get as any).mock.calls[0][1];
         expect(secondArg).not.toHaveProperty('params');
-    });
-
-    it('4.1 ManagerCoordinatorAssignmentDrawer lists only active users whose role is exactly Coordinator', async () => {
-        (api.get as any).mockResolvedValue({
-            data: {
-                items: [
-                    { userId: 'u1', fullName: 'Active Coord', role: 'Coordinator', isActive: true },
-                    { userId: 'u2', fullName: 'Inactive Coord', role: 'Coordinator', isActive: false },
-                    { userId: 'u3', fullName: 'A Manager', role: 'Manager', isActive: true },
-                    { userId: 'u4', fullName: 'No Role User', isActive: true },
-                    { userId: 'u5', fullName: 'Numeric Role', role: 1, isActive: true },
-                    { userId: 'u6', fullName: 'Lowercase Coord', role: 'coordinator' },
-                ],
-            },
-        });
-
-        render(
-            <ManagerCoordinatorAssignmentDrawer
-                isOpen
-                client={{
-                    id: 'c1',
-                    clientAccountId: 'CLI-1',
-                    clientName: 'Client One',
-                    status: 'Active',
-                    lastSyncedAt: new Date().toISOString(),
-                }}
-                onClose={() => {}}
-            />
-        );
-
-        await waitFor(() => expect(screen.getByTestId('coordinator-list')).toBeInTheDocument());
-
-        expect(screen.getByTestId('coordinator-option-u1')).toBeInTheDocument();
-        expect(screen.getByTestId('coordinator-option-u6')).toBeInTheDocument();
-        expect(screen.queryByTestId('coordinator-option-u2')).not.toBeInTheDocument();
-        expect(screen.queryByTestId('coordinator-option-u3')).not.toBeInTheDocument();
-        expect(screen.queryByTestId('coordinator-option-u4')).not.toBeInTheDocument();
-        expect(screen.queryByTestId('coordinator-option-u5')).not.toBeInTheDocument();
     });
 
     it('4.2 FomsFinancialMetricsView reads payments `total` and `totalPages` from the STARS payload', async () => {

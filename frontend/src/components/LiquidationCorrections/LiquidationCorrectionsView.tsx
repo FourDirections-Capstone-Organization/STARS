@@ -79,7 +79,6 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
     const [recommendation, setRecommendation] = useState<{ accountId: string; employeeName: string; reason: string; employeeNumber?: string; rank?: number } | null>(null);
     const [taskTitle, setTaskTitle] = useState<string>('');
     const [taskDescription, setTaskDescription] = useState<string>('');
-    const [taskPriority, setTaskPriority] = useState<'Urgent' | 'High' | 'Medium' | 'Low'>('High');
     const [taskDeadline, setTaskDeadline] = useState<string>('');
     const [creatingTask, setCreatingTask] = useState<boolean>(false);
 
@@ -292,11 +291,6 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
             `Due Date: ${item.dueDate ? item.dueDate.substring(0, 10) : 'N/A'}\n` +
             (meta.supportingNotes ? `Supporting Notes / Receipt Remarks: ${meta.supportingNotes}` : '')
         );
-        const isUrgent = (item.liquidationStatus || '').toLowerCase().includes('reject') || item.priorityLevel === 'Urgent';
-        const normalizedPriority = isUrgent
-            ? 'Urgent'
-            : (['High', 'Medium', 'Low'].includes(item.priorityLevel || '') ? (item.priorityLevel as 'High' | 'Medium' | 'Low') : 'High');
-        setTaskPriority(normalizedPriority);
         const defaultDue = item.dueDate
             ? item.dueDate.substring(0, 10)
             : new Date(Date.now() + 2 * 86400000).toISOString().substring(0, 10);
@@ -461,7 +455,6 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
 
         setCreatingTask(true);
         try {
-            const priorityLevel = taskPriority === 'Urgent' ? 3 : taskPriority === 'High' ? 2 : taskPriority === 'Medium' ? 1 : 0;
             const deadlineIso = taskDeadline
                 ? new Date(`${taskDeadline}T23:59:59.000Z`).toISOString()
                 : (taskModalItem.dueDate || new Date(Date.now() + 2 * 86400000).toISOString());
@@ -472,8 +465,9 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                 category: 'Financial Operations',
                 classification: 1,
                 assignmentScope: 0,
-                priority: taskPriority,
-                priorityLevel,
+                // Defect #101: FOMS has no liquidation priority; STARS tasks still need one, so use the standard level.
+                priority: 'High',
+                priorityLevel: 2,
                 deadline: deadlineIso,
                 assignedUserIds: [selectedAssigneeId],
             };
@@ -664,7 +658,7 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                     variant="danger"
                     label="REJECTED / OVERDUE"
                     value={metrics.rejected}
-                    subtext="Urgent Priority Flag"
+                    subtext="Needs immediate correction"
                 />
                 <StatusCard
                     icon={<CheckCircle2 size={20} strokeWidth={2.3} />}
@@ -1101,21 +1095,8 @@ export const LiquidationCorrectionsView: React.FC<LiquidationCorrectionsViewProp
                                         </div>
 
                                         <div className="fm-section fm-section-card">
-                                            <h5 className="fm-section-title">Schedule &amp; Priority</h5>
+                                            <h5 className="fm-section-title">Schedule</h5>
                                             <div className="fm-field-grid">
-                                                <div className="fm-field" style={{ marginBottom: 0 }}>
-                                                    <label className="fm-label">Priority</label>
-                                                    <select
-                                                        className="fm-select"
-                                                        value={taskPriority}
-                                                        onChange={e => setTaskPriority(e.target.value as any)}
-                                                    >
-                                                        <option value="Urgent">Urgent</option>
-                                                        <option value="High">High</option>
-                                                        <option value="Medium">Medium</option>
-                                                        <option value="Low">Low</option>
-                                                    </select>
-                                                </div>
                                                 <div className="fm-field" style={{ marginBottom: 0 }}>
                                                     <label className="fm-label">Due Date</label>
                                                     <input
