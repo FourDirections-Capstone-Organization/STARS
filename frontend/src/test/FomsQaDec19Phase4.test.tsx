@@ -196,6 +196,19 @@ describe('QA Dec 19 Phase 4 — STARS frontend (Defects #97, #99, #100 UI, #101)
             });
         });
 
+        it('rejects a disallowed extension and an oversized file without uploading or signing', async () => {
+            await openSignOff();
+            const input = screen.getByTestId('foms-signed-copy-file-input');
+
+            for (const bad of [new File(['MZ'], 'setup.exe'), new File(['#!/bin/sh'], 'run.sh'), oversizedFile()]) {
+                fireEvent.change(input, { target: { files: [bad] } });
+                expect(await screen.findByRole('alert')).toBeInTheDocument();
+            }
+
+            expect(api.upload).not.toHaveBeenCalled();
+            expect(api.put).not.toHaveBeenCalled();
+        });
+
         it('stops and reports an error when the upload fails', async () => {
             (api.upload as any).mockRejectedValue(new Error('File upload failed.'));
             await openSignOff();
@@ -341,6 +354,16 @@ describe('QA Dec 19 Phase 4 — STARS frontend (Defects #97, #99, #100 UI, #101)
             render(<SubmitCorrectionModal isOpen={true} task={task} onClose={vi.fn()} />);
             fireEvent.change(screen.getByTestId('corrected-receipts-file-input'), { target: { files: [oversizedFile()] } });
             expect(screen.getByTestId('submission-error-msg')).toHaveTextContent(/10MB/);
+        });
+
+        it('rejects disallowed receipt file types (.exe, .sh) without uploading or submitting', () => {
+            render(<SubmitCorrectionModal isOpen={true} task={task} onClose={vi.fn()} />);
+            for (const bad of [new File(['MZ'], 'setup.exe'), new File(['#!/bin/sh'], 'run.sh')]) {
+                fireEvent.change(screen.getByTestId('corrected-receipts-file-input'), { target: { files: [bad] } });
+                expect(screen.getByTestId('submission-error-msg')).toBeInTheDocument();
+            }
+            expect(api.upload).not.toHaveBeenCalled();
+            expect(api.post).not.toHaveBeenCalled();
         });
 
         it('lets a resubmission keep the receipts already on file', async () => {
