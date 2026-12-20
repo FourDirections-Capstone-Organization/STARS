@@ -32,7 +32,7 @@ import {
     Plus,
 } from 'lucide-react';
 import api from '../../api';
-import { FomsOverdueAlertItem, CoordinatorWorkloadItem } from './types';
+import { FomsOverdueAlertItem, CoordinatorWorkloadItem, isCollectionAlertCompleted } from './types';
 import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
 import FormModal from '../FormModal/FormModal';
 import { useToast } from '../Toast/Toast';
@@ -59,7 +59,7 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
     const [loadingCoordinators, setLoadingCoordinators] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [agingFilter, setAgingFilter] = useState<string>('all');
-    const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active'>('pending');
+    const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active' | 'completed'>('pending');
     const [hasManualTabSwitch, setHasManualTabSwitch] = useState(false);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -126,6 +126,19 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
             const res = await api.post(`/api/foms-integration/tasks/${taskId}/collection-outcome`, payload);
             if (res.data?.isSuccess) {
                 toastSuccess(`Collection outcome "${outcomeType}" recorded and dispatched to FOMS callback.`);
+                // Defect #99: recording an outcome completes the task, so move it to Completed right away.
+                const completedAt = new Date().toISOString();
+                setAlerts(prev => prev.map(a => a.starsTaskId === taskId
+                    ? {
+                        ...a,
+                        taskStatus: 'Completed',
+                        outcome: payload.outcome,
+                        actionTaken: payload.actionTaken,
+                        promisedPaymentDate: payload.promisedPaymentDate,
+                        outcomeNotes: payload.notes,
+                        completedAt,
+                    }
+                    : a));
                 handleCloseOutcomeModal();
                 fetchExistingCollectionTasks();
             } else {
@@ -303,7 +316,14 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
 
     // Split alerts into Awaiting STARS Task (manual review) vs Active Collection Tasks
     const pendingAlerts = useMemo(() => alerts.filter(a => !a.starsTaskId), [alerts]);
-    const activeAlerts = useMemo(() => alerts.filter(a => Boolean(a.starsTaskId)), [alerts]);
+    const activeAlerts = useMemo(() => alerts.filter(a => Boolean(a.starsTaskId) && !isCollectionAlertCompleted(a)), [alerts]);
+    // Defect #99: completed collection routes get their own sub-tab, newest first.
+    const completedAlerts = useMemo(
+        () => alerts
+            .filter(a => Boolean(a.starsTaskId) && isCollectionAlertCompleted(a))
+            .sort((a, b) => new Date(b.completedAt || 0).getTime() - new Date(a.completedAt || 0).getTime()),
+        [alerts]
+    );
 
     useEffect(() => {
         if (!hasManualTabSwitch && alerts.length > 0) {
@@ -311,13 +331,17 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                 setActiveSubTab('pending');
             } else if (activeAlerts.length > 0) {
                 setActiveSubTab('active');
+            } else if (completedAlerts.length > 0) {
+                setActiveSubTab('completed');
             }
         }
-    }, [alerts.length, pendingAlerts.length, activeAlerts.length, hasManualTabSwitch]);
+    }, [alerts.length, pendingAlerts.length, activeAlerts.length, completedAlerts.length, hasManualTabSwitch]);
 
     // Filtering Alerts
     const filteredAlerts = useMemo(() => {
-        const sourceList = activeSubTab === 'pending' ? pendingAlerts : activeAlerts;
+        const sourceList = activeSubTab === 'pending'
+            ? pendingAlerts
+            : activeSubTab === 'completed' ? completedAlerts : activeAlerts;
         const query = searchQuery.trim().toLowerCase();
         return sourceList.filter(a => {
             if (query) {
@@ -337,7 +361,7 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
             if (agingFilter === '90_plus') return a.agingStatus.includes('90+') || a.daysOverdue > 90;
             return true;
         });
-    }, [activeSubTab, pendingAlerts, activeAlerts, searchQuery, agingFilter]);
+    }, [activeSubTab, pendingAlerts, activeAlerts, completedAlerts, searchQuery, agingFilter]);
 
     // Pagination calculations
     const totalPages = Math.max(1, Math.ceil(filteredAlerts.length / pageSize));
@@ -551,6 +575,16 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                     Active Collection Tasks
                     <span className="pre-delivery-tab-count">{activeAlerts.length}</span>
                 </button>
+                <button
+                    type="button"
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'completed' ? 'active' : ''}`}
+                    onClick={() => { setHasManualTabSwitch(true); setActiveSubTab('completed'); setCurrentPage(1); }}
+                    data-testid="collection-completed-tab"
+                >
+                    <CheckCircle2 size={16} />
+                    Completed Collection Routes
+                    <span className="pre-delivery-tab-count">{completedAlerts.length}</span>
+                </button>
             </div>
 
             {/* ── Intercepted Alerts Stream Table ── */}
@@ -653,7 +687,7 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                     <th>AMOUNT DUE</th>
                                     <th>AGING STATUS</th>
                                     <th>GENERATED STARS TASK</th>
-                                    <th>GRAPH ROUTED COORDINATOR</th>
+                                    <th>{activeSubTab === 'completed' ? 'COLLECTION OUTCOME' : 'GRAPH ROUTED COORDINATOR'}</th>
                                     <th style={{ textAlign: 'right' }}>ACTIONS</th>
                                 </tr>
                             </thead>
@@ -746,9 +780,29 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                                 )}
                                             </td>
 
-                                            {/* Graph Routed Coordinator */}
+                                            {/* Graph Routed Coordinator, or the recorded outcome for completed routes */}
                                             <td>
-                                                {alert.starsTaskId ? (
+                                                {activeSubTab === 'completed' ? (
+                                                    <div
+                                                        data-testid={`completed-outcome-${alert.invoiceNumber}`}
+                                                        style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: '0.78rem', color: 'var(--tp, #0F172A)', maxWidth: 280 }}
+                                                    >
+                                                        <span className="foms-status-pill status-paid" style={{ alignSelf: 'flex-start' }}>
+                                                            <CheckCircle2 size={11} /> {alert.outcome || 'Completed'}
+                                                        </span>
+                                                        {alert.actionTaken && <span><strong>Action:</strong> {alert.actionTaken}</span>}
+                                                        {alert.promisedPaymentDate && (
+                                                            <span><strong>Promised:</strong> {new Date(alert.promisedPaymentDate).toLocaleDateString()}</span>
+                                                        )}
+                                                        {alert.outcomeNotes && (
+                                                            <span style={{ color: 'var(--tt, #6B7280)', whiteSpace: 'pre-wrap' }}><strong>Notes:</strong> {alert.outcomeNotes}</span>
+                                                        )}
+                                                        <span style={{ color: 'var(--tt, #6B7280)' }}>
+                                                            {alert.assignedCoordinatorName || 'Coordinator'}
+                                                            {alert.completedAt ? ` • Completed ${new Date(alert.completedAt).toLocaleString()}` : ''}
+                                                        </span>
+                                                    </div>
+                                                ) : alert.starsTaskId ? (
                                                     <div className="foms-routed-coord-cell">
                                                         <div className="foms-coord-avatar-sm">
                                                             {(alert.assignedCoordinatorName || 'C').substring(0, 2).toUpperCase()}
@@ -807,11 +861,11 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                                                 icon: <Sparkles size={13} />,
                                                                 onClick: () => setInspectAlert(alert)
                                                             },
-                                                            {
+                                                            ...(isCollectionAlertCompleted(alert) ? [] : [{
                                                                 label: 'Record Collection Outcome',
                                                                 icon: <FileCheck size={13} />,
                                                                 onClick: () => handleOpenOutcomeModal(alert)
-                                                            }
+                                                            }])
                                                         ]}
                                                     />
                                                 )}

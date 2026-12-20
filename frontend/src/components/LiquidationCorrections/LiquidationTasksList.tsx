@@ -47,7 +47,6 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
     const [statusFilter, setStatusFilter] = useState<string>('all');
     const [taskStatusFilter, setTaskStatusFilter] = useState<'active' | 'completed' | 'all'>('active');
     const [syncFilter, setSyncFilter] = useState<string>('all');
-    const [priorityFilter, setPriorityFilter] = useState<string>('all');
 
     // Modal state for attaching receipts
     const [modalTask, setModalTask] = useState<LiquidationTaskItem | null>(null);
@@ -109,20 +108,9 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                 if (syncFilter === 'pending' && sync !== 'pending') return false;
             }
 
-            // Priority filter
-            if (priorityFilter !== 'all') {
-                const isRejected = (task.liquidationStatus || '').toLowerCase().includes('reject');
-                const overdue = isOverdue(task.dueDate);
-                const effectivePriority = (isRejected || overdue || task.priorityLevel === 'Urgent')
-                    ? 'urgent'
-                    : (task.priorityLevel || 'High').toLowerCase();
-
-                if (effectivePriority !== priorityFilter) return false;
-            }
-
             return true;
         });
-    }, [tasks, searchQuery, statusFilter, taskStatusFilter, isAwaitingTask, syncFilter, priorityFilter]);
+    }, [tasks, searchQuery, statusFilter, taskStatusFilter, isAwaitingTask, syncFilter]);
 
     // Handle Open Attach Receipts
     const handleOpenAttachModal = (task: LiquidationTaskItem) => {
@@ -282,19 +270,6 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                             <option value="for_correction">For Correction</option>
                             <option value="rejected">Rejected</option>
                         </select>
-
-                        <select
-                            className="dt-filter-select"
-                            value={priorityFilter}
-                            onChange={e => setPriorityFilter(e.target.value)}
-                            data-testid="priority-filter"
-                        >
-                            <option value="all">All Priorities</option>
-                            <option value="urgent">Urgent Only</option>
-                            <option value="high">High Only</option>
-                            <option value="medium">Medium Only</option>
-                            <option value="low">Low Only</option>
-                        </select>
                     </div>
                 </div>
             </div>
@@ -320,7 +295,7 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                     <table className="table-card-data-table" style={{ minWidth: 720 }}>
                         <thead>
                             <tr>
-                                <th>Request &amp; Priority</th>
+                                <th>Request ID</th>
                                 <th>Liquidation Status</th>
                                 <th>Requester &amp; Delivery</th>
                                 <th>Amount &amp; Due Date</th>
@@ -331,10 +306,8 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                             {filteredTasks.map(item => {
                                 const isItemOverdue = isOverdue(item.dueDate);
                                 const isItemRejected = (item.liquidationStatus || '').toLowerCase().includes('reject');
-                                const isUrgent = isItemRejected || isItemOverdue || item.priorityLevel === 'Urgent';
-                                const effectivePriority = isUrgent
-                                    ? 'Urgent'
-                                    : (['High', 'Medium', 'Low'].includes(item.priorityLevel || '') ? item.priorityLevel! : 'High');
+                                // Defect #101: FOMS has no priority classification; only rejected/overdue rows are highlighted.
+                                const needsAttention = isItemRejected || isItemOverdue;
 
                                 const isCompleted = isLiquidationTaskCompleted(item);
                                 // A Completed task whose callback failed stays visible (retry only), not re-authorizable.
@@ -351,21 +324,15 @@ export const LiquidationTasksList: React.FC<LiquidationTasksListProps> = ({
                                 return (
                                     <tr
                                         key={item.id || item.requestId}
-                                        className={isUrgent ? 'urgent-row' : ''}
+                                        className={needsAttention ? 'urgent-row' : ''}
                                         data-testid="liquidation-task-row"
                                         data-task-id={taskId}
                                     >
-                                        {/* Request & Priority */}
+                                        {/* Request ID */}
                                         <td>
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                                                 <div className="liq-req-primary">
                                                     <span>{item.requestId}</span>
-                                                    <span
-                                                        className={`liq-badge ${effectivePriority === 'Urgent' ? 'liq-badge-urgent' : effectivePriority === 'High' ? 'liq-badge-high' : 'liq-badge-medium'}`}
-                                                        data-testid="priority-badge"
-                                                    >
-                                                        {effectivePriority}
-                                                    </span>
                                                 </div>
                                                 <span className="liq-task-number">
                                                     {isAwaitingTask ? 'Awaiting STARS Task' : `Task #${item.taskNumber || 'TASK'}`}

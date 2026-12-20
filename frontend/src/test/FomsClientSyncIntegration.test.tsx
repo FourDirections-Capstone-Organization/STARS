@@ -4,7 +4,6 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ClientManagementView from '../components/ClientManagement/ClientManagementView';
 import ClientAccountsList from '../components/ClientManagement/ClientAccountsList';
 import ClientDetailModal from '../components/ClientManagement/ClientDetailModal';
-import ManagerCoordinatorAssignmentDrawer from '../components/ClientManagement/ManagerCoordinatorAssignmentDrawer';
 import TaskCreateModal from '../components/ClientManagement/TaskCreateModal';
 import TaskForm from '../components/ClientManagement/TaskForm';
 import FomsFinancialMetricsView from '../components/FomsFinancialMetrics/FomsFinancialMetricsView';
@@ -196,24 +195,26 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
             expect(screen.getByText(/TOTAL SYNCED CLIENTS/i)).toBeInTheDocument();
             expect(screen.getByText(/ACTIVE CLIENTS/i)).toBeInTheDocument();
             expect(screen.getByText(/INACTIVE ACCOUNTS/i)).toBeInTheDocument();
-            expect(screen.getByText(/UNASSIGNED ACCOUNTS/i)).toBeInTheDocument();
+            // Defect #100: the coordinator-assignment KPI is gone
+            expect(screen.queryByText(/UNASSIGNED ACCOUNTS/i)).not.toBeInTheDocument();
         });
 
-        it('Coordinator view scopes to assigned client accounts only (FR-011, FR-010)', async () => {
+        it('Coordinator view shows every synchronized FOMS client with no FR-011 scoping (Defect #100)', async () => {
             render(<ClientManagementView userRole="Coordinator" currentUserId="coord-guid-001" />);
 
             await waitFor(() => {
-                expect(api.get).toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({ role: 'Coordinator', coordinatorId: 'coord-guid-001' }));
+                expect(api.get).toHaveBeenCalledWith('/api/foms-integration/clients', expect.objectContaining({ role: 'Coordinator' }));
             });
 
-            // Scoping banner displays Coordinator Scope
-            expect(screen.getByTestId('role-scoping-banner')).toHaveTextContent(/Coordinator Scope/i);
-            expect(screen.getByTestId('role-scoping-banner')).toHaveTextContent(/FR-011/i);
+            expect(screen.queryByTestId('role-scoping-banner')).not.toBeInTheDocument();
+            expect(screen.queryByText(/FR-011/)).not.toBeInTheDocument();
 
-            // Sees assigned clients (Jane Coordinator: CLI-TRANSPAC-01 and CLI-DEFUNCT-03)
-            expect(screen.getByText('Trans-Pacific Express Cargo')).toBeInTheDocument();
-            // Does not see unassigned client CLI-HORIZON-02
-            expect(screen.queryByText('Horizon Retail Holdings Inc.')).not.toBeInTheDocument();
+            await waitFor(() => {
+                expect(screen.getByText('Trans-Pacific Express Cargo')).toBeInTheDocument();
+                // Client with no STARS coordinator is still visible
+                expect(screen.getByText('Horizon Retail Holdings Inc.')).toBeInTheDocument();
+                expect(screen.getByText('Defunct Logistics Trading Co.')).toBeInTheDocument();
+            });
         });
     });
 
@@ -272,57 +273,51 @@ describe('Integration 4: Client Account Sync → STARS Reference Data (STARS Fro
     });
 
     // ─────────────────────────────────────────────────────────────
-    // 4. Assignment Status & 1-Click Assignment Action (FR-011)
+    // 4. Account Handler from FOMS replaces Assigned Coordinator (Defect #100)
     // ─────────────────────────────────────────────────────────────
-    describe('4. Manager Coordinator Assignment Workflow (FR-011)', () => {
-        it('shows 1-click "Assign Coordinator" button without an "Unassigned" badge', async () => {
-            render(<ClientAccountsList clients={mockClients} userRole="Manager" onAssignCoordinator={vi.fn()} />);
+    describe('4. Account Handler display (Defect #100)', () => {
+        it('shows the FOMS Account Handler column and no coordinator assignment controls', () => {
+            render(<ClientAccountsList clients={mockClients} userRole="Manager" />);
 
-            // Unassigned badge was intentionally removed
-            expect(screen.queryByTestId('unassigned-badge-CLI-HORIZON-02')).not.toBeInTheDocument();
+            expect(screen.getByRole('columnheader', { name: 'Account Handler' })).toBeInTheDocument();
+            expect(screen.queryByText(/Managing Coordinator/i)).not.toBeInTheDocument();
+            expect(screen.queryByTestId('assign-coordinator-btn')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('filter-unassigned')).not.toBeInTheDocument();
 
-            // Manager has 1-click Assign Coordinator button
-            const assignBtn = screen.getByTestId('assign-coordinator-btn');
-            expect(assignBtn).toBeInTheDocument();
-            expect(assignBtn).toHaveTextContent(/Assign Coordinator/i);
+            // Matched STARS user name, else the raw FOMS handler value
+            expect(screen.getByTestId('account-handler-CLI-TRANSPAC-01')).toHaveTextContent('Carlos Finance');
+            expect(screen.getByTestId('account-handler-CLI-HORIZON-02')).toHaveTextContent('EMP-9999');
         });
 
-        it('assigns coordinator via ManagerCoordinatorAssignmentDrawer and calls PUT /api/foms-integration/clients/{id}/assign-coordinator', async () => {
-            const handleSuccess = vi.fn();
-            render(
-                <ManagerCoordinatorAssignmentDrawer
-                    isOpen={true}
-                    client={mockClients[1]} // CLI-HORIZON-02 (unassigned)
-                    coordinators={mockCoordinators}
-                    onClose={vi.fn()}
-                    onSuccess={handleSuccess}
-                />
-            );
+        it('shows the Account Handler in card view', () => {
+            render(<ClientAccountsList clients={mockClients} userRole="Manager" />);
+            fireEvent.click(screen.getByTestId('client-view-card-btn'));
 
-            // Displays target client info
-            expect(screen.getByText('CLI-HORIZON-02')).toBeInTheDocument();
+            expect(screen.getByTestId('card-account-handler-CLI-HORIZON-02')).toHaveTextContent('EMP-9999');
+            expect(screen.queryByTestId('card-assign-coordinator-btn-CLI-HORIZON-02')).not.toBeInTheDocument();
+        });
+
+        it('filters clients by Account Handler in the search box', () => {
+            render(<ClientAccountsList clients={mockClients} userRole="Manager" />);
+            fireEvent.change(screen.getByTestId('client-search-input'), { target: { value: 'emp-9999' } });
+
             expect(screen.getByText('Horizon Retail Holdings Inc.')).toBeInTheDocument();
+            expect(screen.queryByText('Trans-Pacific Express Cargo')).not.toBeInTheDocument();
+        });
 
-            // Select coordinator 'Mark Delgado'
-            const coordOption = screen.getByTestId('coordinator-option-coord-guid-002');
-            fireEvent.click(coordOption);
+        it('shows the Account Handler in the detail modal and drops the FR-011 field', () => {
+            render(<ClientDetailModal isOpen={true} client={mockClients[1]} userRole="Manager" onClose={vi.fn()} />);
 
-            // Click Confirm Assign Coordinator
-            const confirmBtn = screen.getByTestId('confirm-assign-btn');
-            fireEvent.click(confirmBtn);
+            expect(screen.getByTestId('detail-account-handler')).toHaveTextContent('EMP-9999');
+            expect(screen.queryByText(/Assigned Coordinator/i)).not.toBeInTheDocument();
+            expect(screen.queryByText(/FR-011/)).not.toBeInTheDocument();
+            expect(screen.queryByText(/Assign Now/i)).not.toBeInTheDocument();
+        });
 
-            await waitFor(() => {
-                expect(api.put).toHaveBeenCalledWith(
-                    '/api/foms-integration/clients/CLI-HORIZON-02/assign-coordinator',
-                    { coordinatorId: 'coord-guid-002' }
-                );
-            });
-
-            expect(mockToastSuccess).toHaveBeenCalledWith('Coordinator assigned successfully.');
-            expect(handleSuccess).toHaveBeenCalledWith(expect.objectContaining({
-                assignedCoordinatorId: 'coord-guid-002',
-                assignedCoordinatorName: 'Mark Delgado',
-            }));
+        it('falls back to Unassigned when FOMS sends no handler', () => {
+            const noHandler = { ...mockClients[0], clientAccountId: 'CLI-NOHANDLER', accountHandlerName: null, accountHandlerEmployeeNumber: null };
+            render(<ClientAccountsList clients={[noHandler]} userRole="Manager" />);
+            expect(screen.getByTestId('account-handler-CLI-NOHANDLER')).toHaveTextContent('Unassigned');
         });
     });
 

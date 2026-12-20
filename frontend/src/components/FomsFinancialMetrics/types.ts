@@ -60,7 +60,17 @@ export interface FomsOverdueAlertItem {
     priorityLevel?: 'Urgent' | 'High' | 'Medium' | string;
     workloadAtRouting?: number;
     routingStatus?: 'Routed & Assigned' | 'Pending Coordinator' | 'Follow-up Active';
+    // Defect #99: recorded collection outcome (from the latest [Collection Outcome] comment).
+    outcome?: string | null;
+    actionTaken?: string | null;
+    promisedPaymentDate?: string | null;
+    outcomeNotes?: string | null;
+    completedAt?: string | null;
 }
+
+/** True when the STARS collection task behind an alert is Completed. */
+export const isCollectionAlertCompleted = (alert: Pick<FomsOverdueAlertItem, 'taskStatus'>): boolean =>
+    (alert.taskStatus || '').toLowerCase() === 'completed';
 
 export interface CoordinatorWorkloadItem {
     userId: string;

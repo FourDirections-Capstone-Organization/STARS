@@ -17,6 +17,7 @@ export interface FomsClientAccount {
     accountHandlerUserId?: string | null;
     accountHandlerName?: string | null;
     status: 'Active' | 'Inactive' | string;
+    /** Legacy STARS-side assignment (FR-011). Still returned by the API but no longer shown (Defect #100). */
     assignedCoordinatorId?: string | null;
     assignedCoordinatorName?: string | null;
     lastSyncedAt: string;
@@ -24,20 +25,9 @@ export interface FomsClientAccount {
     updatedAt?: string;
 }
 
-export interface AssignCoordinatorPayload {
-    coordinatorId: string;
-    managerUserId?: string;
-}
-
-export interface CoordinatorOption {
-    id: string;
-    fullName: string;
-    employeeNumber?: string;
-    workload?: number;
-    email?: string;
-    departmentName?: string;
-    isAvailable?: boolean;
-}
+/** Defect #100: the Account Handler synced from FOMS (matched STARS user name, else the raw FOMS value). */
+export const getAccountHandlerLabel = (client: Pick<FomsClientAccount, 'accountHandlerName' | 'accountHandlerEmployeeNumber'>): string =>
+    client.accountHandlerName?.trim() || client.accountHandlerEmployeeNumber?.trim() || 'Unassigned';
 
 export interface ClientAccountsListProps {
     clients?: FomsClientAccount[];
@@ -46,7 +36,6 @@ export interface ClientAccountsListProps {
     currentUserId?: string;
     onRefresh?: () => void;
     onViewClientDetails?: (client: FomsClientAccount) => void;
-    onAssignCoordinator?: (client: FomsClientAccount) => void;
     onCreateTask?: (client: FomsClientAccount) => void;
     showFilters?: boolean;
 }
@@ -56,16 +45,7 @@ export interface ClientDetailModalProps {
     client: FomsClientAccount | null;
     userRole?: string;
     onClose: () => void;
-    onAssignCoordinator?: (client: FomsClientAccount) => void;
     onCreateTask?: (client: FomsClientAccount) => void;
-}
-
-export interface ManagerCoordinatorAssignmentDrawerProps {
-    isOpen: boolean;
-    client: FomsClientAccount | null;
-    coordinators?: CoordinatorOption[];
-    onClose: () => void;
-    onSuccess?: (updatedClient: FomsClientAccount) => void;
 }
 
 export interface TaskFormProps {

@@ -1,21 +1,14 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     Building2,
-    Users,
     CheckCircle2,
     AlertCircle,
-    UserPlus,
     RefreshCw,
-    Shield,
-    Globe,
-    UserCheck,
-    Lock,
 } from 'lucide-react';
 import api from '../../api';
 import { useToast } from '../Toast/Toast';
 import ClientAccountsList from './ClientAccountsList';
 import ClientDetailModal from './ClientDetailModal';
-import ManagerCoordinatorAssignmentDrawer from './ManagerCoordinatorAssignmentDrawer';
 import TaskCreateModal from './TaskCreateModal';
 import { FomsClientAccount, ClientManagementViewProps } from './types';
 import StatusCard from '../StatusCard/StatusCard';
@@ -39,7 +32,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
 
     // Modal & Drawer States
     const [selectedDetailClient, setSelectedDetailClient] = useState<FomsClientAccount | null>(null);
-    const [assigningClient, setAssigningClient] = useState<FomsClientAccount | null>(null);
     const [taskCreateClient, setTaskCreateClient] = useState<FomsClientAccount | null>(null);
     const [isTaskModalOpen, setIsTaskModalOpen] = useState<boolean>(false);
 
@@ -48,11 +40,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     // Determine Role
     const effectiveRole = userRole || getTabAuthItem('userRole') || getTabAuthItem('role') || 'Manager';
     const effectiveUserId = currentUserId || getTabAuthItem('userId') || '';
-    const isManager = effectiveRole.toLowerCase() === 'manager' ||
-        effectiveRole.toLowerCase() === 'systemadmin' ||
-        effectiveRole.toLowerCase() === 'opadmin' ||
-        effectiveRole.toLowerCase() === 'director';
-    const isCoordinator = effectiveRole.toLowerCase() === 'coordinator';
 
     // Fetch Role-Scoped Clients from Backend (GET /api/foms-integration/clients)
     const fetchClients = useCallback(async (silent = false, forceSync = false) => {
@@ -116,14 +103,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
         fetchClients(false);
     }, [fetchClients]);
 
-    // Handle coordinator assignment success
-    const handleAssignmentSuccess = (updatedClient: FomsClientAccount) => {
-        setClients(prev => prev.map(c => c.clientAccountId === updatedClient.clientAccountId ? updatedClient : c));
-        if (selectedDetailClient?.clientAccountId === updatedClient.clientAccountId) {
-            setSelectedDetailClient(updatedClient);
-        }
-    };
-
     const effectiveClients = useMemo(
         () => (hasFetched || clients.length > 0 ? clients : fallbackClients),
         [hasFetched, clients, fallbackClients]
@@ -134,9 +113,8 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
         const total = effectiveClients.length;
         const active = effectiveClients.filter(c => String(c.status).toLowerCase() === 'active').length;
         const inactive = effectiveClients.filter(c => String(c.status).toLowerCase() === 'inactive').length;
-        const unassigned = effectiveClients.filter(c => !c.assignedCoordinatorId || !c.assignedCoordinatorName || c.assignedCoordinatorName === 'Unassigned').length;
 
-        return { total, active, inactive, unassigned };
+        return { total, active, inactive };
     }, [effectiveClients]);
 
     return (
@@ -169,24 +147,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                 </div>
             )}
 
-            {/* Role-Based Scoping Banner */}
-            {isCoordinator && (
-                <div
-                    className="role-scoping-banner coordinator"
-                    data-testid="role-scoping-banner"
-                >
-                    <div className="role-scoping-content">
-                        <UserCheck size={18} style={{ flexShrink: 0 }} />
-                        <div>
-                            <span className="role-scoping-badge">Coordinator Scope (FR-011 / FR-010)</span>
-                            <span style={{ marginLeft: 6 }}>
-                                Viewing operational client accounts assigned to you. Task creation and operational monitoring are restricted to your managed portfolio.
-                            </span>
-                        </div>
-                    </div>
-                </div>
-            )}
-
             {/* KPI Summary Cards */}
             <div className="stats-row" style={{ padding: 0, marginBottom: 20 }}>
                 <StatusCard
@@ -210,15 +170,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                     value={kpiMetrics.inactive}
                     subtext="Task creation blocked (Gate)"
                 />
-                {isManager && (
-                    <StatusCard
-                        icon={<UserPlus size={20} strokeWidth={2.3} />}
-                        variant="warning"
-                        label="UNASSIGNED ACCOUNTS"
-                        value={kpiMetrics.unassigned}
-                        subtext="Require coordinator assignment"
-                    />
-                )}
             </div>
 
             {/* Client Accounts Table */}
@@ -229,7 +180,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                 currentUserId={effectiveUserId}
                 onRefresh={() => fetchClients(false)}
                 onViewClientDetails={client => setSelectedDetailClient(client)}
-                onAssignCoordinator={client => setAssigningClient(client)}
                 onCreateTask={client => {
                     if (onNavigateToCreateTask) {
                         onNavigateToCreateTask({ source: 'foms_client', client, availableClients: clients });
@@ -246,9 +196,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                 client={selectedDetailClient}
                 userRole={effectiveRole}
                 onClose={() => setSelectedDetailClient(null)}
-                onAssignCoordinator={client => {
-                    setAssigningClient(client);
-                }}
                 onCreateTask={client => {
                     setSelectedDetailClient(null);
                     if (onNavigateToCreateTask) {
@@ -258,14 +205,6 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                     setTaskCreateClient(client);
                     setIsTaskModalOpen(true);
                 }}
-            />
-
-            {/* Manager Coordinator Assignment Drawer */}
-            <ManagerCoordinatorAssignmentDrawer
-                isOpen={Boolean(assigningClient)}
-                client={assigningClient}
-                onClose={() => setAssigningClient(null)}
-                onSuccess={handleAssignmentSuccess}
             />
 
             {/* Task Creation Modal with Inactive Check */}

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { AlertCircle, Calendar, FileText, CheckCircle2, Loader2, Building2, PlusCircle } from 'lucide-react';
 import api from '../../api';
-import { FomsClientAccount, TaskFormProps } from './types';
+import { FomsClientAccount, TaskFormProps, getAccountHandlerLabel } from './types';
 import {
     useAiTextSuggestion,
     AiTextSuggestButton,
@@ -204,12 +204,10 @@ export const TaskForm: React.FC<TaskFormProps> = ({
                                 {selectedClient.status}
                             </span>
                         </div>
-                        {selectedClient.assignedCoordinatorName && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#0284c7' }}>
-                                <span>Managing Coordinator:</span>
-                                <strong>{selectedClient.assignedCoordinatorName}</strong>
-                            </div>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#0284c7' }}>
+                            <span>Account Handler:</span>
+                            <strong>{getAccountHandlerLabel(selectedClient)}</strong>
+                        </div>
                         {selectedClient.contactPerson && (
                             <div style={{ color: '#64748b' }}>
                                 Attn: {selectedClient.contactPerson} {selectedClient.contactNumber ? `(${selectedClient.contactNumber})` : ''}

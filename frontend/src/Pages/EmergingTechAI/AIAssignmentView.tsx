@@ -17,6 +17,7 @@ import { suitabilityCache, reRankSuitabilityItems } from '../../services/suitabi
 import { AI_ANALYTICS_ENABLED } from '../../config/features';
 import { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
 import type { FomsClientAccount } from '../../components/ClientManagement/types';
+import { getAccountHandlerLabel } from '../../components/ClientManagement/types';
 import {
     useAiTextSuggestion,
     AiTextSuggestButton,
@@ -3466,8 +3467,8 @@ const AIAssignmentView: React.FC<AIAssignmentViewProps> = ({
                                             <input value={selectedFomsClient.status} readOnly tabIndex={-1} style={{ background: '#f1f5f9', fontWeight: 600 }} />
                                         </div>
                                         <div className="ai-field">
-                                            <label>Managing Coordinator</label>
-                                            <input value={selectedFomsClient.assignedCoordinatorName || 'Unassigned'} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
+                                            <label>Account Handler</label>
+                                            <input value={getAccountHandlerLabel(selectedFomsClient)} readOnly tabIndex={-1} style={{ background: '#f1f5f9' }} />
                                         </div>
                                         <div className="ai-field">
                                             <label>Contact Person</label>
