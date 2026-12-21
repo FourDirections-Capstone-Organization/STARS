@@ -182,19 +182,18 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
         it('filters active endorsement items using status chips and search input', async () => {
             render(<FomsEndorsementPanel initialSubTab="active" />);
 
-            // Active items present
+            // Active items present; the endorsed INV-2026-8810 lives under Completed Endorsements (#103)
             await waitFor(() => {
-                expect(screen.getByText('INV-2026-8810')).toBeInTheDocument();
+                expect(screen.getByText('INV-2026-8813')).toBeInTheDocument();
             });
-            expect(screen.getByText('INV-2026-8813')).toBeInTheDocument();
+            expect(screen.queryByText('INV-2026-8810')).not.toBeInTheDocument();
 
             // Filter to pending sign-off only
             const pendingChip = screen.getByRole('button', { name: /pending sign-off/i });
             fireEvent.click(pendingChip);
 
-            // INV-2026-8813 is pending sign-off, INV-2026-8810 is already endorsed
+            // INV-2026-8813 is pending sign-off
             expect(screen.getByText('INV-2026-8813')).toBeInTheDocument();
-            expect(screen.queryByText('INV-2026-8810')).not.toBeInTheDocument();
 
             // Switch back to all
             const allChip = screen.getByRole('button', { name: /all invoices/i });
@@ -206,6 +205,12 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
 
             expect(screen.getByText('INV-2026-8813')).toBeInTheDocument();
             expect(screen.queryByText('INV-2026-8810')).not.toBeInTheDocument();
+
+            // Search for the endorsed invoice finds it under Completed Endorsements
+            fireEvent.change(searchInput, { target: { value: '8810' } });
+            fireEvent.click(screen.getByTestId('completed-endorsements-tab'));
+            expect(screen.getByText('INV-2026-8810')).toBeInTheDocument();
+            expect(screen.queryByText('INV-2026-8813')).not.toBeInTheDocument();
         });
 
         it('opens sign-off modal and records client receiving endorsement', async () => {
@@ -215,9 +220,9 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
                 expect(screen.getByText('INV-2026-8813')).toBeInTheDocument();
             });
 
-            // Click Record Sign-off on active item (INV-2026-8813)
+            // Click Record Sign-off on the only active item (INV-2026-8813)
             const actionsBtns = screen.getAllByRole('button', { name: /actions/i });
-            fireEvent.click(actionsBtns[1]);
+            fireEvent.click(actionsBtns[0]);
             const signBtn = screen.getByRole('button', { name: /record sign-off/i });
             fireEvent.click(signBtn);
 
@@ -264,7 +269,7 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
                 return Promise.resolve({ data: { isSuccess: true, data: [] } });
             });
 
-            render(<FomsEndorsementPanel initialSubTab="active" />);
+            render(<FomsEndorsementPanel initialSubTab="completed" />);
 
             await waitFor(() => {
                 expect(screen.getByText('INV-2026-8810')).toBeInTheDocument();
@@ -302,7 +307,7 @@ describe('FOMS Physical Invoice Endorsement & 30-Day Payment Term (Integration 1
                 return Promise.resolve({ data: { isSuccess: true, data: [] } });
             });
 
-            render(<FomsEndorsementPanel initialSubTab="active" />);
+            render(<FomsEndorsementPanel initialSubTab="completed" />);
 
             // Banner is visible
             await waitFor(() => {

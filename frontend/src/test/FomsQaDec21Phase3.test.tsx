@@ -128,7 +128,7 @@ describe('QA Dec 21 Phase 3 — STARS frontend (Defects #97, #102)', () => {
                     ? Promise.resolve({ data: { isSuccess: true } })
                     : Promise.reject({ response: { status: 400, data: { message: 'FOMS gateway timeout' } } }));
 
-            render(<FomsEndorsementPanel initialSubTab="active" />);
+            render(<FomsEndorsementPanel initialSubTab="completed" />);
             await screen.findByText('INV-FAIL-A');
             expect(screen.getAllByTestId('foms-sync-failed-badge')).toHaveLength(2);
 
@@ -147,7 +147,7 @@ describe('QA Dec 21 Phase 3 — STARS frontend (Defects #97, #102)', () => {
                 endorsement({ taskId: TASK_A, invoiceNumber: 'INV-FAIL-A', isStarsTaskCreated: true, taskStatus: 'Completed', endorsementStatus: 'Completed', fomsSyncStatus: 'Failed' }),
             ]);
 
-            render(<FomsEndorsementPanel initialSubTab="active" />);
+            render(<FomsEndorsementPanel initialSubTab="completed" />);
             await screen.findByText('INV-FAIL-A');
             fireEvent.click(screen.getByTestId('retry-sync-to-foms-bulk-btn'));
 

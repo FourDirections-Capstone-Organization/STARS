@@ -32,6 +32,7 @@ import {
     Plus,
 } from 'lucide-react';
 import api from '../../api';
+import { submitCollectionOutcome } from '../../services/fomsCollectionOutcome';
 import { FomsOverdueAlertItem, CoordinatorWorkloadItem, isCollectionAlertCompleted } from './types';
 import type { TaskCreationIntegrationContext } from '../../types/taskCreationIntegration';
 import FormModal from '../FormModal/FormModal';
@@ -109,6 +110,35 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
         setOutcomeError('');
     };
 
+    // Defect #99: resend the outcome STARS already saved for a completed route, unchanged, so a FOMS callback that
+    // failed is never stranded once the page is refreshed. Completed routes cannot record a different outcome.
+    const [resendingOutcomeTaskId, setResendingOutcomeTaskId] = useState<string | null>(null);
+    const handleResendOutcome = async (alert: FomsOverdueAlertItem) => {
+        if (!alert.starsTaskId || !alert.outcome || resendingOutcomeTaskId) return;
+        setResendingOutcomeTaskId(alert.starsTaskId);
+        try {
+            const result = await submitCollectionOutcome(alert.starsTaskId, {
+                outcome: alert.outcome,
+                promisedPaymentDate: alert.promisedPaymentDate ?? null,
+                actionTaken: alert.actionTaken || 'Client Contact',
+                notes: alert.outcomeNotes ?? null,
+            });
+            if (result.status !== 'error') {
+                const synced = result.status === 'synced';
+                setAlerts(prev => prev.map(a => a.starsTaskId === alert.starsTaskId
+                    ? { ...a, fomsSyncStatus: synced ? 'Synced' : 'Failed', lastSyncError: synced ? null : result.message }
+                    : a));
+            }
+            if (result.status === 'synced') {
+                toastSuccess(`Collection outcome for ${alert.invoiceNumber} resent to FOMS.`);
+            } else {
+                toastError(`FOMS did not receive the collection outcome for ${alert.invoiceNumber}: ${result.message}`);
+            }
+        } finally {
+            setResendingOutcomeTaskId(null);
+        }
+    };
+
     const handleCloseOutcomeModal = () => {
         setOutcomeAlert(null);
         setOutcomeError('');
@@ -141,10 +171,10 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
         };
 
         try {
-            const res = await api.post(`/api/foms-integration/tasks/${taskId}/collection-outcome`, payload);
-            if (res.data?.isSuccess) {
-                toastSuccess(`Collection outcome "${outcomeType}" recorded and dispatched to FOMS callback.`);
-                // Defect #99: recording an outcome completes the task, so move it to Completed right away.
+            const result = await submitCollectionOutcome(taskId, payload);
+            if (result.status !== 'error') {
+                // Defect #99: recording an outcome completes the task in STARS (even when only the FOMS call failed),
+                // so move it to Completed right away.
                 const completedAt = new Date().toISOString();
                 setAlerts(prev => prev.map(a => a.starsTaskId === taskId
                     ? {
@@ -155,19 +185,21 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                         promisedPaymentDate: payload.promisedPaymentDate,
                         outcomeNotes: payload.notes,
                         completedAt,
+                        fomsSyncStatus: result.status === 'synced' ? 'Synced' : 'Failed',
+                        lastSyncError: result.status === 'synced' ? null : result.message,
                     }
                     : a));
                 handleCloseOutcomeModal();
                 fetchExistingCollectionTasks();
+                if (result.status === 'synced') {
+                    toastSuccess(`Collection outcome "${outcomeType}" recorded and dispatched to FOMS callback.`);
+                } else {
+                    toastError(`Outcome saved in STARS and the task is Completed, but FOMS did not receive it (${result.message}). Use "Resend Outcome to FOMS" under Completed Collection Routes.`);
+                }
             } else {
-                const errMsg = res.data?.message || 'Failed to submit collection outcome to FOMS.';
-                setOutcomeError(errMsg);
-                toastError(errMsg);
+                setOutcomeError(result.message);
+                toastError(result.message);
             }
-        } catch (err: any) {
-            const errMsg = err?.response?.data?.message || err?.message || 'Network error while transmitting collection outcome.';
-            setOutcomeError(errMsg);
-            toastError(errMsg);
         } finally {
             setSubmittingOutcome(false);
         }
@@ -860,6 +892,16 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                                         <span className="foms-status-pill status-paid" style={{ alignSelf: 'flex-start' }}>
                                                             <CheckCircle2 size={11} /> {alert.outcome || 'Completed'}
                                                         </span>
+                                                        {alert.fomsSyncStatus === 'Failed' && (
+                                                            <span
+                                                                className="foms-sync-badge-failed"
+                                                                style={{ alignSelf: 'flex-start' }}
+                                                                title={alert.lastSyncError || 'FOMS has not received this outcome.'}
+                                                                data-testid={`collection-sync-failed-${alert.invoiceNumber}`}
+                                                            >
+                                                                <AlertCircle size={11} /> FOMS Sync Failed
+                                                            </span>
+                                                        )}
                                                         {alert.actionTaken && <span><strong>Action:</strong> {alert.actionTaken}</span>}
                                                         {alert.promisedPaymentDate && (
                                                             <span><strong>Promised:</strong> {new Date(alert.promisedPaymentDate).toLocaleDateString()}</span>
@@ -931,11 +973,15 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                                                 icon: <Sparkles size={13} />,
                                                                 onClick: () => setInspectAlert(alert)
                                                             },
-                                                            ...(isCollectionAlertCompleted(alert) ? [] : [{
+                                                            ...(!isCollectionAlertCompleted(alert) ? [{
                                                                 label: 'Record Collection Outcome',
                                                                 icon: <FileCheck size={13} />,
                                                                 onClick: () => handleOpenOutcomeModal(alert)
-                                                            }])
+                                                            }] : alert.outcome && alert.starsTaskId ? [{
+                                                                label: resendingOutcomeTaskId === alert.starsTaskId ? 'Resending to FOMS...' : 'Resend Outcome to FOMS',
+                                                                icon: <RefreshCw size={13} />,
+                                                                onClick: () => handleResendOutcome(alert)
+                                                            }] : [])
                                                         ]}
                                                     />
                                                 )}
@@ -1376,6 +1422,7 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                 data-testid="graph-outcome-type-select"
                             >
                                 <option value="Promised to Pay">Promised to Pay</option>
+                                <option value="Settled">Settled</option>
                                 <option value="Disputed">Disputed</option>
                                 <option value="Unreachable">Unreachable</option>
                             </select>

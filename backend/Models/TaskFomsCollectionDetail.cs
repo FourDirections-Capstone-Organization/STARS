@@ -49,4 +49,17 @@ public class TaskFomsCollectionDetail
     public string? ClientAddress { get; set; }
 
     public DateTime RoutedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Defect #99: result of sending the recorded collection outcome to FOMS: Synced or Failed.
+    /// Null until an outcome is recorded (and for rows recorded before this was tracked).
+    /// </summary>
+    [MaxLength(50)]
+    public string? FomsSyncStatus { get; set; }
+
+    /// <summary>Last time FOMS acknowledged the collection outcome.</summary>
+    public DateTime? LastSyncedAt { get; set; }
+
+    [MaxLength(500)]
+    public string? LastSyncError { get; set; }
 }

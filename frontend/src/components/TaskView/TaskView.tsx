@@ -22,6 +22,7 @@ import { syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
 import SubmitCorrectionModal from '../LiquidationCorrections/SubmitCorrectionModal';
 import ProofFileInput from '../ProofFileInput/ProofFileInput';
 import { uploadFomsProof } from '../../services/fomsProofUpload';
+import { submitCollectionOutcome, CollectionOutcomePayload, CollectionOutcomeResult } from '../../services/fomsCollectionOutcome';
 import { getTabAuthItem } from '../Auth/authRedirect';
 import '../LiquidationCorrections/LiquidationCorrections.css';
 import './TaskView.css';
@@ -2210,6 +2211,109 @@ const TaskView: React.FC<TaskViewProps> = ({
         setLocalStatus(task.taskStatus);
         setLocalCancellationReason(task.cancellationReason);
     }, [task.taskId, task.taskStatus, task.cancellationReason]);
+
+    // Defect #99: the quick collection actions go through the real outcome flow, which completes the task in STARS
+    // and sends the outcome to FOMS. They used to show a toast only, so FOMS never heard about them.
+    const [markingSettled, setMarkingSettled] = useState(false);
+    const openCollectionOutcomeModal = (outcome: string, action: string) => {
+        setCollectionOutcomeType(outcome);
+        if (outcome === 'Promised to Pay') {
+            const defDate = new Date();
+            defDate.setDate(defDate.getDate() + 3);
+            setCollectionPromisedDate(defDate.toISOString().split('T')[0]);
+        } else {
+            setCollectionPromisedDate('');
+        }
+        setCollectionActionTaken(action);
+        setCollectionOutcomeNotes('');
+        setCollectionOutcomeError('');
+        setShowCollectionOutcomeModal(true);
+    };
+    // When STARS saved the outcome (task Completed) but FOMS did not receive it, keep the payload so it can be resent.
+    const [collectionSyncFailure, setCollectionSyncFailure] = useState<{ message: string; payload: CollectionOutcomePayload } | null>(null);
+    const [retryingCollectionSync, setRetryingCollectionSync] = useState(false);
+
+    // The sync result is stored in STARS, so a failed FOMS sync still offers the retry after a page refresh.
+    // fomsCollection is re-parsed every render, so key the check on a stable boolean (one request per task/status).
+    const isFomsCollectionTask = fomsCollection !== null;
+    useEffect(() => {
+        if (!isFomsCollectionTask || localStatus !== 'Completed' || collectionSyncFailure) return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const res: any = await api.get(`/api/foms-integration/tasks/${task.taskId}/collection-sync`);
+                const d = res?.data?.data;
+                if (cancelled || !d || d.fomsSyncStatus !== 'Failed' || !d.outcome) return;
+                setCollectionSyncFailure({
+                    message: d.lastSyncError || 'FOMS has not received this outcome.',
+                    payload: {
+                        outcome: d.outcome,
+                        promisedPaymentDate: d.promisedPaymentDate ?? null,
+                        actionTaken: d.actionTaken || 'Client Contact',
+                        notes: d.outcomeNotes ?? null,
+                    },
+                });
+            } catch {
+                // The status is optional; the task view works without it.
+            }
+        })();
+        return () => { cancelled = true; };
+        // collectionSyncFailure is left out on purpose: re-check only when the task or its status changes.
+    }, [task.taskId, isFomsCollectionTask, localStatus]);
+
+    /** Applies a collection outcome result to the view. Returns false when nothing was saved (caller shows the error). */
+    const applyCollectionOutcomeResult = (result: CollectionOutcomeResult, payload: CollectionOutcomePayload, successMessage: string): boolean => {
+        if (result.status === 'error') return false;
+        setLocalStatus('Completed');
+        onUpdate?.({ ...task, taskStatus: 'Completed' });
+        if (result.status === 'synced') {
+            setCollectionSyncFailure(null);
+            toastSuccess(successMessage);
+        } else {
+            setCollectionSyncFailure({ message: result.message, payload });
+            toastError(`Outcome saved in STARS and the task is Completed, but FOMS did not receive it (${result.message}). Use Retry Sync to FOMS.`);
+        }
+        return true;
+    };
+
+    const handleMarkSettled = async () => {
+        if (markingSettled) return;
+        setMarkingSettled(true);
+        const payload: CollectionOutcomePayload = {
+            outcome: 'Settled',
+            promisedPaymentDate: null,
+            actionTaken: 'Settlement Confirmed',
+            notes: 'Marked as settled in STARS.',
+        };
+        try {
+            const result = await submitCollectionOutcome(task.taskId, payload);
+            applyCollectionOutcomeResult(result, payload, fomsCollection
+                ? `Invoice ${fomsCollection.invoiceNumber} marked as settled and sent to FOMS.`
+                : 'Collection marked as settled and sent to FOMS.');
+            if (result.status === 'error') toastError(result.message);
+        } finally {
+            setMarkingSettled(false);
+        }
+    };
+
+    const handleRetryCollectionSync = async () => {
+        if (!collectionSyncFailure || retryingCollectionSync) return;
+        setRetryingCollectionSync(true);
+        try {
+            const result = await submitCollectionOutcome(task.taskId, collectionSyncFailure.payload);
+            if (result.status === 'synced') {
+                setCollectionSyncFailure(null);
+                toastSuccess('Collection outcome synced to FOMS.');
+            } else {
+                if (result.status === 'syncFailed') {
+                    setCollectionSyncFailure(prev => prev && { ...prev, message: result.message });
+                }
+                toastError(`FOMS still did not receive the collection outcome: ${result.message}`);
+            }
+        } finally {
+            setRetryingCollectionSync(false);
+        }
+    };
     // Controls: active panel tab (comments | recommendations)
     const [activeTab, setActiveTab] = useState<'details' | 'comments' | 'recommendations'>('details');
     const [isChatPanelOpen, setIsChatPanelOpen] = useState(false);
@@ -3309,7 +3413,24 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         {/* Quick Coordinator Collection Action Bar */}
                                         <div className="tv-foms-action-bar">
                                             <span className="tv-foms-action-label">Coordinator Follow-up Actions:</span>
-                                            {effectiveStatus === 'Completed' ? (
+                                            {effectiveStatus === 'Completed' && collectionSyncFailure ? (
+                                                <div className="tv-foms-action-buttons" role="alert" data-testid="foms-collection-sync-failed-note">
+                                                    <span className="tv-foms-completed-note" style={{ color: '#b91c1c' }}>
+                                                        <AlertCircle size={12} color="#dc2626" /> Outcome saved in STARS, but FOMS has not received it yet.
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        className="tv-btn tv-btn-primary-sm"
+                                                        onClick={handleRetryCollectionSync}
+                                                        disabled={retryingCollectionSync}
+                                                        title={collectionSyncFailure.message}
+                                                        data-testid="tv-retry-collection-sync-btn"
+                                                    >
+                                                        <RefreshCw size={11} className={retryingCollectionSync ? 'spin' : ''} />
+                                                        {retryingCollectionSync ? ' Retrying...' : ' Retry Sync to FOMS'}
+                                                    </button>
+                                                </div>
+                                            ) : effectiveStatus === 'Completed' ? (
                                                 <span className="tv-foms-completed-note" data-testid="foms-followup-concluded-note">
                                                     <CheckCircle2 size={12} color="#059669" /> Collection follow-up concluded — payment settled in full.
                                                 </span>
@@ -3318,43 +3439,36 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-outline-sm"
-                                                        onClick={() => {
-                                                            toastSuccess('Logged: Contact attempt recorded for ' + fomsCollection.clientName);
-                                                        }}
+                                                        onClick={() => openCollectionOutcomeModal('Unreachable', 'Phone Call')}
+                                                        disabled={markingSettled}
+                                                        data-testid="tv-log-call-attempt-btn"
                                                     >
                                                         <Phone size={11} /> Log Call Attempt
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-outline-sm"
-                                                        onClick={() => {
-                                                            toastSuccess('Recorded: Payment promised within 3 business days.');
-                                                        }}
+                                                        onClick={() => openCollectionOutcomeModal('Promised to Pay', 'Phone Call')}
+                                                        disabled={markingSettled}
+                                                        data-testid="tv-promised-payment-btn"
                                                     >
                                                         <Clock size={11} /> Promised Payment
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-outline-sm"
-                                                        onClick={() => {
-                                                            toastSuccess('Settled: Collection marked complete for invoice ' + fomsCollection.invoiceNumber);
-                                                        }}
+                                                        onClick={handleMarkSettled}
+                                                        disabled={markingSettled}
+                                                        data-testid="tv-mark-settled-btn"
                                                     >
-                                                        <CheckCircle2 size={11} /> Mark Settled
+                                                        {markingSettled ? <Loader2 size={11} className="spin" /> : <CheckCircle2 size={11} />}
+                                                        {markingSettled ? ' Sending to FOMS...' : ' Mark Settled'}
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-primary-sm tv-foms-outcome-modal-btn"
-                                                        onClick={() => {
-                                                            setCollectionOutcomeType('Promised to Pay');
-                                                            const defDate = new Date();
-                                                            defDate.setDate(defDate.getDate() + 3);
-                                                            setCollectionPromisedDate(defDate.toISOString().split('T')[0]);
-                                                            setCollectionActionTaken('Phone Call');
-                                                            setCollectionOutcomeNotes('');
-                                                            setCollectionOutcomeError('');
-                                                            setShowCollectionOutcomeModal(true);
-                                                        }}
+                                                        onClick={() => openCollectionOutcomeModal('Promised to Pay', 'Phone Call')}
+                                                        disabled={markingSettled}
                                                         data-testid="tv-record-collection-outcome-btn"
                                                     >
                                                         <FileCheck size={11} /> Record Collection Outcome
@@ -5154,25 +5268,18 @@ const TaskView: React.FC<TaskViewProps> = ({
                                 setCollectionOutcomeError('');
 
                                 try {
-                                    const payload = {
+                                    const payload: CollectionOutcomePayload = {
                                         outcome: collectionOutcomeType,
                                         promisedPaymentDate: collectionOutcomeType === 'Promised to Pay' && collectionPromisedDate ? new Date(collectionPromisedDate).toISOString() : null,
                                         actionTaken: collectionActionTaken.trim() || 'Client Contact',
                                         notes: collectionOutcomeNotes.trim() || null,
                                     };
-                                    const res = await api.post(`/api/foms-integration/tasks/${task.taskId}/collection-outcome`, payload);
-                                    if (res.data?.isSuccess) {
-                                        toastSuccess('Collection follow-up outcome recorded and dispatched to FOMS.');
+                                    const result = await submitCollectionOutcome(task.taskId, payload);
+                                    if (applyCollectionOutcomeResult(result, payload, 'Collection follow-up outcome recorded and dispatched to FOMS.')) {
                                         setShowCollectionOutcomeModal(false);
-                                        setLocalStatus('Completed');
-                                        if (onUpdate) {
-                                            onUpdate({ ...task, taskStatus: 'Completed' });
-                                        }
-                                    } else {
-                                        setCollectionOutcomeError(res.data?.message || 'Failed to submit outcome to FOMS.');
+                                    } else if (result.status === 'error') {
+                                        setCollectionOutcomeError(result.message);
                                     }
-                                } catch (err: any) {
-                                    setCollectionOutcomeError(err?.response?.data?.message || err?.message || 'Error transmitting collection outcome.');
                                 } finally {
                                     setSubmittingCollectionOutcome(false);
                                 }
@@ -5213,6 +5320,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         data-testid="tv-outcome-type-select"
                                     >
                                         <option value="Promised to Pay">Promised to Pay</option>
+                                        <option value="Settled">Settled</option>
                                         <option value="Disputed">Disputed</option>
                                         <option value="Unreachable">Unreachable</option>
                                     </select>

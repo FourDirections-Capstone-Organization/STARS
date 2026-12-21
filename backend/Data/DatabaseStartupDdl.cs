@@ -528,6 +528,12 @@ public static class DatabaseStartupDdl
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""EmailNotificationsEnabled"" boolean NOT NULL DEFAULT FALSE;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""EmailNotificationsPrompted"" boolean NOT NULL DEFAULT FALSE;
 
+        -- Collection outcome FOMS sync result (20261221064611_AddCollectionOutcomeFomsSyncStatus). Every collection
+        -- detail query selects these columns, so they must exist even if MigrateAsync fails.
+        ALTER TABLE ""TaskFomsCollectionDetails"" ADD COLUMN IF NOT EXISTS ""FomsSyncStatus"" character varying(50) NULL;
+        ALTER TABLE ""TaskFomsCollectionDetails"" ADD COLUMN IF NOT EXISTS ""LastSyncError"" character varying(500) NULL;
+        ALTER TABLE ""TaskFomsCollectionDetails"" ADD COLUMN IF NOT EXISTS ""LastSyncedAt"" timestamp with time zone NULL;
+
         -- MFA trusted devices (20261207120000_AddTrustedDevices): split-token ""Remember this device""
         CREATE TABLE IF NOT EXISTS ""TrustedDevices"" (
             ""Id"" uuid NOT NULL CONSTRAINT ""PK_TrustedDevices"" PRIMARY KEY,

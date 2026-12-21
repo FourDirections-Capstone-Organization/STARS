@@ -36,6 +36,12 @@ public class FomsIntegrationService : IFomsIntegrationService
     /// </summary>
     public const string CollectionAlertInvoiceStatus = "CollectionAlert";
 
+    /// <summary>
+    /// Defect #99: error code of a collection outcome that was saved in STARS (task Completed) but did not reach FOMS,
+    /// so the UI can show the task as Completed and offer a retry instead of treating it as nothing saved.
+    /// </summary>
+    public const string CollectionOutcomeSyncFailedCode = "FOMS_SYNC_FAILED";
+
     /// <summary>Projection of a FOMS-titled task used only as the dashboard fallback source.</summary>
     private sealed record FomsTitledTaskRow(
         Guid Id, string? TaskNumber, string Title, string? Description, Models.Enums.TaskStatus Status, DateTime Deadline);
@@ -1162,29 +1168,82 @@ public class FomsIntegrationService : IFomsIntegrationService
         var actionTaken = string.IsNullOrWhiteSpace(dto.ActionTaken) ? "Client Contact" : dto.ActionTaken.Trim();
         var outcome = string.IsNullOrWhiteSpace(dto.Outcome) ? "Promised to Pay" : dto.Outcome.Trim();
 
-        // 1. Transition Task FSM to Completed (FR-022)
-        task.Status = Models.Enums.TaskStatus.Completed;
-        task.UpdatedAt = DateTime.UtcNow;
-
-        // 2. Append audit remark comment (TaskComment)
-        var commentAuthorId = coordinatorId != Guid.Empty
-            ? coordinatorId
-            : (task.CreatedById != Guid.Empty ? task.CreatedById : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync()));
-
         var commentContent = $"[Collection Outcome] Recorded outcome: {outcome}. Action: {actionTaken}." +
                              (dto.PromisedPaymentDate.HasValue ? $" Promised settlement date: {dto.PromisedPaymentDate.Value:yyyy-MM-dd}." : "") +
                              (!string.IsNullOrWhiteSpace(dto.Notes) ? $" Notes: {dto.Notes.Trim()}" : "");
 
-        _db.TaskComments.Add(new TaskComment
+        // Defect #99: resending the same outcome for an already completed task (retry after a failed FOMS callback) only
+        // re-sends it to FOMS. It must not add a repeated comment to the task history or move the completion time.
+        var isResend = task.Status == Models.Enums.TaskStatus.Completed &&
+            await _db.TaskComments
+                .Where(c => c.TaskId == taskId && c.Content.StartsWith("[Collection Outcome]"))
+                .OrderByDescending(c => c.CreatedAt)
+                .Select(c => c.Content)
+                .FirstOrDefaultAsync() == commentContent;
+
+        if (!isResend)
         {
-            Id = Guid.NewGuid(),
-            TaskId = taskId,
-            AuthorId = commentAuthorId,
-            Content = commentContent,
-            CreatedAt = DateTime.UtcNow
-        });
+            // 1. Transition Task FSM to Completed (FR-022)
+            task.Status = Models.Enums.TaskStatus.Completed;
+            task.UpdatedAt = DateTime.UtcNow;
+
+            // 2. Append audit remark comment (TaskComment)
+            var commentAuthorId = coordinatorId != Guid.Empty
+                ? coordinatorId
+                : (task.CreatedById != Guid.Empty ? task.CreatedById : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync()));
+
+            _db.TaskComments.Add(new TaskComment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = taskId,
+                AuthorId = commentAuthorId,
+                Content = commentContent,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
+        // Defect #99: the collection alert is handled now. Consume its marker on every staged row for this invoice so the
+        // completed task never stays under "Awaiting STARS Task"; a later FOMS push stages a fresh alert.
+        var resolvedInvoiceStatus = string.Equals(outcome, "Settled", StringComparison.OrdinalIgnoreCase) ? "Settled" : "Overdue";
+        var upperInv = collectionDetail.InvoiceNumber.Trim().ToUpper();
+        var stagedAlerts = await _db.FomsClientFinancialStatuses
+            .Where(s => s.InvoiceNumber.ToUpper() == upperInv && s.InvoiceStatus == CollectionAlertInvoiceStatus)
+            .ToListAsync();
+        foreach (var staged in stagedAlerts)
+            staged.InvoiceStatus = resolvedInvoiceStatus;
+
+        // Defect #99: persisted FOMS sync result, so a failed callback stays visible after a refresh.
+        var syncDetail = collectionDetail;
+        syncDetail.FomsSyncStatus = "Pending";
 
         await _db.SaveChangesAsync();
+
+        async Task<ApiResponseDTO<bool>> RecordSyncResultAsync(bool synced, string message)
+        {
+            syncDetail.FomsSyncStatus = synced ? "Synced" : "Failed";
+            if (synced)
+            {
+                syncDetail.LastSyncedAt = DateTime.UtcNow;
+                syncDetail.LastSyncError = null;
+            }
+            else
+            {
+                syncDetail.LastSyncError = message.Length > 500 ? message[..500] : message;
+            }
+
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (Exception saveEx)
+            {
+                _logger.LogWarning(saveEx, "Failed to save the FOMS sync status of the collection outcome on task {TaskId}", taskId);
+            }
+
+            return synced
+                ? ApiResponseDTO<bool>.Success(true, message)
+                : ApiResponseDTO<bool>.Failure(message, CollectionOutcomeSyncFailedCode);
+        }
 
         // 3. Write Audit Log Event (FR-046)
         try
@@ -1195,7 +1254,9 @@ public class FomsIntegrationService : IFomsIntegrationService
                 "TaskManagement",
                 taskId,
                 null,
-                $"Recorded collection outcome '{outcome}' for task {task.TaskNumber} (Invoice {collectionDetail.InvoiceNumber}).",
+                isResend
+                    ? $"Resent collection outcome '{outcome}' to FOMS for task {task.TaskNumber} (Invoice {collectionDetail.InvoiceNumber})."
+                    : $"Recorded collection outcome '{outcome}' for task {task.TaskNumber} (Invoice {collectionDetail.InvoiceNumber}).",
                 "FomsIntegration");
         }
         catch (Exception ex)
@@ -1221,7 +1282,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (!IsConfigured)
         {
             _logger.LogWarning("Cannot send collection outcome callback for task {TaskId}: FOMS integration not configured", taskId);
-            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured on this server");
+            return await RecordSyncResultAsync(false, "FOMS integration is not configured on this server");
         }
 
         try
@@ -1242,7 +1303,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             if (res.IsSuccessStatusCode)
             {
                 _logger.LogInformation("Successfully synced collection outcome to FOMS for invoice {InvoiceNumber}", collectionDetail.InvoiceNumber);
-                return ApiResponseDTO<bool>.Success(true, "Collection outcome acknowledged by FOMS");
+                return await RecordSyncResultAsync(true, "Collection outcome acknowledged by FOMS");
             }
 
             if (coordinatorId != Guid.Empty)
@@ -1263,7 +1324,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
 
             _logger.LogWarning("FOMS returned HTTP {Status} for collection outcome on invoice {InvoiceNumber}: {Body}", (int)res.StatusCode, collectionDetail.InvoiceNumber, responseBody);
-            return ApiResponseDTO<bool>.Failure($"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}");
+            return await RecordSyncResultAsync(false, $"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}");
         }
         catch (Exception ex)
         {
@@ -1285,7 +1346,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
 
             _logger.LogError(ex, "Exception sending collection outcome for invoice {InvoiceNumber}", collectionDetail.InvoiceNumber);
-            return ApiResponseDTO<bool>.Failure($"Failed to contact FOMS: {ex.Message}");
+            return await RecordSyncResultAsync(false, $"Failed to contact FOMS: {ex.Message}");
         }
     }
 

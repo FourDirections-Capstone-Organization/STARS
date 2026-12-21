@@ -49,6 +49,14 @@ import '../ui/DataTable.css';
 import '../PreDeliveryTab/PreDeliveryTab.css';
 import './FomsFinancialMetricsView.css';
 
+// Defect #103: an endorsement whose wet-signed copy was recorded (or whose STARS task is done) moves
+// out of "Active Endorsement Tasks" into its own "Completed Endorsements" section.
+export const isEndorsementCompleted = (item: FomsEndorsementItem): boolean => {
+    if (item.endorsementStatus === 'Endorsed' || item.endorsementStatus === 'Completed') return true;
+    const s = (item.taskStatus || '').toLowerCase();
+    return s === 'completed' || s === 'done';
+};
+
 export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     onOpenTask,
     onViewClientTasks,
@@ -97,7 +105,9 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     // Session-only bridge until the refetch after task creation lands; never persisted (Defect #97).
     const [createdItemIds, setCreatedItemIds] = useState<Set<string>>(() => new Set());
 
-    const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active'>(initialSubTab === 'active' ? 'active' : 'pending');
+    const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active' | 'completed'>(
+        initialSubTab === 'active' || initialSubTab === 'completed' ? initialSubTab : 'pending'
+    );
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'endorsed' | 'failed'>('all');
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -562,18 +572,30 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     };
 
     // Segregate pending (awaiting STARS task) vs active tasks
+    // Three mutually exclusive buckets; completed wins so a finished endorsement transfers automatically (#103).
     const pendingEndorsements = useMemo(() => {
-        return endorsements.filter(item => !isItemCreatedAsTask(item));
+        return endorsements.filter(item => !isEndorsementCompleted(item) && !isItemCreatedAsTask(item));
     }, [endorsements, isItemCreatedAsTask]);
 
     const activeEndorsements = useMemo(() => {
-        return endorsements.filter(item => isItemCreatedAsTask(item));
+        return endorsements.filter(item => !isEndorsementCompleted(item) && isItemCreatedAsTask(item));
     }, [endorsements, isItemCreatedAsTask]);
+
+    // Newest first by actual received date, falling back to last sync time.
+    const completedEndorsements = useMemo(() => {
+        const stamp = (i: FomsEndorsementItem) => {
+            const t = new Date(i.actualReceivedDate || i.lastSyncedAt || 0).getTime();
+            return Number.isNaN(t) ? 0 : t;
+        };
+        return endorsements.filter(isEndorsementCompleted).sort((a, b) => stamp(b) - stamp(a));
+    }, [endorsements]);
 
     // Filtered list based on activeSubTab
     const filteredEndorsements = useMemo(() => {
         const query = searchQuery.trim().toLowerCase();
-        const list = activeSubTab === 'pending' ? pendingEndorsements : activeEndorsements;
+        const list = activeSubTab === 'pending'
+            ? pendingEndorsements
+            : activeSubTab === 'completed' ? completedEndorsements : activeEndorsements;
 
         return list.filter(item => {
             if (query) {
@@ -593,7 +615,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
             }
             return true;
         });
-    }, [pendingEndorsements, activeEndorsements, activeSubTab, searchQuery, statusFilter]);
+    }, [pendingEndorsements, activeEndorsements, completedEndorsements, activeSubTab, searchQuery, statusFilter]);
 
     // Pagination calculations
     const totalPages = Math.max(1, Math.ceil(filteredEndorsements.length / pageSize));
@@ -622,6 +644,16 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     const pendingCount = endorsements.filter(e => e.endorsementStatus === 'PendingEndorsement').length;
     const endorsedCount = endorsements.filter(e => e.endorsementStatus === 'Endorsed' || e.endorsementStatus === 'Completed').length;
     const failedCount = endorsements.filter(e => e.fomsSyncStatus === 'Failed').length;
+    // Filter chips count only the Active tab's own rows (completed ones live in their own tab, #103).
+    const activeChipCounts = useMemo(() => {
+        let pending = 0, synced = 0, failed = 0;
+        for (const e of activeEndorsements) {
+            if (e.endorsementStatus === 'PendingEndorsement') pending++;
+            if (e.fomsSyncStatus === 'Synced') synced++;
+            if (e.fomsSyncStatus === 'Failed') failed++;
+        }
+        return { pending, synced, failed };
+    }, [activeEndorsements]);
     const totalExposure = endorsements.reduce((acc, e) => acc + (e.invoiceAmount || 0), 0);
 
     // Submit Signed Endorsement Copy
@@ -871,6 +903,16 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                     Active Endorsement Tasks
                     <span className="pre-delivery-tab-count">{activeEndorsements.length}</span>
                 </button>
+                <button
+                    type="button"
+                    className={`pre-delivery-tab-btn ${activeSubTab === 'completed' ? 'active' : ''}`}
+                    onClick={() => setActiveSubTab('completed')}
+                    data-testid="completed-endorsements-tab"
+                >
+                    <CheckCircle2 size={16} />
+                    Completed Endorsements
+                    <span className="pre-delivery-tab-count">{completedEndorsements.length}</span>
+                </button>
             </div>
 
             {/* ── Table Card ── */}
@@ -882,7 +924,9 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             <h3 className="table-card-title">
                                 {activeSubTab === 'pending'
                                     ? 'Invoices Awaiting STARS Task Assignment'
-                                    : 'Active STARS Endorsement Delivery Tasks'}
+                                    : activeSubTab === 'completed'
+                                        ? 'Completed Invoice Endorsements'
+                                        : 'Active STARS Endorsement Delivery Tasks'}
                             </h3>
                             <span className="foms-live-beacon" style={{ fontSize: '0.72rem', padding: '0.2rem 0.6rem' }}>
                                 <span className="foms-beacon-dot" /> Live FOMS Sync
@@ -891,7 +935,9 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         <p style={{ fontSize: '0.78rem', color: 'var(--tt, #6B7280)', margin: '0.25rem 0 0' }}>
                             {activeSubTab === 'pending'
                                 ? 'Finalized invoices transmitted from FOMS awaiting operational task creation in STARS. Click "Create Task" to dispatch for delivery and wet-signature endorsement.'
-                                : 'Physical invoice deliveries in progress. Submitting the signed receiving copy transmits the exact receipt date to FOMS to begin the 30-day term.'}
+                                : activeSubTab === 'completed'
+                                    ? 'Invoices delivered and endorsed with a signed receiving copy. Completed endorsements move here automatically, newest first.'
+                                    : 'Physical invoice deliveries in progress. Submitting the signed receiving copy transmits the exact receipt date to FOMS to begin the 30-day term.'}
                         </p>
                     </div>
 
@@ -927,9 +973,9 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         <div className="foms-filter-chips">
                             {[
                                 { key: 'all', label: 'All Invoices', count: activeEndorsements.length },
-                                { key: 'pending', label: 'Pending Sign-off', count: pendingCount, variantClass: 'chip-warning' },
-                                { key: 'endorsed', label: 'Endorsed & Synced', count: endorsedCount, variantClass: 'chip-success' },
-                                ...(failedCount > 0 ? [{ key: 'failed', label: 'Sync Failed', count: failedCount, variantClass: 'chip-danger' }] : []),
+                                { key: 'pending', label: 'Pending Sign-off', count: activeChipCounts.pending, variantClass: 'chip-warning' },
+                                { key: 'endorsed', label: 'Endorsed & Synced', count: activeChipCounts.synced, variantClass: 'chip-success' },
+                                ...(activeChipCounts.failed > 0 ? [{ key: 'failed', label: 'Sync Failed', count: activeChipCounts.failed, variantClass: 'chip-danger' }] : []),
                             ].map(filter => (
                                 <button
                                     key={filter.key}
@@ -946,7 +992,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                 </div>
 
                 {/* ── Sync Failure Banner & Bulk Retry Button (When fomsSyncStatus === "Failed") ── */}
-                {activeSubTab === 'active' && failedCount > 0 && (
+                {(activeSubTab === 'active' || activeSubTab === 'completed') && failedCount > 0 && (
                     <div className="foms-sync-failure-banner" role="alert" data-testid="foms-sync-failure-banner" style={{ margin: '0 20px 14px' }}>
                         <div className="foms-sync-failure-content">
                             <AlertTriangle size={20} className="foms-sync-failure-icon" />
@@ -978,12 +1024,16 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                         <h4 style={{ margin: '8px 0 4px', fontSize: '0.95rem', fontWeight: 600, color: 'var(--tp, #0F172A)' }}>
                             {activeSubTab === 'pending'
                                 ? 'No pending invoice endorsements awaiting tasks'
-                                : 'No invoice endorsement tasks found'}
+                                : activeSubTab === 'completed'
+                                    ? 'No completed endorsements yet'
+                                    : 'No invoice endorsement tasks found'}
                         </h4>
                         <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--tt, #6B7280)' }}>
                             {activeSubTab === 'pending'
                                 ? 'All finalized invoice endorsements from FOMS have already been converted into operational tasks in STARS.'
-                                : 'Try adjusting your search criteria or wait for new finalized invoice endorsement tasks to be pushed from FOMS.'}
+                                : activeSubTab === 'completed'
+                                    ? 'Endorsements appear here automatically once the signed receiving copy is recorded.'
+                                    : 'Try adjusting your search criteria or wait for new finalized invoice endorsement tasks to be pushed from FOMS.'}
                         </p>
                         <button
                             type="button"
@@ -1318,7 +1368,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                                 onClick: () => handleResendCallback(item)
                                                             }]),
                                                             ...(item.taskId && onOpenTask ? [{
-                                                                label: 'Open Task Details',
+                                                                label: activeSubTab === 'completed' ? 'View Task' : 'Open Task Details',
                                                                 icon: <ExternalLink size={13} />,
                                                                 onClick: () => onOpenTask(item.taskId!)
                                                             }] : [])

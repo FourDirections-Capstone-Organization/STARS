@@ -371,6 +371,52 @@ public class FomsQaDec19Phase3Tests : IDisposable
         Assert.Equal(JsonValueKind.Null, item.GetProperty("completedAt").ValueKind);
     }
 
+    [Fact]
+    public async Task CollectionSyncStatus_FailedSync_IsExposedWithTheSavedOutcome()
+    {
+        // Round 2, Defect #99: a stored failed FOMS sync is visible in the feed and in the per-task endpoint,
+        // together with the saved outcome so the UI can resend it after a refresh.
+        var coordinator = NewUser(UserRole.Coordinator);
+        _db.Users.Add(coordinator);
+        var task = await SeedTaskAsync(coordinator.Id, coordinator.Id);
+        task.Title = "[Collection Follow-up] INV-COLL-3";
+        task.Status = Models.Enums.TaskStatus.Completed;
+        _db.TaskFomsCollectionDetails.Add(new TaskFomsCollectionDetail
+        {
+            TaskId = task.Id, InvoiceNumber = "INV-COLL-3", ClientAccountId = "CLI-9", ClientName = "Collect Co", AmountDue = 500m,
+            FomsSyncStatus = "Failed", LastSyncError = "FOMS returned HTTP 503: down"
+        });
+        _db.TaskComments.Add(new TaskComment
+        {
+            TaskId = task.Id, AuthorId = coordinator.Id, CreatedAt = DateTime.UtcNow,
+            Content = "[Collection Outcome] Recorded outcome: Settled. Action: Settlement Confirmed. Notes: Marked as settled in STARS."
+        });
+        await _db.SaveChangesAsync();
+        var (controller, _) = CreateController(coordinator.Id);
+
+        var feed = Assert.IsType<OkObjectResult>(await controller.GetAllCollectionAlerts());
+        using (var doc = JsonDocument.Parse(Json(feed.Value)))
+        {
+            var item = doc.RootElement.GetProperty("data").EnumerateArray()
+                .Single(e => e.GetProperty("starsTaskId").GetString() == task.Id.ToString());
+            Assert.Equal("Failed", item.GetProperty("fomsSyncStatus").GetString());
+            Assert.Equal("FOMS returned HTTP 503: down", item.GetProperty("lastSyncError").GetString());
+        }
+
+        var single = Assert.IsType<OkObjectResult>(await controller.GetCollectionSyncStatus(task.Id));
+        using (var doc = JsonDocument.Parse(Json(single.Value)))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal("Failed", data.GetProperty("fomsSyncStatus").GetString());
+            Assert.Equal("FOMS returned HTTP 503: down", data.GetProperty("lastSyncError").GetString());
+            Assert.Equal("Settled", data.GetProperty("outcome").GetString());
+            Assert.Equal("Settlement Confirmed", data.GetProperty("actionTaken").GetString());
+            Assert.Equal("Marked as settled in STARS.", data.GetProperty("outcomeNotes").GetString());
+        }
+
+        Assert.IsType<NotFoundObjectResult>(await controller.GetCollectionSyncStatus(Guid.NewGuid()));
+    }
+
     // ───────────────────────── 3.4 client reconciliation (Defect #100) ─────────────────────────
 
     private static string ClientsPayload(int declaredCount, params string[] rows) =>

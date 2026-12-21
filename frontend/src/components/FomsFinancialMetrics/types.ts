@@ -66,6 +66,10 @@ export interface FomsOverdueAlertItem {
     promisedPaymentDate?: string | null;
     outcomeNotes?: string | null;
     completedAt?: string | null;
+    // Defect #99: persisted FOMS sync result of the recorded outcome (null = never sent / recorded before tracking).
+    fomsSyncStatus?: 'Pending' | 'Synced' | 'Failed' | string | null;
+    lastSyncError?: string | null;
+    lastSyncedAt?: string | null;
 }
 
 /** True when the STARS collection task behind an alert is Completed. */
@@ -146,7 +150,7 @@ export interface FomsEndorsementPanelProps {
     onViewClientTasks?: (clientName: string, accountId: string) => void;
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
     onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
-    initialSubTab?: 'pending' | 'active' | 'all';
+    initialSubTab?: 'pending' | 'active' | 'completed' | 'all';
 }
 
 export interface FomsFinancialMetricsViewProps {
