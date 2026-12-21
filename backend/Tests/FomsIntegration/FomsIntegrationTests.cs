@@ -1166,9 +1166,10 @@ public class FomsIntegrationTests : IDisposable
 
         var result = await service.SendCollectionOutcomeAsync(task.Id, submitDto, coordId, "Maria Santos");
 
-        // Callback returned failure
+        // Callback returned failure, flagged as "saved in STARS, not synced to FOMS" (Defect #99)
         Assert.False(result.IsSuccess);
         Assert.Contains("500", result.Message);
+        Assert.Equal(FomsIntegrationService.CollectionOutcomeSyncFailedCode, result.Code);
 
         // Task still completes locally (FSM integrity)
         var updatedTask = await _db.Tasks.FindAsync(task.Id);

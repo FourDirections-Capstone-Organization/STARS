@@ -1,22 +1,25 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import TaskView, { TaskViewTask } from '../components/TaskView/TaskView';
+import api from '../api';
 
 // Mock api
 vi.mock('../api', () => ({
     default: {
         get: vi.fn().mockResolvedValue({ data: { isSuccess: true, data: null } }),
         put: vi.fn().mockResolvedValue({ data: { isSuccess: true } }),
+        post: vi.fn().mockResolvedValue({ data: { isSuccess: true } }),
     },
 }));
 
 // Mock Toast
 const mockToastSuccess = vi.fn();
+const mockToastError = vi.fn();
 vi.mock('../components/Toast/Toast', () => ({
     useToast: () => ({
         success: mockToastSuccess,
-        error: vi.fn(),
+        error: mockToastError,
         info: vi.fn(),
     }),
 }));
@@ -120,5 +123,50 @@ describe('TaskView - FOMS Collection Follow-up (Integration 3)', () => {
         expect(screen.getByRole('option', { name: 'Settled' })).toBeInTheDocument();
 
         expect(mockToastSuccess).not.toHaveBeenCalled();
+    });
+
+    // Defect #99: when STARS saved the outcome but the FOMS callback failed, the task shows as Completed with a retry,
+    // instead of looking unsaved until the page is refreshed.
+    it('shows Completed with Retry Sync to FOMS when Mark Settled is saved in STARS but FOMS sync fails', async () => {
+        mockToastSuccess.mockClear();
+        mockToastError.mockClear();
+        const post = api.post as any;
+        post.mockReset();
+        post.mockRejectedValueOnce({
+            response: { status: 400, data: { isSuccess: false, code: 'FOMS_SYNC_FAILED', message: 'FOMS returned HTTP 500: boom' } },
+        });
+        post.mockResolvedValueOnce({ data: { isSuccess: true } });
+
+        render(<TaskView task={collectionTask} />);
+        fireEvent.click(screen.getByRole('button', { name: /mark settled/i }));
+
+        const retryBtn = await screen.findByTestId('tv-retry-collection-sync-btn');
+        expect(post).toHaveBeenCalledWith('/api/foms-integration/tasks/col-01/collection-outcome', expect.objectContaining({ outcome: 'Settled' }));
+        expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('FOMS did not receive it'));
+        expect(mockToastSuccess).not.toHaveBeenCalled();
+        expect(screen.queryByRole('button', { name: /mark settled/i })).not.toBeInTheDocument();
+
+        fireEvent.click(retryBtn);
+
+        await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledWith('Collection outcome synced to FOMS.'));
+        expect(post).toHaveBeenCalledTimes(2);
+        expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1]);
+        expect(screen.queryByTestId('tv-retry-collection-sync-btn')).not.toBeInTheDocument();
+        expect(screen.getByTestId('foms-followup-concluded-note')).toBeInTheDocument();
+    });
+
+    it('keeps the task open and shows the error when Mark Settled is not saved at all', async () => {
+        mockToastSuccess.mockClear();
+        mockToastError.mockClear();
+        const post = api.post as any;
+        post.mockReset();
+        post.mockRejectedValueOnce({ response: { status: 400, data: { isSuccess: false, message: 'Task not found' } } });
+
+        render(<TaskView task={collectionTask} />);
+        fireEvent.click(screen.getByRole('button', { name: /mark settled/i }));
+
+        await waitFor(() => expect(mockToastError).toHaveBeenCalledWith('Task not found'));
+        expect(screen.getByRole('button', { name: /mark settled/i })).toBeInTheDocument();
+        expect(screen.queryByTestId('tv-retry-collection-sync-btn')).not.toBeInTheDocument();
     });
 });

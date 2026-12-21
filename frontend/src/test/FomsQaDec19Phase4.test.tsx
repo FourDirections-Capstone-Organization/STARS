@@ -282,6 +282,34 @@ describe('QA Dec 19 Phase 4 — STARS frontend (Defects #97, #99, #100 UI, #101)
             expect(screen.queryByRole('button', { name: /record collection outcome/i })).not.toBeInTheDocument();
         });
 
+        it('resends the saved outcome of a completed route to FOMS unchanged (Round 2, Defect #99)', async () => {
+            mockToastSuccess.mockClear();
+            mockToastError.mockClear();
+            (api.post as any).mockReset();
+            (api.post as any).mockRejectedValueOnce({
+                response: { status: 400, data: { isSuccess: false, code: 'FOMS_SYNC_FAILED', message: 'FOMS returned HTTP 503' } },
+            });
+            (api.post as any).mockResolvedValueOnce({ data: { isSuccess: true } });
+
+            render(<FomsGraphRoutingPanel />);
+            fireEvent.click(await screen.findByTestId('collection-completed-tab'));
+            await screen.findByText('INV-DONE-2');
+
+            fireEvent.click(screen.getByRole('button', { name: /actions/i }));
+            fireEvent.click(screen.getByRole('button', { name: /resend outcome to foms/i }));
+            await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('FOMS returned HTTP 503')));
+            expect(api.post).toHaveBeenCalledWith('/api/foms-integration/tasks/task-done/collection-outcome', {
+                outcome: 'Promised to Pay',
+                promisedPaymentDate: '2026-12-28T00:00:00Z',
+                actionTaken: 'Phone Call',
+                notes: 'Client will settle by month end.',
+            });
+
+            fireEvent.click(screen.getByRole('button', { name: /actions/i }));
+            fireEvent.click(screen.getByRole('button', { name: /resend outcome to foms/i }));
+            await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledWith('Collection outcome for INV-DONE-2 resent to FOMS.'));
+        });
+
         it('moves a task from Active to Completed as soon as its outcome is recorded', async () => {
             // After the outcome is posted the backend reports the task as Completed.
             let posted = false;

@@ -22,6 +22,7 @@ import { syncDmsTaskCompleted } from '../../utils/dmsSyncUtils';
 import SubmitCorrectionModal from '../LiquidationCorrections/SubmitCorrectionModal';
 import ProofFileInput from '../ProofFileInput/ProofFileInput';
 import { uploadFomsProof } from '../../services/fomsProofUpload';
+import { submitCollectionOutcome, CollectionOutcomePayload, CollectionOutcomeResult } from '../../services/fomsCollectionOutcome';
 import { getTabAuthItem } from '../Auth/authRedirect';
 import '../LiquidationCorrections/LiquidationCorrections.css';
 import './TaskView.css';
@@ -2228,29 +2229,61 @@ const TaskView: React.FC<TaskViewProps> = ({
         setCollectionOutcomeError('');
         setShowCollectionOutcomeModal(true);
     };
+    // When STARS saved the outcome (task Completed) but FOMS did not receive it, keep the payload so it can be resent.
+    const [collectionSyncFailure, setCollectionSyncFailure] = useState<{ message: string; payload: CollectionOutcomePayload } | null>(null);
+    const [retryingCollectionSync, setRetryingCollectionSync] = useState(false);
+
+    /** Applies a collection outcome result to the view. Returns false when nothing was saved (caller shows the error). */
+    const applyCollectionOutcomeResult = (result: CollectionOutcomeResult, payload: CollectionOutcomePayload, successMessage: string): boolean => {
+        if (result.status === 'error') return false;
+        setLocalStatus('Completed');
+        onUpdate?.({ ...task, taskStatus: 'Completed' });
+        if (result.status === 'synced') {
+            setCollectionSyncFailure(null);
+            toastSuccess(successMessage);
+        } else {
+            setCollectionSyncFailure({ message: result.message, payload });
+            toastError(`Outcome saved in STARS and the task is Completed, but FOMS did not receive it (${result.message}). Use Retry Sync to FOMS.`);
+        }
+        return true;
+    };
+
     const handleMarkSettled = async () => {
         if (markingSettled) return;
         setMarkingSettled(true);
+        const payload: CollectionOutcomePayload = {
+            outcome: 'Settled',
+            promisedPaymentDate: null,
+            actionTaken: 'Settlement Confirmed',
+            notes: 'Marked as settled in STARS.',
+        };
         try {
-            const res = await api.post(`/api/foms-integration/tasks/${task.taskId}/collection-outcome`, {
-                outcome: 'Settled',
-                promisedPaymentDate: null,
-                actionTaken: 'Settlement Confirmed',
-                notes: 'Marked as settled in STARS.',
-            });
-            if (res.data?.isSuccess) {
-                toastSuccess(fomsCollection
-                    ? `Invoice ${fomsCollection.invoiceNumber} marked as settled and sent to FOMS.`
-                    : 'Collection marked as settled and sent to FOMS.');
-                setLocalStatus('Completed');
-                onUpdate?.({ ...task, taskStatus: 'Completed' });
-            } else {
-                toastError(res.data?.message || 'Failed to send the settled outcome to FOMS.');
-            }
-        } catch (err: any) {
-            toastError(err?.response?.data?.message || err?.message || 'Failed to send the settled outcome to FOMS.');
+            const result = await submitCollectionOutcome(task.taskId, payload);
+            applyCollectionOutcomeResult(result, payload, fomsCollection
+                ? `Invoice ${fomsCollection.invoiceNumber} marked as settled and sent to FOMS.`
+                : 'Collection marked as settled and sent to FOMS.');
+            if (result.status === 'error') toastError(result.message);
         } finally {
             setMarkingSettled(false);
+        }
+    };
+
+    const handleRetryCollectionSync = async () => {
+        if (!collectionSyncFailure || retryingCollectionSync) return;
+        setRetryingCollectionSync(true);
+        try {
+            const result = await submitCollectionOutcome(task.taskId, collectionSyncFailure.payload);
+            if (result.status === 'synced') {
+                setCollectionSyncFailure(null);
+                toastSuccess('Collection outcome synced to FOMS.');
+            } else {
+                if (result.status === 'syncFailed') {
+                    setCollectionSyncFailure(prev => prev && { ...prev, message: result.message });
+                }
+                toastError(`FOMS still did not receive the collection outcome: ${result.message}`);
+            }
+        } finally {
+            setRetryingCollectionSync(false);
         }
     };
     // Controls: active panel tab (comments | recommendations)
@@ -3352,7 +3385,24 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         {/* Quick Coordinator Collection Action Bar */}
                                         <div className="tv-foms-action-bar">
                                             <span className="tv-foms-action-label">Coordinator Follow-up Actions:</span>
-                                            {effectiveStatus === 'Completed' ? (
+                                            {effectiveStatus === 'Completed' && collectionSyncFailure ? (
+                                                <div className="tv-foms-action-buttons" role="alert" data-testid="foms-collection-sync-failed-note">
+                                                    <span className="tv-foms-completed-note" style={{ color: '#b91c1c' }}>
+                                                        <AlertCircle size={12} color="#dc2626" /> Outcome saved in STARS, but FOMS has not received it yet.
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        className="tv-btn tv-btn-primary-sm"
+                                                        onClick={handleRetryCollectionSync}
+                                                        disabled={retryingCollectionSync}
+                                                        title={collectionSyncFailure.message}
+                                                        data-testid="tv-retry-collection-sync-btn"
+                                                    >
+                                                        <RefreshCw size={11} className={retryingCollectionSync ? 'spin' : ''} />
+                                                        {retryingCollectionSync ? ' Retrying...' : ' Retry Sync to FOMS'}
+                                                    </button>
+                                                </div>
+                                            ) : effectiveStatus === 'Completed' ? (
                                                 <span className="tv-foms-completed-note" data-testid="foms-followup-concluded-note">
                                                     <CheckCircle2 size={12} color="#059669" /> Collection follow-up concluded — payment settled in full.
                                                 </span>
@@ -5190,25 +5240,18 @@ const TaskView: React.FC<TaskViewProps> = ({
                                 setCollectionOutcomeError('');
 
                                 try {
-                                    const payload = {
+                                    const payload: CollectionOutcomePayload = {
                                         outcome: collectionOutcomeType,
                                         promisedPaymentDate: collectionOutcomeType === 'Promised to Pay' && collectionPromisedDate ? new Date(collectionPromisedDate).toISOString() : null,
                                         actionTaken: collectionActionTaken.trim() || 'Client Contact',
                                         notes: collectionOutcomeNotes.trim() || null,
                                     };
-                                    const res = await api.post(`/api/foms-integration/tasks/${task.taskId}/collection-outcome`, payload);
-                                    if (res.data?.isSuccess) {
-                                        toastSuccess('Collection follow-up outcome recorded and dispatched to FOMS.');
+                                    const result = await submitCollectionOutcome(task.taskId, payload);
+                                    if (applyCollectionOutcomeResult(result, payload, 'Collection follow-up outcome recorded and dispatched to FOMS.')) {
                                         setShowCollectionOutcomeModal(false);
-                                        setLocalStatus('Completed');
-                                        if (onUpdate) {
-                                            onUpdate({ ...task, taskStatus: 'Completed' });
-                                        }
-                                    } else {
-                                        setCollectionOutcomeError(res.data?.message || 'Failed to submit outcome to FOMS.');
+                                    } else if (result.status === 'error') {
+                                        setCollectionOutcomeError(result.message);
                                     }
-                                } catch (err: any) {
-                                    setCollectionOutcomeError(err?.response?.data?.message || err?.message || 'Error transmitting collection outcome.');
                                 } finally {
                                     setSubmittingCollectionOutcome(false);
                                 }

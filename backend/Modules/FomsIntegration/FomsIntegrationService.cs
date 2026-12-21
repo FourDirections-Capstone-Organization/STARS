@@ -36,6 +36,12 @@ public class FomsIntegrationService : IFomsIntegrationService
     /// </summary>
     public const string CollectionAlertInvoiceStatus = "CollectionAlert";
 
+    /// <summary>
+    /// Defect #99: error code of a collection outcome that was saved in STARS (task Completed) but did not reach FOMS,
+    /// so the UI can show the task as Completed and offer a retry instead of treating it as nothing saved.
+    /// </summary>
+    public const string CollectionOutcomeSyncFailedCode = "FOMS_SYNC_FAILED";
+
     /// <summary>Projection of a FOMS-titled task used only as the dashboard fallback source.</summary>
     private sealed record FomsTitledTaskRow(
         Guid Id, string? TaskNumber, string Title, string? Description, Models.Enums.TaskStatus Status, DateTime Deadline);
@@ -1231,7 +1237,7 @@ public class FomsIntegrationService : IFomsIntegrationService
         if (!IsConfigured)
         {
             _logger.LogWarning("Cannot send collection outcome callback for task {TaskId}: FOMS integration not configured", taskId);
-            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured on this server");
+            return ApiResponseDTO<bool>.Failure("FOMS integration is not configured on this server", CollectionOutcomeSyncFailedCode);
         }
 
         try
@@ -1273,7 +1279,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
 
             _logger.LogWarning("FOMS returned HTTP {Status} for collection outcome on invoice {InvoiceNumber}: {Body}", (int)res.StatusCode, collectionDetail.InvoiceNumber, responseBody);
-            return ApiResponseDTO<bool>.Failure($"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}");
+            return ApiResponseDTO<bool>.Failure($"FOMS returned HTTP {(int)res.StatusCode}: {responseBody}", CollectionOutcomeSyncFailedCode);
         }
         catch (Exception ex)
         {
@@ -1295,7 +1301,7 @@ public class FomsIntegrationService : IFomsIntegrationService
             }
 
             _logger.LogError(ex, "Exception sending collection outcome for invoice {InvoiceNumber}", collectionDetail.InvoiceNumber);
-            return ApiResponseDTO<bool>.Failure($"Failed to contact FOMS: {ex.Message}");
+            return ApiResponseDTO<bool>.Failure($"Failed to contact FOMS: {ex.Message}", CollectionOutcomeSyncFailedCode);
         }
     }
 
