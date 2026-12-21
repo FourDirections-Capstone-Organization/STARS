@@ -1184,6 +1184,16 @@ public class FomsIntegrationService : IFomsIntegrationService
             CreatedAt = DateTime.UtcNow
         });
 
+        // Defect #99: the collection alert is handled now. Consume its marker on every staged row for this invoice so the
+        // completed task never stays under "Awaiting STARS Task"; a later FOMS push stages a fresh alert.
+        var resolvedInvoiceStatus = string.Equals(outcome, "Settled", StringComparison.OrdinalIgnoreCase) ? "Settled" : "Overdue";
+        var upperInv = (collectionDetail.InvoiceNumber ?? string.Empty).Trim().ToUpper();
+        var stagedAlerts = await _db.FomsClientFinancialStatuses
+            .Where(s => s.InvoiceNumber.ToUpper() == upperInv && s.InvoiceStatus == CollectionAlertInvoiceStatus)
+            .ToListAsync();
+        foreach (var staged in stagedAlerts)
+            staged.InvoiceStatus = resolvedInvoiceStatus;
+
         await _db.SaveChangesAsync();
 
         // 3. Write Audit Log Event (FR-046)

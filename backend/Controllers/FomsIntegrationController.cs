@@ -587,9 +587,12 @@ public class FomsIntegrationController : ControllerBase
         // Also include overdue FomsClientFinancialStatuses awaiting manual review (no active STARS task yet).
         // Defect #102: only an ACTIVE task shadows a pending alert. An invoice whose earlier task is Completed /
         // Cancelled is shadowed only for plain overdue rows; an explicitly pushed FOMS alert (InvoiceStatus
-        // CollectionAlert, consumed when a task is linked) always shows up again.
+        // CollectionAlert, consumed when a task is linked or completed) shows up again only when FOMS pushed it after
+        // the latest completion (Defect #99).
         var activeLinkedInvoiceNumbers = new HashSet<string>();
         var closedLinkedInvoiceNumbers = new HashSet<string>();
+        // Defect #99: latest completion per invoice. A CollectionAlert row only resurfaces when FOMS pushed it AFTER that.
+        var closedCompletedAtByInvoice = new Dictionary<string, DateTime>();
         foreach (var r in result)
         {
             var type = r.GetType();
@@ -598,6 +601,11 @@ public class FomsIntegrationController : ControllerBase
             var taskStatus = type.GetProperty("taskStatus")?.GetValue(r)?.ToString();
             var closed = taskStatus == nameof(Models.Enums.TaskStatus.Completed) || taskStatus == nameof(Models.Enums.TaskStatus.Cancelled);
             (closed ? closedLinkedInvoiceNumbers : activeLinkedInvoiceNumbers).Add(inv);
+            if (closed && type.GetProperty("completedAt")?.GetValue(r) is DateTime completedAt &&
+                (!closedCompletedAtByInvoice.TryGetValue(inv, out var latest) || completedAt > latest))
+            {
+                closedCompletedAtByInvoice[inv] = completedAt;
+            }
         }
 
         var nowUtc = DateTime.UtcNow;
@@ -627,6 +635,9 @@ public class FomsIntegrationController : ControllerBase
                 continue;
             var isPushedAlert = string.Equals(statusItem.InvoiceStatus, FomsIntegrationService.CollectionAlertInvoiceStatus, StringComparison.Ordinal);
             if (!isPushedAlert && closedLinkedInvoiceNumbers.Contains(invKey))
+                continue;
+            if (isPushedAlert && closedCompletedAtByInvoice.TryGetValue(invKey, out var latestCompletedAt) &&
+                statusItem.LastUpdatedFromFoms <= latestCompletedAt)
                 continue;
 
             if (!showTest && FomsIntegrationService.IsTestMockFomsRecord(statusItem.ClientAccountId, statusItem.ClientName, statusItem.InvoiceNumber))
@@ -711,12 +722,14 @@ public class FomsIntegrationController : ControllerBase
         // Defect #102: the staged FOMS alert is now handled by this task. Consume its marker so the alert does not
         // resurface once the task is completed; a later FOMS push stages a fresh one.
         var upperInv = cleanInv.ToUpper();
-        var stagedAlert = await _db.FomsClientFinancialStatuses
-            .FirstOrDefaultAsync(s => s.InvoiceNumber.ToUpper() == upperInv && s.InvoiceStatus == FomsIntegrationService.CollectionAlertInvoiceStatus);
-        if (stagedAlert != null)
+        // Defect #99: consume the marker on every staged row for this invoice, not just the first one.
+        var stagedAlerts = await _db.FomsClientFinancialStatuses
+            .Where(s => s.InvoiceNumber.ToUpper() == upperInv && s.InvoiceStatus == FomsIntegrationService.CollectionAlertInvoiceStatus)
+            .ToListAsync();
+        foreach (var stagedAlert in stagedAlerts)
             stagedAlert.InvoiceStatus = "Overdue";
 
-        if (existing == null || stagedAlert != null)
+        if (existing == null || stagedAlerts.Count > 0)
         {
             await _db.SaveChangesAsync();
         }
