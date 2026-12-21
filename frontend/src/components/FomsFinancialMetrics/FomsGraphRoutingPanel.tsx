@@ -123,6 +123,12 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                 actionTaken: alert.actionTaken || 'Client Contact',
                 notes: alert.outcomeNotes ?? null,
             });
+            if (result.status !== 'error') {
+                const synced = result.status === 'synced';
+                setAlerts(prev => prev.map(a => a.starsTaskId === alert.starsTaskId
+                    ? { ...a, fomsSyncStatus: synced ? 'Synced' : 'Failed', lastSyncError: synced ? null : result.message }
+                    : a));
+            }
             if (result.status === 'synced') {
                 toastSuccess(`Collection outcome for ${alert.invoiceNumber} resent to FOMS.`);
             } else {
@@ -179,6 +185,8 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                         promisedPaymentDate: payload.promisedPaymentDate,
                         outcomeNotes: payload.notes,
                         completedAt,
+                        fomsSyncStatus: result.status === 'synced' ? 'Synced' : 'Failed',
+                        lastSyncError: result.status === 'synced' ? null : result.message,
                     }
                     : a));
                 handleCloseOutcomeModal();
@@ -884,6 +892,16 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                                         <span className="foms-status-pill status-paid" style={{ alignSelf: 'flex-start' }}>
                                                             <CheckCircle2 size={11} /> {alert.outcome || 'Completed'}
                                                         </span>
+                                                        {alert.fomsSyncStatus === 'Failed' && (
+                                                            <span
+                                                                className="foms-sync-badge-failed"
+                                                                style={{ alignSelf: 'flex-start' }}
+                                                                title={alert.lastSyncError || 'FOMS has not received this outcome.'}
+                                                                data-testid={`collection-sync-failed-${alert.invoiceNumber}`}
+                                                            >
+                                                                <AlertCircle size={11} /> FOMS Sync Failed
+                                                            </span>
+                                                        )}
                                                         {alert.actionTaken && <span><strong>Action:</strong> {alert.actionTaken}</span>}
                                                         {alert.promisedPaymentDate && (
                                                             <span><strong>Promised:</strong> {new Date(alert.promisedPaymentDate).toLocaleDateString()}</span>

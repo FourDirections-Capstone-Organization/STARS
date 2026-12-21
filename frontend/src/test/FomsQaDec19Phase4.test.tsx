@@ -290,10 +290,15 @@ describe('QA Dec 19 Phase 4 — STARS frontend (Defects #97, #99, #100 UI, #101)
                 response: { status: 400, data: { isSuccess: false, code: 'FOMS_SYNC_FAILED', message: 'FOMS returned HTTP 503' } },
             });
             (api.post as any).mockResolvedValueOnce({ data: { isSuccess: true } });
+            // The stored sync status of the completed route says FOMS never received it.
+            (api.get as any).mockImplementation((url: string) => Promise.resolve(url === '/api/foms-integration/collection-alerts'
+                ? { data: { isSuccess: true, data: alerts.map(a => a.id === 'a2' ? { ...a, fomsSyncStatus: 'Failed', lastSyncError: 'FOMS returned HTTP 500' } : a) } }
+                : { data: { isSuccess: true, data: [] } }));
 
             render(<FomsGraphRoutingPanel />);
             fireEvent.click(await screen.findByTestId('collection-completed-tab'));
             await screen.findByText('INV-DONE-2');
+            expect(screen.getByTestId('collection-sync-failed-INV-DONE-2')).toBeInTheDocument();
 
             fireEvent.click(screen.getByRole('button', { name: /actions/i }));
             fireEvent.click(screen.getByRole('button', { name: /resend outcome to foms/i }));
@@ -308,6 +313,7 @@ describe('QA Dec 19 Phase 4 — STARS frontend (Defects #97, #99, #100 UI, #101)
             fireEvent.click(screen.getByRole('button', { name: /actions/i }));
             fireEvent.click(screen.getByRole('button', { name: /resend outcome to foms/i }));
             await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledWith('Collection outcome for INV-DONE-2 resent to FOMS.'));
+            expect(screen.queryByTestId('collection-sync-failed-INV-DONE-2')).not.toBeInTheDocument();
         });
 
         it('moves a task from Active to Completed as soon as its outcome is recorded', async () => {

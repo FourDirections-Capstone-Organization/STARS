@@ -2233,6 +2233,34 @@ const TaskView: React.FC<TaskViewProps> = ({
     const [collectionSyncFailure, setCollectionSyncFailure] = useState<{ message: string; payload: CollectionOutcomePayload } | null>(null);
     const [retryingCollectionSync, setRetryingCollectionSync] = useState(false);
 
+    // The sync result is stored in STARS, so a failed FOMS sync still offers the retry after a page refresh.
+    // fomsCollection is re-parsed every render, so key the check on a stable boolean (one request per task/status).
+    const isFomsCollectionTask = fomsCollection !== null;
+    useEffect(() => {
+        if (!isFomsCollectionTask || localStatus !== 'Completed' || collectionSyncFailure) return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const res: any = await api.get(`/api/foms-integration/tasks/${task.taskId}/collection-sync`);
+                const d = res?.data?.data;
+                if (cancelled || !d || d.fomsSyncStatus !== 'Failed' || !d.outcome) return;
+                setCollectionSyncFailure({
+                    message: d.lastSyncError || 'FOMS has not received this outcome.',
+                    payload: {
+                        outcome: d.outcome,
+                        promisedPaymentDate: d.promisedPaymentDate ?? null,
+                        actionTaken: d.actionTaken || 'Client Contact',
+                        notes: d.outcomeNotes ?? null,
+                    },
+                });
+            } catch {
+                // The status is optional; the task view works without it.
+            }
+        })();
+        return () => { cancelled = true; };
+        // collectionSyncFailure is left out on purpose: re-check only when the task or its status changes.
+    }, [task.taskId, isFomsCollectionTask, localStatus]);
+
     /** Applies a collection outcome result to the view. Returns false when nothing was saved (caller shows the error). */
     const applyCollectionOutcomeResult = (result: CollectionOutcomeResult, payload: CollectionOutcomePayload, successMessage: string): boolean => {
         if (result.status === 'error') return false;

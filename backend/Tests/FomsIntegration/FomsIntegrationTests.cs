@@ -1171,6 +1171,12 @@ public class FomsIntegrationTests : IDisposable
         Assert.Contains("500", result.Message);
         Assert.Equal(FomsIntegrationService.CollectionOutcomeSyncFailedCode, result.Code);
 
+        // The failed sync is stored, so it stays visible after a refresh
+        var storedDetail = await _db.TaskFomsCollectionDetails.AsNoTracking().FirstAsync(c => c.TaskId == task.Id);
+        Assert.Equal("Failed", storedDetail.FomsSyncStatus);
+        Assert.Contains("500", storedDetail.LastSyncError);
+        Assert.Null(storedDetail.LastSyncedAt);
+
         // Task still completes locally (FSM integrity)
         var updatedTask = await _db.Tasks.FindAsync(task.Id);
         Assert.NotNull(updatedTask);
@@ -1240,8 +1246,15 @@ public class FomsIntegrationTests : IDisposable
         Assert.Equal(FomsIntegrationService.CollectionOutcomeSyncFailedCode, first.Code);
         var completedAt = (await _db.Tasks.AsNoTracking().FirstAsync(t => t.Id == task.Id)).UpdatedAt;
 
+        Assert.Equal("Failed", (await _db.TaskFomsCollectionDetails.AsNoTracking().FirstAsync(c => c.TaskId == task.Id)).FomsSyncStatus);
+
         var retry = await NewService().SendCollectionOutcomeAsync(task.Id, settled, coordId, "Maria Santos");
         Assert.True(retry.IsSuccess);
+
+        var syncedDetail = await _db.TaskFomsCollectionDetails.AsNoTracking().FirstAsync(c => c.TaskId == task.Id);
+        Assert.Equal("Synced", syncedDetail.FomsSyncStatus);
+        Assert.Null(syncedDetail.LastSyncError);
+        Assert.NotNull(syncedDetail.LastSyncedAt);
 
         var outcomeComments = await _db.TaskComments
             .Where(c => c.TaskId == task.Id && c.Content.StartsWith("[Collection Outcome]"))

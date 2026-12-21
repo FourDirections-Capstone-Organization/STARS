@@ -399,6 +399,42 @@ public class FomsIntegrationController : ControllerBase
     }
 
     /// <summary>
+    /// Defect #99: FOMS sync result and saved outcome of one collection task, so the task view can offer a retry
+    /// for an outcome that STARS saved but FOMS never received, also after a page refresh.
+    /// </summary>
+    [HttpGet("api/foms-integration/tasks/{taskId:guid}/collection-sync")]
+    [Authorize]
+    public async Task<IActionResult> GetCollectionSyncStatus(Guid taskId)
+    {
+        var detail = await _db.TaskFomsCollectionDetails
+            .AsNoTracking()
+            .Where(c => c.TaskId == taskId)
+            .Select(c => new { c.FomsSyncStatus, c.LastSyncError, c.LastSyncedAt })
+            .FirstOrDefaultAsync();
+        if (detail == null)
+            return NotFound(ApiResponseDTO<object>.Failure("Collection follow-up details not found for this task."));
+
+        var latest = await _db.TaskComments
+            .AsNoTracking()
+            .Where(c => c.TaskId == taskId && c.Content.StartsWith("[Collection Outcome]"))
+            .OrderByDescending(c => c.CreatedAt)
+            .Select(c => new { c.Content, c.CreatedAt })
+            .FirstOrDefaultAsync();
+        var oc = latest == null ? null : ParseCollectionOutcome(latest.Content, latest.CreatedAt);
+
+        return Ok(ApiResponseDTO<object>.Success(new
+        {
+            fomsSyncStatus = detail.FomsSyncStatus,
+            lastSyncError = detail.LastSyncError,
+            lastSyncedAt = detail.LastSyncedAt,
+            outcome = oc?.Outcome,
+            actionTaken = oc?.ActionTaken,
+            promisedPaymentDate = oc?.PromisedPaymentDate,
+            outcomeNotes = oc?.Notes
+        }));
+    }
+
+    /// <summary>
     /// Retrieve all collection follow-up alert records.
     /// </summary>
     [HttpGet("api/foms-integration/collection-alerts")]
@@ -458,7 +494,10 @@ public class FomsIntegrationController : ControllerBase
                 taskUpdatedAt = c.Task != null ? c.Task.UpdatedAt : (DateTime?)null,
                 priorityLevel = c.Task != null ? c.Task.PriorityLevel.ToString() : "Urgent",
                 workloadAtRouting = 2,
-                routingStatus = "Routed & Assigned"
+                routingStatus = "Routed & Assigned",
+                fomsSyncStatus = c.FomsSyncStatus,
+                lastSyncError = c.LastSyncError,
+                lastSyncedAt = c.LastSyncedAt
             })
             .ToListAsync();
 
@@ -496,7 +535,11 @@ public class FomsIntegrationController : ControllerBase
                 actionTaken = oc?.ActionTaken,
                 promisedPaymentDate = oc?.PromisedPaymentDate,
                 outcomeNotes = oc?.Notes,
-                completedAt = completed ? (oc?.RecordedAt ?? c.taskUpdatedAt) : (DateTime?)null
+                completedAt = completed ? (oc?.RecordedAt ?? c.taskUpdatedAt) : (DateTime?)null,
+                // Defect #99: persisted FOMS sync result of the recorded outcome (null = never sent / not tracked yet)
+                c.fomsSyncStatus,
+                c.lastSyncError,
+                c.lastSyncedAt
             };
         }).ToList();
 

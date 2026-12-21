@@ -155,6 +155,48 @@ describe('TaskView - FOMS Collection Follow-up (Integration 3)', () => {
         expect(screen.getByTestId('foms-followup-concluded-note')).toBeInTheDocument();
     });
 
+    it('offers Retry Sync to FOMS after a refresh when the stored sync status is Failed', async () => {
+        mockToastSuccess.mockClear();
+        const get = api.get as any;
+        const post = api.post as any;
+        post.mockReset();
+        post.mockResolvedValueOnce({ data: { isSuccess: true } });
+        get.mockImplementation((url: string) => Promise.resolve(url.endsWith('/collection-sync')
+            ? {
+                data: {
+                    isSuccess: true,
+                    data: {
+                        fomsSyncStatus: 'Failed',
+                        lastSyncError: 'FOMS returned HTTP 503: down',
+                        outcome: 'Settled',
+                        actionTaken: 'Settlement Confirmed',
+                        promisedPaymentDate: null,
+                        outcomeNotes: 'Marked as settled in STARS.',
+                    },
+                },
+            }
+            : { data: { isSuccess: true, data: null } }));
+
+        try {
+            render(<TaskView task={{ ...collectionTask, taskStatus: 'Completed' }} />);
+
+            const retryBtn = await screen.findByTestId('tv-retry-collection-sync-btn');
+            expect(get).toHaveBeenCalledWith('/api/foms-integration/tasks/col-01/collection-sync');
+
+            fireEvent.click(retryBtn);
+            await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledWith('Collection outcome synced to FOMS.'));
+            expect(post).toHaveBeenCalledWith('/api/foms-integration/tasks/col-01/collection-outcome', {
+                outcome: 'Settled',
+                promisedPaymentDate: null,
+                actionTaken: 'Settlement Confirmed',
+                notes: 'Marked as settled in STARS.',
+            });
+            expect(screen.queryByTestId('tv-retry-collection-sync-btn')).not.toBeInTheDocument();
+        } finally {
+            get.mockImplementation(() => Promise.resolve({ data: { isSuccess: true, data: null } }));
+        }
+    });
+
     it('keeps the task open and shows the error when Mark Settled is not saved at all', async () => {
         mockToastSuccess.mockClear();
         mockToastError.mockClear();
