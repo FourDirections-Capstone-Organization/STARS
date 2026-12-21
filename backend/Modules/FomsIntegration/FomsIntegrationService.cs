@@ -1358,6 +1358,12 @@ public class FomsIntegrationService : IFomsIntegrationService
                             : (el.TryGetProperty("clientAccountId", out var pAccId) ? pAccId.GetString() : null);
                         clientCode = string.IsNullOrWhiteSpace(clientCode) ? "CLI-001" : clientCode;
                         var clientName = el.TryGetProperty("clientName", out var pName) ? pName.GetString() ?? "Client" : "Client";
+
+                        // Defect #98 ("remove all test data"): an E2E / probe invoice FOMS still lists is never stored, so it
+                        // can't reach STARS totals. It still counts as seen, so it doesn't make the snapshot look incomplete.
+                        if (IsTestMockFomsRecord(clientCode, clientName, invNo))
+                            continue;
+
                         var invAmount = el.TryGetProperty("invoiceAmount", out var pAmt) ? pAmt.GetDecimal()
                             : (el.TryGetProperty("totalAmount", out var pTotAmt) ? pTotAmt.GetDecimal() : 0m);
                         var paidAmt = el.TryGetProperty("paidAmount", out var pPaid) ? pPaid.GetDecimal()
@@ -1542,7 +1548,27 @@ public class FomsIntegrationService : IFomsIntegrationService
             ? await _db.FomsClientFinancialStatuses.ToListAsync()
             : await _db.FomsClientFinancialStatuses.AsNoTracking().ToListAsync();
 
-        if (shouldSyncFoms) await SyncLiveAccountsReceivableAsync(records);
+        if (shouldSyncFoms)
+        {
+            await SyncLiveAccountsReceivableAsync(records);
+
+            // Defect #98: delete leftover test rows once per sync window. Totals already exclude them, so a failure
+            // here only logs and never breaks the dashboard.
+            try
+            {
+                var purge = await PurgeTestFomsRecordsAsync();
+                if (purge.ArRows > 0)
+                {
+                    var stillTracked = records.Where(r => _db.Entry(r).State != EntityState.Detached).ToList();
+                    records.Clear();
+                    records.AddRange(stillTracked);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "FOMS test-data cleanup failed; test rows stay hidden from totals.");
+            }
+        }
 
         if (!includeTestData)
             records = records.Where(r => !IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
@@ -3679,7 +3705,119 @@ public class FomsIntegrationService : IFomsIntegrationService
         return query;
     }
 
+    /// <summary>
+    /// Test rows younger than this are left alone so an E2E suite that is running right now is not broken.
+    /// They are already hidden from every total and list by <see cref="IsTestMockFomsRecord"/>.
+    /// </summary>
+    public static readonly TimeSpan TestRecordPurgeGrace = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Defect #98 ("remove all test data"): deletes E2E / probe rows from the FOMS mirror tables (AR rows, client
+    /// accounts, endorsement / collection / liquidation details). These are copies of what FOMS sent and nothing
+    /// references them, so STARS totals end up built only from real integration data. STARS tasks themselves are
+    /// never deleted here. A SQL prefilter fetches only candidates and the shared rule confirms each row.
+    /// </summary>
+    public async Task<FomsTestDataPurgeResult> PurgeTestFomsRecordsAsync(DateTime? nowUtc = null)
+    {
+        var cutoff = (nowUtc ?? DateTime.UtcNow) - TestRecordPurgeGrace;
+
+        var arRows = (await _db.FomsClientFinancialStatuses
+                .Where(TestMarkerFilter<FomsClientFinancialStatus>(r => r.ClientAccountId, r => r.ClientName, r => r.InvoiceNumber))
+                .Where(r => r.LastUpdatedFromFoms < cutoff)
+                .ToListAsync())
+            .Where(r => IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
+
+        var clients = (await _db.FomsClientAccounts
+                .Where(TestMarkerFilter<FomsClientAccount>(c => c.ClientAccountId, c => c.ClientName))
+                .Where(c => c.UpdatedAt < cutoff)
+                .ToListAsync())
+            .Where(c => IsTestMockFomsRecord(c.ClientAccountId, c.ClientName, null)).ToList();
+
+        var endorsements = (await _db.TaskFomsInvoiceDetails
+                .Where(TestMarkerFilter<TaskFomsInvoiceDetail>(d => d.ClientName, d => d.InvoiceNumber))
+                .Where(d => d.CreatedAt < cutoff)
+                .ToListAsync())
+            .Where(d => IsTestMockFomsRecord(null, d.ClientName, d.InvoiceNumber)).ToList();
+
+        var collections = (await _db.TaskFomsCollectionDetails
+                .Where(TestMarkerFilter<TaskFomsCollectionDetail>(d => d.ClientAccountId, d => d.ClientName, d => d.InvoiceNumber))
+                .Where(d => d.RoutedAt < cutoff)
+                .ToListAsync())
+            .Where(d => IsTestMockFomsRecord(d.ClientAccountId, d.ClientName, d.InvoiceNumber)).ToList();
+
+        var liquidations = (await _db.TaskFomsLiquidationDetails
+                .Where(TestMarkerFilter<TaskFomsLiquidationDetail>(d => d.Requester, d => d.RequestId))
+                .Where(d => d.CreatedAt < cutoff)
+                .ToListAsync())
+            .Where(d => IsTestMockFomsRecord(null, d.Requester, d.RequestId)).ToList();
+
+        var result = new FomsTestDataPurgeResult(arRows.Count, clients.Count, endorsements.Count, collections.Count, liquidations.Count);
+        if (result.Total == 0) return result;
+
+        _db.FomsClientFinancialStatuses.RemoveRange(arRows);
+        _db.FomsClientAccounts.RemoveRange(clients);
+        _db.TaskFomsInvoiceDetails.RemoveRange(endorsements);
+        _db.TaskFomsCollectionDetails.RemoveRange(collections);
+        _db.TaskFomsLiquidationDetails.RemoveRange(liquidations);
+        await _db.SaveChangesAsync();
+
+        _logger.LogInformation(
+            "FOMS test-data cleanup removed {AR} AR row(s), {Clients} client account(s), {Endorsements} endorsement, {Collections} collection and {Liquidations} liquidation detail row(s).",
+            result.ArRows, result.ClientAccounts, result.EndorsementDetails, result.CollectionDetails, result.LiquidationDetails);
+        return result;
+    }
+
+    /// <summary>
+    /// SQL-translatable "carries a test marker" predicate over the given string columns: the same markers and
+    /// prefixes as <see cref="IsTestMockFomsRecord"/>, used only to prefetch cleanup candidates.
+    /// </summary>
+    private static System.Linq.Expressions.Expression<Func<T, bool>> TestMarkerFilter<T>(
+        params System.Linq.Expressions.Expression<Func<T, string>>[] columns)
+    {
+        var param = System.Linq.Expressions.Expression.Parameter(typeof(T), "x");
+        var toUpper = typeof(string).GetMethod(nameof(string.ToUpper), Type.EmptyTypes)!;
+        var contains = typeof(string).GetMethod(nameof(string.Contains), new[] { typeof(string) })!;
+        var startsWith = typeof(string).GetMethod(nameof(string.StartsWith), new[] { typeof(string) })!;
+        System.Linq.Expressions.Expression body = System.Linq.Expressions.Expression.Constant(false);
+
+        foreach (var column in columns)
+        {
+            var value = new ParameterSwap(column.Parameters[0], param).Visit(column.Body);
+            var notNull = System.Linq.Expressions.Expression.NotEqual(value, System.Linq.Expressions.Expression.Constant(null, typeof(string)));
+            var upper = System.Linq.Expressions.Expression.Call(value, toUpper);
+            foreach (var marker in TestRecordContainsMarkers)
+                body = System.Linq.Expressions.Expression.OrElse(body, System.Linq.Expressions.Expression.AndAlso(notNull,
+                    System.Linq.Expressions.Expression.Call(upper, contains, System.Linq.Expressions.Expression.Constant(marker.ToUpperInvariant()))));
+            foreach (var prefix in TestRecordPrefixes)
+                body = System.Linq.Expressions.Expression.OrElse(body, System.Linq.Expressions.Expression.AndAlso(notNull,
+                    System.Linq.Expressions.Expression.Call(upper, startsWith, System.Linq.Expressions.Expression.Constant(prefix.ToUpperInvariant()))));
+        }
+
+        return System.Linq.Expressions.Expression.Lambda<Func<T, bool>>(body, param);
+    }
+
+    private sealed class ParameterSwap : System.Linq.Expressions.ExpressionVisitor
+    {
+        private readonly System.Linq.Expressions.ParameterExpression _from;
+        private readonly System.Linq.Expressions.ParameterExpression _to;
+
+        public ParameterSwap(System.Linq.Expressions.ParameterExpression from, System.Linq.Expressions.ParameterExpression to)
+        {
+            _from = from;
+            _to = to;
+        }
+
+        protected override System.Linq.Expressions.Expression VisitParameter(System.Linq.Expressions.ParameterExpression node) =>
+            node == _from ? _to : base.VisitParameter(node);
+    }
+
     private static string Truncate(string s) => s.Length <= 300 ? s : s[..300];
+}
+
+/// <summary>Rows deleted by <see cref="FomsIntegrationService.PurgeTestFomsRecordsAsync"/>, per FOMS mirror table.</summary>
+public sealed record FomsTestDataPurgeResult(int ArRows, int ClientAccounts, int EndorsementDetails, int CollectionDetails, int LiquidationDetails)
+{
+    public int Total => ArRows + ClientAccounts + EndorsementDetails + CollectionDetails + LiquidationDetails;
 }
 
 
