@@ -883,6 +883,13 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+/* Defect #97: room for the invoice PDF Preview / Download buttons so they never crowd the next column. */
+.foms-table th.foms-invoice-value-col,
+.foms-table td.foms-invoice-value-col {
+    min-width: 190px;
+    padding-right: 18px;
+}
+
 .foms-amount-val {
     font-size: 0.92rem;
     font-weight: 700;

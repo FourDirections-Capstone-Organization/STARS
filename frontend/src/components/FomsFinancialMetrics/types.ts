@@ -110,6 +110,8 @@ export interface FomsEndorsementItem {
     calculatedPaymentDueDate?: string | null;
     assignedCoordinatorName?: string;
     taskStatus?: string;
+    /** Backend: a STARS user created (and linked) the operational task, so it is no longer awaiting one (Defect #97). */
+    isStarsTaskCreated?: boolean;
 }
 
 export interface SubmitSignedEndorsementPayload {

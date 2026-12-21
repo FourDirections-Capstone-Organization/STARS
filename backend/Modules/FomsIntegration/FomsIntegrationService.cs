@@ -29,6 +29,16 @@ public class FomsIntegrationService : IFomsIntegrationService
     private readonly IMemoryCache? _cache;
 
     private const string FomsArSyncCooldownKey = "foms_ar_sync_cooldown";
+
+    /// <summary>
+    /// Defect #102: <c>InvoiceStatus</c> of a FOMS overdue alert staged for manual review. Live AR pulls keep it (and the
+    /// alert's overdue fields) while a balance is open, so the alert never disappears from STARS before a task exists.
+    /// </summary>
+    public const string CollectionAlertInvoiceStatus = "CollectionAlert";
+
+    /// <summary>Projection of a FOMS-titled task used only as the dashboard fallback source.</summary>
+    private sealed record FomsTitledTaskRow(
+        Guid Id, string? TaskNumber, string Title, string? Description, Models.Enums.TaskStatus Status, DateTime Deadline);
     private const string FomsClientsSyncCooldownKey = "foms_clients_sync_cooldown";
     private static readonly TimeSpan FomsSyncCooldown = TimeSpan.FromSeconds(60);
     // Short failure cooldown (Defect #92): a transient FOMS error must not hide newly created clients for long.
@@ -791,7 +801,12 @@ public class FomsIntegrationService : IFomsIntegrationService
             if (!string.IsNullOrWhiteSpace(dto.ClientName))
                 record.ClientName = clientName;
             record.CurrentStatus = currentStatus;
-            record.InvoiceStatus = invoiceStatus ?? record.InvoiceStatus;
+            // Defect #102: a staged collection alert stays until the invoice is settled.
+            var keepAlert = string.Equals(record.InvoiceStatus, CollectionAlertInvoiceStatus, StringComparison.Ordinal)
+                && dto.OutstandingBalance > 0 && !string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase);
+            if (!keepAlert)
+                record.InvoiceStatus = invoiceStatus
+                    ?? (string.Equals(record.InvoiceStatus, CollectionAlertInvoiceStatus, StringComparison.Ordinal) ? currentStatus : record.InvoiceStatus);
             record.PaymentStatus = paymentStatus;
             record.DueStatus = dueStatus;
             record.AgingBucket = agingBucket;
@@ -1059,7 +1074,7 @@ public class FomsIntegrationService : IFomsIntegrationService
                 ClientName = cleanClientName,
                 InvoiceNumber = cleanInv,
                 CurrentStatus = "Overdue",
-                InvoiceStatus = "Overdue",
+                InvoiceStatus = CollectionAlertInvoiceStatus,
                 PaymentStatus = "Unpaid",
                 AgingBucket = cleanAging,
                 DueStatus = "Overdue",
@@ -1076,12 +1091,17 @@ public class FomsIntegrationService : IFomsIntegrationService
             existingStatus.ClientAccountId = cleanAccountId;
             existingStatus.ClientName = cleanClientName;
             existingStatus.CurrentStatus = "Overdue";
+            existingStatus.InvoiceStatus = CollectionAlertInvoiceStatus;
             existingStatus.AgingBucket = cleanAging;
             existingStatus.DueStatus = "Overdue";
             existingStatus.OutstandingBalance = dto.AmountDue > 0 ? dto.AmountDue : existingStatus.OutstandingBalance;
             existingStatus.NextDueDate = effectiveDueDate;
             existingStatus.LastUpdatedFromFoms = now;
         }
+
+        // A re-pushed alert can revive a row a payment webhook had marked Paid: it is unpaid again until FOMS says otherwise.
+        if (string.Equals(existingStatus.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) && existingStatus.OutstandingBalance > 0)
+            existingStatus.PaymentStatus = "Unpaid";
 
         await _db.SaveChangesAsync();
 
@@ -1319,16 +1339,31 @@ public class FomsIntegrationService : IFomsIntegrationService
                         .GroupBy(r => r.InvoiceNumber, StringComparer.OrdinalIgnoreCase)
                         .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
                     var hasChanges = false;
+                    var seenInvoices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var skippedRows = 0;
 
                     foreach (var el in arrayEl.EnumerateArray())
                     {
-                        var invNo = el.TryGetProperty("invoiceNumber", out var pInvNo) ? pInvNo.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(invNo)) continue;
+                        var invNo = el.ValueKind == JsonValueKind.Object && el.TryGetProperty("invoiceNumber", out var pInvNo) && pInvNo.ValueKind == JsonValueKind.String
+                            ? pInvNo.GetString()
+                            : null;
+                        if (string.IsNullOrWhiteSpace(invNo))
+                        {
+                            skippedRows++;
+                            continue;
+                        }
+                        seenInvoices.Add(invNo.Trim());
 
                         var clientCode = el.TryGetProperty("clientCode", out var pCode) ? pCode.GetString()
                             : (el.TryGetProperty("clientAccountId", out var pAccId) ? pAccId.GetString() : null);
                         clientCode = string.IsNullOrWhiteSpace(clientCode) ? "CLI-001" : clientCode;
                         var clientName = el.TryGetProperty("clientName", out var pName) ? pName.GetString() ?? "Client" : "Client";
+
+                        // Defect #98 ("remove all test data"): an E2E / probe invoice FOMS still lists is never stored, so it
+                        // can't reach STARS totals. It still counts as seen, so it doesn't make the snapshot look incomplete.
+                        if (IsTestMockFomsRecord(clientCode, clientName, invNo))
+                            continue;
+
                         var invAmount = el.TryGetProperty("invoiceAmount", out var pAmt) ? pAmt.GetDecimal()
                             : (el.TryGetProperty("totalAmount", out var pTotAmt) ? pTotAmt.GetDecimal() : 0m);
                         var paidAmt = el.TryGetProperty("paidAmount", out var pPaid) ? pPaid.GetDecimal()
@@ -1346,6 +1381,13 @@ public class FomsIntegrationService : IFomsIntegrationService
                             paymentStatus = outBal <= 0m || string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase)
                                 ? "Paid"
                                 : (paidAmt > 0m ? "PartiallyPaid" : "Unpaid");
+                        }
+
+                        // Defect #98 (Figure 2): a Paid invoice never carries an open balance in STARS.
+                        if (string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase))
+                        {
+                            outBal = 0m;
                         }
 
                         DateTime? due = null;
@@ -1393,31 +1435,87 @@ public class FomsIntegrationService : IFomsIntegrationService
 
                             var resolvedDueStatus = dueStatus ?? existing.DueStatus;
                             var resolvedAgingBucket = agingBucket ?? existing.AgingBucket;
+                            var resolvedStatus = status;
+                            var resolvedDue = due;
+                            var resolvedInvoiceStatus = existing.InvoiceStatus;
+
+                            // Defect #102: FOMS still lists a pushed overdue invoice as Sent / Pending Endorsement with a
+                            // future due date. Keep the staged alert's overdue view (status, due status, due date, aging)
+                            // while a balance is open; amounts still follow FOMS. Clear it once the invoice is settled.
+                            if (string.Equals(existing.InvoiceStatus, CollectionAlertInvoiceStatus, StringComparison.Ordinal))
+                            {
+                                if (outBal > 0m && !incomingPaid)
+                                {
+                                    resolvedStatus = existing.CurrentStatus;
+                                    resolvedDueStatus = existing.DueStatus;
+                                    resolvedAgingBucket = existing.AgingBucket;
+                                    resolvedDue = existing.NextDueDate;
+                                }
+                                else
+                                {
+                                    resolvedInvoiceStatus = status;
+                                }
+                            }
 
                             if (!string.Equals(existing.ClientAccountId, clientCode, StringComparison.Ordinal) ||
                                 !string.Equals(existing.ClientName, clientName, StringComparison.Ordinal) ||
-                                !string.Equals(existing.CurrentStatus, status, StringComparison.Ordinal) ||
+                                !string.Equals(existing.CurrentStatus, resolvedStatus, StringComparison.Ordinal) ||
+                                !string.Equals(existing.InvoiceStatus, resolvedInvoiceStatus, StringComparison.Ordinal) ||
                                 !string.Equals(existing.PaymentStatus, paymentStatus, StringComparison.Ordinal) ||
                                 !string.Equals(existing.DueStatus, resolvedDueStatus, StringComparison.Ordinal) ||
                                 !string.Equals(existing.AgingBucket, resolvedAgingBucket, StringComparison.Ordinal) ||
                                 existing.TotalAmount != invAmount ||
                                 existing.AmountPaid != paidAmt ||
                                 existing.OutstandingBalance != outBal ||
-                                existing.NextDueDate != due)
+                                existing.NextDueDate != resolvedDue)
                             {
                                 existing.ClientAccountId = clientCode;
                                 existing.ClientName = clientName;
-                                existing.CurrentStatus = status;
+                                existing.CurrentStatus = resolvedStatus;
+                                existing.InvoiceStatus = resolvedInvoiceStatus;
                                 existing.PaymentStatus = paymentStatus;
                                 existing.DueStatus = resolvedDueStatus;
                                 existing.AgingBucket = resolvedAgingBucket;
                                 existing.TotalAmount = invAmount;
                                 existing.AmountPaid = paidAmt;
                                 existing.OutstandingBalance = outBal;
-                                existing.NextDueDate = due;
+                                existing.NextDueDate = resolvedDue;
                                 existing.LastUpdatedFromFoms = nowUtc;
                                 hasChanges = true;
                             }
+                        }
+                    }
+
+                    // Defect #98: FOMS's feed is the authoritative AR snapshot. Only when it is provably complete
+                    // (declared count present and equal to the rows, no malformed rows, not empty) drop STARS rows FOMS
+                    // no longer lists (stale, voided, seeded or test rows), so totals match FOMS TOTAL AR. Staged
+                    // non-test collection alerts with an open balance are kept: they await a STARS task. O(N + M).
+                    var snapshotComplete = skippedRows == 0
+                        && seenInvoices.Count > 0
+                        && doc.RootElement.ValueKind == JsonValueKind.Object
+                        && doc.RootElement.TryGetProperty("count", out var pCount)
+                        && pCount.ValueKind == JsonValueKind.Number
+                        && pCount.TryGetInt32(out var declaredCount)
+                        && declaredCount == arrayEl.GetArrayLength();
+                    if (snapshotComplete)
+                    {
+                        var stale = records.Where(r =>
+                        {
+                            if (string.IsNullOrWhiteSpace(r.InvoiceNumber)) return true;
+                            if (seenInvoices.Contains(r.InvoiceNumber.Trim())) return false;
+                            var isLiveAlert = string.Equals(r.InvoiceStatus, CollectionAlertInvoiceStatus, StringComparison.Ordinal)
+                                && r.OutstandingBalance > 0m
+                                && !IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber);
+                            return !isLiveAlert;
+                        }).ToList();
+
+                        if (stale.Count > 0)
+                        {
+                            var staleSet = new HashSet<FomsClientFinancialStatus>(stale, ReferenceEqualityComparer.Instance);
+                            _db.FomsClientFinancialStatuses.RemoveRange(stale);
+                            records.RemoveAll(staleSet.Contains);
+                            hasChanges = true;
+                            _logger.LogInformation("FOMS AR reconcile removed {Count} STARS financial status row(s) absent from the FOMS snapshot.", stale.Count);
                         }
                     }
 
@@ -1450,18 +1548,54 @@ public class FomsIntegrationService : IFomsIntegrationService
             ? await _db.FomsClientFinancialStatuses.ToListAsync()
             : await _db.FomsClientFinancialStatuses.AsNoTracking().ToListAsync();
 
-        if (shouldSyncFoms) await SyncLiveAccountsReceivableAsync(records);
-        var taskInvoices = await _db.TaskFomsInvoiceDetails.AsNoTracking().ToListAsync();
-        var overdueCollections = await _db.TaskFomsCollectionDetails.AsNoTracking().ToListAsync();
-        var generalFomsTasks = await _db.Tasks
-            .AsNoTracking()
-            .Where(t => t.Title.Contains("Endorsement") || t.Title.Contains("Collection") || t.Title.Contains("[FOMS"))
-            .Select(t => new { t.Id, t.TaskNumber, t.Title, t.Description, t.Status, t.Deadline })
-            .ToListAsync();
+        if (shouldSyncFoms)
+        {
+            await SyncLiveAccountsReceivableAsync(records);
+
+            // Defect #98: delete leftover test rows once per sync window. Totals already exclude them, so a failure
+            // here only logs and never breaks the dashboard.
+            try
+            {
+                var purge = await PurgeTestFomsRecordsAsync();
+                if (purge.ArRows > 0)
+                {
+                    var stillTracked = records.Where(r => _db.Entry(r).State != EntityState.Detached).ToList();
+                    records.Clear();
+                    records.AddRange(stillTracked);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "FOMS test-data cleanup failed; test rows stay hidden from totals.");
+            }
+        }
+
+        if (!includeTestData)
+            records = records.Where(r => !IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
+
+        // Defect #98: once FOMS AR rows exist they are the single source of totals (they already mirror FOMS TOTAL AR).
+        // Adding TaskFomsInvoiceDetails / TaskFomsCollectionDetails / FOMS-titled tasks on top double-counted
+        // (₱9.57M vs FOMS ₱1.23M). The task tables are only a fallback when STARS holds no FOMS AR rows yet;
+        // Coordinators still need them to work out which clients they manage.
+        var useLiveRecordsOnly = records.Count > 0;
+        var needTaskTables = !useLiveRecordsOnly || (role == UserRole.Coordinator && requestingUserId.HasValue);
+
+        var taskInvoices = needTaskTables
+            ? await _db.TaskFomsInvoiceDetails.AsNoTracking().ToListAsync()
+            : new List<TaskFomsInvoiceDetail>();
+        var overdueCollections = needTaskTables
+            ? await _db.TaskFomsCollectionDetails.AsNoTracking().ToListAsync()
+            : new List<TaskFomsCollectionDetail>();
+        var generalFomsTasks = needTaskTables
+            ? await _db.Tasks
+                .AsNoTracking()
+                .Where(t => t.Title.Contains("Endorsement") || t.Title.Contains("Collection") || t.Title.Contains("[FOMS"))
+                .Select(t => new FomsTitledTaskRow(t.Id, t.TaskNumber, t.Title, t.Description, t.Status, t.Deadline))
+                .ToListAsync()
+            : new List<FomsTitledTaskRow>();
 
         if (!includeTestData)
         {
-            records = records.Where(r => !IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
             taskInvoices = taskInvoices.Where(ti => !IsTestMockFomsRecord(null, ti.ClientName, ti.InvoiceNumber)).ToList();
             overdueCollections = overdueCollections.Where(oc => !IsTestMockFomsRecord(oc.ClientAccountId, oc.ClientName, oc.InvoiceNumber)).ToList();
             generalFomsTasks = generalFomsTasks.Where(gt => !IsTestMockFomsRecord(null, null, null, gt.Title)).ToList();
@@ -1554,6 +1688,13 @@ public class FomsIntegrationService : IFomsIntegrationService
             taskInvoices = taskInvoices.Where(ti => managedTaskSet.Contains(ti.TaskId) || IsManaged(null, ti.ClientName, ti.InvoiceNumber)).ToList();
             overdueCollections = overdueCollections.Where(oc => managedTaskSet.Contains(oc.TaskId) || IsManaged(oc.ClientAccountId, oc.ClientName, oc.InvoiceNumber)).ToList();
             generalFomsTasks = managedGeneral;
+        }
+
+        if (useLiveRecordsOnly)
+        {
+            taskInvoices = new List<TaskFomsInvoiceDetail>();
+            overdueCollections = new List<TaskFomsCollectionDetail>();
+            generalFomsTasks = new List<FomsTitledTaskRow>();
         }
 
         var clientMap = new Dictionary<string, FomsClientFinancialSummaryItemDTO>(StringComparer.OrdinalIgnoreCase);
@@ -1904,9 +2045,7 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         if (!includeTestData)
         {
-            query = query.Where(r => !r.ClientName.Contains("[INTEGRATION-TEST]") &&
-                                     !r.ClientAccountId.Contains("[INTEGRATION-TEST]") &&
-                                     !r.InvoiceNumber.Contains("[INTEGRATION-TEST]"));
+            query = ExcludeTestFinancialStatuses(query);
         }
 
         if (role == UserRole.Coordinator && requestingUserId.HasValue)
@@ -2361,17 +2500,17 @@ public class FomsIntegrationService : IFomsIntegrationService
     private static string NormalizeClientAccountId(string id) => id.Trim().ToUpperInvariant();
 
     /// <summary>
-    /// Defect #100: after a full FOMS client list, drops non-test STARS client rows that FOMS no longer returns
-    /// (superseded ids, archived zero-balance clients) plus case-duplicates, so STARS counts match FOMS 1:1.
-    /// <paramref name="kept"/> maps each normalized id to the row that stays.
+    /// Defect #100: after a full FOMS client list, drops every STARS client row FOMS does not return (superseded ids,
+    /// legacy E2E / test rows, seeded rows) plus case-duplicates, so STARS Total / Active / Inactive match FOMS 1:1
+    /// (QA Dec 21: 169 = 166 Active + 3 Inactive). FOMS now sends its Inactive / archived clients as Inactive, so an
+    /// absent id really is not a FOMS client. <paramref name="kept"/> maps each normalized id to the row that stays.
     /// </summary>
     private int RemoveStaleClientAccounts(
         List<FomsClientAccount> existing, IReadOnlyDictionary<string, FomsClientAccount> kept, HashSet<string> authoritativeIds)
     {
         var stale = existing.Where(c =>
         {
-            if (string.IsNullOrWhiteSpace(c.ClientAccountId)) return false;
-            if (IsTestMockFomsRecord(c.ClientAccountId, c.ClientName, null)) return false;
+            if (string.IsNullOrWhiteSpace(c.ClientAccountId)) return true;
             var key = NormalizeClientAccountId(c.ClientAccountId);
             if (!authoritativeIds.Contains(key)) return true;
             return kept.TryGetValue(key, out var keeper) && !ReferenceEquals(keeper, c);
@@ -2489,7 +2628,10 @@ public class FomsIntegrationService : IFomsIntegrationService
             syncedCount++;
         }
 
-        var removedStale = RemoveStaleClientAccounts(allExisting, existingAccounts, new HashSet<string>(accountIds, StringComparer.OrdinalIgnoreCase));
+        // A batch with malformed rows is not provably complete: upsert it, but never delete on its basis.
+        var removedStale = validClients.Count == dto.Clients.Count
+            ? RemoveStaleClientAccounts(allExisting, existingAccounts, new HashSet<string>(accountIds, StringComparer.OrdinalIgnoreCase))
+            : 0;
 
         await _db.SaveChangesAsync();
         _cache?.Remove(FomsClientsSyncCooldownKey);
@@ -2785,9 +2927,16 @@ public class FomsIntegrationService : IFomsIntegrationService
 
         if (!includeTestData)
         {
-            query = query.Where(c =>
-                !c.ClientName.Contains("[INTEGRATION-TEST]") &&
-                !c.ClientAccountId.Contains("[INTEGRATION-TEST]"));
+            foreach (var marker in TestRecordContainsMarkers)
+            {
+                var m = marker.ToUpperInvariant();
+                query = query.Where(c => !c.ClientName.ToUpper().Contains(m) && !c.ClientAccountId.ToUpper().Contains(m));
+            }
+            foreach (var prefix in TestRecordPrefixes)
+            {
+                var p = prefix.ToUpperInvariant();
+                query = query.Where(c => !c.ClientName.Trim().ToUpper().StartsWith(p) && !c.ClientAccountId.Trim().ToUpper().StartsWith(p));
+            }
         }
 
         // Defect #100: client accounts are synchronized FOMS reference data (the Account Handler comes from FOMS),
@@ -3488,19 +3637,187 @@ public class FomsIntegrationService : IFomsIntegrationService
             })
             .ToListAsync();
 
+        if (!includeTestData)
+            items = items.Where(i => !IsTestMockFomsRecord(null, i.requester, i.requestId)).ToList();
+
         return ApiResponseDTO<object>.Success(items);
     }
 
-    /// <summary>Only records carrying the explicit [INTEGRATION-TEST] marker are treated as test data.</summary>
-    internal static bool IsTestMockFomsRecord(string? accountId, string? clientName, string? invoiceNo, string? title = null)
-    {
-        static bool HasMarker(string? s) =>
-            !string.IsNullOrWhiteSpace(s) && s.Contains("[INTEGRATION-TEST]", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Markers that may appear anywhere in an id, name or task title of an E2E / probe record.</summary>
+    internal static readonly string[] TestRecordContainsMarkers = { "[INTEGRATION-TEST]", "CLI-LIVE-E2E" };
 
-        return HasMarker(accountId) || HasMarker(clientName) || HasMarker(invoiceNo) || HasMarker(title);
+    /// <summary>
+    /// Defect #98 (QA Dec 21): id prefixes used only by FOMS / STARS E2E suites and probes. Real FOMS ids never
+    /// start with these. Matched as prefixes of the id itself or of any word of a task title.
+    /// </summary>
+    internal static readonly string[] TestRecordPrefixes =
+        { "PROBE-", "INV-2026-LIVE-", "INV-LIVE-", "LIQ-2026-LIVE-", "INV-TEST-", "CLI-TEST-" };
+
+    /// <summary>
+    /// Records carrying an explicit E2E / probe / test marker (Defect #98: "remove all test data").
+    /// One shared rule for every FOMS read endpoint (dashboard, payments, clients, endorsements, alerts, liquidations).
+    /// </summary>
+    public static bool IsTestMockFomsRecord(string? accountId, string? clientName, string? invoiceNo, string? title = null)
+    {
+        static bool HasContainsMarker(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            foreach (var m in TestRecordContainsMarkers)
+                if (s.Contains(m, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static bool HasPrefix(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            var t = s.Trim();
+            foreach (var p in TestRecordPrefixes)
+                if (t.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // Task titles look like "[Collection Follow-up] INV-2026-LIVE-1 - Client": check each word as an id.
+        static bool TitleHasPrefixedWord(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            foreach (var word in s.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                if (HasPrefix(word)) return true;
+            return false;
+        }
+
+        return HasContainsMarker(accountId) || HasContainsMarker(clientName) || HasContainsMarker(invoiceNo) || HasContainsMarker(title)
+            || HasPrefix(accountId) || HasPrefix(clientName) || HasPrefix(invoiceNo) || TitleHasPrefixedWord(title);
+    }
+
+    /// <summary>SQL-translatable form of <see cref="IsTestMockFomsRecord"/> for paged financial-status queries.</summary>
+    private static IQueryable<FomsClientFinancialStatus> ExcludeTestFinancialStatuses(IQueryable<FomsClientFinancialStatus> query)
+    {
+        foreach (var marker in TestRecordContainsMarkers)
+        {
+            var m = marker.ToUpperInvariant();
+            query = query.Where(r => !r.ClientName.ToUpper().Contains(m) && !r.ClientAccountId.ToUpper().Contains(m) && !r.InvoiceNumber.ToUpper().Contains(m));
+        }
+        foreach (var prefix in TestRecordPrefixes)
+        {
+            var p = prefix.ToUpperInvariant();
+            query = query.Where(r => !r.ClientName.Trim().ToUpper().StartsWith(p) && !r.ClientAccountId.Trim().ToUpper().StartsWith(p) && !r.InvoiceNumber.Trim().ToUpper().StartsWith(p));
+        }
+        return query;
+    }
+
+    /// <summary>
+    /// Test rows younger than this are left alone so an E2E suite that is running right now is not broken.
+    /// They are already hidden from every total and list by <see cref="IsTestMockFomsRecord"/>.
+    /// </summary>
+    public static readonly TimeSpan TestRecordPurgeGrace = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Defect #98 ("remove all test data"): deletes E2E / probe rows from the FOMS mirror tables (AR rows, client
+    /// accounts, endorsement / collection / liquidation details). These are copies of what FOMS sent and nothing
+    /// references them, so STARS totals end up built only from real integration data. STARS tasks themselves are
+    /// never deleted here. A SQL prefilter fetches only candidates and the shared rule confirms each row.
+    /// </summary>
+    public async Task<FomsTestDataPurgeResult> PurgeTestFomsRecordsAsync(DateTime? nowUtc = null)
+    {
+        var cutoff = (nowUtc ?? DateTime.UtcNow) - TestRecordPurgeGrace;
+
+        var arRows = (await _db.FomsClientFinancialStatuses
+                .Where(TestMarkerFilter<FomsClientFinancialStatus>(r => r.ClientAccountId, r => r.ClientName, r => r.InvoiceNumber))
+                .Where(r => r.LastUpdatedFromFoms < cutoff)
+                .ToListAsync())
+            .Where(r => IsTestMockFomsRecord(r.ClientAccountId, r.ClientName, r.InvoiceNumber)).ToList();
+
+        var clients = (await _db.FomsClientAccounts
+                .Where(TestMarkerFilter<FomsClientAccount>(c => c.ClientAccountId, c => c.ClientName))
+                .Where(c => c.UpdatedAt < cutoff)
+                .ToListAsync())
+            .Where(c => IsTestMockFomsRecord(c.ClientAccountId, c.ClientName, null)).ToList();
+
+        var endorsements = (await _db.TaskFomsInvoiceDetails
+                .Where(TestMarkerFilter<TaskFomsInvoiceDetail>(d => d.ClientName, d => d.InvoiceNumber))
+                .Where(d => d.CreatedAt < cutoff)
+                .ToListAsync())
+            .Where(d => IsTestMockFomsRecord(null, d.ClientName, d.InvoiceNumber)).ToList();
+
+        var collections = (await _db.TaskFomsCollectionDetails
+                .Where(TestMarkerFilter<TaskFomsCollectionDetail>(d => d.ClientAccountId, d => d.ClientName, d => d.InvoiceNumber))
+                .Where(d => d.RoutedAt < cutoff)
+                .ToListAsync())
+            .Where(d => IsTestMockFomsRecord(d.ClientAccountId, d.ClientName, d.InvoiceNumber)).ToList();
+
+        var liquidations = (await _db.TaskFomsLiquidationDetails
+                .Where(TestMarkerFilter<TaskFomsLiquidationDetail>(d => d.Requester, d => d.RequestId))
+                .Where(d => d.CreatedAt < cutoff)
+                .ToListAsync())
+            .Where(d => IsTestMockFomsRecord(null, d.Requester, d.RequestId)).ToList();
+
+        var result = new FomsTestDataPurgeResult(arRows.Count, clients.Count, endorsements.Count, collections.Count, liquidations.Count);
+        if (result.Total == 0) return result;
+
+        _db.FomsClientFinancialStatuses.RemoveRange(arRows);
+        _db.FomsClientAccounts.RemoveRange(clients);
+        _db.TaskFomsInvoiceDetails.RemoveRange(endorsements);
+        _db.TaskFomsCollectionDetails.RemoveRange(collections);
+        _db.TaskFomsLiquidationDetails.RemoveRange(liquidations);
+        await _db.SaveChangesAsync();
+
+        _logger.LogInformation(
+            "FOMS test-data cleanup removed {AR} AR row(s), {Clients} client account(s), {Endorsements} endorsement, {Collections} collection and {Liquidations} liquidation detail row(s).",
+            result.ArRows, result.ClientAccounts, result.EndorsementDetails, result.CollectionDetails, result.LiquidationDetails);
+        return result;
+    }
+
+    /// <summary>
+    /// SQL-translatable "carries a test marker" predicate over the given string columns: the same markers and
+    /// prefixes as <see cref="IsTestMockFomsRecord"/>, used only to prefetch cleanup candidates.
+    /// </summary>
+    private static System.Linq.Expressions.Expression<Func<T, bool>> TestMarkerFilter<T>(
+        params System.Linq.Expressions.Expression<Func<T, string>>[] columns)
+    {
+        var param = System.Linq.Expressions.Expression.Parameter(typeof(T), "x");
+        var toUpper = typeof(string).GetMethod(nameof(string.ToUpper), Type.EmptyTypes)!;
+        var contains = typeof(string).GetMethod(nameof(string.Contains), new[] { typeof(string) })!;
+        var startsWith = typeof(string).GetMethod(nameof(string.StartsWith), new[] { typeof(string) })!;
+        System.Linq.Expressions.Expression body = System.Linq.Expressions.Expression.Constant(false);
+
+        foreach (var column in columns)
+        {
+            var value = new ParameterSwap(column.Parameters[0], param).Visit(column.Body);
+            var notNull = System.Linq.Expressions.Expression.NotEqual(value, System.Linq.Expressions.Expression.Constant(null, typeof(string)));
+            var upper = System.Linq.Expressions.Expression.Call(value, toUpper);
+            foreach (var marker in TestRecordContainsMarkers)
+                body = System.Linq.Expressions.Expression.OrElse(body, System.Linq.Expressions.Expression.AndAlso(notNull,
+                    System.Linq.Expressions.Expression.Call(upper, contains, System.Linq.Expressions.Expression.Constant(marker.ToUpperInvariant()))));
+            foreach (var prefix in TestRecordPrefixes)
+                body = System.Linq.Expressions.Expression.OrElse(body, System.Linq.Expressions.Expression.AndAlso(notNull,
+                    System.Linq.Expressions.Expression.Call(upper, startsWith, System.Linq.Expressions.Expression.Constant(prefix.ToUpperInvariant()))));
+        }
+
+        return System.Linq.Expressions.Expression.Lambda<Func<T, bool>>(body, param);
+    }
+
+    private sealed class ParameterSwap : System.Linq.Expressions.ExpressionVisitor
+    {
+        private readonly System.Linq.Expressions.ParameterExpression _from;
+        private readonly System.Linq.Expressions.ParameterExpression _to;
+
+        public ParameterSwap(System.Linq.Expressions.ParameterExpression from, System.Linq.Expressions.ParameterExpression to)
+        {
+            _from = from;
+            _to = to;
+        }
+
+        protected override System.Linq.Expressions.Expression VisitParameter(System.Linq.Expressions.ParameterExpression node) =>
+            node == _from ? _to : base.VisitParameter(node);
     }
 
     private static string Truncate(string s) => s.Length <= 300 ? s : s[..300];
+}
+
+/// <summary>Rows deleted by <see cref="FomsIntegrationService.PurgeTestFomsRecordsAsync"/>, per FOMS mirror table.</summary>
+public sealed record FomsTestDataPurgeResult(int ArRows, int ClientAccounts, int EndorsementDetails, int CollectionDetails, int LiquidationDetails)
+{
+    public int Total => ArRows + ClientAccounts + EndorsementDetails + CollectionDetails + LiquidationDetails;
 }
 
 

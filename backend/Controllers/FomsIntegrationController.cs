@@ -273,7 +273,10 @@ public class FomsIntegrationController : ControllerBase
                             : null)
                         .FirstOrDefault() ?? "Optimal Coordinator"
                     : "Optimal Coordinator",
-                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted"
+                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted",
+                // Defect #97: authoritative Pending vs Active split. The FOMS webhook creates its staging task and
+                // this detail with the same timestamp; a task a STARS user created (and linked) differs from it.
+                isStarsTaskCreated = d.Task != null && d.Task.CreatedAt != d.CreatedAt
             })
             .ToListAsync();
 
@@ -283,6 +286,12 @@ public class FomsIntegrationController : ControllerBase
 
         // Also include any tasks with Endorsement in title that don't yet have a TaskFomsInvoiceDetail
         var existingTaskIds = result.Select(i => i.taskId).ToHashSet();
+        // Defect #97: an invoice already backed by a detail row is authoritative; a leftover placeholder task for
+        // the same invoice (kept by link-endorsement because it had an assignment) must not show up twice.
+        var existingInvoiceNumbers = result
+            .Select(i => (i.invoiceNumber ?? string.Empty).Trim())
+            .Where(n => n.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var extraEndorseTasks = await _db.Tasks
             .AsNoTracking()
             .Where(t => !existingTaskIds.Contains(t.Id) &&
@@ -315,6 +324,7 @@ public class FomsIntegrationController : ControllerBase
             var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
             var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(t.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
             if (string.IsNullOrEmpty(invoiceNo)) invoiceNo = $"INV-{t.TaskNumber}";
+            if (!existingInvoiceNumbers.Add(invoiceNo)) continue;
 
             var amountMatch = System.Text.RegularExpressions.Regex.Match(desc, @"Amount:\s*[₱$]?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             decimal parsedAmount = 0m;
@@ -328,6 +338,9 @@ public class FomsIntegrationController : ControllerBase
 
             var titleParts = t.Title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
             var clientName = titleParts.Length > 1 ? titleParts[^1].Trim() : "Client Enterprise";
+
+            if (!showTest && FomsIntegrationService.IsTestMockFomsRecord(null, clientName, invoiceNo, t.Title))
+                continue;
 
             var isCompleted = t.Status == Models.Enums.TaskStatus.Completed;
 
@@ -354,7 +367,8 @@ public class FomsIntegrationController : ControllerBase
                 lastSyncedAt = (DateTime?)t.UpdatedAt,
                 calculatedPaymentDueDate = isCompleted && t.UpdatedAt.HasValue ? (DateTime?)t.UpdatedAt.Value.AddDays(30) : null,
                 assignedCoordinatorName = t.AssignedCoordinatorName,
-                taskStatus = t.Status.ToString()
+                taskStatus = t.Status.ToString(),
+                isStarsTaskCreated = true
             });
         }
 
@@ -570,21 +584,30 @@ public class FomsIntegrationController : ControllerBase
             });
         }
 
-        // Also include overdue FomsClientFinancialStatuses that do not yet have a TaskFomsCollectionDetail (awaiting manual review)
-        var linkedInvoiceNumbers = result
-            .Select(r =>
-            {
-                var prop = r.GetType().GetProperty("invoiceNumber");
-                return (prop?.GetValue(r)?.ToString() ?? "").Trim().ToUpperInvariant();
-            })
-            .Where(inv => !string.IsNullOrEmpty(inv))
-            .ToHashSet();
+        // Also include overdue FomsClientFinancialStatuses awaiting manual review (no active STARS task yet).
+        // Defect #102: only an ACTIVE task shadows a pending alert. An invoice whose earlier task is Completed /
+        // Cancelled is shadowed only for plain overdue rows; an explicitly pushed FOMS alert (InvoiceStatus
+        // CollectionAlert, consumed when a task is linked) always shows up again.
+        var activeLinkedInvoiceNumbers = new HashSet<string>();
+        var closedLinkedInvoiceNumbers = new HashSet<string>();
+        foreach (var r in result)
+        {
+            var type = r.GetType();
+            var inv = (type.GetProperty("invoiceNumber")?.GetValue(r)?.ToString() ?? "").Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(inv)) continue;
+            var taskStatus = type.GetProperty("taskStatus")?.GetValue(r)?.ToString();
+            var closed = taskStatus == nameof(Models.Enums.TaskStatus.Completed) || taskStatus == nameof(Models.Enums.TaskStatus.Cancelled);
+            (closed ? closedLinkedInvoiceNumbers : activeLinkedInvoiceNumbers).Add(inv);
+        }
 
         var nowUtc = DateTime.UtcNow;
         var pendingOverdueStatuses = await _db.FomsClientFinancialStatuses
             .AsNoTracking()
             .Where(fs => fs.OutstandingBalance > 0 &&
-                        (fs.CurrentStatus == "Overdue" || (fs.NextDueDate != null && fs.NextDueDate < nowUtc)) &&
+                        (fs.InvoiceStatus == FomsIntegrationService.CollectionAlertInvoiceStatus ||
+                         fs.CurrentStatus == "Overdue" ||
+                         fs.DueStatus == "Overdue" ||
+                         (fs.NextDueDate != null && fs.NextDueDate < nowUtc)) &&
                         (showTest || (!fs.ClientName.Contains("[INTEGRATION-TEST]") && !fs.InvoiceNumber.StartsWith("PROBE-"))))
             .OrderByDescending(fs => fs.NextDueDate ?? fs.LastUpdatedFromFoms)
             .ToListAsync();
@@ -600,7 +623,10 @@ public class FomsIntegrationController : ControllerBase
         foreach (var statusItem in pendingOverdueStatuses)
         {
             var invKey = (statusItem.InvoiceNumber ?? "").Trim().ToUpperInvariant();
-            if (string.IsNullOrEmpty(invKey) || linkedInvoiceNumbers.Contains(invKey))
+            if (string.IsNullOrEmpty(invKey) || activeLinkedInvoiceNumbers.Contains(invKey))
+                continue;
+            var isPushedAlert = string.Equals(statusItem.InvoiceStatus, FomsIntegrationService.CollectionAlertInvoiceStatus, StringComparison.Ordinal);
+            if (!isPushedAlert && closedLinkedInvoiceNumbers.Contains(invKey))
                 continue;
 
             if (!showTest && FomsIntegrationService.IsTestMockFomsRecord(statusItem.ClientAccountId, statusItem.ClientName, statusItem.InvoiceNumber))
@@ -638,7 +664,7 @@ public class FomsIntegrationController : ControllerBase
                 workloadAtRouting = 0,
                 routingStatus = "Awaiting Manual Review"
             });
-            linkedInvoiceNumbers.Add(invKey);
+            activeLinkedInvoiceNumbers.Add(invKey);
         }
 
         return Ok(ApiResponseDTO<object>.Success(result));
@@ -680,6 +706,18 @@ public class FomsIntegrationController : ControllerBase
                 RoutedAt = DateTime.UtcNow
             };
             _db.TaskFomsCollectionDetails.Add(detail);
+        }
+
+        // Defect #102: the staged FOMS alert is now handled by this task. Consume its marker so the alert does not
+        // resurface once the task is completed; a later FOMS push stages a fresh one.
+        var upperInv = cleanInv.ToUpper();
+        var stagedAlert = await _db.FomsClientFinancialStatuses
+            .FirstOrDefaultAsync(s => s.InvoiceNumber.ToUpper() == upperInv && s.InvoiceStatus == FomsIntegrationService.CollectionAlertInvoiceStatus);
+        if (stagedAlert != null)
+            stagedAlert.InvoiceStatus = "Overdue";
+
+        if (existing == null || stagedAlert != null)
+        {
             await _db.SaveChangesAsync();
         }
 

@@ -28,6 +28,7 @@ const btn = (primary: boolean): React.CSSProperties => ({
     background: primary ? '#00A99D' : '#f8fafc',
     color: primary ? '#ffffff' : '#0369a1',
     cursor: 'pointer',
+    whiteSpace: 'nowrap',
 });
 
 /** Invoice PDF file card: inline Preview modal + Download, backed by the authenticated STARS proxy (Defect #95). */
@@ -95,7 +96,7 @@ export default function InvoicePdfCard({ invoiceNumber, documentUrl, details, co
     const fileName = `${invoiceNumber || 'Invoice'}.pdf`;
 
     const actions = (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, flexShrink: 0 }}>
             <button type="button" data-testid="invoice-pdf-preview-btn" onClick={() => { void handlePreview(); }} disabled={loading} style={btn(false)}>
                 {loading ? <Loader2 size={12} className="spin" /> : <Eye size={12} />} Preview
             </button>
@@ -108,10 +109,11 @@ export default function InvoicePdfCard({ invoiceNumber, documentUrl, details, co
     return (
         <>
             {compact ? (
-                <span data-testid="invoice-pdf-card" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                    <FileText size={11} color="#00A99D" />
+                // Defect #97: a block-level, wrapping row below the cell content, so the buttons never spill into the next column.
+                <div data-testid="invoice-pdf-card" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 6, maxWidth: '100%' }}>
+                    <FileText size={11} color="#00A99D" style={{ flexShrink: 0 }} />
                     {actions}
-                </span>
+                </div>
             ) : (
                 <div
                     data-testid="invoice-pdf-card"

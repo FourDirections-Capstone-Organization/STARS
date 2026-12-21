@@ -94,14 +94,8 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
     const [taskPriority, setTaskPriority] = useState<'High' | 'Medium' | 'Low'>('High');
     const [taskDeadline, setTaskDeadline] = useState('');
     const [creatingTask, setCreatingTask] = useState(false);
-    const [createdItemIds, setCreatedItemIds] = useState<Set<string>>(() => {
-        try {
-            const raw = localStorage.getItem('stars_created_endorsements');
-            return new Set(raw ? JSON.parse(raw) : []);
-        } catch {
-            return new Set();
-        }
-    });
+    // Session-only bridge until the refetch after task creation lands; never persisted (Defect #97).
+    const [createdItemIds, setCreatedItemIds] = useState<Set<string>>(() => new Set());
 
     const [activeSubTab, setActiveSubTab] = useState<'pending' | 'active'>(initialSubTab === 'active' ? 'active' : 'pending');
     const [searchQuery, setSearchQuery] = useState('');
@@ -132,22 +126,13 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
         setSignUploadProgress(null);
     }, [signingItem]);
 
-    // Helper: Determine if an item has been created as an operational task in STARS
+    // Helper: Determine if an item has been created as an operational task in STARS.
+    // Defect #97: decided by backend state only (no localStorage override), so Pending vs Active never goes stale.
     const isItemCreatedAsTask = useCallback((item: FomsEndorsementItem): boolean => {
-        // 1. Check local storage
-        try {
-            const raw = localStorage.getItem('stars_created_endorsements');
-            if (raw) {
-                const arr = JSON.parse(raw);
-                if (Array.isArray(arr)) {
-                    if (arr.includes(item.id) || (item.taskId && arr.includes(item.taskId)) || arr.includes(item.invoiceNumber)) {
-                        return true;
-                    }
-                }
-            }
-        } catch { }
+        // 1. Backend: a STARS user created and linked the operational task
+        if (item.isStarsTaskCreated === true) return true;
 
-        // 2. Check in-memory createdItemIds
+        // 2. Just created in this session, before the refetch returns
         if (createdItemIds.has(item.id) || (item.taskId && createdItemIds.has(item.taskId)) || createdItemIds.has(item.invoiceNumber)) {
             return true;
         }
@@ -552,17 +537,6 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                 }).catch(() => { });
             }
 
-            try {
-                const raw = localStorage.getItem('stars_created_endorsements');
-                const arr = raw ? JSON.parse(raw) : [];
-                const set = new Set(Array.isArray(arr) ? arr : []);
-                set.add(taskModalItem.id);
-                if (taskModalItem.taskId) set.add(taskModalItem.taskId);
-                if (createdTaskId) set.add(createdTaskId);
-                if (taskModalItem.invoiceNumber) set.add(taskModalItem.invoiceNumber);
-                localStorage.setItem('stars_created_endorsements', JSON.stringify(Array.from(set)));
-            } catch { }
-
             setCreatedItemIds(prev => {
                 const next = new Set(prev);
                 next.add(taskModalItem.id);
@@ -680,30 +654,36 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
         }
 
         try {
-            // Call STARS backend endpoint
+            // Defect #97: a failed save is reported and leaves the modal open; local state changes only on success.
+            let saved: Partial<FomsEndorsementItem> | null = null;
             try {
-                await api.put(`/api/foms-integration/tasks/${signingItem.taskId}/sign-endorsement`, {
+                const res = await api.put(`/api/foms-integration/tasks/${signingItem.taskId}/sign-endorsement`, {
                     actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
                     signedCopyUrl: explicitSignedUrl,
                     deliveryRemarks: signForm.deliveryRemarks.trim(),
                 });
-            } catch {
-                // If offline, seamlessly update state
+                if (res?.data?.isSuccess === false) {
+                    throw new Error(res.data?.message || 'Failed to record the signed receiving copy.');
+                }
+                saved = res?.data?.data && typeof res.data.data === 'object' ? res.data.data : null;
+            } catch (err: any) {
+                toastError(err?.response?.data?.message || err?.message || 'Failed to record the signed receiving copy. Please try again.');
+                return;
             }
 
-            // Update item in state
+            // Update item in state, preferring what the backend actually saved
             setEndorsements(prev =>
                 prev.map(item => {
                     if (item.id === signingItem.id || item.taskId === signingItem.taskId) {
                         return {
                             ...item,
-                            endorsementStatus: 'Endorsed',
-                            fomsSyncStatus: 'Synced',
-                            actualReceivedDate: new Date(signForm.actualReceivedDate).toISOString(),
-                            signedReceivingCopyUrl: explicitSignedUrl || item.signedReceivingCopyUrl || null,
+                            endorsementStatus: saved?.endorsementStatus || 'Endorsed',
+                            fomsSyncStatus: saved?.fomsSyncStatus || item.fomsSyncStatus,
+                            actualReceivedDate: saved?.actualReceivedDate || new Date(signForm.actualReceivedDate).toISOString(),
+                            signedReceivingCopyUrl: saved?.signedReceivingCopyUrl || explicitSignedUrl || item.signedReceivingCopyUrl || null,
                             deliveryRemarks: signForm.deliveryRemarks.trim(),
                             calculatedPaymentDueDate: calculated30DayDue,
-                            lastSyncedAt: new Date().toISOString(),
+                            lastSyncedAt: saved?.lastSyncedAt ?? item.lastSyncedAt ?? null,
                         };
                     }
                     return item;
@@ -748,23 +728,35 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
         const failedItems = endorsements.filter(e => e.fomsSyncStatus === 'Failed' && e.taskId);
         if (failedItems.length === 0) return;
         setRetryingAll(true);
-        let successCount = 0;
-        for (const item of failedItems) {
-            try {
-                await api.post(`/api/foms-integration/tasks/${item.taskId}/resend`, {});
-                successCount++;
-            } catch {
-                // proceed
+        // Defect #97: only endorsements whose resend actually succeeded become Synced.
+        const syncedTaskIds = new Set<string>();
+        try {
+            for (const item of failedItems) {
+                try {
+                    await api.post(`/api/foms-integration/tasks/${item.taskId}/resend`, {});
+                    syncedTaskIds.add(item.taskId);
+                } catch {
+                    // keep it Failed and continue with the rest
+                }
             }
+            if (syncedTaskIds.size > 0) {
+                const syncedAt = new Date().toISOString();
+                setEndorsements(prev =>
+                    prev.map(e => e.fomsSyncStatus === 'Failed' && syncedTaskIds.has(e.taskId)
+                        ? { ...e, fomsSyncStatus: 'Synced', lastSyncError: null, lastSyncedAt: syncedAt }
+                        : e
+                    )
+                );
+            }
+            const failedCountAfter = failedItems.length - syncedTaskIds.size;
+            if (failedCountAfter === 0) {
+                toastSuccess(`Re-synchronized ${syncedTaskIds.size} of ${failedItems.length} failed endorsement callback(s) to FOMS.`);
+            } else {
+                toastError(`Re-synchronized ${syncedTaskIds.size} of ${failedItems.length} failed endorsement callback(s) to FOMS. ${failedCountAfter} still failed.`);
+            }
+        } finally {
+            setRetryingAll(false);
         }
-        setEndorsements(prev =>
-            prev.map(e => e.fomsSyncStatus === 'Failed'
-                ? { ...e, fomsSyncStatus: 'Synced', lastSyncError: null, lastSyncedAt: new Date().toISOString() }
-                : e
-            )
-        );
-        toastSuccess(`Re-synchronized ${successCount} of ${failedItems.length} failed endorsement callback(s) to FOMS.`);
-        setRetryingAll(false);
     };
 
     return (
@@ -1013,7 +1005,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             <thead>
                                 <tr>
                                     <th>INVOICE &amp; CLIENT</th>
-                                    <th>INVOICE VALUE</th>
+                                    <th className="foms-invoice-value-col">INVOICE VALUE</th>
                                     <th>BILLING &amp; DUE DATE</th>
                                     <th>DELIVERY LOCATION &amp; CONTACT</th>
                                     <th style={{ textAlign: 'right' }}>ACTION</th>
@@ -1045,7 +1037,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                                 )}
                                             </div>
                                         </td>
-                                        <td>
+                                        <td className="foms-invoice-value-col" data-testid={`endorsement-invoice-value-${item.invoiceNumber}`}>
                                             <div className="foms-amount-val" style={{ color: 'var(--tp, #0F172A)' }}>
                                                 {formatCurrency(item.invoiceAmount)}
                                             </div>
@@ -1120,7 +1112,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                             <thead>
                                 <tr>
                                     <th>INVOICE &amp; CLIENT</th>
-                                    <th>INVOICE VALUE</th>
+                                    <th className="foms-invoice-value-col">INVOICE VALUE</th>
                                     <th>ENDORSEMENT STATUS</th>
                                     <th>ACTUAL RECEIVED &amp; 30-DAY DUE</th>
                                     <th>SIGNED RECEIVING COPY</th>
@@ -1180,7 +1172,7 @@ export const FomsEndorsementPanel: React.FC<FomsEndorsementPanelProps> = ({
                                             </td>
 
                                             {/* Invoice Value */}
-                                            <td>
+                                            <td className="foms-invoice-value-col">
                                                 <div className="foms-amount-val" style={{ color: 'var(--tp, #0F172A)' }}>
                                                     {formatCurrency(item.invoiceAmount)}
                                                 </div>

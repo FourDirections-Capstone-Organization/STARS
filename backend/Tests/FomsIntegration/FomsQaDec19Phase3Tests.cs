@@ -298,7 +298,7 @@ public class FomsQaDec19Phase3Tests : IDisposable
     {
         var captured = new List<(string Url, string? Body)>();
         var client = Client(_ => """
-            {"isSuccess":true,"data":[{"invoiceNumber":"INV-LIVE-1","clientCode":"CLI-77","clientName":"Live Co",
+            {"isSuccess":true,"data":[{"invoiceNumber":"INV-2026-0101","clientCode":"CLI-77","clientName":"Live Co",
               "invoiceAmount":500,"paidAmount":500,"outstandingBalance":0,"paymentStatus":"Paid","status":"Paid"}]}
             """, captured);
         using var cache = new MemoryCache(new MemoryCacheOptions());
@@ -307,7 +307,7 @@ public class FomsQaDec19Phase3Tests : IDisposable
         var first = await service.GetPaymentsAsync(Guid.NewGuid(), UserRole.Manager, 1, 20, null, null);
         var second = await service.GetPaymentsAsync(Guid.NewGuid(), UserRole.Manager, 1, 20, null, null);
 
-        Assert.Equal("INV-LIVE-1", Assert.Single(first.Data!.Items).InvoiceNumber);
+        Assert.Equal("INV-2026-0101", Assert.Single(first.Data!.Items).InvoiceNumber);
         Assert.Single(second.Data!.Items);
         var call = Assert.Single(captured);
         Assert.EndsWith("/api/integration/stars/accounts-receivable", call.Url);
@@ -398,7 +398,7 @@ public class FomsQaDec19Phase3Tests : IDisposable
 
         Assert.True(result.IsSuccess);
         var ids = result.Data!.Select(c => c.ClientAccountId).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-        Assert.Equal(new[] { "CLI-A", "CLI-B", "[INTEGRATION-TEST]-1" }, ids); // no OLD-1, no phantom
+        Assert.Equal(new[] { "CLI-A", "CLI-B" }, ids); // no OLD-1, no phantom, no test row absent from FOMS (QA Dec 21)
         var alpha = result.Data!.Single(c => c.ClientAccountId == "CLI-A");
         var beta = result.Data!.Single(c => c.ClientAccountId == "CLI-B");
         Assert.Equal("Alpha", alpha.ClientName);
@@ -437,7 +437,7 @@ public class FomsQaDec19Phase3Tests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessClientBatchSyncWebhookAsync_ReconcilesStaleClients_AndKeepsTestFixtures()
+    public async Task ProcessClientBatchSyncWebhookAsync_ReconcilesStaleClients_AndTestRowsAbsentFromFoms()
     {
         _db.FomsClientAccounts.AddRange(
             new FomsClientAccount { ClientAccountId = "CLI-A", ClientName = "Alpha", Status = "Active" },
@@ -458,7 +458,8 @@ public class FomsQaDec19Phase3Tests : IDisposable
         Assert.Equal(2, result.Data);
         var stored = (await _db.FomsClientAccounts.AsNoTracking().Select(c => c.ClientAccountId).ToListAsync())
             .OrderBy(x => x, StringComparer.Ordinal).ToArray();
-        Assert.Equal(new[] { "CLI-A", "CLI-C", "[INTEGRATION-TEST]-2" }, stored);
+        // QA Dec 21 (Defect #100): test rows FOMS does not send are not FOMS clients either, so they go too.
+        Assert.Equal(new[] { "CLI-A", "CLI-C" }, stored);
         Assert.Equal("Inactive", (await _db.FomsClientAccounts.AsNoTracking().SingleAsync(c => c.ClientAccountId == "CLI-C")).Status);
     }
 
