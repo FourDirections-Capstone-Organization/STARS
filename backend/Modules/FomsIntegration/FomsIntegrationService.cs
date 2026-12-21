@@ -1168,27 +1168,39 @@ public class FomsIntegrationService : IFomsIntegrationService
         var actionTaken = string.IsNullOrWhiteSpace(dto.ActionTaken) ? "Client Contact" : dto.ActionTaken.Trim();
         var outcome = string.IsNullOrWhiteSpace(dto.Outcome) ? "Promised to Pay" : dto.Outcome.Trim();
 
-        // 1. Transition Task FSM to Completed (FR-022)
-        task.Status = Models.Enums.TaskStatus.Completed;
-        task.UpdatedAt = DateTime.UtcNow;
-
-        // 2. Append audit remark comment (TaskComment)
-        var commentAuthorId = coordinatorId != Guid.Empty
-            ? coordinatorId
-            : (task.CreatedById != Guid.Empty ? task.CreatedById : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync()));
-
         var commentContent = $"[Collection Outcome] Recorded outcome: {outcome}. Action: {actionTaken}." +
                              (dto.PromisedPaymentDate.HasValue ? $" Promised settlement date: {dto.PromisedPaymentDate.Value:yyyy-MM-dd}." : "") +
                              (!string.IsNullOrWhiteSpace(dto.Notes) ? $" Notes: {dto.Notes.Trim()}" : "");
 
-        _db.TaskComments.Add(new TaskComment
+        // Defect #99: resending the same outcome for an already completed task (retry after a failed FOMS callback) only
+        // re-sends it to FOMS. It must not add a repeated comment to the task history or move the completion time.
+        var isResend = task.Status == Models.Enums.TaskStatus.Completed &&
+            await _db.TaskComments
+                .Where(c => c.TaskId == taskId && c.Content.StartsWith("[Collection Outcome]"))
+                .OrderByDescending(c => c.CreatedAt)
+                .Select(c => c.Content)
+                .FirstOrDefaultAsync() == commentContent;
+
+        if (!isResend)
         {
-            Id = Guid.NewGuid(),
-            TaskId = taskId,
-            AuthorId = commentAuthorId,
-            Content = commentContent,
-            CreatedAt = DateTime.UtcNow
-        });
+            // 1. Transition Task FSM to Completed (FR-022)
+            task.Status = Models.Enums.TaskStatus.Completed;
+            task.UpdatedAt = DateTime.UtcNow;
+
+            // 2. Append audit remark comment (TaskComment)
+            var commentAuthorId = coordinatorId != Guid.Empty
+                ? coordinatorId
+                : (task.CreatedById != Guid.Empty ? task.CreatedById : (await _db.Users.Select(u => u.Id).FirstOrDefaultAsync()));
+
+            _db.TaskComments.Add(new TaskComment
+            {
+                Id = Guid.NewGuid(),
+                TaskId = taskId,
+                AuthorId = commentAuthorId,
+                Content = commentContent,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
 
         // Defect #99: the collection alert is handled now. Consume its marker on every staged row for this invoice so the
         // completed task never stays under "Awaiting STARS Task"; a later FOMS push stages a fresh alert.
@@ -1211,7 +1223,9 @@ public class FomsIntegrationService : IFomsIntegrationService
                 "TaskManagement",
                 taskId,
                 null,
-                $"Recorded collection outcome '{outcome}' for task {task.TaskNumber} (Invoice {collectionDetail.InvoiceNumber}).",
+                isResend
+                    ? $"Resent collection outcome '{outcome}' to FOMS for task {task.TaskNumber} (Invoice {collectionDetail.InvoiceNumber})."
+                    : $"Recorded collection outcome '{outcome}' for task {task.TaskNumber} (Invoice {collectionDetail.InvoiceNumber}).",
                 "FomsIntegration");
         }
         catch (Exception ex)

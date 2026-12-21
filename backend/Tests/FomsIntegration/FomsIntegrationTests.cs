@@ -1185,6 +1185,78 @@ public class FomsIntegrationTests : IDisposable
             task.Id), Times.Once);
     }
 
+    [Fact]
+    public async Task SendCollectionOutcomeAsync_ResendOfSameOutcome_DoesNotRepeatTaskHistory()
+    {
+        // Defect #99: retrying a failed FOMS sync re-sends the outcome without a duplicate "[Collection Outcome]" comment
+        // and without moving the completion time; a genuinely different outcome is still recorded.
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock.Protected()
+            .SetupSequence<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("down") })
+            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") })
+            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+
+        // A fresh HttpClient per call, as IHttpClientFactory gives in production (the service sets Timeout per call).
+        FomsIntegrationService NewService() => CreateService(new HttpClient(handlerMock.Object, disposeHandler: false));
+
+        var coordId = Guid.NewGuid();
+        var task = new Models.Task
+        {
+            Id = Guid.NewGuid(),
+            TaskNumber = "TK-COL03",
+            Title = "[Collection Follow-up] Invoice INV-COL-003 - Retry Corp",
+            Status = Models.Enums.TaskStatus.InProgress,
+            CreatedAt = DateTime.UtcNow
+        };
+        _db.Tasks.Add(task);
+        _db.TaskFomsCollectionDetails.Add(new TaskFomsCollectionDetail
+        {
+            Id = Guid.NewGuid(),
+            TaskId = task.Id,
+            InvoiceNumber = "INV-COL-003",
+            ClientAccountId = "CLI-003",
+            ClientName = "Retry Corp",
+            AmountDue = 12000m,
+            DaysOverdue = 20,
+            AgingStatus = "1-30",
+            RoutedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var settled = new SubmitCollectionOutcomeDTO
+        {
+            Outcome = "Settled",
+            ActionTaken = "Settlement Confirmed",
+            PromisedPaymentDate = new DateTime(2026, 12, 28, 0, 0, 0, DateTimeKind.Utc),
+            Notes = "Marked as settled in STARS."
+        };
+
+        var first = await NewService().SendCollectionOutcomeAsync(task.Id, settled, coordId, "Maria Santos");
+        Assert.False(first.IsSuccess);
+        Assert.Equal(FomsIntegrationService.CollectionOutcomeSyncFailedCode, first.Code);
+        var completedAt = (await _db.Tasks.AsNoTracking().FirstAsync(t => t.Id == task.Id)).UpdatedAt;
+
+        var retry = await NewService().SendCollectionOutcomeAsync(task.Id, settled, coordId, "Maria Santos");
+        Assert.True(retry.IsSuccess);
+
+        var outcomeComments = await _db.TaskComments
+            .Where(c => c.TaskId == task.Id && c.Content.StartsWith("[Collection Outcome]"))
+            .ToListAsync();
+        Assert.Single(outcomeComments);
+        Assert.Equal(completedAt, (await _db.Tasks.AsNoTracking().FirstAsync(t => t.Id == task.Id)).UpdatedAt);
+
+        var different = await NewService().SendCollectionOutcomeAsync(task.Id,
+            new SubmitCollectionOutcomeDTO { Outcome = "Disputed", ActionTaken = "Phone Call" }, coordId, "Maria Santos");
+        Assert.True(different.IsSuccess);
+        Assert.Equal(2, await _db.TaskComments.CountAsync(c => c.TaskId == task.Id && c.Content.StartsWith("[Collection Outcome]")));
+
+        handlerMock.Protected().Verify("SendAsync", Times.Exactly(3), ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>());
+    }
+
     // ─── Integration 4: Client Account Sync Tests ─────────────────────────────
 
     [Fact]
