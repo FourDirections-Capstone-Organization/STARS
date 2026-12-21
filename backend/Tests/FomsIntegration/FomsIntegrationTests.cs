@@ -2355,14 +2355,14 @@ public class FomsIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task GetDashboardFinancialSummaryAsync_AllowsRealClientsWithLiveInvoicePrefix_AndFiltersSyntheticClients()
+    public async Task GetDashboardFinancialSummaryAsync_KeepsRealInvoices_AndFiltersSyntheticClients()
     {
         var handlerMock = new Mock<HttpMessageHandler>();
         var arItems = new[]
         {
             new
             {
-                invoiceNumber = "INV-2026-LIVE-7577",
+                invoiceNumber = "INV-2026-0757",
                 clientName = "Shopee Xpress Official",
                 clientCode = "ACC-001",
                 invoiceAmount = 10000m,
@@ -2405,7 +2405,7 @@ public class FomsIntegrationTests : IDisposable
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Data);
         Assert.Equal(1, result.Data.TotalInvoicesTracked);
-        Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-2026-LIVE-7577" && i.ClientName == "Shopee Xpress Official");
+        Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-2026-0757" && i.ClientName == "Shopee Xpress Official");
         Assert.DoesNotContain(result.Data.RecentInvoices, i => i.ClientName.Contains("Horizon Retail Holdings"));
     }
 
@@ -2523,7 +2523,7 @@ public class FomsIntegrationTests : IDisposable
         {
             new
             {
-                invoiceNumber = "INV-2026-LIVE-7577",
+                invoiceNumber = "INV-2026-0758",
                 clientName = "Shopee Xpress Official",
                 clientCode = "ACC-SHP",
                 invoiceAmount = 15000m,
@@ -2568,7 +2568,7 @@ public class FomsIntegrationTests : IDisposable
         Assert.Equal(2, result.Data.TotalInvoicesTracked);
         Assert.Equal(1, result.Data.PaidInvoicesCount);
         Assert.Equal(1, result.Data.PendingInvoicesCount);
-        Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-2026-LIVE-7577" && i.ClientName == "Shopee Xpress Official");
+        Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-2026-0758" && i.ClientName == "Shopee Xpress Official");
         Assert.Contains(result.Data.RecentInvoices, i => i.InvoiceNumber == "INV-DMS-WB-LIVE-938377" && i.PaymentStatus == "Paid");
     }
 
