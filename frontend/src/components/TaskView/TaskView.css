@@ -2977,6 +2977,9 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    /* Defect #97: a grid cell may shrink and wrap instead of spilling into its neighbour */
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .tv-foms-stat-label {
@@ -3088,6 +3091,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
+    min-width: 0;
     background: #f8fafc;
     padding: 8px 12px;
     border-radius: 8px;

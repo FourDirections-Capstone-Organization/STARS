@@ -273,7 +273,10 @@ public class FomsIntegrationController : ControllerBase
                             : null)
                         .FirstOrDefault() ?? "Optimal Coordinator"
                     : "Optimal Coordinator",
-                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted"
+                taskStatus = d.Task != null ? d.Task.Status.ToString() : "NotStarted",
+                // Defect #97: authoritative Pending vs Active split. The FOMS webhook creates its staging task and
+                // this detail with the same timestamp; a task a STARS user created (and linked) differs from it.
+                isStarsTaskCreated = d.Task != null && d.Task.CreatedAt != d.CreatedAt
             })
             .ToListAsync();
 
@@ -283,6 +286,12 @@ public class FomsIntegrationController : ControllerBase
 
         // Also include any tasks with Endorsement in title that don't yet have a TaskFomsInvoiceDetail
         var existingTaskIds = result.Select(i => i.taskId).ToHashSet();
+        // Defect #97: an invoice already backed by a detail row is authoritative; a leftover placeholder task for
+        // the same invoice (kept by link-endorsement because it had an assignment) must not show up twice.
+        var existingInvoiceNumbers = result
+            .Select(i => (i.invoiceNumber ?? string.Empty).Trim())
+            .Where(n => n.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var extraEndorseTasks = await _db.Tasks
             .AsNoTracking()
             .Where(t => !existingTaskIds.Contains(t.Id) &&
@@ -315,6 +324,7 @@ public class FomsIntegrationController : ControllerBase
             var invoiceMatch = System.Text.RegularExpressions.Regex.Match(desc, @"(?:Invoice|invoice):\s*([A-Za-z0-9-]+)");
             var invoiceNo = invoiceMatch.Success ? invoiceMatch.Groups[1].Value.Trim() : (System.Text.RegularExpressions.Regex.Match(t.Title, @"(?:Invoice|INV-)\s*([A-Za-z0-9-]+)").Groups[1].Value.Trim());
             if (string.IsNullOrEmpty(invoiceNo)) invoiceNo = $"INV-{t.TaskNumber}";
+            if (!existingInvoiceNumbers.Add(invoiceNo)) continue;
 
             var amountMatch = System.Text.RegularExpressions.Regex.Match(desc, @"Amount:\s*[₱$]?\s*([0-9,]+(?:\.[0-9]+)?)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             decimal parsedAmount = 0m;
@@ -357,7 +367,8 @@ public class FomsIntegrationController : ControllerBase
                 lastSyncedAt = (DateTime?)t.UpdatedAt,
                 calculatedPaymentDueDate = isCompleted && t.UpdatedAt.HasValue ? (DateTime?)t.UpdatedAt.Value.AddDays(30) : null,
                 assignedCoordinatorName = t.AssignedCoordinatorName,
-                taskStatus = t.Status.ToString()
+                taskStatus = t.Status.ToString(),
+                isStarsTaskCreated = true
             });
         }
 

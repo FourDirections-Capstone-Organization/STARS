@@ -116,6 +116,10 @@ describe('FomsFinancialMetricsView', () => {
                     },
                 });
             }
+            // Defect #102: an empty alerts response is authoritative; only an HTTP error falls back to /api/Task.
+            if (url.includes('/api/foms-integration/collection-alerts')) {
+                return Promise.reject(new Error('Fallback to /api/Task in unit test'));
+            }
             if (url.includes('[Collection Follow-up]')) {
                 return Promise.resolve({
                     data: {

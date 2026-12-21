@@ -3447,13 +3447,6 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     >
                                                         {copiedFomsKey === 'foms-end-inv' ? <Check size={11} color="#00A99D" /> : <Copy size={11} />}
                                                     </button>
-                                                    {(endorsementDetail?.invoiceDocumentUrl || fomsEndorsement.documentUrl) && (
-                                                        <InvoicePdfCard
-                                                            compact
-                                                            invoiceNumber={endorsementDetail?.invoiceNumber || fomsEndorsement.invoiceNumber}
-                                                            documentUrl={endorsementDetail?.invoiceDocumentUrl || fomsEndorsement.documentUrl}
-                                                        />
-                                                    )}
                                                 </div>
                                             </div>
                                             <div className="tv-foms-stat-group">
@@ -3547,6 +3540,17 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     >
                                                         <Mail size={11} /> {endorsementDetail?.clientEmail || fomsEndorsement.email}
                                                     </a>
+                                                </div>
+                                            )}
+
+                                            {/* Defect #97: own grid item, so Preview / Download never overlap the stats banner columns */}
+                                            {(endorsementDetail?.invoiceDocumentUrl || fomsEndorsement.documentUrl) && (
+                                                <div className="tv-foms-grid-item" data-testid="tv-invoice-document-pdf">
+                                                    <span className="tv-foms-grid-label">Invoice Document (PDF)</span>
+                                                    <InvoicePdfCard
+                                                        invoiceNumber={endorsementDetail?.invoiceNumber || fomsEndorsement.invoiceNumber}
+                                                        documentUrl={endorsementDetail?.invoiceDocumentUrl || fomsEndorsement.documentUrl}
+                                                    />
                                                 </div>
                                             )}
 

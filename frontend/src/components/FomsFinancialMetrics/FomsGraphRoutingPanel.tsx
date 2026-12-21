@@ -43,6 +43,22 @@ import './FomsFinancialMetricsView.css';
 
 const DEFAULT_COORDINATORS: CoordinatorWorkloadItem[] = [];
 
+// Defect #102: staged alerts (pending-ar-*) may carry null task/aging fields; keep every row renderable.
+const normalizeAlert = (a: any): FomsOverdueAlertItem => ({
+    ...a,
+    clientName: a?.clientName || 'Client Enterprise',
+    clientAccountId: a?.clientAccountId || '',
+    clientContactPerson: a?.clientContactPerson || undefined,
+    clientContactNumber: a?.clientContactNumber || undefined,
+    clientAddress: a?.clientAddress || undefined,
+    amountDue: Number(a?.amountDue) || 0,
+    daysOverdue: Number(a?.daysOverdue) || 0,
+    agingStatus: typeof a?.agingStatus === 'string' && a.agingStatus ? a.agingStatus : '1-30',
+    starsTaskId: a?.starsTaskId || undefined,
+    starsTaskNumber: a?.starsTaskNumber || undefined,
+    assignedCoordinatorName: a?.assignedCoordinatorName || undefined,
+});
+
 export interface FomsGraphRoutingPanelProps {
     onOpenTask?: (taskId: string) => void;
     onViewClientTasks?: (clientName: string, accountId: string) => void;
@@ -55,6 +71,8 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
     onNavigateToCreateTask,
 }) => {
     const [alerts, setAlerts] = useState<FomsOverdueAlertItem[]>([]);
+    const [alertsError, setAlertsError] = useState<string | null>(null);
+    const [loadingAlerts, setLoadingAlerts] = useState(false);
     const [coordinators, setCoordinators] = useState<CoordinatorWorkloadItem[]>(DEFAULT_COORDINATORS);
     const [loadingCoordinators, setLoadingCoordinators] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -207,20 +225,29 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
 
     // ── Fetch Collection Tasks from STARS DB ──
     const fetchExistingCollectionTasks = useCallback(async () => {
+        setLoadingAlerts(true);
         try {
-            // Priority 1: Direct structured records from STARS database
+            // Priority 1: Direct structured records from STARS database. Defect #102: a successful response is
+            // authoritative even when empty; it is the only source that carries staged pending-ar-* alerts.
             try {
                 const directRes = await api.get('/api/foms-integration/collection-alerts');
-                const directData = directRes.data;
-                const directItems: any[] = directData.isSuccess && Array.isArray(directData.data)
-                    ? directData.data
-                    : [];
-                if (directItems.length > 0) {
-                    setAlerts(directItems as FomsOverdueAlertItem[]);
-                    return;
+                const directData = directRes?.data;
+                if (directData?.isSuccess === false) {
+                    throw new Error(directData?.message || 'Collection alerts request failed.');
                 }
-            } catch {
-                // Fallback to /api/Task when primary endpoint errors or returns empty
+                const directItems: any[] = Array.isArray(directData?.data)
+                    ? directData.data
+                    : Array.isArray(directData)
+                        ? directData
+                        : [];
+                setAlerts(directItems.map(normalizeAlert));
+                setAlertsError(null);
+                return;
+            } catch (err: any) {
+                // Only an actual failure falls back to /api/Task, and it is surfaced (never swallowed).
+                setAlertsError(
+                    err?.response?.data?.message || err?.message || 'Could not load FOMS collection alerts.'
+                );
             }
 
             // Priority 2: Fallback Query Tasks matching [Collection Follow-up]
@@ -288,6 +315,8 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
             }
         } catch {
             setAlerts([]);
+        } finally {
+            setLoadingAlerts(false);
         }
     }, []);
 
@@ -608,6 +637,35 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                     </span>
                 </div>
 
+                {alertsError && (
+                    <div
+                        role="alert"
+                        data-testid="collection-alerts-error-banner"
+                        style={{
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+                            margin: '0 20px 14px', padding: '10px 14px', borderRadius: 8,
+                            background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.8rem',
+                        }}
+                    >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                            <span>
+                                Could not load FOMS collection alerts ({alertsError}). Alerts awaiting a STARS task may be missing; showing existing collection tasks only.
+                            </span>
+                        </span>
+                        <button
+                            type="button"
+                            className="foms-btn-primary"
+                            data-testid="collection-alerts-retry-btn"
+                            onClick={() => { void fetchExistingCollectionTasks(); }}
+                            disabled={loadingAlerts}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        >
+                            {loadingAlerts ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Retry
+                        </button>
+                    </div>
+                )}
+
                 <div className="table-card-filter-bar" style={{ padding: '0 20px 14px' }}>
                     {/* Search */}
                     <div className="table-card-search-input-wrap">
@@ -725,6 +783,18 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                                         {alert.clientName}
                                                     </span>
                                                     <span className="foms-client-id">{alert.clientAccountId}</span>
+                                                    {(alert.clientContactPerson || alert.clientContactNumber) && (
+                                                        <span data-testid={`alert-contact-${alert.invoiceNumber}`} style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                                            <Phone size={10} style={{ flexShrink: 0 }} />
+                                                            <span>{[alert.clientContactPerson, alert.clientContactNumber].filter(Boolean).join(' · ')}</span>
+                                                        </span>
+                                                    )}
+                                                    {alert.clientAddress && (
+                                                        <span data-testid={`alert-address-${alert.invoiceNumber}`} style={{ fontSize: '0.72rem', color: 'var(--tt, #6B7280)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 1 }}>
+                                                            <MapPin size={10} style={{ flexShrink: 0 }} />
+                                                            <span>{alert.clientAddress}</span>
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </td>
 
