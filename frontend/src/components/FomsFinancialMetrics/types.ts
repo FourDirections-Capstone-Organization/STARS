@@ -146,7 +146,7 @@ export interface FomsEndorsementPanelProps {
     onViewClientTasks?: (clientName: string, accountId: string) => void;
     onCreateTaskForEndorsement?: (item: FomsEndorsementItem) => void;
     onNavigateToCreateTask?: (ctx: TaskCreationIntegrationContext) => void;
-    initialSubTab?: 'pending' | 'active' | 'all';
+    initialSubTab?: 'pending' | 'active' | 'completed' | 'all';
 }
 
 export interface FomsFinancialMetricsViewProps {

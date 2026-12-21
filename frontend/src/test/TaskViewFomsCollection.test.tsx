@@ -102,21 +102,23 @@ describe('TaskView - FOMS Collection Follow-up (Integration 3)', () => {
         expect(screen.getByRole('button', { name: /mark settled/i })).toBeInTheDocument();
     });
 
-    it('triggers toast notifications when Coordinator clicks collection quick action buttons', () => {
+    // Defect #99: the quick actions open the real Collection Outcome modal (which sends the outcome to FOMS)
+    // instead of showing a success toast that never reached FOMS.
+    it('opens the Collection Outcome modal pre-filled when Coordinator clicks collection quick action buttons', () => {
+        mockToastSuccess.mockClear();
+        const { unmount } = render(<TaskView task={collectionTask} />);
+
+        fireEvent.click(screen.getByRole('button', { name: /log call attempt/i }));
+        expect(screen.getByTestId('tv-collection-outcome-modal')).toBeInTheDocument();
+        expect(screen.getByTestId('tv-outcome-type-select')).toHaveValue('Unreachable');
+        unmount();
+
         render(<TaskView task={collectionTask} />);
+        fireEvent.click(screen.getByRole('button', { name: /promised payment/i }));
+        expect(screen.getByTestId('tv-outcome-type-select')).toHaveValue('Promised to Pay');
+        expect(screen.getByTestId('tv-promised-date-input')).not.toHaveValue('');
+        expect(screen.getByRole('option', { name: 'Settled' })).toBeInTheDocument();
 
-        const callBtn = screen.getByRole('button', { name: /log call attempt/i });
-        fireEvent.click(callBtn);
-
-        expect(mockToastSuccess).toHaveBeenCalledWith(
-            expect.stringContaining('Contact attempt recorded for Trans-Pacific Express Cargo')
-        );
-
-        const promisedBtn = screen.getByRole('button', { name: /promised payment/i });
-        fireEvent.click(promisedBtn);
-
-        expect(mockToastSuccess).toHaveBeenCalledWith(
-            expect.stringContaining('Payment promised within 3 business days')
-        );
+        expect(mockToastSuccess).not.toHaveBeenCalled();
     });
 });

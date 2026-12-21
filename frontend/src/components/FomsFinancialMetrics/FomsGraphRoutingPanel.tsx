@@ -1376,6 +1376,7 @@ export const FomsGraphRoutingPanel: React.FC<FomsGraphRoutingPanelProps> = ({
                                 data-testid="graph-outcome-type-select"
                             >
                                 <option value="Promised to Pay">Promised to Pay</option>
+                                <option value="Settled">Settled</option>
                                 <option value="Disputed">Disputed</option>
                                 <option value="Unreachable">Unreachable</option>
                             </select>

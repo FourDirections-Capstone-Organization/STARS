@@ -1495,7 +1495,6 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                         <tr>
                                             <th>Invoice #</th>
                                             <th>Client Enterprise</th>
-                                            <th>Invoice Status</th>
                                             <th>Payment Status</th>
                                             <th>Aging / Due Bucket</th>
                                             <th>Total Amount</th>
@@ -1506,7 +1505,7 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                     <tbody>
                                         {paginatedRecentInvoices.length === 0 ? (
                                             <tr>
-                                                <td colSpan={8} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
+                                                <td colSpan={7} style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--tt, #6B7280)' }}>
                                                     No recent invoice records match the selected filter criteria.
                                                 </td>
                                             </tr>
@@ -1526,11 +1525,6 @@ export const FomsFinancialMetricsView: React.FC<FomsFinancialMetricsViewProps> =
                                                                     <span className="foms-account-id-row"><span>{inv.clientAccountId}</span></span>
                                                                 )}
                                                             </div>
-                                                        </td>
-                                                        <td>
-                                                            <span className={`foms-status-pill status-${(inv.invoiceStatus || '').toLowerCase()}`}>
-                                                                {inv.invoiceStatus || 'Sent'}
-                                                            </span>
                                                         </td>
                                                         <td>
                                                             <span className={`foms-status-pill ${isPaid ? 'status-paid' : 'status-unpaid'}`}>

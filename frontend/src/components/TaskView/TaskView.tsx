@@ -2210,6 +2210,49 @@ const TaskView: React.FC<TaskViewProps> = ({
         setLocalStatus(task.taskStatus);
         setLocalCancellationReason(task.cancellationReason);
     }, [task.taskId, task.taskStatus, task.cancellationReason]);
+
+    // Defect #99: the quick collection actions go through the real outcome flow, which completes the task in STARS
+    // and sends the outcome to FOMS. They used to show a toast only, so FOMS never heard about them.
+    const [markingSettled, setMarkingSettled] = useState(false);
+    const openCollectionOutcomeModal = (outcome: string, action: string) => {
+        setCollectionOutcomeType(outcome);
+        if (outcome === 'Promised to Pay') {
+            const defDate = new Date();
+            defDate.setDate(defDate.getDate() + 3);
+            setCollectionPromisedDate(defDate.toISOString().split('T')[0]);
+        } else {
+            setCollectionPromisedDate('');
+        }
+        setCollectionActionTaken(action);
+        setCollectionOutcomeNotes('');
+        setCollectionOutcomeError('');
+        setShowCollectionOutcomeModal(true);
+    };
+    const handleMarkSettled = async () => {
+        if (markingSettled) return;
+        setMarkingSettled(true);
+        try {
+            const res = await api.post(`/api/foms-integration/tasks/${task.taskId}/collection-outcome`, {
+                outcome: 'Settled',
+                promisedPaymentDate: null,
+                actionTaken: 'Settlement Confirmed',
+                notes: 'Marked as settled in STARS.',
+            });
+            if (res.data?.isSuccess) {
+                toastSuccess(fomsCollection
+                    ? `Invoice ${fomsCollection.invoiceNumber} marked as settled and sent to FOMS.`
+                    : 'Collection marked as settled and sent to FOMS.');
+                setLocalStatus('Completed');
+                onUpdate?.({ ...task, taskStatus: 'Completed' });
+            } else {
+                toastError(res.data?.message || 'Failed to send the settled outcome to FOMS.');
+            }
+        } catch (err: any) {
+            toastError(err?.response?.data?.message || err?.message || 'Failed to send the settled outcome to FOMS.');
+        } finally {
+            setMarkingSettled(false);
+        }
+    };
     // Controls: active panel tab (comments | recommendations)
     const [activeTab, setActiveTab] = useState<'details' | 'comments' | 'recommendations'>('details');
     const [isChatPanelOpen, setIsChatPanelOpen] = useState(false);
@@ -3318,43 +3361,36 @@ const TaskView: React.FC<TaskViewProps> = ({
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-outline-sm"
-                                                        onClick={() => {
-                                                            toastSuccess('Logged: Contact attempt recorded for ' + fomsCollection.clientName);
-                                                        }}
+                                                        onClick={() => openCollectionOutcomeModal('Unreachable', 'Phone Call')}
+                                                        disabled={markingSettled}
+                                                        data-testid="tv-log-call-attempt-btn"
                                                     >
                                                         <Phone size={11} /> Log Call Attempt
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-outline-sm"
-                                                        onClick={() => {
-                                                            toastSuccess('Recorded: Payment promised within 3 business days.');
-                                                        }}
+                                                        onClick={() => openCollectionOutcomeModal('Promised to Pay', 'Phone Call')}
+                                                        disabled={markingSettled}
+                                                        data-testid="tv-promised-payment-btn"
                                                     >
                                                         <Clock size={11} /> Promised Payment
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-outline-sm"
-                                                        onClick={() => {
-                                                            toastSuccess('Settled: Collection marked complete for invoice ' + fomsCollection.invoiceNumber);
-                                                        }}
+                                                        onClick={handleMarkSettled}
+                                                        disabled={markingSettled}
+                                                        data-testid="tv-mark-settled-btn"
                                                     >
-                                                        <CheckCircle2 size={11} /> Mark Settled
+                                                        {markingSettled ? <Loader2 size={11} className="spin" /> : <CheckCircle2 size={11} />}
+                                                        {markingSettled ? ' Sending to FOMS...' : ' Mark Settled'}
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="tv-btn tv-btn-primary-sm tv-foms-outcome-modal-btn"
-                                                        onClick={() => {
-                                                            setCollectionOutcomeType('Promised to Pay');
-                                                            const defDate = new Date();
-                                                            defDate.setDate(defDate.getDate() + 3);
-                                                            setCollectionPromisedDate(defDate.toISOString().split('T')[0]);
-                                                            setCollectionActionTaken('Phone Call');
-                                                            setCollectionOutcomeNotes('');
-                                                            setCollectionOutcomeError('');
-                                                            setShowCollectionOutcomeModal(true);
-                                                        }}
+                                                        onClick={() => openCollectionOutcomeModal('Promised to Pay', 'Phone Call')}
+                                                        disabled={markingSettled}
                                                         data-testid="tv-record-collection-outcome-btn"
                                                     >
                                                         <FileCheck size={11} /> Record Collection Outcome
@@ -5213,6 +5249,7 @@ const TaskView: React.FC<TaskViewProps> = ({
                                         data-testid="tv-outcome-type-select"
                                     >
                                         <option value="Promised to Pay">Promised to Pay</option>
+                                        <option value="Settled">Settled</option>
                                         <option value="Disputed">Disputed</option>
                                         <option value="Unreachable">Unreachable</option>
                                     </select>
