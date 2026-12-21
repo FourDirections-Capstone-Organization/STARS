@@ -125,6 +125,33 @@ describe('TaskView - FOMS Collection Follow-up (Integration 3)', () => {
         expect(mockToastSuccess).not.toHaveBeenCalled();
     });
 
+    // Defect #99: Mark Settled sends the real outcome to STARS / FOMS and moves the task to Completed.
+    it('sends a Settled collection outcome and completes the task when Mark Settled succeeds', async () => {
+        mockToastSuccess.mockClear();
+        mockToastError.mockClear();
+        const post = api.post as any;
+        post.mockReset();
+        post.mockResolvedValueOnce({ data: { isSuccess: true } });
+        const onUpdate = vi.fn();
+
+        render(<TaskView task={collectionTask} onUpdate={onUpdate} />);
+        fireEvent.click(screen.getByRole('button', { name: /mark settled/i }));
+
+        await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledWith('Invoice INV-2026-9481 marked as settled and sent to FOMS.'));
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post).toHaveBeenCalledWith('/api/foms-integration/tasks/col-01/collection-outcome', {
+            outcome: 'Settled',
+            promisedPaymentDate: null,
+            actionTaken: 'Settlement Confirmed',
+            notes: 'Marked as settled in STARS.',
+        });
+        expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'col-01', taskStatus: 'Completed' }));
+        expect(mockToastError).not.toHaveBeenCalled();
+        expect(screen.queryByRole('button', { name: /mark settled/i })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('tv-retry-collection-sync-btn')).not.toBeInTheDocument();
+        expect(screen.getByTestId('foms-followup-concluded-note')).toBeInTheDocument();
+    });
+
     // Defect #99: when STARS saved the outcome but the FOMS callback failed, the task shows as Completed with a retry,
     // instead of looking unsaved until the page is refreshed.
     it('shows Completed with Retry Sync to FOMS when Mark Settled is saved in STARS but FOMS sync fails', async () => {
